@@ -12,8 +12,9 @@ This is an unregistered package, meaning that it is not listed in the `General` 
 
 or
 
-```
+```julia
 using Pkg
+
 Pkg.add(url="https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl")
 ```
 
