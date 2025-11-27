@@ -12,8 +12,4 @@ makedocs(
         "API" => "api.md",
     ],
 )
-
-deploydocs(
-    repo = "github.com/GrigorySarnitsky/GBGCloudPhysics.jl.git",
-    devbranch = "main",
-)
+# Deployment is handled by GitHub Pages via the docs workflow.
