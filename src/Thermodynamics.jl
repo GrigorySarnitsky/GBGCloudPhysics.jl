@@ -5,54 +5,125 @@ module Thermodynamics
 
 export thermodynamic_parameters, unified_thermodynamic_parameters
 
+"""
+Specific gas constant for dry air (J/(kg.K))
+Specific gas constant for water vapor (J/(kg.K))
+Specific heat capacity of dry air at constant pressure (J/(kg.K)), calculated as 7/2 * R_a for diatomic ideal gas
+"""
 const R_a = 287.05
 const R_v = 461.52
 const c_p = 7/2 * R_a
 
 """
-Standard value of gravitational acceleration
+Standard value of gravitational acceleration (m/s²)
 """
 const g = 9.80665
 
-"Density of water"
+"""
+Density of water and ice (kg/m³)
+"""
 const ρ_w = 1000
 const ρ_i = 917
 
+"""
+Zero index on ρ_0 indicates the reference value based on Oberbeck-Boussinesq approximation 
+Oberbeck-Boussinesq assumes that air density, temperature and pressure do not deviate much from their reference domain-averaged values
+Calculate reference domain-averaged density (ρ_0) values based on ideal gas law equation
+"""
 ρ_0(p, T) = p / (R_a * T)
 
+"""
+Calculate saturation pressure over water (p_w) and ice (p_i) as a function of temperature (T)
+Based on World Meteorological Organization (WMO), Annex 4B
+"""
 p_w(T) = 611.2 * exp(17.62 * (T - 273.15) / (T - 30.03))
 p_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 
+"""
+Calculate latent heat of water evaporation (L_w) and ice sublimation (L_i) based on Clausius-Clapeyron equation
+Both parameters are function of specific gas constant for water vapor and temperature
+"""
 L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 
+"""
+Calculate kinematic viscosity of air (ν), thermal diffusivity (ϰ_T), and vapor diffusivity (ϰ_qv) as a function of pressure and temperature
+Kinematic viscosity and diffusivity dimension: m²/s
+"""
 ν(p, T)    = 1.327e-5 * 101325 / p * (T / 273.15)^1.81
 ϰ_T(p, T)  = 1.869e-5 * 101325 / p * (T / 273.15)^1.81
 ϰ_qv(p, T) = 2.178e-5 * 101325 / p * (T / 273.15)^1.81
 
+"""
+Calculate average diffusivity from thermal and vapor diffusivity
+"""
 ϰ(p, T) = √(ϰ_T(p, T) * ϰ_qv(p, T))
 
+"""
+####################################################################################################################################
+                                                    Analysis of A-parameters
+####################################################################################################################################
+"""
+
+"""
+s_w_0: reference supersaturation with respect to water
+L_w: latent heat of water evaporation or ice sublimation (Lc ~ Lw ~ Li)
+"""
+
+"""
+Calculate thermodynamic coefficient A1 for water (A1 = A1,w)
+A1 for ice (A1,i) = A4 * A1
+A1 represents the effect of temperature on supersaturation change in vertical motion
+If A1 is positive, supersaturation will increase as parcel rises. If A1 is negative, supersaturation will decrease as parcel rises
+"""
 A_1(p, T, s_w_0) = (1 + s_w_0) * (L_w(T) / (c_p * R_v * T^2) - 1 / (R_a * T))
 
+"""
+Calculate thermodynamic coefficient A2 for water (A_2_w) and ice (A_2_i)
+"""
 A_2_w(p, T, s_w_0) = R_v / R_a * p / p_w(T) + (1 + s_w_0) * L_w(T) * L_w(T) / (c_p * R_v * T^2)
 A_2_i(p, T, s_w_0) = R_v / R_a * p / p_w(T) + (1 + s_w_0) * L_w(T) * L_i(T) / (c_p * R_v * T^2)
 
+"""
+Calculate thermodynamic coefficient A3 for water (A_3_w) and ice (A_3_i)
+A_3_w is related to droplet growth/evaporation rates at certain pressure and temperature
+A_3_i is related to ice particle growth/sublimation rates at certain pressure and temperature
+"""
 A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_w * R_v * T / (ϰ_qv(p, T) * p_w(T)) )
 A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_i * R_v * T / (ϰ_qv(p, T) * p_i(T)) )
 
+"""
+Calculate A_4 as the ratio of saturated vapor pressure over water to saturated vapor pressure over ice at the reference temperature
+p_w(T): maximum water vapor the air can hold before condensing into droplet (liquid)
+p_i(T): maximum water vapor the air can hold before depositing into ice particle
+A4 > 1 indicates the air can hold more vapor over water than over ice at certain T --> the air will favor ice formation over droplet condensation 
+"""
 A_4(T) = p_w(T) / p_i(T)
 
+"""
+Calculate supersaturation with respect to water
+s_w = 0: saturated (equilibrium)
+s_w < 0: subsaturated (droplet evaporates to water vapor)
+s_w > 0: supersaturated (water vapor condenses to droplet)
+"""
 s_w(q_v, p, T) = R_v / R_a * p / p_w(T) * q_v - 1
-s_i(q_v, p, T) = R_v / R_a * p / p_i(T) * q_v - 1
-q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_w(T) / p
-
 
 """
-    thermodynamic_parameters(p_0, T_0, s_w_0)
+Calculate superaturation with respect to ice
+s_i = 0: saturated (equilibrium)
+s_i < 0: subsaturated (ice sublimates to water vapor)
+s_i > 0: supersaturated (water vapor becomes ice)
+"""
+s_i(q_v, p, T) = R_v / R_a * p / p_i(T) * q_v - 1
 
-Compute a named tuple of thermodynamic parameters for the reference
-pressure `p_0`, temperature `T_0`, and saturation ratio `s_w_0` using
-the moist-air relationships defined in this module.
+"""
+Calculate water vapor mixing ratio (q_v) as a function of supersaturation with respect to water (s_w)
+"""
+q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_w(T) / p
+
+"""
+This function calculates all relevant thermodynamic parameters above
+The input for this function are reference pressure, reference temperature, and reference supersaturation with respect to water 
 """
 function thermodynamic_parameters(p_0, T_0, s_w_0)
   parameters = (
