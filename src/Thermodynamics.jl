@@ -47,6 +47,13 @@ s_i(q_v, p, T) = R_v / R_a * p / p_i(T) * q_v - 1
 q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_w(T) / p
 
 
+"""
+    thermodynamic_parameters(p_0, T_0, s_w_0)
+
+Compute a named tuple of thermodynamic parameters for the reference
+pressure `p_0`, temperature `T_0`, and saturation ratio `s_w_0` using
+the moist-air relationships defined in this module.
+"""
 function thermodynamic_parameters(p_0, T_0, s_w_0)
   parameters = (
     p_0 = p_0,

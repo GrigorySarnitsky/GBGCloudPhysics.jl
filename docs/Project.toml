@@ -1,0 +1,6 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+GBGCloudPhysics = "0b9f5974-e29c-4e73-a6be-bb200b0662d8"
+
+[compat]
+Documenter = "1"

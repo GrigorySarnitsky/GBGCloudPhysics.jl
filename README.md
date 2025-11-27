@@ -25,3 +25,13 @@ using GBGCloudPhysics
 ```
 
 Have fun!
+
+## Documentation
+
+Documentation is built with [Documenter.jl](https://github.com/JuliaDocs/Documenter.jl)
+and published automatically to the `gh-pages` branch via GitHub Actions. To build
+the docs locally, run
+
+```julia
+julia --project=docs docs/make.jl
+```
