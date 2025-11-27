@@ -5,7 +5,7 @@ DocMeta.setdocmeta!(GBGCloudPhysics, :DocTestSetup, :(using GBGCloudPhysics); re
 
 makedocs(
     sitename = "GBGCloudPhysics.jl",
-    authors = "Grigory Sarnitsky",
+    authors = "Grigory Sarnitsky, Henry Hudoyo",
     modules = [GBGCloudPhysics],
     pages = [
         "Home" => "index.md",
