@@ -18,8 +18,12 @@ makedocs(
   format   = Documenter.HTML(),
   pages    = [
     "Home" => "index.md",
-    "API" => "API.md",
-  ],
+    "API"  => Any[
+      "Overview"        => "api.md",
+      "GBGCloudPhysics" => "api/GBGCloudPhysics.md",
+      "Thermodynamics"  => "api/Thermodynamics.md",
+    ],
+  ]
 )
 
 deploydocs(
