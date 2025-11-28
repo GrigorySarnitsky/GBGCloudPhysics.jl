@@ -1,15 +1,28 @@
+using Pkg
+Pkg.activate(@__DIR__)
+
+function remove_jupyter_files()
+  dirs = [joinpath(r, d) for (r, ds, _) in walkdir(@__DIR__) for d in ds if d == ".ipynb_checkpoints"]
+  foreach(p -> rm(p; recursive = true), dirs)
+end
+
+remove_jupyter_files()
+
 using Documenter
 using GBGCloudPhysics
 
-DocMeta.setdocmeta!(GBGCloudPhysics, :DocTestSetup, :(using GBGCloudPhysics); recursive = true)
 
 makedocs(
-    sitename = "GBGCloudPhysics.jl",
-    authors = "Grigory Sarnitsky, Henry Hudoyo",
-    modules = [GBGCloudPhysics],
-    pages = [
-        "Home" => "index.md",
-        "API" => "api.md",
-    ],
+  sitename = "GBGCloudPhysics.jl",
+  modules  = [GBGCloudPhysics],
+  format   = Documenter.HTML(),
+  pages    = [
+    "Home" => "index.md",
+    "API" => "api.md",
+  ],
 )
-# Deployment is handled by GitHub Pages via the docs workflow.
+
+deploydocs(
+  repo      = "github.com/GrigorySarnitsky/GBGCloudPhysics.jl",
+  devbranch = "master",
+)
