@@ -27,6 +27,22 @@ Docstrings
 
 ## Working with GitHub
 
+The general workflow is the following, from the root of your repo
+
+* Pull to syncronize with what other people did
+```console
+git pull
+```
+* Add all the changes you made, make a commit with your comment and push the changes to GitHub:
+```console
+git add -A && git commit -m "Update documentation" && git push
+```
+
+If you are updating the documentation, it might be usefull fitst to see that it compiles fine. From the root
+```console
+julia docs/make.jl
+```
+
 ## Performance
 
 But basically there is one rule: do not use global variables. All the arguments to the 
