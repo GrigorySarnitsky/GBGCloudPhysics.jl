@@ -1,7 +1,6 @@
 # GBGCloudPhysics.jl
 
-Welcome to the documentation for `GBGCloudPhysics.jl`, a package for
-simulating cloud microphysics developed in Gothenburg.
+Welcome to `GBGCloudPhysics.jl`, a package for simulating cloud microphysics developed in Gothenburg.
 
 ## Installation
 
@@ -28,6 +27,6 @@ using GBGCloudPhysics
 ## Documentation structure
 
 ```@contents
-Pages = ["index.md", "API.md"]
+Pages = ["index.md", "api.md"]
 Depth = 2
 ```

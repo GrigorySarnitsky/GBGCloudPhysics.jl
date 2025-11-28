@@ -18,6 +18,7 @@ makedocs(
   format   = Documenter.HTML(),
   pages    = [
     "Home" => "index.md",
+    "Development" => "development.md",
     "API"  => Any[
       "Overview"        => "api.md",
       "GBGCloudPhysics" => "api/GBGCloudPhysics.md",
