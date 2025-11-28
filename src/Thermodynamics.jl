@@ -7,11 +7,17 @@ export thermodynamic_parameters, unified_thermodynamic_parameters
 
 """
 Specific gas constant for dry air (J/(kg.K))
-Specific gas constant for water vapor (J/(kg.K))
-Specific heat capacity of dry air at constant pressure (J/(kg.K)), calculated as 7/2 * R_a for diatomic ideal gas
 """
 const R_a = 287.05
+
+"""
+Specific gas constant for water vapor (J/(kg.K))
+"""
 const R_v = 461.52
+
+"""
+Specific heat capacity of dry air at constant pressure (J/(kg.K)), calculated as 7/2 * R_a for diatomic ideal gas
+"""
 const c_p = 7/2 * R_a
 
 """
@@ -20,9 +26,13 @@ Standard value of gravitational acceleration (m/s²)
 const g = 9.80665
 
 """
-Density of water and ice (kg/m³)
+Density of water (kg/m³)
 """
 const ρ_w = 1000
+
+"""
+Density of ice (kg/m³)
+"""
 const ρ_i = 917
 
 """
