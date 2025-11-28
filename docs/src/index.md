@@ -3,7 +3,7 @@
 Welcome to the documentation for `GBGCloudPhysics.jl`, a package for
 simulating cloud microphysics developed in Gothenburg.
 
-## Getting started
+## Installation
 
 This is an unregistered package, so it is not listed in the `General Julia` registry. To install it, run:
 
