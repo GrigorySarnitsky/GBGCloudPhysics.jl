@@ -7,13 +7,6 @@ Modules = [GBGCloudPhysics.Thermodynamics]
 Order   = [:module]
 ```
 
-<!-- ## Types
-
-```@autodocs
-Modules = [GBGCloudPhysics.Thermodynamics]
-Order   = [:type]
-``` -->
-
 ## Constants
 
 ```@autodocs
@@ -27,10 +20,3 @@ Order   = [:constant]
 Modules = [GBGCloudPhysics.Thermodynamics]
 Order   = [:function]
 ```
-
-<!-- ## Macros
-
-```@autodocs
-Modules = [GBGCloudPhysics.Thermodynamics]
-Order   = [:macro]
-``` -->
