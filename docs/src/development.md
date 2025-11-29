@@ -8,7 +8,7 @@ For an in-depth view, see the [Julia style guide](https://docs.julialang.org/en/
 
 Aim for code that is self-explanatory without comments. To achieve this:
 
-* Prefer full, descriptive names, especially in the public API; see [Naming and Unicode](#Development tips#naming-and-unicode).
+* Prefer full, descriptive names, especially in the public API; see [Naming and Unicode](@ref).
 * Keep notation as close as possible to our notes and papers.
 * Divide the code: prefer short, purpose-focused functions and modules.
 * Write expressive, compact code that can be grasped at a glance.
