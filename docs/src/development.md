@@ -44,7 +44,7 @@ Julia allows for an easy Unicode input via tab completion of LaTeX-like abbrevia
 
 ## Docstrings
 
-We use [docstrings](https://docs.julialang.org/en/v1/manual/documentation/) generate [API documentation](api.md) with [`Documenter.jl`:](https://documenter.juliadocs.org/stable/)
+We use [docstrings](https://docs.julialang.org/en/v1/manual/documentation/) to generate [API documentation](api.md) with [`Documenter.jl`:](https://documenter.juliadocs.org/stable/)
 
 * Every exported entity requires a docstring.
 * Describe what the interface does and how to call it, not how it is implemented.
@@ -79,9 +79,9 @@ Use AI for everything you can, but check its job. Further, you might want to con
 
 ## Performance tips
 
-A rule of thumb is to avoid [pre-mature optimization:](https://en.wikipedia.org/wiki/Program_optimization#When_to_optimize) you should first write something that works, and only then optimize what is needed.
+As a rule of thumb, avoid [pre-mature optimization:](https://en.wikipedia.org/wiki/Program_optimization#When_to_optimize) you should first write something that works, and only then optimize what is needed.
 
-Julia has a small guide on optimization, but basically it comes to two considerations:
+Julia has a page on [its performance tips,](https://docs.julialang.org/en/v1/manual/performance-tips/) but I would highlight two main considerations:
 
-* 
-* Don't forget that . That is you iterate over the first index 
+* Don't use global variables and [wrap your code inside functions.](https://docs.julialang.org/en/v1/manual/performance-tips/#Performance-critical-code-should-be-inside-a-function) [Write functions, not just scripts.](https://docs.julialang.org/en/v1/manual/style-guide/#Write-functions,-not-just-scripts)
+* Don't forget that Julia stores multidimensional arrays in column-major order. That means [iterating over the first index is the fastest.](https://docs.julialang.org/en/v1/manual/performance-tips/#Memory-management-and-arrays)
