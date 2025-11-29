@@ -34,7 +34,7 @@ Aim for a code that is self-explanatory without comments. For that
 
 ### Unicode
 
-Julia allows for an easy Unicode input.
+Julia allows for an easy Unicode input via tab completion of LaTeX-like abbreviations. See [Unicode Input](https://docs.julialang.org/en/v1/manual/unicode-input/) documentation for the full list of supported symbols. General points:
 
 * Use Unicode to mirror the notation we use in our notes and papers.
 * Use Unicode for Greek letters, e.g. `ϰ` instead of `kappa`.
@@ -44,12 +44,10 @@ Julia allows for an easy Unicode input.
 
 ## Docstrings
 
-Docstrings are used to generate API reference with Documenter:
+We use [docstrings](https://docs.julialang.org/en/v1/manual/documentation/) generate [API documentation](api.md) with [`Documenter.jl`:](https://documenter.juliadocs.org/stable/)
 
 * Every exported entity requires a docstring.
 * Describe what the interface does and how to call it, not how it is implemented.
-
-## Markdown tips
 
 ## Working with GitHub
 
@@ -77,7 +75,7 @@ Before running `julia docs/make.jl`, you might need to instantiate the environme
 
 ## Using AI
 
-Use AI for everything you can, but check its job. You might want to maintain your own style, instead of substituting it with AI.
+Use AI for everything you can, but check its job. You might also want to maintain your own style, instead of substituting it with AI.
 
 ## Performance tips
 
