@@ -38,7 +38,7 @@ Julia allows for an easy Unicode input via tab completion of LaTeX-like abbrevia
 
 * Use Unicode to mirror the notation we use in our notes and papers.
 * Use Unicode for Greek letters, e.g. `ϰ` instead of `kappa`.
-* As of now, I avoid using subscripts, e.g. I prefer `τ_u` instead of `τᵤ`. However, I can use superscripts for powers `σ²_x = var(x)`.
+* As of now, I avoid using subscripts, e.g. I prefer `τ_u` instead of `τᵤ`. However, I can use superscripts for powers `r²` instead of `r_squared` or `r2`.
 * You can name a variable with any string if you use `var`, e.g. `var"⟨C_w ∣ s_w⟩"`.
 
 
