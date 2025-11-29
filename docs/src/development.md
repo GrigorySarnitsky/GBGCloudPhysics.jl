@@ -8,11 +8,11 @@ For an in-depth view, see the [Julia style guide](https://docs.julialang.org/en/
 
 Aim for code that is self-explanatory without comments. To achieve this:
 
-* Prefer full, descriptive names, especially in the public API; see [Naming and Unicode](#naming-and-unicode).
+* Prefer full, descriptive names, especially in the public API; see [Naming and Unicode](#Development tips#naming-and-unicode).
 * Keep notation as close as possible to our notes and papers.
 * Divide the code: prefer short, purpose-focused functions and modules.
 * Write expressive, compact code that can be grasped at a glance.
-* Avoid [side effects](https://en.wikipedia.org/wiki/Side_effect_(computer_science)) and [mutability](https://en.wikipedia.org/wiki/Immutable_object). Knowledge of [functional programming](https://en.wikipedia.org/wiki/Functional_programming) helps a lot in writing predictable and bug-free code.
+* Avoid [side effects](https://en.wikipedia.org/wiki/Side_effect_(computer_science)) and [mutability](https://en.wikipedia.org/wiki/Immutable_object) in high-level logic. Local, controlled mutation is fine in performance-critical inner loops. Knowledge of [functional programming](https://en.wikipedia.org/wiki/Functional_programming) helps a lot in writing predictable and bug-free code.
 
 ## Formatting
 
@@ -37,7 +37,7 @@ Julia supports easy Unicode input via tab completion of LaTeX-like abbreviations
 * Use Unicode to mirror the notation we use in our notes and papers.
 * Use Unicode for Greek letters, e.g. `κ` instead of `kappa`.
 * We currently avoid using subscripts, e.g. we prefer `τ_u` instead of `τᵤ`. However, we do use superscripts for powers, e.g. `r²` instead of `r_squared` or `r2`.
-* You can name a variable with any string if you use `var`, e.g. `var"⟨C_w ∣ s_w⟩"`.
+* You can define identifiers with (almost) arbitrary names using [`var"name"`,](https://docs.julialang.org/en/v1/base/base/#var%22name%22) e.g. `var"⟨C_w ∣ s_w⟩"`. This style is helpful for mirroring notation, but is better reserved for internal code, not public API.
 
 ## Docstrings
 
@@ -80,7 +80,7 @@ Use AI wherever it helps, but always check its output. At the same time, conscio
 
 As a rule of thumb, avoid [premature optimization](https://en.wikipedia.org/wiki/Program_optimization#When_to_optimize): first write something that works, and only then optimize what is actually needed.
 
-Julia has a page on [its performance tips](https://docs.julialang.org/en/v1/manual/performance-tips/), but we highlight two main considerations:
+Julia has a page on [its performance tips](https://docs.julialang.org/en/v1/manual/performance-tips/), but as a bare minimum we highlight two considerations (assuming you already write most of your code in small, [pure](https://en.wikipedia.org/wiki/Pure_function) functions):
 
 * Do not use global variables; wrap your code inside functions. See also [“Write functions, not just scripts”](https://docs.julialang.org/en/v1/manual/style-guide/).
-* Remember that Julia stores multidimensional arrays in column-major order. That means iterating over the first index is the fastest.
+* Remember that Julia stores multidimensional arrays in column-major order. That means iterating over the first index is cache-friendly and therefore fastest.
