@@ -12,7 +12,7 @@ Aim for a code that is self-explanatory without comments. For that
 * Keep notation as close as possible to our notes and papers.
 * Divide the code: prefer short, purpose-focused functions and modules.
 * Write expressive, compact code that can be grasped at a glance..
-* Avoid side-effects and mutability. Familiarity with functional programming helps a lot.
+* Avoid [side-effects](https://en.wikipedia.org/wiki/Side_effect_(computer_science)) and [mutability.](https://en.wikipedia.org/wiki/Immutable_object) Knowledge of [functional programming](https://en.wikipedia.org/wiki/Functional_programming) helps a lot in writing predictable and bug-free code.
 
 
 ## Formatting
@@ -30,7 +30,7 @@ Aim for a code that is self-explanatory without comments. For that
 * Naming should be consistent across the package and follow terminology of our notes and papers.
 * Prefer full, descriptive names, especially in the public API. For example, `thermodynamic_parameters` instead of `thermo_prms`.
 * Abbreviations in public API are fine when they are standard (we use them in our papers), like `LWC` instead of `liquid_water_content`.
-* Functions that mutate their arguments should be named with `!`, `iterate!(state)`, per [Julia bang convention.](https://docs.julialang.org/en/v1/manual/style-guide/#bang-convention)
+* Functions that mutate their arguments must be named with `!`, `iterate!(state)`, per [Julia bang convention.](https://docs.julialang.org/en/v1/manual/style-guide/#bang-convention)
 
 ### Unicode
 
