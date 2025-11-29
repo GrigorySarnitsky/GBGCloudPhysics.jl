@@ -68,8 +68,8 @@ julia docs/make.jl
 ```
 Before running `julia docs/make.jl`, you might need to instantiate the environment. For that in the `docs/` directory, launch `julia` and do
 
-```
-] activate.
+```julia
+] activate .
 ] instantiate
 ```
 
@@ -79,7 +79,7 @@ Use AI for everything you can, but check its job. Further, you might want to con
 
 ## Performance tips
 
-As a rule of thumb, avoid [pre-mature optimization:](https://en.wikipedia.org/wiki/Program_optimization#When_to_optimize) you should first write something that works, and only then optimize what is needed.
+As a rule of thumb, avoid [premature optimization:](https://en.wikipedia.org/wiki/Program_optimization#When_to_optimize) you should first write something that works, and only then optimize what is needed.
 
 Julia has a page on [its performance tips,](https://docs.julialang.org/en/v1/manual/performance-tips/) but I would highlight two main considerations:
 
