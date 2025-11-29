@@ -75,13 +75,13 @@ Before running `julia docs/make.jl`, you might need to instantiate the environme
 
 ## Using AI
 
-Use AI for everything you can, but check its job. You might also want to maintain your own style, instead of substituting it with AI.
+Use AI for everything you can, but check its job. Further, you might want to consciously maintain and develop your own recognizable style both for technical writing and programming.
 
 ## Performance tips
 
-A general rule is to avoid pre-mature optimization.
+A rule of thumb is to avoid [pre-mature optimization:](https://en.wikipedia.org/wiki/Program_optimization#When_to_optimize) you should first write something that works, and only then optimize what is needed.
 
-But basically there is one rule: do not use global variables. All the arguments to the 
+Julia has a small guide on optimization, but basically it comes to two considerations:
 
 * 
 * Don't forget that . That is you iterate over the first index 
