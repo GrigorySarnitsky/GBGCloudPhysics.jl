@@ -1,33 +1,59 @@
 # Development tips
 
-On this page, we provide tips and guidelines for developing `GBGCloudPhysics.jl`.
+On this page, we provide tips and guidelines for developing `GBGCloudPhysics.jl`. They are meant to ensure long-term maintainability of the package. Although in a short-term perspective it is better to keep moving and have something instead of nothing, it is worthwhile to eventually rewrite your code in a clear and standardized way.
+
+For an in-depth view, see [Julia Style guide.](https://docs.julialang.org/en/v1/manual/style-guide/)
 
 ## General points
 
 Aim for a code that is self-explanatory without comments. For that
 
-* Prefer full, descriptive names, especially in the public API, see [Naming and Unicode](##Naming and Unicode). 
-* Divide the code:  short and focused functions and modules.
-* Write expressive, compact code that .
+* Prefer full, descriptive names, especially in the public API, see [Naming and Unicode](##Naming and Unicode).
+* Keep notation as close as possible to our notes and papers.
+* Divide the code: prefer short, purpose-focused functions and modules.
+* Write expressive, compact code that can be grasped at a glance..
 * Avoid side-effects and mutability. Familiarity with functional programming helps a lot.
-* Docstrings, t
+
+
+## Formatting
+
+* I use 2 spaces for indentation. We can negotiate this, since standard Julia style is 4 spaces.
+* We operate with long mathematical formulas and long descriptive names. This can often result in quite long code lines. I prefer not to break them, big monitors are quite cheap nowadays.
+
 
 ## Naming and Unicode
 
-**General naming**
+### General naming
 
 * Functions, constants and variables: `lowercase` or `lowercase_with_underscores`.
 * Types and modules: `CamelCase`.
+* Naming should be consistent across the package and follow terminology of our notes and papers.
+* Prefer full, descriptive names, especially in the public API. For example, `thermodynamic_parameters` instead of `thermo_prms`.
+* Abbreviations in public API are fine when they are standard (we use them in our papers), like `LWC` instead of `liquid_water_content`.
+* Functions that mutate their arguments should be named with `!`, `iterate!(state)`, per [Julia bang convention.](https://docs.julialang.org/en/v1/manual/style-guide/#bang-convention)
+
+### Unicode
+
+Julia allows for an easy Unicode input.
+
+* Use Unicode to mirror the notation we use in our notes and papers.
+* Use Unicode for Greek letters, e.g. `ϰ` instead of `kappa`.
+* As of now, I avoid using subscripts, e.g. I prefer `τ_u` instead of `τᵤ`. However, I can use superscripts for powers `σ²_x = var(x)`.
+* You can name a variable with any string if you use `var`, e.g. `var"⟨C_w ∣ s_w⟩"`.
+
 
 ## Docstrings
 
-Docstrings
+Docstrings are used to generate API reference with Documenter:
+
+* Every exported entity requires a docstring.
+* Describe what the interface does and how to call it, not how it is implemented.
 
 ## Markdown tips
 
 ## Working with GitHub
 
-The general workflow is the following, from the root of your repo
+The general workflow is the following. From the root of your repo:
 
 * Pull to syncronize with what other people did
 ```console
@@ -35,14 +61,29 @@ git pull
 ```
 * Add all the changes you made, make a commit with your comment and push the changes to GitHub:
 ```console
-git add -A && git commit -m "Update documentation" && git push
+git add -A && git commit -m "You descriptive comment" && git push
 ```
 
-If you are updating the documentation, it might be usefull fitst to see that it compiles fine. From the root
+If you are updating the documentation, it is useful first to see that it compiles fine:
 ```console
 julia docs/make.jl
 ```
+Before running `julia docs/make.jl`, you might need to instantiate the environment. For that in the `docs/` directory, launch `julia` and do
 
-## Performance
+```
+] activate.
+] instantiate
+```
+
+## Using AI
+
+Use AI for everything you can, but check its job. You might want to maintain your own style, instead of substituting it with AI.
+
+## Performance tips
+
+A general rule is to avoid pre-mature optimization.
 
 But basically there is one rule: do not use global variables. All the arguments to the 
+
+* 
+* Don't forget that . That is you iterate over the first index 
