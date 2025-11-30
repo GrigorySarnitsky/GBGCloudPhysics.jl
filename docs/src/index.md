@@ -26,5 +26,15 @@ using GBGCloudPhysics
 
 ## Documentation structure
 
+### General documentation
+
 ```@contents
+Pages = ["index.md", "development.md"]
+```
+
+
+### API reference
+
+```@contents
+Pages = ["api.md", "api/GBGCloudPhysics.md", "api/Thermodynamics.md"]
 ```
