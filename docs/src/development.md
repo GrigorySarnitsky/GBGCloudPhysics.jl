@@ -49,7 +49,9 @@ We use [docstrings](https://docs.julialang.org/en/v1/manual/documentation/) to g
 
 * Every exported entity requires a docstring.
 * Describe what the interface does and how to call it, not how it is implemented.
-* For entities that implement particular physical formula, add proper reference and mathematical formula in $\LaTeX$.
+* For entities that implement a specific physical relation, include the corresponding formula in $\LaTeX$ together with an appropriate literature reference.
+
+
 
 ## Working with GitHub
 
