@@ -4,6 +4,9 @@ On this page, we provide tips and guidelines for developing `GBGCloudPhysics.jl`
 
 For an in-depth view, see the [Julia style guide](https://docs.julialang.org/en/v1/manual/style-guide/).
 
+```@contents
+```
+
 ## General points
 
 Aim for code that is self-explanatory without comments. To achieve this:
