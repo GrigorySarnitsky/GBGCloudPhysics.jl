@@ -49,9 +49,9 @@ We use [docstrings](https://docs.julialang.org/en/v1/manual/documentation/) to g
 
 * Every exported entity requires a docstring.
 * Describe what the interface does and how to call it, not how it is implemented.
-* For entities that implement a specific physical relation, include the corresponding formula in $\LaTeX$ together with an appropriate literature reference with [DOI](https://en.wikipedia.org/wiki/Digital_object_identifier) link.
+* For entities that implement a specific physical relation, include the corresponding formula in $\LaTeX$ and a literature reference with a [DOI](https://en.wikipedia.org/wiki/Digital_object_identifier) link.
 
-See [reference for Markdown](https://docs.julialang.org/en/v1/stdlib/Markdown/) used by `Documenter.jl`, as well as its [LaTeX reference](https://documenter.juliadocs.org/stable/man/latex/#latex_syntax).
+See the [Markdown reference](https://docs.julialang.org/en/v1/stdlib/Markdown/) used by `Documenter.jl`, as well as its [LaTeX reference](https://documenter.juliadocs.org/stable/man/latex/#latex_syntax).
 
 ## Working with GitHub
 
