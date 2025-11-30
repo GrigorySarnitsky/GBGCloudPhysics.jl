@@ -5,6 +5,7 @@ On this page, we provide tips and guidelines for developing `GBGCloudPhysics.jl`
 For an in-depth view, see the [Julia style guide](https://docs.julialang.org/en/v1/manual/style-guide/).
 
 ```@contents
+Pages = ["development.md"]
 ```
 
 ## General points
@@ -48,6 +49,7 @@ We use [docstrings](https://docs.julialang.org/en/v1/manual/documentation/) to g
 
 * Every exported entity requires a docstring.
 * Describe what the interface does and how to call it, not how it is implemented.
+* For entities that implement particular physical formula, add proper reference and mathematical formula in $\LaTeX$.
 
 ## Working with GitHub
 

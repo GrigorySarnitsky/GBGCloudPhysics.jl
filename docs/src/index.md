@@ -27,6 +27,4 @@ using GBGCloudPhysics
 ## Documentation structure
 
 ```@contents
-Pages = ["index.md", "development.md", "api.md"]
-Depth = 2
 ```
