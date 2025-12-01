@@ -70,8 +70,13 @@ This parameter is a function of specific gas constant for water vapor and temper
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 
 """
-Calculate kinematic viscosity of air (ν) as a function of pressure and temperature.
-Dimension: m²/s.
+    ν(p, T)
+
+Calculate kinematic viscosity of air [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+
+```math
+  \\nu(p, T) = 1.327 \\times 10^{-5} * \\frac{101\\,325}{p} * \\biggl(\\frac{T}{273.15} \biggr)^1.81
+```
 """
 ν(p, T)    = 1.327e-5 * 101325 / p * (T / 273.15)^1.81
 
