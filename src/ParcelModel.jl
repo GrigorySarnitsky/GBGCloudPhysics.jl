@@ -32,14 +32,14 @@ end
 glaciation_condition(u, t, integrator) =  integrator.u[1] ≤ log(integrator.p.r_min)
 
 
-"""
+@doc raw"""
 Solves the parcel system
 
 ```math
-\\begin{aligned}
-  \\frac{\\mathrm{d} s_\\text{w}}{\\mathrm{d} t}
-  &= A_1 g u_\\text{vert}
-\\end{aligned}
+\begin{aligned}
+  \frac{\mathrm{d} \langle s_\text{w} \rangle}{\mathrm{d} t}
+  &= A_1 g u_\text{vert} - A_{2, \text{w}} \langle C_\text{w} \rangle - - A_{2, \text{i}} \langle C_\text{i} \rangle
+\end{aligned}
 ```
 
 """
