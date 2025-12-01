@@ -1,4 +1,4 @@
-# Thermodynamics API
+# Thermodynamics.jl
 
 ## Modules
 
