@@ -80,12 +80,12 @@ Calculate kinematic viscosity of air `ν` [m²/s] as a function of pressure `p` 
 """
 ν(p, T)    = 1.327e-5 * 101325 / p * (T / 273.15)^1.81
 
-raw"""
+@doc raw"""
     ϰ_T(p, T)
 
 Calculate thermal diffusivity `ϰ_T` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K]. We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
 
-@doc ```math
+```math
   \varkappa
 ```
 """
