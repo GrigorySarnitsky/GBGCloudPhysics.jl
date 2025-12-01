@@ -46,25 +46,43 @@ Calculate reference domain-averaged density (ρ_0) values based on ideal gas law
 ρ_0(p, T) = p / (R_a * T)
 
 """
-Calculate saturation pressure over water (p_w) and ice (p_i) as a function of temperature (T)
+Calculate saturation pressure over water (p_w) as a function of temperature (T)
 Based on World Meteorological Organization (WMO), Annex 4B
 """
 p_w(T) = 611.2 * exp(17.62 * (T - 273.15) / (T - 30.03))
+
+"""
+Calculate saturation pressure over ice (p_i) as a function of temperature (T)
+Based on World Meteorological Organization (WMO), Annex 4B
+"""
 p_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 
 """
-Calculate latent heat of water evaporation (L_w) and ice sublimation (L_i) based on Clausius-Clapeyron equation
-Both parameters are function of specific gas constant for water vapor and temperature
+Calculate latent heat of water evaporation (L_w) based on Clausius-Clapeyron equation
+This parameter is a function of specific gas constant for water vapor and temperature
 """
 L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
+
+"""
+Calculate latent heat of ice sublimation (L_i) based on Clausius-Clapeyron equation
+This parameter is a function of specific gas constant for water vapor and temperature
+"""
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 
 """
-Calculate kinematic viscosity of air (ν), thermal diffusivity (ϰ_T), and vapor diffusivity (ϰ_qv) as a function of pressure and temperature
-Kinematic viscosity and diffusivity dimension: m²/s
+Calculate kinematic viscosity of air (ν) as a function of pressure and temperature
+Dimension: m²/s
 """
 ν(p, T)    = 1.327e-5 * 101325 / p * (T / 273.15)^1.81
+
+"""
+Calculate thermal diffusivity (ϰ_T) as a function of pressure and temperature
+"""
 ϰ_T(p, T)  = 1.869e-5 * 101325 / p * (T / 273.15)^1.81
+
+"""
+Calculate vapor diffusivity (ϰ_qv) as a function of pressure and temperature
+"""
 ϰ_qv(p, T) = 2.178e-5 * 101325 / p * (T / 273.15)^1.81
 
 """
@@ -92,17 +110,25 @@ If A1 is positive, supersaturation will increase as parcel rises. If A1 is negat
 A_1(p, T, s_w_0) = (1 + s_w_0) * (L_w(T) / (c_p * R_v * T^2) - 1 / (R_a * T))
 
 """
-Calculate thermodynamic coefficient A2 for water (A_2_w) and ice (A_2_i)
+Calculate thermodynamic coefficient A2 for water (A_2_w)
 """
 A_2_w(p, T, s_w_0) = R_v / R_a * p / p_w(T) + (1 + s_w_0) * L_w(T) * L_w(T) / (c_p * R_v * T^2)
+
+"""
+Calculate thermodynamic coefficient A2 for ice (A_2_i)
+"""
 A_2_i(p, T, s_w_0) = R_v / R_a * p / p_w(T) + (1 + s_w_0) * L_w(T) * L_i(T) / (c_p * R_v * T^2)
 
 """
-Calculate thermodynamic coefficient A3 for water (A_3_w) and ice (A_3_i)
+Calculate thermodynamic coefficient A3 for water (A_3_w) 
 A_3_w is related to droplet growth/evaporation rates at certain pressure and temperature
-A_3_i is related to ice particle growth/sublimation rates at certain pressure and temperature
 """
 A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_w * R_v * T / (ϰ_qv(p, T) * p_w(T)) )
+
+"""
+Calculate thermodynamic coefficient A3 for ice (A_3_i)
+A_3_i is related to ice particle growth/sublimation rates at certain pressure and temperature
+"""
 A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_i * R_v * T / (ϰ_qv(p, T) * p_i(T)) )
 
 """
