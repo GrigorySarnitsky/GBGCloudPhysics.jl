@@ -34,9 +34,14 @@ glaciation_condition(u, t, integrator) =  integrator.u[1] ≤ log(integrator.p.r
 
 """
 Solves the parcel system
+
 ```math
-d/dt
+\\begin{aligned}
+  \\frac{\\mathrm{d} s_\\text{w}}{\\mathrm{d} t}
+  &= A_1 g u_\\text{vert}
+\\end{aligned}
 ```
+
 """
 function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
   p = get_parameters(p_0 = p_0, T_0 = T_0, s_w_0 = s_w_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
