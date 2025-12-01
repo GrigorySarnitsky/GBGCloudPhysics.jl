@@ -72,10 +72,10 @@ L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 """
     ν(p, T)
 
-Calculate kinematic viscosity of air [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+Calculate kinematic viscosity of air [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K]. We use expression of W. J. Massman (1998), [10.1016/S1352-2310(97)00391-9](https://doi.org/10.1016/S1352-2310(97)00391-9):
 
 ```math
-  \\nu(p, T) = 1.327 \\times 10^{-5} * \\frac{101\\,325\,\\text{Pa}}{p} * \\biggl(\\frac{T}{273.15\,\\text{K}} \biggr)^1.81
+  \\nu(p, T) = 1.327 \\times 10^{-5} \\frac{\\text{m}^2}{\\text{s}} * \\frac{101\\,325\\,\\text{Pa}}{p} * \\biggl(\\frac{T}{273.15\\,\\text{K}} \biggr)^1.81.
 ```
 """
 ν(p, T)    = 1.327e-5 * 101325 / p * (T / 273.15)^1.81
