@@ -8,9 +8,8 @@ export simulate_parcel
 using DifferentialEquations
 using ..Thermodynamics: thermodynamic_parameters
 
-function get_parameters(;p_0, T_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
-  s_w_0 = 0.0
-  p = get_thermodynamic_parameters(p_0, T_0, s_w_0)
+function get_parameters(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
+  p = thermodynamic_parameters(p_0, T_0, s_w_0)
   s_w_inv = s_w + p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * n_w * r_w^3 + p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * n_i * r_i^3
   p_other = (u_vert = u_vert, s_w_initial = s_w, n_w = n_w, n_i = n_i, r_w_initial = r_w, r_i_initial = r_i, s_w_inv = s_w_inv, r_min = r_min, ln_r_min = log(r_min))
   return merge(p, p_other)
@@ -32,8 +31,15 @@ end
 
 glaciation_condition(u, t, integrator) =  integrator.u[1] ≤ log(integrator.p.r_min)
 
-function simulate_parcel(;p_0, T_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
-  p = get_parameters(p_0 = p_0, T_0 = T_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
+
+"""
+Solves the parcel system
+```math
+d/dt
+```
+"""
+function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
+  p = get_parameters(p_0 = p_0, T_0 = T_0, s_w_0 = s_w_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
   ln_r_initial = [log(r_w), log(r_i)]
   t_span = (0, 1e14)  
   prob = ODEProblem(cloud_system!, ln_r_initial, t_span, p)
