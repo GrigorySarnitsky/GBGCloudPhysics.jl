@@ -3,7 +3,10 @@ Something-something, all units are SI. Finish later.
 """
 module Thermodynamics
 
-export thermodynamic_parameters, unified_thermodynamic_parameters
+export R_a, R_v, c_p, g, ρ_w, ρ_i,
+       ρ_0, p_w, p_i, L_w, L_i, ν, ϰ_T, ϰ_qv, ϰ, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4,
+       s_w, s_i, q_v,
+       thermodynamic_parameters, unified_thermodynamic_parameters
 
 """
 Specific gas constant for dry air (J/(kg.K))
