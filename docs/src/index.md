@@ -36,5 +36,5 @@ Pages = ["index.md", "development.md"]
 ### API reference
 
 ```@contents
-Pages = ["api.md", "api/GBGCloudPhysics.md", "api/Thermodynamics.md"]
+Pages = ["api.md", "api/GBGCloudPhysics.md", "api/Thermodynamics.md", "api/ParcelModel.md"]
 ```

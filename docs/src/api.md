@@ -9,6 +9,7 @@ This package is structured into several modules:
 Pages = [
   "api/GBGCloudPhysics.md",
   "api/Thermodynamics.md",
+  "api/ParcelModel.md",
 ]
 Depth = 2
 ```

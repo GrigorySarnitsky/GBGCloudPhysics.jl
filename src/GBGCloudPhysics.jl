@@ -7,6 +7,7 @@ module GBGCloudPhysics
 export thermodynamic_parameters,
        simulate_parcel
 
+using DifferentialEquations
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters

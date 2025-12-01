@@ -3,5 +3,8 @@ uuid = "0b9f5974-e29c-4e73-a6be-bb200b0662d8"
 authors = ["Grigory Sarnitsky <grigory@sarnitsky.se>"]
 version = "0.1.0"
 
+[deps]
+DifferentialEquations = "0c46a032-eb83-5123-abaf-570d42b7fbaa"
+
 [compat]
 julia = "1.10"
