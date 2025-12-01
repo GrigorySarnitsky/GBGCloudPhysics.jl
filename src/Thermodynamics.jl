@@ -69,7 +69,7 @@ This parameter is a function of specific gas constant for water vapor and temper
 """
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 
-@doc raw"""
+"""
     ν(p, T)
 
 Calculate kinematic viscosity of air `ν` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K]. We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
@@ -80,7 +80,7 @@ Calculate kinematic viscosity of air `ν` [m²/s] as a function of pressure `p` 
 """
 ν(p, T)    = 1.327e-5 * 101325 / p * (T / 273.15)^1.81
 
-@doc raw"""
+"""
     ϰ_T(p, T)
 
 Calculate thermal diffusivity `ϰ_T` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K]. We use expression of ???:
