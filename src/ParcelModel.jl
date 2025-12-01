@@ -33,14 +33,42 @@ glaciation_condition(u, t, integrator) =  integrator.u[1] ≤ log(integrator.p.r
 
 
 """
-Solves the parcel system
+    simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
+
+Solve the parcel system for the state specified by the following physical quantities:
+
+- Reference pressure `p_0` [Pa].
+- Reference tempreture `p_0` [T].
+- Reference supersaturation with respect to liquid water `s_w_0` (used for linearizing supersaturatin equatin as a function of temperature).
+- Constant vertical velocity `u_vert` [m/s] of the parcel.
+- Initial mean supersaturation with respect to liquid water `s_w`.
+- Droplet concentration `n_w` [m⁻³].
+- Ice particle concentration `n_i` [m⁻³].
+- Intitial mean droplet radius `r_w` [m].
+- Intitial mean ice particle radius `r_i` [m].
+
+The parcel system being solved
 
 ```math
 \\begin{aligned}
   \\frac{\\mathrm{d} \\langle s_\\text{w} \\rangle}{\\mathrm{d} t}
-  &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle
+  &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle \\\\
+  \\langle C_\\text{w} \\rangle
+  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^3}{\\mathrm{dt}}
 \\end{aligned}
 ```
+
+with the mean condensation and deopsitin rates
+```math
+\\begin{aligned}
+  \\langle C_\\text{w} \\rangle
+  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^3}{\\mathrm{dt}}, \\\\
+  \\langle C_\\text{i} \\rangle
+  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\frac{\\mathrm{d} \\langle r_\\text{i} \\rangle^3}{\\mathrm{dt}}
+\\end{aligned}
+```
+
+The system of ODEs is solved via `DifferentialEquations.jl` with `ROS34PW1a()` method ().
 
 """
 function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
