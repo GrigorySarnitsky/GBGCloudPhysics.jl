@@ -31,6 +31,14 @@ end
 
 glaciation_condition(u, t, integrator) =  integrator.u[1] ≤ log(integrator.p.r_min)
 
+function process_ode_solution(sol, p)
+  t =  sol.t
+  r_w = exp.(sol[1,:])
+  r_i = exp.(sol[2,:])
+  s_w = GBGCloudPhysics.ParcelModel.get_s_w.(sol[1,:], sol[2,:], sol.t, Ref(p))
+  s_i = GBGCloudPhysics.ParcelModel.get_s_i.(s_w, Ref(p))
+  return (t = t, s_w = s_w, s_i = s_i, r_w = r_w, r_i = r_i, parameters = p)
+end
 
 """
     simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
@@ -46,6 +54,9 @@ Solve the parcel system for the state specified by the following physical quanti
 - Ice particle concentration `n_i` [m⁻³].
 - Intitial mean droplet radius `r_w` [m].
 - Intitial mean ice particle radius `r_i` [m].
+
+The `r_min` variable. The reuturn value of `simulate_parcel`
+
 
 The parcel system being solved
 
@@ -78,7 +89,7 @@ function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_mi
   prob = ODEProblem(cloud_system!, ln_r_initial, t_span, p)
   cb_glaciation = DiscreteCallback(glaciation_condition, terminate!)  
   sol = solve(prob, ROS34PW1a(), callback = cb_glaciation, reltol = 1e-8)
-  return sol, p
+  return process_ode_solution(sol, p)
 end
 
 end #ParcelModel
