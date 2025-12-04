@@ -8,6 +8,35 @@ export simulate_parcel
 using DifferentialEquations
 using ..Thermodynamics: thermodynamic_parameters
 
+struct ParcelModelSolution
+  t   :: Array{Float64, 1}
+  s_w :: Array{Float64, 1}
+  s_i :: Array{Float64, 1}
+  r_w :: Array{Float64, 1}
+  r_i :: Array{Float64, 1}
+  parameters
+  ode_solution
+end
+
+function ParcelModelSolution(ode_solution, parameters)
+  t   = ode_solution.t
+  r_w = exp.(ode_solution[1,:])
+  r_i = exp.(ode_solution[2,:])
+  s_w = get_s_w.(ode_solution[1,:], ode_solution[2,:], ode_solution.t, Ref(parameters))
+  s_i = get_s_i.(s_w, Ref(parameters))
+  return ParcelModelSolution(t, s_w, s_i, r_w, r_i, parameters, ode_solution)
+end
+
+function (pms::ParcelModelSolution)(t)
+  u = pms.ode_solution(t)
+  r_w = exp(u[1])
+  r_i = exp(u[2])
+  s_w = get_s_w(u[1], u[2], t, pms.parameters)
+  s_i = get_s_i(s_w, pms.parameters)
+  return (s_w = s_w, s_i = s_i, r_w = r_w, r_i = r_i)
+end
+
+
 function parcel_parameters(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
   p = thermodynamic_parameters(p_0, T_0, s_w_0)
   s_w_inv = s_w + p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * n_w * r_w^3 + p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * n_i * r_i^3
@@ -29,16 +58,7 @@ function cloud_system!(dln_r, ln_r, p, t)
   dln_r[2] = ∂ₜln_r(ln_r[2], s_i, p.A_3_i, p)
 end
 
-glaciation_condition(u, t, integrator) =  integrator.u[1] ≤ log(integrator.p.r_min)
-
-function process_ode_solution(sol, p)
-  t =  sol.t
-  r_w = exp.(sol[1,:])
-  r_i = exp.(sol[2,:])
-  s_w = get_s_w.(sol[1,:], sol[2,:], sol.t, Ref(p))
-  s_i = get_s_i.(s_w, Ref(p))
-  return (t = t, s_w = s_w, s_i = s_i, r_w = r_w, r_i = r_i, parameters = p)
-end
+glaciation_condition(u, t, integrator) = u[1] ≤ integrator.p.ln_r_min
 
 """
     simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
@@ -85,11 +105,11 @@ The system of ODEs is solved via `DifferentialEquations.jl` with `ROS34PW1a()` m
 function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
   p = parcel_parameters(p_0 = p_0, T_0 = T_0, s_w_0 = s_w_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
   ln_r_initial = [log(r_w), log(r_i)]
-  t_span = (0, 1e14)  
+  t_span = (0.0, 1e14)  
   prob = ODEProblem(cloud_system!, ln_r_initial, t_span, p)
   cb_glaciation = DiscreteCallback(glaciation_condition, terminate!)  
   sol = solve(prob, ROS34PW1a(), callback = cb_glaciation, reltol = 1e-8)
-  return process_ode_solution(sol, p), sol
+  return ParcelModelSolution(sol, p)
 end
 
 end #ParcelModel
