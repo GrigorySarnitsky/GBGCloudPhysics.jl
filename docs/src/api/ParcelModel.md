@@ -7,11 +7,11 @@ Modules = [GBGCloudPhysics.ParcelModel]
 Order   = [:module]
 ```
 
-## Constants
+## Types
 
 ```@autodocs
 Modules = [GBGCloudPhysics.ParcelModel]
-Order   = [:constant]
+Order   = [:type]
 ```
 
 ## Functions

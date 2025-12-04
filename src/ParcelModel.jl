@@ -16,41 +16,6 @@ Solution object for the thermodynamic parcel model produced by [`simulate_parcel
 `ParcelModelSolution` stores the time series of parcel–mean supersaturations and particle
 radii together with the underlying `DifferentialEquations.jl` ODE solution and the
 thermodynamic parameters used in the integration.
-
-The stored fields correspond to
-\[
-t,\;
-\langle s_\mathrm{w}\rangle(t),\;
-\langle s_\mathrm{i}\rangle(t),\;
-\langle r_\mathrm{w}\rangle(t),\;
-\langle r_\mathrm{i}\rangle(t),
-\]
-sampled at the internal time grid chosen by the ODE solver.
-
-# Fields
-- `t::Vector{Float64}`:
-  Time points \(t\) [s] at which the solution was stored by the ODE solver.
-- `s_w::Vector{Float64}`:
-  Parcel–mean supersaturation with respect to liquid water
-  \(\langle s_\mathrm{w}\rangle(t)\) (dimensionless).
-- `s_i::Vector{Float64}`:
-  Parcel–mean supersaturation with respect to ice
-  \(\langle s_\mathrm{i}\rangle(t)\) (dimensionless).
-- `r_w::Vector{Float64}`:
-  Mean droplet radius \(\langle r_\mathrm{w}\rangle(t)\) [m].
-- `r_i::Vector{Float64}`:
-  Mean ice particle radius \(\langle r_\mathrm{i}\rangle(t)\) [m].
-- `parameters`:
-  Named tuple (or struct) containing the thermodynamic and microphysical parameters
-  returned by [`parcel_parameters`](@ref) and used in the integration.
-- `ode_solution`:
-  The underlying `ODESolution` object returned by `DifferentialEquations.jl`, storing the
-  solution in terms of \(\ln r_\mathrm{w}\) and \(\ln r_\mathrm{i}\).
-
-# Callable interface: solution interpolation
-
-`ParcelModelSolution` instances are callable. Evaluating
-
 """
 struct ParcelModelSolution
   t   :: Array{Float64, 1}
