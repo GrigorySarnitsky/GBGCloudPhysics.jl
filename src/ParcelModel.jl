@@ -35,8 +35,8 @@ function process_ode_solution(sol, p)
   t =  sol.t
   r_w = exp.(sol[1,:])
   r_i = exp.(sol[2,:])
-  s_w = GBGCloudPhysics.ParcelModel.get_s_w.(sol[1,:], sol[2,:], sol.t, Ref(p))
-  s_i = GBGCloudPhysics.ParcelModel.get_s_i.(s_w, Ref(p))
+  s_w = get_s_w.(sol[1,:], sol[2,:], sol.t, Ref(p))
+  s_i = get_s_i.(s_w, Ref(p))
   return (t = t, s_w = s_w, s_i = s_i, r_w = r_w, r_i = r_i, parameters = p)
 end
 
