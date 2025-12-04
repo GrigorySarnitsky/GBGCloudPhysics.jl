@@ -89,7 +89,7 @@ function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_mi
   prob = ODEProblem(cloud_system!, ln_r_initial, t_span, p)
   cb_glaciation = DiscreteCallback(glaciation_condition, terminate!)  
   sol = solve(prob, ROS34PW1a(), callback = cb_glaciation, reltol = 1e-8)
-  return process_ode_solution(sol, p)
+  return process_ode_solution(sol, p), sol
 end
 
 end #ParcelModel
