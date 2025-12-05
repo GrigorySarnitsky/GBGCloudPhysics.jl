@@ -91,16 +91,19 @@ Solve the parcel system for the state specified by the following physical quanti
 
 - `p_0`: reference pressure ``p_0`` [Pa].
 - `T_0`: reference tempreture ``T_0`` [K].
-- `s_w_0`: reference supersaturation ``s_\text{w, 0}`` with respect to liquid water used for linearizing the supersaturatin equatin as a function of temperature.
-- `u_vert`: constant vertical velocity ``u_\text{vert}`` [m/s] of the parcel.
-- `s_w`: initial mean supersaturation ``\\langle s_w \\rangle(0)`` with respect to liquid water.
-- Droplet concentration `n_w` [m⁻³].
-- Ice particle concentration `n_i` [m⁻³].
-- Intitial mean droplet radius `r_w` [m].
-- Intitial mean ice particle radius `r_i` [m].
+- `s_w_0`: reference supersaturation ``s_\\text{w, 0}`` with respect to liquid water used for linearizing the supersaturatin equatin as a function of temperature.
+- `u_vert`: constant vertical velocity ``u_\\text{vert}`` [m/s] of the parcel.
+- `s_w`: initial parcel-mean supersaturation ``\\langle s_w \\rangle(0)`` with respect to liquid water.
+- `n_w`: parcel-mean droplet concentration ``\\langle n_\\text{w} \\rangle`` [m⁻³].
+- `n_i`: parcel-mean ice concentration ``\\langle n_\\text{i} \\rangle`` [m⁻³].
+- `r_w`: intitial parcel-mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
+- `r_i`: intitial parcel-mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
 
 The `r_min` variable. The reuturn value of `simulate_parcel`
 
+# Example
+
+# The parcel model being solved
 
 The parcel system being solved
 
