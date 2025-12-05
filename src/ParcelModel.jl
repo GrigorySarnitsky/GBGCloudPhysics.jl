@@ -85,21 +85,21 @@ end
 glaciation_condition(u, t, integrator) = u[1] ≤ integrator.p.ln_r_min
 
 """
-    simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
+    simulate_parcel(; p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
 
 Solve the parcel system for the parcel state specified by the following physical quantities:
 
 - `p_0`: reference pressure ``p_0`` [Pa].
-- `T_0`: reference tempreture ``T_0`` [K].
-- `s_w_0`: reference supersaturation ``s_\\text{w, 0}`` with respect to liquid water used for linearizing the supersaturatin equatin as a function of temperature.
+- `T_0`: reference temperature ``T_0`` [K].
+- `s_w_0`: reference supersaturation ``s_\\text{w, 0}`` with respect to liquid water used for linearizing the supersaturation as a function of temperature.
 - `u_vert`: constant vertical velocity ``u_\\text{vert}`` [m/s] of the parcel.
 - `s_w`: initial parcel-mean supersaturation ``\\langle s_\\text{w} \\rangle(0)`` with respect to liquid water.
 - `n_w`: parcel-mean droplet concentration ``\\langle n_\\text{w} \\rangle`` [m⁻³].
 - `n_i`: parcel-mean ice concentration ``\\langle n_\\text{i} \\rangle`` [m⁻³].
-- `r_w`: intitial parcel-mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
-- `r_i`: intitial parcel-mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
+- `r_w`: initial parcel-mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
+- `r_i`: initial parcel-mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
 
-Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This is done for numerical reasons and is controleld by the argument `r_min`, which one want to keep smaller than any relevant physical particle size scale. Also see below the mathematical formulation of the parcel model being solved.
+Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This cutoff is introduced for numerical reasons and is controlled by the argument `r_min`, which should be chosen smaller than any physically relevant particle radius. Also see below the mathematical formulation of the parcel model being solved.
 
 Returns [`ParcelModelSolution`](@ref) object.
 
@@ -162,13 +162,13 @@ where the parcel-mean supersaturation with respect to ice is
 \\langle s_\\text{i} \\rangle = A_4 (\\langle s_\\text{w} \\rangle + 1) - 1,
 ```
 
-and the parcel-mean condensation and depositin rates are
+and the parcel-mean condensation and deposition rates are
 ```math
 \\begin{aligned}
   \\langle C_\\text{w} \\rangle
-  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^3}{\\mathrm{dt}}, \\\\
+  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^3}{\\mathrm{d}t}, \\\\
   \\langle C_\\text{i} \\rangle
-  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\frac{\\mathrm{d} \\langle r_\\text{i} \\rangle^3}{\\mathrm{dt}}.
+  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\frac{\\mathrm{d} \\langle r_\\text{i} \\rangle^3}{\\mathrm{d}t}.
 \\end{aligned}
 ```
 
