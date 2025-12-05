@@ -9,26 +9,31 @@ using DifferentialEquations
 using ..Thermodynamics: thermodynamic_parameters
 
 """
-    ParcelModelSolution
+    struct ParcelModelSolution
 
 Solution object for the thermodynamic parcel model produced by [`simulate_parcel`](@ref).
 
 `ParcelModelSolution` stores the time series of parcel–mean supersaturations and particle
 radii together with the underlying `DifferentialEquations.jl` ODE solution and the
-thermodynamic parameters used in the integration. Namely, the object contains the following fields:
+thermodynamic parameters used in the integration.
+
+# Fields
 
 Time series data, all of type `Array{Float64, 1}`:
 - `t`: time points ``t`` [s] at which the solution was stored by the ODE solver.
-- `s_w`: parcel–mean supersaturation ``\\langle s_\\mathrm{w} \\rangle`` with respect to liquid water.
-- `s_i`: parcel–mean supersaturation ``\\langle s_\\mathrm{i} \\rangle`` with respect to ice.
+- `s_w`: parcel–mean supersaturation ``\\langle s_\\text{w} \\rangle`` with respect to liquid water.
+- `s_i`: parcel–mean supersaturation ``\\langle s_\\text{i} \\rangle`` with respect to ice.
 - `r_w`: mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
 - `r_i`: mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
 
 Additional data:
 - `parameters`: named tuple containing the thermodynamic and microphysical parameters used in the integration.
-- `ode_solution`: the underlying `ODESolution` object returned by `DifferentialEquations.jl`.
+- `ode_solution`: the underlying [`ODESolution`](https://docs.sciml.ai/DiffEqDocs/stable/types/ode_types/#SciMLBase.ODESolution) object returned by [`DifferentialEquations.jl`.](https://docs.sciml.ai/DiffEqDocs/stable/basics/solution/)
+
+# Solution interpolation
 
 Further, the `ParcelModelSolution` object is callable
+
 """
 struct ParcelModelSolution
   t   :: Array{Float64, 1}
