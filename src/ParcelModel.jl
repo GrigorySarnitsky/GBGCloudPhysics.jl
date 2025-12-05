@@ -112,7 +112,7 @@ using LaTeXStrings
 
 default(;fontfamily = "Computer Modern")
 
-pms = @time simulate_parcel(
+pms = simulate_parcel(
   p_0 = 700e2,
   T_0 = 258.15,
   s_w_0 = 0.0,
@@ -144,8 +144,10 @@ The parcel system being solved is the following system of ODEs:
 \\begin{aligned}
   \\frac{\\mathrm{d} \\langle s_\\text{w} \\rangle}{\\mathrm{d} t}
   &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle \\\\
-  \\langle C_\\text{w} \\rangle
-  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^3}{\\mathrm{dt}}
+  \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^2}{\\mathrm{d} t}
+  &= \\begin{alinged}
+  2 A_{3, \\text{w}} \\langle \\rangle
+  \\end{aligned}
 \\end{aligned}
 ```
 
@@ -158,8 +160,6 @@ with the mean condensation and depositin rates
   &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\frac{\\mathrm{d} \\langle r_\\text{i} \\rangle^3}{\\mathrm{dt}}
 \\end{aligned}
 ```
-
-The system of ODEs is solved via `DifferentialEquations.jl` with `ROS34PW1a()` method ().
 
 """
 function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
