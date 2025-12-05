@@ -121,8 +121,7 @@ pms = simulate_parcel(
   n_w = 20e6,
   n_i = 0.1e6,
   r_w = 5e-6,
-  r_i = 1e-6,
-  r_min = 1e-8
+  r_i = 1e-6
 )
 
 plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"t, [\\mathrm{s}]", size = (450, 300),
@@ -143,7 +142,7 @@ The parcel system being solved is the following system of ODEs:
 ```math
 \\begin{aligned}
   \\frac{\\mathrm{d} \\langle s_\\text{w} \\rangle}{\\mathrm{d} t}
-  &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle \\\\
+  &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle, \\\\
   \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
   & 2 A_{3, \\text{w}} \\langle s_\\text{w} \\rangle && \\text{if \$\\langle r_\\text{w} \\rangle > r_\\text{min}\$}, \\\\
@@ -175,7 +174,7 @@ and the parcel-mean condensation and depositin rates are
 
 The ``A``-parameters of the system, as well as others, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
 """
-function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
+function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
   p = parcel_parameters(p_0 = p_0, T_0 = T_0, s_w_0 = s_w_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
   ln_r_initial = [log(r_w), log(r_i)]
   t_span = (0.0, 1e14)  
