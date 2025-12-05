@@ -146,12 +146,19 @@ The parcel system being solved is the following system of ODEs:
   &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle \\\\
   \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^2}{\\mathrm{d} t}
   &= \\begin{alinged}
-  2 A_{3, \\text{w}} \\langle \\rangle
+  2 A_{3, \\text{w}} \\langle s_\\text{w} \\rangle && \\text{if \$\\langle r_\\text{w} \\rangle > r_\\text{min}\$}, \\\\
+  0 && \\text{otherwise},
   \\end{aligned}
 \\end{aligned}
 ```
 
-with the mean condensation and depositin rates
+with the parcel-mean supersaturation with respect to ice
+
+```math
+\\lange s_\\text{i} \\rangle = A_4 (\\langle s_\\text{w} \\rangle + 1) - 1,
+```
+
+and the parcel-mean condensation and depositin rates
 ```math
 \\begin{aligned}
   \\langle C_\\text{w} \\rangle
