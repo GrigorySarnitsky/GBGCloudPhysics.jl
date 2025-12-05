@@ -125,7 +125,7 @@ pms = @time simulate_parcel(
   r_min = 1e-8
 )
 
-plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"t, [\\mathrm{s}]", size = (300, 200),
+plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"t, [\\mathrm{s}]", size = (450, 300),
   label = [L"\\langle r_\\mathrm{w} \\rangle,\\ [\\mu m]" L"\\langle r_\\mathrm{i} \\rangle,\\ [\\mu m]"])
 
 savefig("parcel_model_solution.svg")
@@ -136,9 +136,9 @@ This should result in the following plot:
 ![Parcel model radii plot](parcel_model_solution.svg)
 
 
-# The parcel model being solved
+# The parcel model system of equations
 
-The parcel system being solved
+The parcel system being solved is the following system of ODEs:
 
 ```math
 \\begin{aligned}
@@ -149,7 +149,7 @@ The parcel system being solved
 \\end{aligned}
 ```
 
-with the mean condensation and deopsitin rates
+with the mean condensation and depositin rates
 ```math
 \\begin{aligned}
   \\langle C_\\text{w} \\rangle
