@@ -18,11 +18,11 @@ radii together with the underlying `DifferentialEquations.jl` ODE solution and t
 thermodynamic parameters used in the integration. Namely, the object contains the following fields:
 
 Time series data, all of type `Array{Float64, 1}`:
-- `t`: time points at which the solution was stored by the ODE solver (``t``, [s]).
-- `s_w`: parcel–mean supersaturation with respect to liquid water (``\\langle s_\\mathrm{w} \\rangle(t)``).
-- `s_i`: parcel–mean supersaturation with respect to ice, ``\\langle s_\\mathrm{i} \\rangle(t)``.
-- `r_w`: mean droplet radius, [m].
-- `r_i`: mean ice particle radius, [m].
+- `t`: time points ``t`` [s] at which the solution was stored by the ODE solver.
+- `s_w`: parcel–mean supersaturation ``\\langle s_\\mathrm{w} \\rangle`` with respect to liquid water.
+- `s_i`: parcel–mean supersaturation ``\\langle s_\\mathrm{i} \\rangle`` with respect to ice.
+- `r_w`: mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
+- `r_i`: mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
 
 Additional data:
 - `parameters`: named tuple containing the thermodynamic and microphysical parameters used in the integration.
