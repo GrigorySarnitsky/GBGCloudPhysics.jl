@@ -13,10 +13,6 @@ using ..Thermodynamics: thermodynamic_parameters
 
 Solution object for the thermodynamic parcel model produced by [`simulate_parcel`](@ref).
 
-`ParcelModelSolution` stores the time series of parcel–mean supersaturations and particle
-radii together with the underlying `DifferentialEquations.jl` ODE solution and the
-thermodynamic parameters used in the integration.
-
 # Fields
 
 Time series data, all of type `Array{Float64, 1}`:
@@ -32,8 +28,9 @@ Additional data:
 
 # Solution interpolation
 
-Further, the `ParcelModelSolution` object is callable
+Given a `ParcelModelSolution` object `pms`, you can interpolate the solution between the stored time stamps `t`. Just call `pms(t)` to get tuple of 
 
+To interpolate the solution between the stored time stamps `t` just call the solution object `sol` at `t`, i.e `sol(t)`. This returns a named tuple with fields `s_w`, `s_i`, `r_w` and `r_i` corresponding to the values of the parcel variables at time t.
 """
 struct ParcelModelSolution
   t   :: Array{Float64, 1}
