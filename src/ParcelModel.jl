@@ -87,7 +87,7 @@ glaciation_condition(u, t, integrator) = u[1] ≤ integrator.p.ln_r_min
 """
     simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
 
-Solve the parcel system for the state specified by the following physical quantities:
+Solve the parcel system for the parcel state specified by the following physical quantities:
 
 - `p_0`: reference pressure ``p_0`` [Pa].
 - `T_0`: reference tempreture ``T_0`` [K].
@@ -99,7 +99,9 @@ Solve the parcel system for the state specified by the following physical quanti
 - `r_w`: intitial parcel-mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
 - `r_i`: intitial parcel-mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
 
-The `r_min` variable. The reuturn value of `simulate_parcel`
+Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This is done for numerical reasons and is controleld by the argument `r_min`, which one want to keep smaller than any relevant physical particle size scale. Also see below the mathematical formulation of the parcel model being solved.
+
+Returns [`ParcelModelSolution`](@ref) object.
 
 # Example
 
