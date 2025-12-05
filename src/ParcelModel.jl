@@ -105,6 +105,27 @@ Returns [`ParcelModelSolution`](@ref) object.
 
 # Example
 
+```julia
+using GBGCloudPhysics
+using Plots
+
+pms = simulate_parcel(
+  p_0 = 700e2,
+  T_0 = 258.15,
+  s_w_0 = 0.0,
+  u_vert = 0.0,
+  s_w = 0.0,
+  n_w = 20e6,
+  n_i = 0.1e6,
+  r_w = 5e-6,
+  r_i = 1e-6,
+  r_min = 1e-8
+)
+
+plot(pms.t, [pms.r_w, pms.r_i])
+```
+This should result in the following plot:
+
 # The parcel model being solved
 
 The parcel system being solved
