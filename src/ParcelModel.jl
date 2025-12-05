@@ -9,7 +9,7 @@ using DifferentialEquations
 using ..Thermodynamics: thermodynamic_parameters
 
 """
-    struct ParcelModelSolution
+    ParcelModelSolution
 
 Solution object for the thermodynamic parcel model produced by [`simulate_parcel`](@ref).
 
@@ -28,7 +28,8 @@ Additional data:
 
 # Solution interpolation
 
-To interpolate the solution between the stored time stamps just call the solution object `sol` at the time of interest `t`, i.e `sol(t)`. This returns a named tuple with fields `s_w`, `s_i`, `r_w` and `r_i` corresponding to the values of the parcel variables at time t.
+To interpolate the solution between the stored time stamps, call the solution object `sol` at the time of interest `t`, i.e. `sol(t)`.  
+This returns a named tuple with fields `s_w`, `s_i`, `r_w`, and `r_i` corresponding to the parcel variables at time `t`.
 """
 struct ParcelModelSolution
   t   :: Array{Float64, 1}
@@ -49,6 +50,7 @@ function ParcelModelSolution(ode_solution, parameters)
   return ParcelModelSolution(t, s_w, s_i, r_w, r_i, parameters, ode_solution)
 end
 
+# TODO: add derivative computation
 function (pms::ParcelModelSolution)(t)
   u = pms.ode_solution(t)
   r_w = exp(u[1])
