@@ -108,8 +108,11 @@ Returns [`ParcelModelSolution`](@ref) object.
 ```julia
 using GBGCloudPhysics
 using Plots
+using LaTeXStrings
 
-pms = simulate_parcel(
+default(;fontfamily = "Computer Modern")
+
+pms = @time simulate_parcel(
   p_0 = 700e2,
   T_0 = 258.15,
   s_w_0 = 0.0,
@@ -122,9 +125,16 @@ pms = simulate_parcel(
   r_min = 1e-8
 )
 
-plot(pms.t, [pms.r_w, pms.r_i])
+plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"t, [\\mathrm{s}]", size = (300, 200),
+  label = [L"\\langle r_\\mathrm{w} \\rangle,\\ [\\mu m]" L"\\langle r_\\mathrm{i} \\rangle,\\ [\\mu m]"])
+
+savefig("parcel_model_solution.svg")
 ```
+
 This should result in the following plot:
+
+![Parcel model radii plot](parcel_model_solution.svg)
+
 
 # The parcel model being solved
 
