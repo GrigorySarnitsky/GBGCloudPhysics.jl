@@ -23,7 +23,7 @@ Time series data, all of type `Array{Float64, 1}`:
 - `r_i`: mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
 
 Additional data:
-- `parameters`: named tuple containing the thermodynamic and microphysical parameters used in the integration.
+- `parameters`: named tuple containing the thermodynamic and other parameters used in the parcel simulation.
 - `ode_solution`: the underlying [`ODESolution`](https://docs.sciml.ai/DiffEqDocs/stable/types/ode_types/#SciMLBase.ODESolution) object returned by [`DifferentialEquations.jl`.](https://docs.sciml.ai/DiffEqDocs/stable/basics/solution/)
 
 # Solution interpolation
@@ -89,11 +89,11 @@ glaciation_condition(u, t, integrator) = u[1] ≤ integrator.p.ln_r_min
 
 Solve the parcel system for the state specified by the following physical quantities:
 
-- Reference pressure `p_0` [Pa].
-- Reference tempreture `T_0` [K].
-- Reference supersaturation with respect to liquid water `s_w_0` (used for linearizing supersaturatin equatin as a function of temperature).
-- Constant vertical velocity `u_vert` [m/s] of the parcel.
-- Initial mean supersaturation with respect to liquid water `s_w`.
+- `p_0`: reference pressure ``p_0`` [Pa].
+- `T_0`: reference tempreture ``T_0`` [K].
+- `s_w_0`: reference supersaturation ``s_\text{w, 0}`` with respect to liquid water used for linearizing the supersaturatin equatin as a function of temperature.
+- `u_vert`: constant vertical velocity ``u_\text{vert}`` [m/s] of the parcel.
+- `s_w`: initial mean supersaturation ``\\langle s_w \\rangle(0)`` with respect to liquid water.
 - Droplet concentration `n_w` [m⁻³].
 - Ice particle concentration `n_i` [m⁻³].
 - Intitial mean droplet radius `r_w` [m].
