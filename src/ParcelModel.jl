@@ -93,7 +93,7 @@ Solve the parcel system for the parcel state specified by the following physical
 - `T_0`: reference tempreture ``T_0`` [K].
 - `s_w_0`: reference supersaturation ``s_\\text{w, 0}`` with respect to liquid water used for linearizing the supersaturatin equatin as a function of temperature.
 - `u_vert`: constant vertical velocity ``u_\\text{vert}`` [m/s] of the parcel.
-- `s_w`: initial parcel-mean supersaturation ``\\langle s_w \\rangle(0)`` with respect to liquid water.
+- `s_w`: initial parcel-mean supersaturation ``\\langle s_\\text{w} \\rangle(0)`` with respect to liquid water.
 - `n_w`: parcel-mean droplet concentration ``\\langle n_\\text{w} \\rangle`` [m⁻³].
 - `n_i`: parcel-mean ice concentration ``\\langle n_\\text{i} \\rangle`` [m⁻³].
 - `r_w`: intitial parcel-mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
@@ -148,6 +148,11 @@ The parcel system being solved is the following system of ODEs:
   &= \\Biggl\\{ \\begin{aligned}
   & 2 A_{3, \\text{w}} \\langle s_\\text{w} \\rangle && \\text{if \$\\langle r_\\text{w} \\rangle > r_\\text{min}\$}, \\\\
   & 0 && \\text{otherwise},
+  \\end{aligned} \\\\
+  \\frac{\\mathrm{d} \\langle r_\\text{i} \\rangle^2}{\\mathrm{d} t}
+  &= \\Biggl\\{ \\begin{aligned}
+  & 2 A_{3, \\text{i}} \\langle s_\\text{i} \\rangle && \\text{if \$\\langle r_\\text{i} \\rangle > r_\\text{min}\$}, \\\\
+  & 0 && \\text{otherwise},
   \\end{aligned}
 \\end{aligned}
 ```
@@ -168,7 +173,7 @@ and the parcel-mean condensation and depositin rates are
 \\end{aligned}
 ```
 
-The ``A``-parameters of the system, as well as others, are described in the `Thermodynamics` module API.
+The ``A``-parameters of the system, as well as others, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
 """
 function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
   p = parcel_parameters(p_0 = p_0, T_0 = T_0, s_w_0 = s_w_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
