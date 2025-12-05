@@ -101,7 +101,7 @@ Solve the parcel system for the parcel state specified by the following physical
 
 Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This cutoff is introduced for numerical reasons and is controlled by the argument `r_min`, which should be chosen smaller than any physically relevant particle radius. Also see below the mathematical formulation of the parcel model being solved.
 
-Returns [`ParcelModelSolution`](@ref) object.
+Returns a [`ParcelModelSolution`](@ref) object.
 
 # Example
 
@@ -124,9 +124,11 @@ pms = simulate_parcel(
   r_i = 1e-6
 )
 
+# plot radii evolution
 plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"t, [\\mathrm{s}]", size = (450, 300),
   label = [L"\\langle r_\\mathrm{w} \\rangle,\\ [\\mu m]" L"\\langle r_\\mathrm{i} \\rangle,\\ [\\mu m]"])
 
+# save the plot to the file system
 savefig("parcel_model_solution.svg")
 ```
 
