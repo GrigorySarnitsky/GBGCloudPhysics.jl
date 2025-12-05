@@ -28,9 +28,7 @@ Additional data:
 
 # Solution interpolation
 
-Given a `ParcelModelSolution` object `pms`, you can interpolate the solution between the stored time stamps `t`. Just call `pms(t)` to get tuple of 
-
-To interpolate the solution between the stored time stamps `t` just call the solution object `sol` at `t`, i.e `sol(t)`. This returns a named tuple with fields `s_w`, `s_i`, `r_w` and `r_i` corresponding to the values of the parcel variables at time t.
+To interpolate the solution between the stored time stamps just call the solution object `sol` at the time of interest `t`, i.e `sol(t)`. This returns a named tuple with fields `s_w`, `s_i`, `r_w` and `r_i` corresponding to the values of the parcel variables at time t.
 """
 struct ParcelModelSolution
   t   :: Array{Float64, 1}
