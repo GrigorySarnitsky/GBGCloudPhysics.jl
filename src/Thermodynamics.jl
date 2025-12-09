@@ -21,7 +21,7 @@ const R_a = 287.05
 """
     R_v
 
-Specific gas constant ``R_\\text{a}`` [J/(kg K)] of water vapor, from _Thermal Physics of the Atmosphere_ by Ambaum,[10.1016/C2020-0-03048-3](https://doi.org/10.1016/C2020-0-03048-3)
+Specific gas constant ``R_\\text{a}`` [J/(kg K)] of water vapor, from _Thermal Physics of the Atmosphere_ by M. H. P. Ambaum, [10.1016/C2020-0-03048-3](https://doi.org/10.1016/C2020-0-03048-3)
 """
 const R_v = 461.52
 
@@ -48,7 +48,7 @@ const g = 9.80665
 """
     ρ_w
 
-Liquid water density ``\\rho_\\text{w}`` [kg/m³], from _Physics and chemistry of clouds_ by Lamb and Johannes Verlinde, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
+Liquid water density ``\\rho_\\text{w}`` [kg/m³], from _Physics and chemistry of clouds_ by D. Lamb and J. Verlinde, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
 ```math
   \\rho_\\text{w} = 1.00 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
@@ -59,7 +59,7 @@ const ρ_w = 1000
 """
     ρ_i
 
-Ice density ``\\rho_\\text{i}`` [kg/m³], from _Physics and chemistry of clouds_ by Lamb and Johannes Verlinde, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
+Ice density ``\\rho_\\text{i}`` [kg/m³], from _Physics and chemistry of clouds_ by D. Lamb and J. Verlinde, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
 ```math
   \\rho_\\text{i} = 0.917 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
