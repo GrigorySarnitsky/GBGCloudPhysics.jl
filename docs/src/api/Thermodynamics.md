@@ -26,7 +26,7 @@ GBGCloudPhysics.Thermodynamics.g
 ```@docs
 GBGCloudPhysics.Thermodynamics.R_a
 GBGCloudPhysics.Thermodynamics.c_p
-GBGCloudPhysics.Thermodynamics.ρ_0
+GBGCloudPhysics.Thermodynamics.ρ_a
 ```
 
 ## Thermal and caloric properties of water vapor

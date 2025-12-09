@@ -4,27 +4,38 @@ Something-something, all units are SI. Finish later.
 module Thermodynamics
 
 export R_a, R_v, c_p, g, ρ_w, ρ_i,
-       ρ_0, p_w, p_i, L_w, L_i, ν, ϰ_T, ϰ_q_v, ϰ, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4,
+       ρ_a, p_w, p_i, L_w, L_i, ν, ϰ_T, ϰ_q_v, ϰ, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4,
        s_w, s_i, q_v,
        thermodynamic_parameters #, unified_thermodynamic_parameters
 
 """
-Specific gas constant for dry air (J/(kg.K)).
+    R_a
+Specific gas constant ``R_\\text{a}`` [J/(kg K)] for dry air, as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
+```math
+  R_\\text{a} = 287.05 \\frac{\\text{J}}{\\text{kg} \\, \\text{K}}.
+```
 """
 const R_a = 287.05
 
 """
-Specific gas constant for water vapor (J/(kg.K)).
+Specific gas constant for water vapor (J/(kg.K)). [10.1103/RevModPhys.97.025002](https://doi.org/10.1103/RevModPhys.97.025002)
 """
 const R_v = 461.52
 
 """
-Specific heat capacity of dry air at constant pressure (J/(kg.K)), calculated as 7/2 * R_a for diatomic ideal gas.
+  c_p
+Specific heat capacity ``c_p`` [J/(kg K)] of dry air at constant pressure, calculated from [`R_a`](@ref) and assuming diatomic ideal gas:
+```math
+  c_p = \\frac{7}{2} R_\\text{a}.
+```
 """
 const c_p = 7/2 * R_a
 
 """
-Standard value of gravitational acceleration (m/s²).
+Standard value of gravitational acceleration ``g`` [m/s²], as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
+```math
+  g = 9.806\\,65 \\frac{\\text{m}}{\\text{s}^2}.
+```
 """
 const g = 9.80665
 
@@ -49,18 +60,14 @@ const ρ_i = 917
 
 
 """
-    ρ_0(p, T)
+    ρ_a(p, T)
 
-Dry air density ``\\rho_0`` [kg/m³] as a function of pressure `p` [Pa] and temperature `T` [K]. Calculated with the ideal gas law and [`R_a`](@ref):
+Dry air density ``\\rho_\\text{a}`` [kg/m³] as a function of pressure `p` [Pa] and temperature `T` [K]. Calculated with the ideal gas law and [`R_a`](@ref):
 ```math
-\\rho_0(p, T) = \\frac{p}{R_\\text{a} T}.
+\\rho_\\text{a}(p, T) = \\frac{p}{R_\\text{a} T}.
 ```
-
-Zero index on ρ_0 indicates the reference value based on Oberbeck-Boussinesq approximation.
-Oberbeck-Boussinesq assumes that air density, temperature and pressure do not deviate much from their reference domain-averaged values.
-Calculate reference domain-averaged density (ρ_0) values based on ideal gas law equation.
 """
-ρ_0(p, T) = p / (R_a * T)
+ρ_a(p, T) = p / (R_a * T)
 
 
 """
@@ -91,7 +98,7 @@ p_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 Latent heat of water evaporation ``L_\\text{w}`` [J/kg] as a function of temperature `T` [K],
 based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_w`](@ref) and [`R_v`](@ref):
 ```math
-L_\\text{w} = R_\\text{v} \\frac{4283.77 \\, \\text{K} \\, T^2}{(T - 30.03 \\, \\text{K})^2}.
+L_\\text{w} = R_\\text{v} \\frac{4\\,283.77 \\, \\text{K} \\, T^2}{(T - 30.03 \\, \\text{K})^2}.
 ```
 """
 L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
@@ -103,7 +110,7 @@ L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
 Latent heat of ice sublimation ``L_\\text{i}`` [J/kg] as a function of temperature `T` [K],
 based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_i`](@ref) and [`R_v`](@ref):
 ```math
-L_\\text{w} = R_\\text{v} \\frac{6123.05 \\, \\text{K} \\, T^2}{(T - 0.53 \\, \\text{K})^2}.
+L_\\text{w} = R_\\text{v} \\frac{6\\,123.05 \\, \\text{K} \\, T^2}{(T - 0.53 \\, \\text{K})^2}.
 ```
 """
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
@@ -235,7 +242,7 @@ function thermodynamic_parameters(p_0, T_0, s_w_0)
     T_0 = T_0,
     s_w_0 = s_w_0,
     q_v_0 = q_v(s_w_0, p_0, T_0),
-    ρ_0 = ρ_0(p_0, T_0),
+    ρ_0 = ρ_a(p_0, T_0),
     ρ_w = ρ_w,
     ρ_i = ρ_i,
     A_1   = A_1(  p_0, T_0, s_w_0),
