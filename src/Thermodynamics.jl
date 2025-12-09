@@ -4,7 +4,7 @@ Something-something, all units are SI. Finish later.
 module Thermodynamics
 
 export R_a, R_v, c_p, g, ρ_w, ρ_i,
-       ρ_0, p_w, p_i, L_w, L_i, ν, ϰ_T, ϰ_qv, ϰ, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4,
+       ρ_0, p_w, p_i, L_w, L_i, ν, ϰ_T, ϰ_q_v, ϰ, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4,
        s_w, s_i, q_v,
        thermodynamic_parameters, unified_thermodynamic_parameters
 
@@ -57,11 +57,13 @@ Based on World Meteorological Organization (WMO), Annex 4B.
 """
 p_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 
+
 """
 Calculate latent heat of water evaporation (L_w) based on Clausius-Clapeyron equation.
 This parameter is a function of specific gas constant for water vapor and temperature.
 """
 L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
+
 
 """
 Calculate latent heat of ice sublimation (L_i) based on Clausius-Clapeyron equation.
@@ -69,37 +71,44 @@ This parameter is a function of specific gas constant for water vapor and temper
 """
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 
+
 """
     ν(p, T)
 
-Calculate kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K]. We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
-
+Calculate kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
 ```math
   \\nu(p, T) = 1.327 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
 """
 ν(p, T)    = 1.327e-5 * 101325 / p * (T / 273.15)^1.81
 
+
 """
     ϰ_T(p, T)
 
-Calculate thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K]. We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
-
+Calculate thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
 ```math
   \\varkappa_T(p, T) = 1.869 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
 """
 ϰ_T(p, T)  = 1.869e-5 * 101325 / p * (T / 273.15)^1.81
 
+
 """
-Calculate vapor diffusivity (ϰ_qv) as a function of pressure and temperature.
+Calculate water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+We use expression of W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https://doi.org/10.1016/S1352-2310(97)00391-9):
+```math
+  \\varkappa_T(p, T) = 1.178e \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
+```
 """
-ϰ_qv(p, T) = 2.178e-5 * 101325 / p * (T / 273.15)^1.81
+ϰ_q_v(p, T) = 2.178e-5 * 101325 / p * (T / 273.15)^1.81
 
 """
 Calculate average diffusivity from thermal and vapor diffusivity.
 """
-ϰ(p, T) = √(ϰ_T(p, T) * ϰ_qv(p, T))
+ϰ(p, T) = √(ϰ_T(p, T) * ϰ_q_v(p, T))
 
 """
 ####################################################################################################################################
@@ -134,13 +143,13 @@ A_2_i(p, T, s_w_0) = R_v / R_a * p / p_w(T) + (1 + s_w_0) * L_w(T) * L_i(T) / (c
 Calculate thermodynamic coefficient A3 for water (A_3_w).
 A_3_w is related to droplet growth/evaporation rates at certain pressure and temperature.
 """
-A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_w * R_v * T / (ϰ_qv(p, T) * p_w(T)) )
+A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_w * R_v * T / (ϰ_q_v(p, T) * p_w(T)) )
 
 """
 Calculate thermodynamic coefficient A3 for ice (A_3_i).
 A_3_i is related to ice particle growth/sublimation rates at certain pressure and temperature.
 """
-A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_i * R_v * T / (ϰ_qv(p, T) * p_i(T)) )
+A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_i * R_v * T / (ϰ_q_v(p, T) * p_i(T)) )
 
 """
 Calculate A_4 as the ratio of saturated vapor pressure over water to saturated vapor pressure over ice at the reference temperature.
