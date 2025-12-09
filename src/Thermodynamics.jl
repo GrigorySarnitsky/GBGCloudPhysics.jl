@@ -10,6 +10,7 @@ export R_a, R_v, c_p, g, ρ_w, ρ_i,
 
 """
     R_a
+
 Specific gas constant ``R_\\text{a}`` [J/(kg K)] of dry air, as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
 ```math
   R_\\text{a} = 287.05 \\, \\frac{\\text{J}}{\\text{kg} \\, \\text{K}}.
@@ -18,12 +19,15 @@ Specific gas constant ``R_\\text{a}`` [J/(kg K)] of dry air, as specified by ISO
 const R_a = 287.05
 
 """
-Specific gas constant of water vapor (J/(kg.K)). [10.1103/RevModPhys.97.025002](https://doi.org/10.1103/RevModPhys.97.025002)
+    R_v
+
+Specific gas constant ``R_\\text{a}`` [J/(kg K)] of water vapor, from _Thermal Physics of the Atmosphere_ by Ambaum,[10.1016/C2020-0-03048-3](https://doi.org/10.1016/C2020-0-03048-3)
 """
 const R_v = 461.52
 
 """
-  c_p
+    c_p
+
 Specific heat capacity ``c_p`` [J/(kg K)] of dry air at constant pressure, calculated from [`R_a`](@ref) and assuming diatomic ideal gas:
 ```math
   c_p = \\frac{7}{2} R_\\text{a}.
@@ -32,6 +36,8 @@ Specific heat capacity ``c_p`` [J/(kg K)] of dry air at constant pressure, calcu
 const c_p = 7/2 * R_a
 
 """
+    g
+
 Standard value of gravitational acceleration ``g`` [m/s²], as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
 ```math
   g = 9.806\\,65 \\, \\frac{\\text{m}}{\\text{s}^2}.
@@ -41,7 +47,8 @@ const g = 9.80665
 
 """
     ρ_w
-Liquid water density ``\\rho_\\text{w}`` [kg/m³], taken to be constant, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
+
+Liquid water density ``\\rho_\\text{w}`` [kg/m³], from _Physics and chemistry of clouds_ by Lamb and Johannes Verlinde, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
 ```math
   \\rho_\\text{w} = 1.00 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
@@ -51,7 +58,8 @@ const ρ_w = 1000
 
 """
     ρ_i
-Ice density ``\\rho_\\text{i}`` [kg/m³], taken to be constant, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
+
+Ice density ``\\rho_\\text{i}`` [kg/m³], from _Physics and chemistry of clouds_ by Lamb and Johannes Verlinde, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
 ```math
   \\rho_\\text{i} = 0.917 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
@@ -161,17 +169,6 @@ Supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of press
 """
 ϰ(p, T) = √(ϰ_T(p, T) * ϰ_q_v(p, T))
 
-
-"""
-####################################################################################################################################
-                                                    Analysis of A-parameters
-####################################################################################################################################
-"""
-
-"""
-s_w_0: reference supersaturation with respect to water.
-L_w: latent heat of water evaporation or ice sublimation (Lc ~ Lw ~ Li).
-"""
 
 """
 Calculate thermodynamic coefficient A1 for water (A1 = A1,w).
