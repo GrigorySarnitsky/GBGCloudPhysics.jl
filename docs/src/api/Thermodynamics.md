@@ -56,15 +56,20 @@ GBGCloudPhysics.Thermodynamics.ϰ_q_v
 GBGCloudPhysics.Thermodynamics.ϰ
 ```
 
-## $A$-parameters
+## Supersaturation equation parameters
 
 ```@docs
 GBGCloudPhysics.Thermodynamics.A_1
 GBGCloudPhysics.Thermodynamics.A_2_w
 GBGCloudPhysics.Thermodynamics.A_2_i
+GBGCloudPhysics.Thermodynamics.A_4
+```
+
+## Particle growth parameters
+
+```@docs
 GBGCloudPhysics.Thermodynamics.A_3_w
 GBGCloudPhysics.Thermodynamics.A_3_i
-GBGCloudPhysics.Thermodynamics.A_4
 ```
 
 ## Supersaturation and vapor mixing ratios

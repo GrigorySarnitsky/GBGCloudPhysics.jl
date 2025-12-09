@@ -1,5 +1,7 @@
 """
-Something-something, all units are SI. Finish later.
+Thermodynamic and transport properties of moist air in SI units.
+
+Provides constants and empirical formulae for dry air, water vapour, liquid water and ice, suitable for atmospheric thermodynamics, supersaturation and simple cloud microphysics.
 """
 module Thermodynamics
 
@@ -81,20 +83,20 @@ Dry air density ``\\rho_\\text{a}`` [kg/m³] as a function of pressure `p` [Pa] 
 """
     p_v_w(T)
 
-Saturation water vapor pressure ``p_\\text{v, w}`` [Pa] over liquid water as a function of temperature `T` [K].
+Saturation water vapor pressure ``p_{\\text{v}, \\text{w}}`` [Pa] over liquid water as a function of temperature `T` [K].
 Based on WMO _Guide to Instruments and Methods of Observation_, Annex 4B, [10.59327/WMO/CIMO/1](https://doi.org/10.59327/WMO/CIMO/1):
 ```math
-p_\\text{v, w}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 17.62 \\frac{T - 273.15 \\, \\text{K}}{T - 30.03 \\, \\text{K}} \\biggr).
+p_{\\text{v}, \\text{w}}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 17.62 \\frac{T - 273.15 \\, \\text{K}}{T - 30.03 \\, \\text{K}} \\biggr).
 ```
 """
 p_v_w(T) = 611.2 * exp(17.62 * (T - 273.15) / (T - 30.03))
 
 
 """
-Saturation water vapor pressure ``p_\\text{v, i}`` [Pa] over ice as a function of temperature `T` [K].
+Saturation water vapor pressure ``p_{\\text{v}, \\text{i}}`` [Pa] over ice as a function of temperature `T` [K].
 Based on WMO _Guide to Instruments and Methods of Observation_, Annex 4B, [10.59327/WMO/CIMO/1](https://doi.org/10.59327/WMO/CIMO/1):
 ```math
-p_\\text{v, i}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 22.46 \\frac{T - 273.15 \\, \\text{K}}{T - 0.53 \\, \\text{K}} \\biggr).
+p_{\\text{v}, \\text{i}}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 22.46 \\frac{T - 273.15 \\, \\text{K}}{T - 0.53 \\, \\text{K}} \\biggr).
 ```
 """
 p_v_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
@@ -165,7 +167,7 @@ We use expression of W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https
 
 Supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 ```math
-  \\varkappa(p, T) = \\sqrt{\\varkappa_T(p, T) \\varkappa_{q_\\text{v}}(p, T)}
+  \\varkappa(p, T) = \\sqrt{\\varkappa_T(p, T) \\varkappa_{q_\\text{v}}(p, T)}.
 ```
 """
 ϰ(p, T) = √(ϰ_T(p, T) * ϰ_q_v(p, T))
@@ -222,10 +224,15 @@ A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * T * p) + �
 
 
 """
+    A_4(T)
+
 Calculate A_4 as the ratio of saturated vapor pressure over water to saturated vapor pressure over ice at the reference temperature.
 p_v_w(T): maximum water vapor the air can hold before condensing into droplet (liquid).
 p_v_i(T): maximum water vapor the air can hold before depositing into ice particle.
 A4 > 1 indicates the air can hold more vapor over water than over ice at certain T --> the air will favor ice formation over droplet condensation. 
+```math
+  A_4(T) = \\frac{p_{\\text{v}, \\text{w}}(T)}{p_{\\text{v}, \\text{i}}(T)}
+```
 """
 A_4(T) = p_v_w(T) / p_v_i(T)
 
@@ -251,8 +258,27 @@ Calculate water vapor mixing ratio (q_v) as a function of supersaturation with r
 q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_v_w(T) / p
 
 """
-This function calculates all relevant thermodynamic parameters above.
-The input for this function are reference pressure, reference temperature, and reference supersaturation with respect to water.
+    thermodynamic_parameters(p_0, T_0, s_w_0)
+
+Return a `NamedTuple` with thermodynamic parameters evaluated at the reference state
+with pressure `p_0` [Pa], temperature `T_0` [K] and supersaturation with respect to
+liquid water `s_w_0`.
+
+All quantities are computed using the functions and constants defined in this module, `GBGCloudPhysics.Thermodynamics`.
+
+The returned tuple has the fields
+
+  - `p_0`, `T_0`, `s_w_0`: reference pressure, temperature and supersaturation.
+  - `q_v_0`: water-vapour mixing ratio at the reference state, see [`q_v`](@ref).
+  - `ρ_0`: dry-air density at the reference state, see [`ρ_a`](@ref) [kg/m³].
+  - `ρ_w`, `ρ_i`: liquid-water and ice densities, see [`ρ_w`](@ref), [`ρ_i`](@ref) [kg/m³].
+  - `A_1`, `A_2_w`, `A_2_i`:  thermodynamic coefficients of the supersaturation equation,  see [`A_1`](@ref), [`A_2_w`](@ref), [`A_2_i`](@ref).
+  - `ν`: kinematic viscosity at the reference state, see [`ν`](@ref) [m²/s];
+  - `ϰ`: supersaturation diffusivity at the reference state, see [`ϰ`](@ref) [m²/s];
+  - `R_v`, `R_a`: specific gas constants of water vapour and dry air, see [`R_v`](@ref), [`R_a`](@ref) [J/(kg K)];
+  - `g`: gravitational acceleration, see [`g`](@ref) [m/s²].
+
+This function is a convenience constructor for passing a self-consistent set of thermodynamic parameters to cloud models.
 """
 function thermodynamic_parameters(p_0, T_0, s_w_0)
   parameters = (
