@@ -1,7 +1,5 @@
 """
-Thermodynamic and transport properties of moist air in SI units.
-
-Provides constants and empirical formulae for dry air, water vapour, liquid water and ice, suitable for atmospheric thermodynamics, supersaturation and simple cloud microphysics.
+Thermodynamic parameters for modeling mixed-phase clouds.
 """
 module Thermodynamics
 
