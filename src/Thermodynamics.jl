@@ -45,29 +45,44 @@ Calculate reference domain-averaged density (ρ_0) values based on ideal gas law
 """
 ρ_0(p, T) = p / (R_a * T)
 
+
 """
-Calculate saturation pressure over water (p_w) as a function of temperature (T).
-Based on World Meteorological Organization (WMO), Annex 4B.
+    p_w(T)
+
+Saturation water vapor pressure ``p_\\text{w}`` [Pa] over liquid water as a function of temperature `T` [K].
+Based on WMO _Guide to Instruments and Methods of Observation_, Annex 4B, [10.59327/WMO/CIMO/1](https://doi.org/10.59327/WMO/CIMO/1):
+```math
+p_\\text{w}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 17.62 \\frac{T - 273.15 \\, \\text{K}}{T - 30.03 \\, \\text{K}} \\biggr).
+```
 """
 p_w(T) = 611.2 * exp(17.62 * (T - 273.15) / (T - 30.03))
 
+
 """
-Calculate saturation pressure over ice (p_i) as a function of temperature (T).
-Based on World Meteorological Organization (WMO), Annex 4B.
+Saturation water vapor pressure ``p_\\text{i}`` [Pa] over ice as a function of temperature `T` [K].
+Based on WMO _Guide to Instruments and Methods of Observation_, Annex 4B, [10.59327/WMO/CIMO/1](https://doi.org/10.59327/WMO/CIMO/1):
+```math
+p_\\text{i}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 22.46 \\frac{T - 273.15 \\, \\text{K}}{T - 0.53 \\, \\text{K}} \\biggr).
+```
 """
 p_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 
 
 """
-Calculate latent heat of water evaporation (L_w) based on Clausius-Clapeyron equation.
-This parameter is a function of specific gas constant for water vapor and temperature.
+    L_w(T)
+
+Latent heat of water evaporation ``L_\\text{w}`` as a function of temperature `T` [k], based on Clausius-Clapeyron equation and:
+```math
+L_\\text{w} = R_\\text{v} \\frac{4283.77 \\, \\text{K} \\, T^2}{(T - 30.03 \\, \\text{K})^2}
+```
 """
 L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
 
 
 """
-Latent heat of ice sublimation (L_i) based on Clausius-Clapeyron equation.
-This parameter is a function of specific gas constant for water vapor and temperature.
+    L_i(T)
+
+Latent heat of ice sublimation ``L_\\text{i}`` as a function of temperature `T` [K]. Based on Clausius-Clapeyron equation, from the express :
 """
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 

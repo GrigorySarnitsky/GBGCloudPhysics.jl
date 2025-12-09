@@ -4,6 +4,11 @@
 GBGCloudPhysics.Thermodynamics
 ```
 
+
+```@contents
+Pages = ["Thermodynamics.md"]
+```
+
 ## Parameter aggregators
 
 ```@docs
@@ -16,7 +21,7 @@ GBGCloudPhysics.Thermodynamics.thermodynamic_parameters
 GBGCloudPhysics.Thermodynamics.g
 ```
 
-## Thermal and caloric properties of air
+## Thermal and caloric properties of dry air
 
 ```@docs
 GBGCloudPhysics.Thermodynamics.R_a
@@ -51,7 +56,7 @@ GBGCloudPhysics.Thermodynamics.ϰ_q_v
 GBGCloudPhysics.Thermodynamics.ϰ
 ```
 
-## \(A\)-parameters
+## $A$-parameters
 
 ```@docs
 GBGCloudPhysics.Thermodynamics.A_1
