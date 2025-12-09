@@ -41,8 +41,8 @@ GBGCloudPhysics.Thermodynamics.R_v
 ```@docs
 GBGCloudPhysics.Thermodynamics.ρ_w
 GBGCloudPhysics.Thermodynamics.ρ_i
-GBGCloudPhysics.Thermodynamics.p_w
-GBGCloudPhysics.Thermodynamics.p_i
+GBGCloudPhysics.Thermodynamics.p_v_w
+GBGCloudPhysics.Thermodynamics.p_v_i
 GBGCloudPhysics.Thermodynamics.L_w
 GBGCloudPhysics.Thermodynamics.L_i
 ```
