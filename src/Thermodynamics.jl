@@ -10,15 +10,15 @@ export R_a, R_v, c_p, g, ρ_w, ρ_i,
 
 """
     R_a
-Specific gas constant ``R_\\text{a}`` [J/(kg K)] for dry air, as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
+Specific gas constant ``R_\\text{a}`` [J/(kg K)] of dry air, as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
 ```math
-  R_\\text{a} = 287.05 \\frac{\\text{J}}{\\text{kg} \\, \\text{K}}.
+  R_\\text{a} = 287.05 \\, \\frac{\\text{J}}{\\text{kg} \\, \\text{K}}.
 ```
 """
 const R_a = 287.05
 
 """
-Specific gas constant for water vapor (J/(kg.K)). [10.1103/RevModPhys.97.025002](https://doi.org/10.1103/RevModPhys.97.025002)
+Specific gas constant of water vapor (J/(kg.K)). [10.1103/RevModPhys.97.025002](https://doi.org/10.1103/RevModPhys.97.025002)
 """
 const R_v = 461.52
 
@@ -34,7 +34,7 @@ const c_p = 7/2 * R_a
 """
 Standard value of gravitational acceleration ``g`` [m/s²], as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
 ```math
-  g = 9.806\\,65 \\frac{\\text{m}}{\\text{s}^2}.
+  g = 9.806\\,65 \\, \\frac{\\text{m}}{\\text{s}^2}.
 ```
 """
 const g = 9.80665
@@ -43,7 +43,7 @@ const g = 9.80665
     ρ_w
 Liquid water density ``\\rho_\\text{w}`` [kg/m³], taken to be constant, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
 ```math
-  \\rho_\\text{i} = 1.00 \\times 10^3 \\frac{\\text{kg}}{\\text{m}^3}.
+  \\rho_\\text{w} = 1.00 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
 """
 const ρ_w = 1000
@@ -53,7 +53,7 @@ const ρ_w = 1000
     ρ_i
 Ice density ``\\rho_\\text{i}`` [kg/m³], taken to be constant, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
 ```math
-  \\rho_\\text{i} = 0.917 \\times 10^3 \\frac{\\text{kg}}{\\text{m}^3}.
+  \\rho_\\text{i} = 0.917 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
 """
 const ρ_i = 917
@@ -110,7 +110,7 @@ L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
 Latent heat of ice sublimation ``L_\\text{i}`` [J/kg] as a function of temperature `T` [K],
 based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_i`](@ref) and [`R_v`](@ref):
 ```math
-L_\\text{w} = R_\\text{v} \\frac{6\\,123.05 \\, \\text{K} \\, T^2}{(T - 0.53 \\, \\text{K})^2}.
+L_\\text{i} = R_\\text{v} \\frac{6\\,123.05 \\, \\text{K} \\, T^2}{(T - 0.53 \\, \\text{K})^2}.
 ```
 """
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
