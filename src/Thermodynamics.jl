@@ -29,20 +29,34 @@ Standard value of gravitational acceleration (m/s²).
 const g = 9.80665
 
 """
-Density of water (kg/m³).
+    ρ_w
+Liquid water density ``\\rho_\\text{w}`` [kg/m³], taken to be constant, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
+```math
+  \\rho_\\text{i} = 1.00 \\times 10^3 \\frac{\\text{kg}}{\\text{m}^3}.
+```
 """
 const ρ_w = 1000
 
+
 """
     ρ_i
-Density ``\\rho_\\text{i}`` [kg/m³] of ice, constant:
+Ice density ``\\rho_\\text{i}`` [kg/m³], taken to be constant, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
 ```math
-  \\rho_\\text{i} = 917 \\frac{\\text{kg}}{\\text{m}^3}.
+```math
+  \\rho_\\text{i} = 0.917 \\times 10^3 \\frac{\\text{kg}}{\\text{m}^3}.
 ```
 """
 const ρ_i = 917
 
+
 """
+    ρ_0(p, T)
+
+Dry air density ``\\rho_0`` [kg/m³] as a function of pressure `p` [Pa] and temperature `T` [K]. Calculated with the ideal gas law and [`R_a`](@ref):
+```math
+\\rho_0(p, T) = \\frac{p}{R_\\text{a} T}.
+```
+
 Zero index on ρ_0 indicates the reference value based on Oberbeck-Boussinesq approximation.
 Oberbeck-Boussinesq assumes that air density, temperature and pressure do not deviate much from their reference domain-averaged values.
 Calculate reference domain-averaged density (ρ_0) values based on ideal gas law equation.
