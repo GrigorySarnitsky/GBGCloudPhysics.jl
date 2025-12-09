@@ -34,7 +34,11 @@ Density of water (kg/m³).
 const ρ_w = 1000
 
 """
-Density of ice (kg/m³).
+    ρ_i
+Density ``\\rho_\\text{i}`` [kg/m³] of ice, constant:
+```math
+  \\rho_\\text{i} = 917 \\frac{\\text{kg}}{\\text{m}^3}.
+```
 """
 const ρ_i = 917
 
@@ -71,9 +75,10 @@ p_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 """
     L_w(T)
 
-Latent heat of water evaporation ``L_\\text{w}`` as a function of temperature `T` [k], based on Clausius-Clapeyron equation and:
+Latent heat of water evaporation ``L_\\text{w}`` [J/kg] as a function of temperature `T` [K],
+based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_w`](@ref) and [`R_v`](@ref):
 ```math
-L_\\text{w} = R_\\text{v} \\frac{4283.77 \\, \\text{K} \\, T^2}{(T - 30.03 \\, \\text{K})^2}
+L_\\text{w} = R_\\text{v} \\frac{4283.77 \\, \\text{K} \\, T^2}{(T - 30.03 \\, \\text{K})^2}.
 ```
 """
 L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
@@ -82,7 +87,11 @@ L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
 """
     L_i(T)
 
-Latent heat of ice sublimation ``L_\\text{i}`` as a function of temperature `T` [K]. Based on Clausius-Clapeyron equation, from the express :
+Latent heat of ice sublimation ``L_\\text{i}`` [J/kg] as a function of temperature `T` [K],
+based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_i`](@ref) and [`R_v`](@ref):
+```math
+L_\\text{w} = R_\\text{v} \\frac{6123.05 \\, \\text{K} \\, T^2}{(T - 0.53 \\, \\text{K})^2}.
+```
 """
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 
