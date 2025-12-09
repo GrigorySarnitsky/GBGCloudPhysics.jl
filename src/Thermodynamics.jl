@@ -100,15 +100,20 @@ We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https
 Calculate water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 We use expression of W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https://doi.org/10.1016/S1352-2310(97)00391-9):
 ```math
-  \\varkappa_T(p, T) = 1.178e \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
+  \\varkappa_{q_\\text{v}}(p, T) = 2.178e \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
 """
 ϰ_q_v(p, T) = 2.178e-5 * 101325 / p * (T / 273.15)^1.81
 
+
 """
-Calculate average diffusivity from thermal and vapor diffusivity.
+Calculate supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+```math
+  \\varkappa(p, T) = \\sqrt{\\varkappa_T(p, T) \\varkappa_{q_\\text{v}}(p, T)}
+````
 """
 ϰ(p, T) = √(ϰ_T(p, T) * ϰ_q_v(p, T))
+
 
 """
 ####################################################################################################################################
