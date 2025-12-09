@@ -1,22 +1,71 @@
-# Thermodynamics.jl
+# Thermodynamics
 
-## Modules
-
-```@autodocs
-Modules = [GBGCloudPhysics.Thermodynamics]
-Order   = [:module]
+```@docs
+GBGCloudPhysics.Thermodynamics
 ```
 
-## Constants
+## Parameter aggregators
 
-```@autodocs
-Modules = [GBGCloudPhysics.Thermodynamics]
-Order   = [:constant]
+```@docs
+GBGCloudPhysics.Thermodynamics.thermodynamic_parameters
 ```
 
-## Functions
+## General constants
 
-```@autodocs
-Modules = [GBGCloudPhysics.Thermodynamics]
-Order   = [:function]
+```@docs
+GBGCloudPhysics.Thermodynamics.g
+```
+
+## Thermal and caloric properties of air
+
+```@docs
+GBGCloudPhysics.Thermodynamics.R_a
+GBGCloudPhysics.Thermodynamics.c_p
+GBGCloudPhysics.Thermodynamics.ρ_0
+```
+
+## Thermal and caloric properties of water vapor
+
+```@docs
+GBGCloudPhysics.Thermodynamics.R_v
+```
+
+
+## Thermal and caloric properties of liquid water and ice
+
+```@docs
+GBGCloudPhysics.Thermodynamics.ρ_w
+GBGCloudPhysics.Thermodynamics.ρ_i
+GBGCloudPhysics.Thermodynamics.p_w
+GBGCloudPhysics.Thermodynamics.p_i
+GBGCloudPhysics.Thermodynamics.L_w
+GBGCloudPhysics.Thermodynamics.L_i
+```
+
+## Transport coefficients
+
+```@docs
+GBGCloudPhysics.Thermodynamics.ν
+GBGCloudPhysics.Thermodynamics.ϰ_T
+GBGCloudPhysics.Thermodynamics.ϰ_q_v
+GBGCloudPhysics.Thermodynamics.ϰ
+```
+
+## \(A\)-parameters
+
+```@docs
+GBGCloudPhysics.Thermodynamics.A_1
+GBGCloudPhysics.Thermodynamics.A_2_w
+GBGCloudPhysics.Thermodynamics.A_2_i
+GBGCloudPhysics.Thermodynamics.A_3_w
+GBGCloudPhysics.Thermodynamics.A_3_i
+GBGCloudPhysics.Thermodynamics.A_4
+```
+
+## Supersaturation and vapor mixing ratios
+
+```@docs
+GBGCloudPhysics.Thermodynamics.s_w
+GBGCloudPhysics.Thermodynamics.s_i
+GBGCloudPhysics.Thermodynamics.q_v
 ```

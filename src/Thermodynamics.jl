@@ -6,7 +6,7 @@ module Thermodynamics
 export R_a, R_v, c_p, g, ρ_w, ρ_i,
        ρ_0, p_w, p_i, L_w, L_i, ν, ϰ_T, ϰ_q_v, ϰ, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4,
        s_w, s_i, q_v,
-       thermodynamic_parameters, unified_thermodynamic_parameters
+       thermodynamic_parameters #, unified_thermodynamic_parameters
 
 """
 Specific gas constant for dry air (J/(kg.K)).
@@ -66,7 +66,7 @@ L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
 
 
 """
-Calculate latent heat of ice sublimation (L_i) based on Clausius-Clapeyron equation.
+Latent heat of ice sublimation (L_i) based on Clausius-Clapeyron equation.
 This parameter is a function of specific gas constant for water vapor and temperature.
 """
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
@@ -75,7 +75,7 @@ L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 """
     ν(p, T)
 
-Calculate kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+Kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
 ```math
   \\nu(p, T) = 1.327 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
@@ -87,7 +87,7 @@ We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https
 """
     ϰ_T(p, T)
 
-Calculate thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+Thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
 ```math
   \\varkappa_T(p, T) = 1.869 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
@@ -97,7 +97,9 @@ We use expression of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https
 
 
 """
-Calculate water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+    ϰ_q_v(p, T)
+
+Water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 We use expression of W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https://doi.org/10.1016/S1352-2310(97)00391-9):
 ```math
   \\varkappa_{q_\\text{v}}(p, T) = 2.178 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
@@ -107,7 +109,8 @@ We use expression of W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https
 
 
 """
-Calculate supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+    ϰ(p, T)
+Supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 ```math
   \\varkappa(p, T) = \\sqrt{\\varkappa_T(p, T) \\varkappa_{q_\\text{v}}(p, T)}
 ```
