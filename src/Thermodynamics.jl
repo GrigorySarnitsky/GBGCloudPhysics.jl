@@ -198,7 +198,7 @@ A_2_w(p_0, T_0, s_w_0) = R_v / R_a * p / p_v_w(T) + (1 + s_w_0) * L_w(T) * L_w(T
 
 Thermodynamic coefficient ``A_{2, \\text{i}}`` of the supersaturation equation as a function of reference pressure `p_0` [Pa], reference temperature `T_0` [K] and reference supersaturation `s_w_0` with respect to liquid water.
 ```math
-  A_{2, \\text{i}}(p_0, T_0, s_{\\text{i}, 0}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p_0}{p_{\\text{v}, \\text{w}}(T_0)} + (1 + s_{\\text{w}, 0}) \\frac{L_\\text{w}(T_0) L_\\text{i}(T_0)}{c_p R_\\text{v} T_0^2}.
+  A_{2, \\text{i}}(p_0, T_0, s_{\\text{w}, 0}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p_0}{p_{\\text{v}, \\text{w}}(T_0)} + (1 + s_{\\text{w}, 0}) \\frac{L_\\text{w}(T_0) L_\\text{i}(T_0)}{c_p R_\\text{v} T_0^2}.
 ```
 """
 A_2_i(p_0, T_0, s_w_0) = R_v / R_a * p / p_v_w(T) + (1 + s_w_0) * L_w(T) * L_i(T) / (c_p * R_v * T^2)
