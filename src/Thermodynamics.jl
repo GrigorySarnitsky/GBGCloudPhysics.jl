@@ -42,7 +42,6 @@ const ρ_w = 1000
     ρ_i
 Ice density ``\\rho_\\text{i}`` [kg/m³], taken to be constant, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
 ```math
-```math
   \\rho_\\text{i} = 0.917 \\times 10^3 \\frac{\\text{kg}}{\\text{m}^3}.
 ```
 """
