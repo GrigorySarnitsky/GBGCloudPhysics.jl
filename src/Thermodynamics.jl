@@ -163,7 +163,7 @@ We use expression of W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https
 """
     ϰ(p, T)
 
-Supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+Supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K]:
 ```math
   \\varkappa(p, T) = \\sqrt{\\varkappa_T(p, T) \\varkappa_{q_\\text{v}}(p, T)}.
 ```
@@ -172,51 +172,50 @@ Supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of press
 
 
 """
-    A_1(T_0, s_w_0)
+    A_1(T, s_w)
 
-Thermodynamic coefficient ``A_1`` of the supersaturation equation as a function of reference pressure `p_0` [Pa], reference temperature `T_0` [K] and reference supersaturation `s_w_0` with respect to liquid water.
+Thermodynamic coefficient ``A_1`` of the supersaturation equation as a function of temperature `T` [K] and supersaturation `s_w` with respect to liquid water:
 ```math
-  A_1(T_0, s_{\\text{w}, 0}) = (1 + s_{\\text{w}, 0}) \\biggl(\\frac{L_\\text{w}(T_0)}{c_p R_\\text{v} T_0^2} - \\frac{1}{R_\\text{a} T_0} \\biggr).
+  A_1(T, s_{\\text{w}}) = (1 + s_\\text{w}) \\biggl(\\frac{L_\\text{w}(T)}{c_p R_\\text{v} T^2} - \\frac{1}{R_\\text{a} T} \\biggr).
 ```
 """
-A_1(T_0, s_w_0) = (1 + s_w_0) * (L_w(T_0) / (c_p * R_v * T_0^2) - 1 / (R_a * T_0))
+A_1(T, s_w) = (1 + s_w) * (L_w(T) / (c_p * R_v * T^2) - 1 / (R_a * T))
 
 
 """
-    A_2_w(p_0, T_0, s_w_0)
+    A_2_w(p, T, s_w)
 
-Thermodynamic coefficient ``A_{2, \\text{w}}`` of the supersaturation equation as a function of reference pressure `p_0` [Pa], reference temperature `T_0` [K] and reference supersaturation `s_w_0` with respect to liquid water.
+Thermodynamic coefficient ``A_{2, \\text{w}}`` of the supersaturation equation as a function of pressure `p` [Pa], temperature `T` [K] and supersaturation `s_w` with respect to liquid water:
 ```math
-  A_{2, \\text{w}}(p_0, T_0, s_{\\text{w}, 0}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p_0}{p_{\\text{v}, \\text{w}}(T_0)} + (1 + s_{\\text{w}, 0}) \\frac{L_\\text{w}^2(T_0)}{c_p R_\\text{v} T_0^2}.
+  A_{2, \\text{w}}(p, T, s_\\text{w}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} + (1 + s_\\text{w}) \\frac{L_\\text{w}^2(T)}{c_p R_\\text{v} T^2}.
 ```
 """
 A_2_w(p_0, T_0, s_w_0) = R_v / R_a * p / p_v_w(T) + (1 + s_w_0) * L_w(T) * L_w(T) / (c_p * R_v * T^2)
 
 
 """
-    A_2_i(p_0, T_0, s_w_0)
+    A_2_i(p, T, s_w)
 
-Thermodynamic coefficient ``A_{2, \\text{i}}`` of the supersaturation equation as a function of reference pressure `p_0` [Pa], reference temperature `T_0` [K] and reference supersaturation `s_w_0` with respect to liquid water.
+Thermodynamic coefficient ``A_{2, \\text{i}}`` of the supersaturation equation as a function of pressure `p` [Pa], reference temperature `T` [K] and reference supersaturation `s_w` with respect to liquid water:
 ```math
-  A_{2, \\text{i}}(p_0, T_0, s_{\\text{w}, 0}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p_0}{p_{\\text{v}, \\text{w}}(T_0)} + (1 + s_{\\text{w}, 0}) \\frac{L_\\text{w}(T_0) L_\\text{i}(T_0)}{c_p R_\\text{v} T_0^2}.
+  A_{2, \\text{i}}(p, T, s_\\text{w}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} + (1 + s_\\text{w}) \\frac{L_\\text{w}(T) L_\\text{i}(T)}{c_p R_\\text{v} T^2}.
 ```
 """
-A_2_i(p_0, T_0, s_w_0) = R_v / R_a * p / p_v_w(T) + (1 + s_w_0) * L_w(T) * L_i(T) / (c_p * R_v * T^2)
+A_2_i(p, T, s_w) = R_v / R_a * p / p_v_w(T) + (1 + s_w) * L_w(T) * L_i(T) / (c_p * R_v * T^2)
 
 
 """
     A_3_w(p, T)
 
-Calculate thermodynamic coefficient A3 for water (A_3_w).
-A_3_w is related to droplet growth/evaporation rates at certain pressure and temperature.
+Thermodynamic coefficient ``A_{3, \\text{w}}`` of droplet growth as a function of pressure `p` [Pa] and temperature `T` [K]:
 """
 A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_w * R_v * T / (ϰ_q_v(p, T) * p_v_w(T)) )
+
 
 """
     A_3_i(p, T)
 
-Calculate thermodynamic coefficient A3 for ice (A_3_i).
-A_3_i is related to ice particle growth/sublimation rates at certain pressure and temperature.
+Thermodynamic coefficient ``A_{3, \\text{i}}`` of ice particle growth as a function of pressure `p` [Pa] and temperature `T` [K]:
 """
 A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_i * R_v * T / (ϰ_q_v(p, T) * p_v_i(T)) )
 
@@ -224,15 +223,13 @@ A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * T * p) + �
 """
     A_4(T)
 
-Calculate A_4 as the ratio of saturated vapor pressure over water to saturated vapor pressure over ice at the reference temperature.
-p_v_w(T): maximum water vapor the air can hold before condensing into droplet (liquid).
-p_v_i(T): maximum water vapor the air can hold before depositing into ice particle.
-A4 > 1 indicates the air can hold more vapor over water than over ice at certain T --> the air will favor ice formation over droplet condensation. 
+Thermodynamic coefficient ``A_4`` as a temperature `T` [K], defined as the ratio of the saturation pressures [`p_v_w`](@ref) and [`p_v_i`](@ref):
 ```math
   A_4(T) = \\frac{p_{\\text{v}, \\text{w}}(T)}{p_{\\text{v}, \\text{i}}(T)}
 ```
 """
 A_4(T) = p_v_w(T) / p_v_i(T)
+
 
 """
 Calculate supersaturation with respect to water.
@@ -270,10 +267,10 @@ The returned tuple has the fields
   - `ρ_0`: dry-air density ``\\rho_a(p_0, T_0)`` [kg/m³] at the reference state, see [`ρ_a`](@ref).
   - `ρ_w`, `ρ_i`: liquid-water and ice densities, ``\\rho_\\text{w}`` and ``\\rho_\\text{i}`` [kg/m³], see [`ρ_w`](@ref), [`ρ_i`](@ref).
   - `A_1`, `A_2_w`, `A_2_i`:  thermodynamic coefficients of the supersaturation equation,  see [`A_1`](@ref), [`A_2_w`](@ref), [`A_2_i`](@ref).
-  - `ν`: kinematic viscosity ``\nu(p_0, T_0)`` [m²/s] at the reference state, see [`ν`](@ref).
+  - `ν`: kinematic viscosity ``\\nu(p_0, T_0)`` [m²/s] at the reference state, see [`ν`](@ref).
   - `ϰ`: supersaturation diffusivity ``\\varkappa(p_0, T_0)`` [m²/s] at the reference state, see [`ϰ`](@ref).
-  - `R_a`, `R_v`: specific gas constants ``R_\\text{a}`` and ``R_\\text{v}`` [J/(kg K)] of dry air and water vapor, see [`R_v`](@ref), [`R_a`](@ref).
-  - `g`: gravitational acceleration, see [`g`](@ref) [m/s²].
+  - `R_a`, `R_v`: specific gas constants ``R_\\text{a}`` and ``R_\\text{v}`` [J/(kg K)] of dry air and water vapor, see [`R_a`](@ref), [`R_v`](@ref).
+  - `g`: gravitational acceleration ``g``  [m/s²], see [`g`](@ref).
 
 This function is a convenience constructor for passing a self-consistent set of thermodynamic parameters to cloud models.
 """
