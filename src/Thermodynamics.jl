@@ -134,7 +134,7 @@ L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
     ν(p, T)
 
 Kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use parametrization of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
+We use the parametrization by W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
 ```math
   \\nu(p, T) = 1.327 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
@@ -146,7 +146,7 @@ We use parametrization of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](
     ϰ_T(p, T)
 
 Thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use parametrization of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
+We use the parametrization by W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
 ```math
   \\varkappa_T(p, T) = 1.869 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
@@ -158,7 +158,7 @@ We use parametrization of W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](
     ϰ_q_v(p, T)
 
 Water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use parametrization of W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https://doi.org/10.1016/S1352-2310(97)00391-9):
+We use the parametrization by W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https://doi.org/10.1016/S1352-2310(97)00391-9):
 ```math
   \\varkappa_{q_\\text{v}}(p, T) = 2.178 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
@@ -170,7 +170,7 @@ We use parametrization of W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](
     ϰ(p, T)
 
 Supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-Calculate as the geometric mean of [`ϰ_T`](@ref) and [`ϰ_q_v`](@ref):
+Calculated as the geometric mean of [`ϰ_T`](@ref) and [`ϰ_q_v`](@ref):
 ```math
   \\varkappa(p, T) = \\sqrt{\\varkappa_T(p, T) \\varkappa_{q_\\text{v}}(p, T)}.
 ```
@@ -205,7 +205,7 @@ A_2_w(p, T, s_w) = R_v / R_a * p / p_v_w(T) + (1 + s_w) * L_w(T) * L_w(T) / (c_p
 """
     A_2_i(p, T, s_w)
 
-Thermodynamic coefficient ``A_{2, \\text{i}}`` of the supersaturation equation as a function of pressure `p` [Pa], reference temperature `T` [K] and reference supersaturation `s_w` with respect to liquid water.
+Thermodynamic coefficient ``A_{2, \\text{i}}`` of the supersaturation equation as a function of pressure `p` [Pa], temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
 Calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`L_i`](@ref), [`p_v_w`](@ref):
 ```math
   A_{2, \\text{i}}(p, T, s_\\text{w}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} + (1 + s_\\text{w}) \\frac{L_\\text{w}(T) L_\\text{i}(T)}{c_p R_\\text{v} T^2}.
@@ -225,7 +225,7 @@ Calculated using [`R_a`](@ref), [`R_v`](@ref), [`ρ_w`](@ref), [`c_p`](@ref), [`
 	\\biggr)^{\\!-1}.
 ```
 """
-A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_w * R_v * T / (ϰ_q_v(p, T) * p_v_w(T)) )
+A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * p * T) + ρ_w * R_v * T / (ϰ_q_v(p, T) * p_v_w(T)) )
 
 
 """
@@ -240,7 +240,7 @@ Calculated using [`R_a`](@ref), [`R_v`](@ref), [`ρ_i`](@ref), [`c_p`](@ref), [`
 	\\biggr)^{\\!-1}.
 ```
 """
-A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * T * p) + ρ_i * R_v * T / (ϰ_q_v(p, T) * p_v_i(T)) )
+A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * p * T) + ρ_i * R_v * T / (ϰ_q_v(p, T) * p_v_i(T)) )
 
 
 """
@@ -281,7 +281,7 @@ s_i(q_v, p, T) = R_v / R_a * p / p_v_i(T) * q_v - 1
 """
     q_v(s_w, p, T)
 
-Calculate water vapor mixing ratio ``q_\\text{v}`` as a function of supersaturation with respect to liquid water `s_w`, pressure `p` [Pa] and temperature `T` [K]. Calculated using [`R_a`](@ref), [`R_v`](@ref) and [`p_v_w`](@ref):
+Water vapor mixing ratio ``q_\\text{v}`` as a function of supersaturation with respect to liquid water `s_w`, pressure `p` [Pa] and temperature `T` [K]. Calculated using [`R_a`](@ref), [`R_v`](@ref) and [`p_v_w`](@ref):
 ```math
   q_\\text{v}(s_\\text{w}, p, T) = (1 + s_\\text{w}) \\frac{R_\\text{a}}{R_\\text{v}} \\frac{p_{\\text{v}, \\text{w}}(T)}{p}.
 ```
@@ -292,15 +292,15 @@ q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_v_w(T) / p
 """
     thermodynamic_parameters(p_0, T_0, s_w_0)
 
-Return a `NamedTuple` with thermodynamic parameters evaluated at the reference state with pressure `p_0` [Pa], temperature `T_0` [K] and supersaturation with respect to
-liquid water `s_w_0`. These reference values ``p_0``, ``T_0`` and ``s_{\\text{w}, 0}`` correspond to the domain-averaged values of the Oberbeck-Boussinesq approximation.
+Return a `NamedTuple` with thermodynamic parameters evaluated at the reference values of pressure `p_0` [Pa], temperature `T_0` [K] and supersaturation with respect to
+liquid water `s_w_0`. These reference values ``p_0``, ``T_0`` and ``s_{\\text{w}, 0}`` correspond to the domain-averaged values of the Oberbeck–Boussinesq approximation.
 
 All quantities are computed using the functions and constants defined in this module, `GBGCloudPhysics.Thermodynamics`.
 
 The returned tuple has the fields
 
   - `p_0`, `T_0`, `s_w_0`: reference pressure ``p_0`` [Pa], temperature ``T_0`` [K] and supersaturation ``s_{\\text{w}, 0}`` with respect to liquid water.
-  - `q_v_0`: water-vapor mixing ratio ``q_{\\text{v}, 0}``, see [`q_v`](@ref).
+  - `q_v_0`: water vapor mixing ratio ``q_{\\text{v}, 0}``, see [`q_v`](@ref).
   - `ρ_0`: dry-air density ``\\rho_\\text{a}(p_0, T_0)`` [kg/m³], see [`ρ_a`](@ref).
   - `ρ_w`, `ρ_i`: liquid-water and ice densities, ``\\rho_\\text{w}`` and ``\\rho_\\text{i}`` [kg/m³], see [`ρ_w`](@ref), [`ρ_i`](@ref).
   - `A_1`, `A_2_w`, `A_2_i`: thermodynamic coefficients ``A_1(T_0, s_{\\text{w}, 0})``, ``A_{2, \\text{w}}(p_0, T_0, s_{\\text{w}, 0})`` and ``A_{2, \\text{i}}(p_0, T_0, s_{\\text{w}, 0})`` of the supersaturation equation, see [`A_1`](@ref), [`A_2_w`](@ref), [`A_2_i`](@ref).
@@ -309,7 +309,7 @@ The returned tuple has the fields
   - `ν`: kinematic viscosity ``\\nu(p_0, T_0)`` [m²/s], see [`ν`](@ref).
   - `ϰ`: supersaturation diffusivity ``\\varkappa(p_0, T_0)`` [m²/s], see [`ϰ`](@ref).
   - `R_a`, `R_v`: specific gas constants ``R_\\text{a}`` and ``R_\\text{v}``, [J/(kg K)], of dry air and water vapor, see [`R_a`](@ref), [`R_v`](@ref).
-  - `g`: gravitational acceleration ``g``  [m/s²], see [`g`](@ref).
+  - `g`: gravitational acceleration ``g`` [m/s²], see [`g`](@ref).
 
 This function is a convenience constructor for passing a self-consistent set of thermodynamic parameters to cloud models.
 """
@@ -330,8 +330,8 @@ function thermodynamic_parameters(p_0, T_0, s_w_0)
     A_4  = A_4(T_0),
     ν = ν(p_0, T_0),
     ϰ = ϰ(p_0, T_0),
-    R_v = R_v,
     R_a = R_a,
+    R_v = R_v,
     g = g,
   )
   
