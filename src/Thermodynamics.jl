@@ -258,22 +258,21 @@ q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_v_w(T) / p
 """
     thermodynamic_parameters(p_0, T_0, s_w_0)
 
-Return a `NamedTuple` with thermodynamic parameters evaluated at the reference state
-with pressure `p_0` [Pa], temperature `T_0` [K] and supersaturation with respect to
-liquid water `s_w_0`.
+Return a `NamedTuple` with thermodynamic parameters evaluated at the reference state with pressure `p_0` [Pa], temperature `T_0` [K] and supersaturation with respect to
+liquid water `s_w_0`. These reference values ``p_0``, ``T_0`` and ``s_{\\text{w}, 0}`` correspond to the domain-averaged values of the Oberbeck-Boussinesq approximation.
 
 All quantities are computed using the functions and constants defined in this module, `GBGCloudPhysics.Thermodynamics`.
 
 The returned tuple has the fields
 
-  - `p_0`, `T_0`, `s_w_0`: reference pressure, temperature and supersaturation.
-  - `q_v_0`: water-vapour mixing ratio at the reference state, see [`q_v`](@ref).
-  - `ρ_0`: dry-air density at the reference state, see [`ρ_a`](@ref) [kg/m³].
-  - `ρ_w`, `ρ_i`: liquid-water and ice densities, see [`ρ_w`](@ref), [`ρ_i`](@ref) [kg/m³].
+  - `p_0`, `T_0`, `s_w_0`: reference pressure ``p_0`` [Pa], temperature ``T_0`` [K] and supersaturation ``s_{\\text{w}, 0}`` with respect to liquid water.
+  - `q_v_0`: water-vapour mixing ratio ``q_{\\text{v}, 0}`` of the reference state, see [`q_v`](@ref).
+  - `ρ_0`: dry-air density ``\\rho_a(p_0, T_0)`` [kg/m³] at the reference state, see [`ρ_a`](@ref).
+  - `ρ_w`, `ρ_i`: liquid-water and ice densities, ``\\rho_\\text{w}`` and ``\\rho_\\text{i}`` [kg/m³], see [`ρ_w`](@ref), [`ρ_i`](@ref).
   - `A_1`, `A_2_w`, `A_2_i`:  thermodynamic coefficients of the supersaturation equation,  see [`A_1`](@ref), [`A_2_w`](@ref), [`A_2_i`](@ref).
-  - `ν`: kinematic viscosity at the reference state, see [`ν`](@ref) [m²/s];
-  - `ϰ`: supersaturation diffusivity at the reference state, see [`ϰ`](@ref) [m²/s];
-  - `R_v`, `R_a`: specific gas constants of water vapour and dry air, see [`R_v`](@ref), [`R_a`](@ref) [J/(kg K)];
+  - `ν`: kinematic viscosity ``\nu(p_0, T_0)`` [m²/s] at the reference state, see [`ν`](@ref).
+  - `ϰ`: supersaturation diffusivity ``\\varkappa(p_0, T_0)`` [m²/s] at the reference state, see [`ϰ`](@ref).
+  - `R_a`, `R_v`: specific gas constants ``R_\\text{a}`` and ``R_\\text{v}`` [J/(kg K)] of dry air and water vapor, see [`R_v`](@ref), [`R_a`](@ref).
   - `g`: gravitational acceleration, see [`g`](@ref) [m/s²].
 
 This function is a convenience constructor for passing a self-consistent set of thermodynamic parameters to cloud models.
