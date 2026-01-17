@@ -1,4 +1,4 @@
-# ParcelModel,jl
+# ParcelModel.jl
 
 ## Modules
 
