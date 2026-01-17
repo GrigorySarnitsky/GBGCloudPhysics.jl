@@ -75,7 +75,7 @@ get_s_w(ln_r_w, ln_r_i, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
 
 get_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
 
-function cloud_system!(dln_r, ln_r, p, t)
+function parcel_model_system!(dln_r, ln_r, p, t)
   s_w = get_s_w(ln_r[1], ln_r[2], t, p)
   s_i = get_s_i(s_w, p)
   dln_r[1] = ∂ₜln_r(ln_r[1], s_w, p.A_3_w, p)
@@ -180,7 +180,7 @@ function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_mi
   p = parcel_parameters(p_0 = p_0, T_0 = T_0, s_w_0 = s_w_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
   ln_r_initial = [log(r_w), log(r_i)]
   t_span = (0.0, 1e14)  
-  prob = ODEProblem(cloud_system!, ln_r_initial, t_span, p)
+  prob = ODEProblem(parcel_model_system!, ln_r_initial, t_span, p)
   cb_glaciation = DiscreteCallback(glaciation_condition, terminate!)  
   sol = solve(prob, ROS34PW1a(), callback = cb_glaciation, reltol = 1e-8)
   return ParcelModelSolution(sol, p)
