@@ -3,11 +3,8 @@ Our very own package for cloud simulation
 """
 module GBGCloudPhysics
 
-
 export thermodynamic_parameters,
        simulate_parcel
-
-using DifferentialEquations
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
