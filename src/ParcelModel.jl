@@ -87,7 +87,8 @@ end
 glaciation_condition(u, t, integrator) = u[1] ≤ integrator.p.ln_r_min
 
 """
-    simulate_parcel(; p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
+    simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i,
+      stop_condition = :glaciation, t_max = 1e6, r_min = 1e-8)
 
 Solve the parcel system for the parcel state specified by the following physical quantities:
 
@@ -100,6 +101,8 @@ Solve the parcel system for the parcel state specified by the following physical
 - `n_i`: parcel-mean ice concentration ``\\langle n_\\text{i} \\rangle`` [m⁻³].
 - `r_w`: initial parcel-mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
 - `r_i`: initial parcel-mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
+- `stop_condition`: simulation stopping criterion. Use `:t_max` to stop at `t_max`, or `:glaciation` to stop at parcel glaciation.
+- `t_max`: simulation duration [s]; relevant only when `stop_condition = :t_max`.
 
 Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This cutoff is introduced for numerical reasons and is controlled by the argument `r_min`, which should be chosen smaller than any physically relevant particle radius. Also see below the mathematical formulation of the parcel model being solved.
 
@@ -178,13 +181,20 @@ and the parcel-mean condensation and deposition rates are
 
 The ``A``-parameters of the system, as well as others, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
 """
-function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
+function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, stop_condition = :glaciation, t_max = 1e6, r_min = 1e-8)
   p = parcel_parameters(p_0 = p_0, T_0 = T_0, s_w_0 = s_w_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
+  
   ln_r_initial = [log(r_w), log(r_i)]
-  t_span = (0.0, 1e14)  
+  t_span = stop_condition === :glaciation ? (0.0, 1e14) : (0.0, t_max)
+  
   prob = ODEProblem(parcel_model_system!, ln_r_initial, t_span, p)
-  cb_glaciation = DiscreteCallback(glaciation_condition, terminate!)  
-  sol = solve(prob, ROS34PW1a(), callback = cb_glaciation, reltol = 1e-8)
+  
+  cb_glaciation = DiscreteCallback(glaciation_condition, terminate!)
+
+  solve_kwargs = stop_condition === :glaciation ? (; callback = cb_glaciation) : (;)
+  
+  sol = solve(prob, ROS34PW1a(); reltol = 1e-8, solve_kwargs...)
+  
   return ParcelModelSolution(sol, p)
 end
 
