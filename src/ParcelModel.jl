@@ -13,7 +13,7 @@ using ..Thermodynamics: thermodynamic_parameters
 """
     ParcelModelSolution
 
-Solution object for the thermodynamic parcel model produced by [`simulate_parcel`](@ref).
+Solution object for the parcel model produced by [`simulate_parcel`](@ref).
 
 # Fields
 
@@ -25,7 +25,7 @@ Time series data, all of type `Array{Float64, 1}`:
 - `r_i`: mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
 
 Additional data:
-- `parameters`: named tuple containing the thermodynamic and other parameters used in the parcel simulation.
+- `parameters`: named tuple containing the thermodynamic and other parameters used in the simulation.
 - `ode_solution`: the underlying [`ODESolution`](https://docs.sciml.ai/DiffEqDocs/stable/types/ode_types/#SciMLBase.ODESolution) object returned by [`DifferentialEquations.jl`.](https://docs.sciml.ai/DiffEqDocs/stable/basics/solution/)
 
 # Solution interpolation
@@ -171,12 +171,8 @@ where the parcel-mean supersaturation with respect to ice is
 
 and the parcel-mean condensation and deposition rates are
 ```math
-\\begin{aligned}
-  \\langle C_\\text{w} \\rangle
-  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^3}{\\mathrm{d}t}, \\\\
-  \\langle C_\\text{i} \\rangle
-  &= \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\frac{\\mathrm{d} \\langle r_\\text{i} \\rangle^3}{\\mathrm{d}t}.
-\\end{aligned}
+\\langle C_\\text{w} \\rangle = \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} \\langle n_\\text{w} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^3}{\\mathrm{d}t}, \\qquad
+\\langle C_\\text{i} \\rangle = \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} \\langle n_\\text{i} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{i} \\rangle^3}{\\mathrm{d}t}.
 ```
 
 The ``A``-parameters of the system, as well as others, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)

@@ -20,10 +20,11 @@ makedocs(
     "Home" => "index.md",
     "Development" => "development.md",
     "API"  => Any[
-      "Overview"        => "api.md",
-      "GBGCloudPhysics" => "api/GBGCloudPhysics.md",
-      "Thermodynamics"  => "api/Thermodynamics.md",
-      "ParcelModel"     => "api/ParcelModel.md",
+      "Overview"         => "api.md",
+      "GBGCloudPhysics"  => "api/GBGCloudPhysics.md",
+      "Thermodynamics"   => "api/Thermodynamics.md",
+      "ParcelModel"      => "api/ParcelModel.md",
+      "StatisticalModel" => "api/StatisticalModel.md",
     ],
   ]
 )

@@ -10,6 +10,7 @@ Pages = [
   "api/GBGCloudPhysics.md",
   "api/Thermodynamics.md",
   "api/ParcelModel.md",
+  "api/StatisticalModel.md",
 ]
 Depth = 2
 ```
