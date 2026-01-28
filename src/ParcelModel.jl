@@ -6,7 +6,7 @@ module ParcelModel
 export simulate_parcel
 
 using SciMLBase: ODEProblem, solve, DiscreteCallback, terminate!
-using OrdinaryDiffEqRosenbrock: ROS34PW1a
+using OrdinaryDiffEq: ROS34PW1a
 
 using ..Thermodynamics: thermodynamic_parameters
 
