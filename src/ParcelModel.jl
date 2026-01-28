@@ -136,8 +136,8 @@ pms = @time simulate_parcel(
   stop_condition = :glaciation,
 )
 
-plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"$t$, [s]", size = (450, 300),
-  label = [L"$\langle r_\text{w} \rangle$, [$\mu$m]" L"$\langle r_\text{i} \rangle$, [$\mu$m]"],
+plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"\$t\$, [s]", size = (450, 300),
+  label = [L"\$\\langle r_\\text{w} \\rangle\$, [\$\\mu\$m]" L"\$\\langle r_\\text{i} \\rangle\$, [\$\\mu\$m]"],
   legend = :topleft,
 )
 
