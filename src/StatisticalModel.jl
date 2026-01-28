@@ -35,7 +35,7 @@ Time series data of type `Array{Float64, 2}` and size ``(N_\\text{i}, N_t)``:
 
 Additional data:
 - `parameters`: named tuple containing the thermodynamic and other parameters used in the simulation.
-- `sde_solution`: the underlying [`ODESolution`](https://docs.sciml.ai/DiffEqDocs/stable/types/ode_types/#SciMLBase.ODESolution) object returned by [`DifferentialEquations.jl`.](https://docs.sciml.ai/DiffEqDocs/stable/basics/solution/)
+- `sde_solution`: the underlying [`RODESolution`](https://docs.sciml.ai/DiffEqDocs/stable/types/rode_types/#SciMLBase.RODESolution) object returned by [`DifferentialEquations.jl`.](https://docs.sciml.ai/DiffEqDocs/stable/basics/solution/)
 
 # Solution interpolation
 
@@ -171,8 +171,53 @@ Returns a [`BasicLangevinModelSolution`](@ref) object.
 # Example
 
 ```julia
-"To be filled later."
+using GBGCloudPhysics
+using Plots
+using LaTeXStrings
+using Statistics
+
+pgfplotsx()
+
+for command in ["\\\\usepackage{amsmath}"]
+  if command ∉ PGFPlotsX.CUSTOM_PREAMBLE
+    push!(PGFPlotsX.CUSTOM_PREAMBLE, command)
+  end
+end
+
+sms = @time simulate_basic_langevin(
+  p_0 = 700e2,
+  T_0 = 258.15,
+  s_w_0 = 0.0,
+  u_vert = 0.0,
+  mean_s_w = 0.0,
+  σ_s_w = 0.02,
+  τ_s_w = 60.0,
+  n_w = 20e6,
+  n_i = 0.1e6,
+  r_w = fill(5e-6, 10^4),
+  r_i = fill(1e-6, 10^3),
+  fluct_s_w_w = 0.02 * randn(10^4),
+  fluct_s_w_i = 0.02 * randn(10^3),
+  t_max = 350,
+  dt_save = 1.0
+)
+
+Plots.scalefontsizes(1.5)
+
+plot(sms.t, [vec(mean(sms.r_w, dims = 1)), vec(mean(sms.r_i, dims = 1))] / 1e-6, xlabel = L"\$t\$, [s]", size = (640, 480),
+  label = [L"\$\\langle r_\\text{w} \\rangle\$, [\$\\mu\$m]" L"\$\\langle r_\\text{i} \\rangle\$, [\$\\mu\$m]"],
+  xlims = (0, 350), ylims = (0, 60),
+  legend = :topleft,
+)
+
+display(plot!())
+
+savefig("basic_langevin_solution.svg")
 ```
+
+This should result in the following plot:
+
+![Basic Langevin Model radii plot](basic_langevin_solution.svg)
 
 
 # The Basic Langevin Model
