@@ -16,22 +16,22 @@ using ..Thermodynamics: thermodynamic_parameters
 """
     BasicLangevinModelSolution
 
-Solution object for the Basic Langevin Model model produced by [`simulate_basic_langevin`](@ref). Contains data on the parcel evolution with ``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles accross ``N_t`` timestaps.
+Solution object for the Basic Langevin Model model produced by [`simulate_basic_langevin`](@ref). Contains data on the parcel evolution with ``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles across ``N_t`` timesteps.
 
 # Fields
 
 Time series data of type `Array{Float64, 1}` and size ``N_t``:
 - `t`: time points ``t`` [s] at which the solution was stored by the SDE solver.
-- `s_w`: parcel–mean supersaturation ``\\langle s_\\text{w} \\rangle`` with respect to liquid water.
-- `s_i`: parcel–mean supersaturation ``\\langle s_\\text{i} \\rangle`` with respect to ice.
+- `mean_s_w`: parcel–mean supersaturation ``\\langle s_\\text{w} \\rangle`` with respect to liquid water.
+- `mean_s_i`: parcel–mean supersaturation ``\\langle s_\\text{i} \\rangle`` with respect to ice.
 
 Time series data of type `Array{Float64, 2}` and size ``(N_\\text{w}, N_t)``:
 - `r_w`: droplet radii ``r_\\text{w}`` [m].
-- `fluct_s_w_w`: value of the supersaturatin flucutation ``s_\\text{w}'`` at the doplets positions relative to the parcel-mean ``\\langle s_\\text{w} \\rangle``.
+- `fluct_s_w_w`: value of the supersaturation flucutation ``s_\\text{w}'`` at the droplets positions relative to the parcel-mean ``\\langle s_\\text{w} \\rangle``.
 
 Time series data of type `Array{Float64, 2}` and size ``(N_\\text{i}, N_t)``:
-- `r_i`: mean ice particle radii ``r_\\text{i}`` [m].
-- `fluct_s_w_i`: value of the supersaturatin flucutation ``s_\\text{w}'`` at the ice paticles positions relative to the parcel-mean ``\\langle s_\\text{w} \\rangle``.
+- `r_i`: ice particle radii ``r_\\text{i}`` [m].
+- `fluct_s_w_i`: value of the supersaturation flucutation ``s_\\text{w}'`` at the ice particles positions relative to the parcel-mean ``\\langle s_\\text{w} \\rangle``.
 
 Additional data:
 - `parameters`: named tuple containing the thermodynamic and other parameters used in the simulation.
@@ -93,7 +93,8 @@ end
 
 
 
-∂ₜln_r(ln_r, s, A_3, ln_r_min) = ln_r > ln_r_min ? A_3 * s * exp(-2*ln_r) : 0.0
+∂ₜln_r_w(ln_r_w, mean_s_w, fluct_s_w_w, p) = ln_r_w > p.ln_r_min ? p.A_3_w * (mean_s_w + fluct_s_w_w)         * exp(-2*ln_r_w) : 0.0
+∂ₜln_r_i(ln_r_i, mean_s_i, fluct_s_w_i, p) = ln_r_i > p.ln_r_min ? p.A_3_i * (mean_s_i + p.A_4 * fluct_s_w_i) * exp(-2*ln_r_i) : 0.0
 
 meanexp3(v) = mapreduce(x -> exp(3x), +, v) / length(v)
 
@@ -101,18 +102,20 @@ get_mean_s_w(ln_r_w, ln_r_i, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
   - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * meanexp3(ln_r_w)
   - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * meanexp3(ln_r_i))
 
+get_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
 
 function drift_BLM!(du, u, p, t)
   ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i = u.x
   
   mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
+  mean_s_i = get_s_i(mean_s_w, p)
   
-  du.x[1] .= ∂ₜln_r.(ln_r_w,          mean_s_w .+ fluct_s_w_w,          p.A_3_w, p.ln_r_min)
-  du.x[2] .= ∂ₜln_r.(ln_r_i, get_s_i.(mean_s_w .+ fluct_s_w_i, Ref(p)), p.A_3_i, p.ln_r_min)
+  du.x[1] .= ∂ₜln_r_w.(ln_r_w, mean_s_w, fluct_s_w_w, Ref(p))
+  du.x[2] .= ∂ₜln_r_i.(ln_r_i, mean_s_i, fluct_s_w_i, Ref(p))
 
   inv_τ_s_w = -1 / p.τ_s_w
-  du.x[3] .= inv_τ_s_w * fluct_s_w_w
-  du.x[4] .= inv_τ_s_w * fluct_s_w_i
+  du.x[3] .= inv_τ_s_w .* fluct_s_w_w
+  du.x[4] .= inv_τ_s_w .* fluct_s_w_i
 end
 
 
@@ -154,11 +157,11 @@ Solve the Basic Langevin Model (BLM) for the parcel state specified by the follo
 - `r_w`: initial mean droplet radii ``r_\\text{w}`` [m], array of length ``N_\\text{w}``.
 - `r_i`: initial ice particle radii ``r_\\text{i}`` [m], array of length ``N_\\text{i}``.
 - `fluct_s_w_w`: initial supersaturation fluctuation value ``s_\\text{w}'(0)`` relative to the parcel-mean ``\\langle s_\\text{w} \\rangle(0)`` at the droplet positions, array of length ``N_\\text{w}``.
-- `fluct_s_w_ш`: initial supersaturation fluctuation value ``s_\\text{w}'(0)`` relative to the parcel-mean ``\\langle s_\\text{w} \\rangle(0)`` at the ice particle positions, array of length ``N_\\text{i}``.
+- `fluct_s_w_i`: initial supersaturation fluctuation value ``s_\\text{w}'(0)`` relative to the parcel-mean ``\\langle s_\\text{w} \\rangle(0)`` at the ice particle positions, array of length ``N_\\text{i}``.
 - `t_max`: simulation duration [s].
-- `dt_save`: how oftern to store solution [s].
+- `dt_save`: how often to store solution [s].
 - `dt`: solver timestep for `adaptive = false`, the first timestep for `adaptive = true`.
-- `adaptive`: wheather to use solver with an adaptive timestep.
+- `adaptive`: weather to use solver with an adaptive timestep.
 
 Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This cutoff is introduced for numerical reasons and is controlled by the argument `r_min`, which should be chosen smaller than any physically relevant particle radius. Also see below the mathematical formulation of the BLM.
 
@@ -266,7 +269,7 @@ function simulate_basic_langevin(;p_0, T_0, s_w_0, u_vert, mean_s_w, σ_s_w, τ_
   
   sol = solve(prob, SRA2(); kwargs..., saveat = dt_save, adaptive)
   
-  return StatisticalModelSolution(sol, p)
+  return BasicLangevinModelSolution(sol, p)
 end
 
 
