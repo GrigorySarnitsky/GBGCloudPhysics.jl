@@ -115,9 +115,15 @@ using GBGCloudPhysics
 using Plots
 using LaTeXStrings
 
-default(;fontfamily = "Computer Modern")
+pgfplotsx()
 
-pms = simulate_parcel(
+for command in ["\\usepackage{amsmath}"]
+  if command ∉ PGFPlotsX.CUSTOM_PREAMBLE
+    push!(PGFPlotsX.CUSTOM_PREAMBLE, command)
+  end
+end
+
+pms = @time simulate_parcel(
   p_0 = 700e2,
   T_0 = 258.15,
   s_w_0 = 0.0,
@@ -126,14 +132,17 @@ pms = simulate_parcel(
   n_w = 20e6,
   n_i = 0.1e6,
   r_w = 5e-6,
-  r_i = 1e-6
+  r_i = 1e-6,
+  stop_condition = :glaciation,
 )
 
-# plot radii evolution
-plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"t, [\\mathrm{s}]", size = (450, 300),
-  label = [L"\\langle r_\\mathrm{w} \\rangle,\\ [\\mu m]" L"\\langle r_\\mathrm{i} \\rangle,\\ [\\mu m]"])
+plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"$t$, [s]", size = (450, 300),
+  label = [L"$\langle r_\text{w} \rangle$, [$\mu$m]" L"$\langle r_\text{i} \rangle$, [$\mu$m]"],
+  legend = :topleft,
+)
 
-# save the plot to the file system
+display(plot!())
+
 savefig("parcel_model_solution.svg")
 ```
 
