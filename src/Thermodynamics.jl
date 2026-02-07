@@ -181,7 +181,7 @@ Calculated as the geometric mean of [`ϰ_T`](@ref) and [`ϰ_q_v`](@ref):
 """
     A_1(T, s_w)
 
-Thermodynamic coefficient ``A_1`` of the supersaturation equation as a function of temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
+Thermodynamic coefficient ``A_1`` [s²/m²] of the supersaturation equation as a function of temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
 Calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref):
 ```math
   A_1(T, s_{\\text{w}}) = (1 + s_\\text{w}) \\biggl(\\frac{L_\\text{w}(T)}{c_p R_\\text{v} T^2} - \\frac{1}{R_\\text{a} T} \\biggr).
