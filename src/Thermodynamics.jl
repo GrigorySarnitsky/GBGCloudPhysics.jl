@@ -303,7 +303,7 @@ The returned tuple has the fields
   - `q_v_0`: water vapor mixing ratio ``q_{\\text{v}, 0}``, see [`q_v`](@ref).
   - `ρ_0`: dry-air density ``\\rho_\\text{a}(p_0, T_0)`` [kg/m³], see [`ρ_a`](@ref).
   - `ρ_w`, `ρ_i`: liquid-water and ice densities, ``\\rho_\\text{w}`` and ``\\rho_\\text{i}`` [kg/m³], see [`ρ_w`](@ref), [`ρ_i`](@ref).
-  - `A_1`, `A_2_w`, `A_2_i`: thermodynamic coefficients ``A_1(T_0, s_{\\text{w}, 0})``, ``A_{2, \\text{w}}(p_0, T_0, s_{\\text{w}, 0})`` and ``A_{2, \\text{i}}(p_0, T_0, s_{\\text{w}, 0})`` of the supersaturation equation, see [`A_1`](@ref), [`A_2_w`](@ref), [`A_2_i`](@ref).
+  - `A_1`, `A_2_w`, `A_2_i`: thermodynamic coefficients ``A_1(T_0, s_{\\text{w}, 0})`` [s²/m²], ``A_{2, \\text{w}}(p_0, T_0, s_{\\text{w}, 0})`` and ``A_{2, \\text{i}}(p_0, T_0, s_{\\text{w}, 0})`` of the supersaturation equation, see [`A_1`](@ref), [`A_2_w`](@ref), [`A_2_i`](@ref).
   - `A_3_w`, `A_3_i`: thermodynamic coefficients ``A_{3, \\text{w}}(p_0, T_0)`` and ``A_{3, \\text{i}}(p_0, T_0)``, [m²/s], of the droplet and ice particle growth equation, see [`A_3_w`](@ref), [`A_3_i`](@ref).
   - `A_4`: thermodynamic coefficient ``A_4(T_0)``, see [`A_4`](@ref).
   - `ν`: kinematic viscosity ``\\nu(p_0, T_0)`` [m²/s], see [`ν`](@ref).
