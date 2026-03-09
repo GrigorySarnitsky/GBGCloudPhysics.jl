@@ -3,7 +3,7 @@ Implements classic parcel model that is compatible with our statistical models, 
 """
 module ParcelModel
 
-export simulate_parcel
+export parcel_model_parameters, simulate_parcel_model
 
 using SciMLBase: ODEProblem, solve, DiscreteCallback, terminate!
 using OrdinaryDiffEq: ROS34PW1a
@@ -13,7 +13,7 @@ using ..Thermodynamics: thermodynamic_parameters
 """
     ParcelModelSolution
 
-Solution object for the parcel model produced by [`simulate_parcel`](@ref).
+Solution object for the parcel model produced by [`simulate_parcel_model`](@ref).
 
 # Fields
 
@@ -30,7 +30,7 @@ Additional data:
 
 # Solution interpolation
 
-To interpolate the solution between the stored time stamps, call the solution object `sol` at the time of interest `t`, i.e. `sol(t)`.  
+To interpolate the solution between the stored time stamps, call the returned `ParcelModelSolution` object e.g. `pms` at the time of interest `t`, i.e. `pms(t)`.  
 This returns a named tuple with fields `s_w`, `s_i`, `r_w`, and `r_i` corresponding to the parcel variables at time `t`.
 """
 struct ParcelModelSolution
@@ -63,7 +63,26 @@ function (pms::ParcelModelSolution)(t)
 end
 
 
-function parcel_parameters(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min)
+"""
+    parcel_model_parameters(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
+
+Calculate thermodynamic and other parameters used by [`simulate_parcel_model`](@ref) and specified by the following physical quantities:
+
+- `p_0`: reference pressure ``p_0`` [Pa].
+- `T_0`: reference temperature ``T_0`` [K].
+- `s_w_0`: reference supersaturation ``s_\\text{w, 0}`` with respect to liquid water used for linearizing the supersaturation as a function of temperature.
+- `u_vert`: constant vertical velocity ``u_\\text{vert}`` [m/s] of the parcel.
+- `s_w`: initial parcel-mean supersaturation ``\\langle s_\\text{w} \\rangle(0)`` with respect to liquid water.
+- `n_w`: parcel-mean droplet concentration ``\\langle n_\\text{w} \\rangle`` [m⁻³].
+- `n_i`: parcel-mean ice concentration ``\\langle n_\\text{i} \\rangle`` [m⁻³].
+- `r_w`: initial parcel-mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
+- `r_i`: initial parcel-mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
+
+Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This cutoff is introduced for numerical reasons and is controlled by the argument `r_min`, which should be chosen smaller than any physically relevant particle radius. Also see below the mathematical formulation of the parcel model being solved.
+
+Returns a named tuple. 
+"""
+function parcel_model_parameters(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, r_min = 1e-8)
   p = thermodynamic_parameters(p_0, T_0, s_w_0)
   s_w_inv = s_w + p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * n_w * r_w^3 + p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * n_i * r_i^3
   p_other = (u_vert = u_vert, s_w_initial = s_w, n_w = n_w, n_i = n_i, r_w_initial = r_w, r_i_initial = r_i, s_w_inv = s_w_inv, r_min = r_min, ln_r_min = log(r_min))
@@ -87,24 +106,12 @@ end
 glaciation_condition(u, t, integrator) = u[1] ≤ integrator.p.ln_r_min
 
 """
-    simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i,
-      stop_condition = :glaciation, t_max = 1e6, r_min = 1e-8)
+    simulate_parcel_model(;parameters, stop_condition = :glaciation, t_max = 1e6)
 
-Solve the parcel system for the parcel state specified by the following physical quantities:
+Solve the parcel system for the parcel state specified by `parameters` (see [`parcel_model_parameters`](@ref)) and the following conditions:
 
-- `p_0`: reference pressure ``p_0`` [Pa].
-- `T_0`: reference temperature ``T_0`` [K].
-- `s_w_0`: reference supersaturation ``s_\\text{w, 0}`` with respect to liquid water used for linearizing the supersaturation as a function of temperature.
-- `u_vert`: constant vertical velocity ``u_\\text{vert}`` [m/s] of the parcel.
-- `s_w`: initial parcel-mean supersaturation ``\\langle s_\\text{w} \\rangle(0)`` with respect to liquid water.
-- `n_w`: parcel-mean droplet concentration ``\\langle n_\\text{w} \\rangle`` [m⁻³].
-- `n_i`: parcel-mean ice concentration ``\\langle n_\\text{i} \\rangle`` [m⁻³].
-- `r_w`: initial parcel-mean droplet radius ``\\langle r_\\text{w} \\rangle`` [m].
-- `r_i`: initial parcel-mean ice particle radius ``\\langle r_\\text{i} \\rangle`` [m].
 - `stop_condition`: simulation stopping criterion. Use `:t_max` to stop at `t_max`, or `:glaciation` to stop at parcel glaciation.
 - `t_max`: simulation duration [s]; relevant only when `stop_condition = :t_max`.
-
-Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This cutoff is introduced for numerical reasons and is controlled by the argument `r_min`, which should be chosen smaller than any physically relevant particle radius. Also see below the mathematical formulation of the parcel model being solved.
 
 Returns a [`ParcelModelSolution`](@ref) object.
 
@@ -123,7 +130,7 @@ for command in ["\\\\usepackage{amsmath}"]
   end
 end
 
-pms = @time simulate_parcel(
+pmp = parcel_model_parameters(
   p_0 = 700e2,
   T_0 = 258.15,
   s_w_0 = 0.0,
@@ -133,6 +140,10 @@ pms = @time simulate_parcel(
   n_i = 0.1e6,
   r_w = 5e-6,
   r_i = 1e-6,
+)
+
+pms = @time simulate_parcel_model(
+  parameters = pmp,
   stop_condition = :glaciation,
 )
 
@@ -189,13 +200,11 @@ and the parcel-mean condensation and deposition rates are
 
 The ``A``-parameters of the system, as well as others, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
 """
-function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, stop_condition = :glaciation, t_max = 1e6, r_min = 1e-8)
-  p = parcel_parameters(p_0 = p_0, T_0 = T_0, s_w_0 = s_w_0, u_vert = u_vert, s_w = s_w, n_w = n_w, n_i = n_i, r_w = r_w, r_i = r_i, r_min = r_min)
-  
-  ln_r_initial = [log(r_w), log(r_i)]
+function simulate_parcel_model(;parameters, stop_condition = :glaciation, t_max = 1e6)
+  ln_r_initial = [log(parameters.r_w_initial), log(parameters.r_i_initial)]
   t_span = stop_condition === :glaciation ? (0.0, 1e14) : (0.0, t_max)
   
-  prob = ODEProblem(parcel_model_system!, ln_r_initial, t_span, p)
+  prob = ODEProblem(parcel_model_system!, ln_r_initial, t_span, parameters)
   
   cb_glaciation = DiscreteCallback(glaciation_condition, terminate!)
 
@@ -203,7 +212,7 @@ function simulate_parcel(;p_0, T_0, s_w_0, u_vert, s_w, n_w, n_i, r_w, r_i, stop
   
   sol = solve(prob, ROS34PW1a(); reltol = 1e-8, solve_kwargs...)
   
-  return ParcelModelSolution(sol, p)
+  return ParcelModelSolution(sol, parameters)
 end
 
 end #ParcelModel
