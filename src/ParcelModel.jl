@@ -115,6 +115,7 @@ Solve the parcel system for the parcel state specified by `parameters` (see [`pa
 
 Returns a [`ParcelModelSolution`](@ref) object.
 
+
 # Example
 
 ```julia
@@ -167,7 +168,7 @@ This should result in the following plot:
 
 # The parcel model system of equations
 
-The parcel system being solved is the following system of ODEs:
+The ``A``-parameters along with other parameters not detailed here, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics) See also [`parcel_model_parameters`](@ref) for some of the notation. The parcel system being solved is the following system of ODEs:
 
 ```math
 \\begin{aligned}
@@ -197,8 +198,6 @@ and the parcel-mean condensation and deposition rates are
 \\langle C_\\text{w} \\rangle = \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} \\langle n_\\text{w} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{w} \\rangle^3}{\\mathrm{d}t}, \\qquad
 \\langle C_\\text{i} \\rangle = \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} \\langle n_\\text{i} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{i} \\rangle^3}{\\mathrm{d}t}.
 ```
-
-The ``A``-parameters of the system, as well as others, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
 """
 function simulate_parcel_model(;parameters, stop_condition = :glaciation, t_max = 1e6)
   ln_r_initial = [log(parameters.r_w_initial), log(parameters.r_i_initial)]
