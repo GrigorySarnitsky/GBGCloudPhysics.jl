@@ -3,7 +3,7 @@ Family of our statistical models.
 """
 module StatisticalModel
 
-export basic_langevin_model_parameters, simulate_basic_langevin_model
+export stationary_langevin_model_parameters, simulate_stationary_langevin_model
 
 using SciMLBase: SDEProblem, solve
 using StochasticDiffEq: SRA2
@@ -14,9 +14,9 @@ using ..Thermodynamics: thermodynamic_parameters
 
 
 """
-    BasicLangevinModelSolution
+    StationaryLangevinModelSolution
 
-Solution object for the Basic Langevin Model produced by [`simulate_basic_langevin_model`](@ref). Contains data on the parcel evolution with ``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles across ``N_t`` timesteps.
+Solution object for the Stationary Langevin Model produced by [`simulate_stationary_langevin_model`](@ref). Contains data on the parcel evolution with ``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles across ``N_t`` timesteps.
 
 # Fields
 
@@ -35,14 +35,14 @@ Time series data of type `Array{Float64, 2}` and size ``(N_\\text{i}, N_t)``:
 
 Additional data:
 - `parameters`: named tuple containing the thermodynamic and other parameters used in the simulation.
-- `sde_solution`: the underlying [`RODESolution`](https://docs.sciml.ai/DiffEqDocs/stable/types/rode_types/#SciMLBase.RODESolution) object returned by [`DifferentialEquations.jl`.](https://docs.sciml.ai/DiffEqDocs/stable/basics/solution/)
+- `sde_solution`: the underlying [`RODESolution`](https://docs.sciml.ai/DiffEqDocs/stable/types/rode_types/#SciMLBase.RODESolution) object returned by [`DifferentialEquations.jl`.](https://docs.sciml.ai/DiffEqDocs/stable/stationarys/solution/)
 
 # Solution interpolation
 
-To interpolate the solution between the stored time stamps, call the `BasicLangevinModelSolution` object e.g. `sms` at the time of interest `t`, i.e. `sms(t)`.  
+To interpolate the solution between the stored time stamps, call the `StationaryLangevinModelSolution` object e.g. `sms` at the time of interest `t`, i.e. `sms(t)`.  
 This returns a named tuple with fields `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `fluct_s_w_w` and `fluct_s_w_i` corresponding to the variables at time `t`.
 """
-struct BasicLangevinModelSolution
+struct StationaryLangevinModelSolution
   t           :: Array{Float64, 1}
   mean_s_w    :: Array{Float64, 1}
   mean_s_i    :: Array{Float64, 1}
@@ -55,7 +55,7 @@ struct BasicLangevinModelSolution
 end
 
 
-function BasicLangevinModelSolution(sde_solution, parameters)
+function StationaryLangevinModelSolution(sde_solution, parameters)
   N_t = length(sde_solution.t)
   N_w = length(sde_solution.u[1].x[1])
   N_i = length(sde_solution.u[1].x[2])
@@ -78,11 +78,11 @@ function BasicLangevinModelSolution(sde_solution, parameters)
   mean_s_w = [get_mean_s_w(sde_solution.u[i].x[1], sde_solution.u[i].x[2], t[i], parameters) for i in 1:N_t]
   mean_s_i = get_s_i.(mean_s_w, Ref(parameters))
     
-  return BasicLangevinModelSolution(t, mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, parameters, sde_solution)
+  return StationaryLangevinModelSolution(t, mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, parameters, sde_solution)
 end
 
 
-function (sms::BasicLangevinModelSolution)(t)
+function (sms::StationaryLangevinModelSolution)(t)
   u = sms.sde_solution(t)
   r_w, r_i = exp.(u.x[1]), exp.(u.x[2])
   fluct_s_w_w, fluct_s_w_i = u.x[3], u.x[4]
@@ -104,7 +104,7 @@ get_mean_s_w(ln_r_w, ln_r_i, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
 
 get_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
 
-function drift_BLM!(du, u, p, t)
+function drift_SLM!(du, u, p, t)
   ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i = u.x
   
   mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
@@ -119,7 +119,7 @@ function drift_BLM!(du, u, p, t)
 end
 
 
-function diffusion_BLM!(du, u, p, t)
+function diffusion_SLM!(du, u, p, t)
   b = √(2 * p.σ_s_w^2 / p.τ_s_w)
   fill!(du.x[1], 0.0)
   fill!(du.x[2], 0.0)
@@ -128,12 +128,12 @@ function diffusion_BLM!(du, u, p, t)
 end
 
 """
-    basic_langevin_model_parameters(;
+    stationary_langevin_model_parameters(;
       p_0, T_0, s_w_0, u_vert, mean_s_w, σ_s_w, τ_s_w,
       n_w, n_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, r_min = 1e-8
     )
 
-Calculate thermodynamic and other parameters used by [`simulate_basic_langevin_model`](@ref) and specified by the following physical quantities:
+Calculate thermodynamic and other parameters used by [`simulate_stationary_langevin_model`](@ref) and specified by the following physical quantities:
 
 - `p_0`: reference pressure ``p_0`` [Pa].
 - `T_0`: reference temperature ``T_0`` [K].
@@ -149,11 +149,11 @@ Calculate thermodynamic and other parameters used by [`simulate_basic_langevin_m
 - `fluct_s_w_w`: initial supersaturation fluctuation values ``s_\\text{w}'(0)`` relative to the parcel-mean ``\\langle s_\\text{w} \\rangle(0)`` at the droplet positions, array of length ``N_\\text{w}``.
 - `fluct_s_w_i`: initial supersaturation fluctuation values ``s_\\text{w}'(0)`` relative to the parcel-mean ``\\langle s_\\text{w} \\rangle(0)`` at the ice particle positions, array of length ``N_\\text{i}``.
 
-Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This cutoff is introduced for numerical reasons and is controlled by the argument `r_min`, which should be chosen smaller than any physically relevant particle radius. Also see below the mathematical formulation of the Basic Langevin Model.
+Droplets (ice particles) are considered evaporated (sublimated) when their radius is smaller or equal to ``r_{\\text{min}}`` [m]. This cutoff is introduced for numerical reasons and is controlled by the argument `r_min`, which should be chosen smaller than any physically relevant particle radius. Also see below the mathematical formulation of the Stationary Langevin Model.
 
 Returns a named tuple. 
 """
-function basic_langevin_model_parameters(;p_0, T_0, s_w_0, u_vert, mean_s_w, σ_s_w, τ_s_w, n_w, n_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, r_min = 1e-8)
+function stationary_langevin_model_parameters(;p_0, T_0, s_w_0, u_vert, mean_s_w, σ_s_w, τ_s_w, n_w, n_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, r_min = 1e-8)
   if length(r_w) ≠ length(fluct_s_w_w)
     throw(ArgumentError("r_w and fluct_s_w_w must be of the same length, not " *
       string(length(r_w)) * " and " * string(length(fluct_s_w_w)) * "." ))
@@ -174,16 +174,16 @@ function basic_langevin_model_parameters(;p_0, T_0, s_w_0, u_vert, mean_s_w, σ_
 end
 
 """
-    simulate_basic_langevin_model(;parameters, t_max, dt_save, dt = nothing, adaptive = true)
+    simulate_stationary_langevin_model(;parameters, t_max, dt_save, dt = nothing, adaptive = true)
 
-Solve the Basic Langevin Model (BLM) for the parcel state specified by `parameters` (see [`basic_langevin_model_parameters`](@ref)) and the following conditions:
+Solve the Stationary Langevin Model (SLM) for the parcel state specified by `parameters` (see [`stationary_langevin_model_parameters`](@ref)) and the following conditions:
 
 - `t_max`: simulation duration [s].
 - `dt_save`: how often to store solution [s].
 - `dt`: solver timestep for `adaptive = false`, the first timestep for `adaptive = true`.
 - `adaptive`: whether to use solver with an adaptive timestep.
 
-Returns a [`BasicLangevinModelSolution`](@ref) object.
+Returns a [`StationaryLangevinModelSolution`](@ref) object.
 
 
 # Example
@@ -202,7 +202,7 @@ for command in ["\\\\usepackage{amsmath}"]
   end
 end
 
-smp = basic_langevin_model_parameters(
+smp = stationary_langevin_model_parameters(
   p_0 = 700e2,
   T_0 = 258.15,
   s_w_0 = 0.0,
@@ -218,7 +218,7 @@ smp = basic_langevin_model_parameters(
   fluct_s_w_i = 0.02 * randn(10^3),
 )
 
-sms = @time simulate_basic_langevin_model(
+sms = @time simulate_stationary_langevin_model(
   parameters = smp,
   t_max = 350,
   dt_save = 1.0,
@@ -236,17 +236,17 @@ plot(sms.t, [vec(mean(sms.r_w, dims = 1)), vec(mean(sms.r_i, dims = 1))] / 1e-6,
 
 display(plot!())
 
-savefig("basic_langevin_solution.svg")
+savefig("stationary_langevin_solution.svg")
 ```
 
 This should result in the following plot:
 
-![Basic Langevin Model radii plot](basic_langevin_solution.svg)
+![Stationary Langevin Model radii plot](stationary_langevin_solution.svg)
 
 
-# The Basic Langevin Model
+# The Stationary Langevin Model
 
-The Basic Langevin Model (BLM) assumes a statistically stationary state of turbulent supersaturation fluctuations, which is unaffected by the phase change of droplets and ice particles. In particular, both the variance ``\\sigma_{s_\\text{w}} = \\langle s_\\text{w}'^2 \\rangle`` and its dissipation rate ``\\varepsilon_{s_\\text{w}}`` are constant in time, and ``s_\\text{w}'`` is Gaussian-distributed. Turbulent fluctuations do, however, affect the growth of droplets and ice particles; in that regard the particle dynamics is enslaved to that of supersaturation fluctuations. Below we list the system BLM equations. The ``A``-parameters along with other parameters not detailed here, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics) See also [`basic_langevin_model_parameters`](@ref) for some of the notation.
+The Stationary Langevin Model (SLM) assumes a statistically stationary state of turbulent supersaturation fluctuations, which is unaffected by the phase change of droplets and ice particles. In particular, both the variance ``\\sigma_{s_\\text{w}} = \\langle s_\\text{w}'^2 \\rangle`` and its dissipation rate ``\\varepsilon_{s_\\text{w}}`` are constant in time, and ``s_\\text{w}'`` is Gaussian-distributed. Turbulent fluctuations do, however, affect the growth of droplets and ice particles; in that regard the particle dynamics is enslaved to that of supersaturation fluctuations. Below we list the system SLM equations. The ``A``-parameters along with other parameters not detailed here, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics) See also [`stationary_langevin_model_parameters`](@ref) for some of the notation.
 
 The parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle`` and ``\\langle s_\\text{i} \\rangle`` over water and ice evolve as
 
@@ -309,11 +309,11 @@ Here ``W(t)`` is the Wiener process with independent realizations for each parti
 
 Both ``\\sigma_{s_\\text{w}}`` and ``\\tau_{s_\\text{w}}`` are treated as constant in time and must be supplied to run the model.
 """
-function simulate_basic_langevin_model(;parameters, t_max, dt_save, dt = nothing, adaptive = true)
+function simulate_stationary_langevin_model(;parameters, t_max, dt_save, dt = nothing, adaptive = true)
   u_0 = ArrayPartition(log.(parameters.r_w_initial), log.(parameters.r_i_initial), parameters.fluct_s_w_w_initial, parameters.fluct_s_w_i_initial)
   t_span = (0.0, t_max)
 
-  prob = SDEProblem(drift_BLM!, diffusion_BLM!, u_0, t_span, parameters)
+  prob = SDEProblem(drift_SLM!, diffusion_SLM!, u_0, t_span, parameters)
 
   if !adaptive && isnothing(dt)
     throw(ArgumentError("dt must be provided when adaptive = false"))
@@ -323,7 +323,7 @@ function simulate_basic_langevin_model(;parameters, t_max, dt_save, dt = nothing
   
   sol = solve(prob, SRA2(); kwargs..., saveat = dt_save, adaptive)
   
-  return BasicLangevinModelSolution(sol, parameters)
+  return StationaryLangevinModelSolution(sol, parameters)
 end
 
 
