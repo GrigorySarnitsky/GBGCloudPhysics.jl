@@ -477,6 +477,22 @@ function conditional_condensation_rates(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i
 end
 
 
+function linear_conditional_condensation_rate_factors(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p)
+  r_w = ifelse.(ln_r_w .> p.ln_r_min, exp.(ln_r_w), 0.0)
+  r_i = ifelse.(ln_r_i .> p.ln_r_min, exp.(ln_r_i), 0.0)
+
+  C_w = 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w * r_w .* (mean_s_w .+ fluct_s_w_w)
+  C_i = 4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i * r_i .* (mean_s_i .+ p.A_4 * fluct_s_w_i) 
+  
+  var"⟨s_w'²⟩" = var(fluct_s_w)
+
+  var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" = (mean(C_w .* fluct_s_w_w) - mean(C_w) * mean(fluct_s_w_w)) / var"⟨s_w'²⟩"
+  var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" = (mean(C_i .* fluct_s_w_i) - mean(C_i) * mean(fluct_s_w_i)) / var"⟨s_w'²⟩"
+  
+  return var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩", var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩"
+end
+
+
 function drift_nSLM!(du, u, p, t)
   ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w = u.x
   
@@ -493,6 +509,25 @@ function drift_nSLM!(du, u, p, t)
   du.x[3] .= inv_τ .* fluct_s_w_w .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(fluct_s_w_w) .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(fluct_s_w_w)
   du.x[4] .= inv_τ .* fluct_s_w_i .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(fluct_s_w_i) .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(fluct_s_w_i)
   du.x[5] .= inv_τ .* fluct_s_w   .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(fluct_s_w)   .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(fluct_s_w)
+end
+
+
+function drift_nSLM_fast!(du, u, p, t)
+  ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w = u.x
+  
+  mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
+  mean_s_i = get_s_i(mean_s_w, p)
+  
+  du.x[1] .= ∂ₜln_r_w.(ln_r_w, mean_s_w, fluct_s_w_w, Ref(p))
+  du.x[2] .= ∂ₜln_r_i.(ln_r_i, mean_s_i, fluct_s_w_i, Ref(p))
+
+  inv_τ = -(1 / p.τ_s_w + 1 / p.τ_ε_s_w)
+
+  var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩",  var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" = linear_conditional_condensation_rate_factors(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w, mean_s_w, mean_s_i, p)
+  
+  du.x[3] .= inv_τ .* fluct_s_w_w .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w_w .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w_w
+  du.x[4] .= inv_τ .* fluct_s_w_i .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w_i .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w_i
+  du.x[5] .= inv_τ .* fluct_s_w   .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w   .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w
 end
 
 
@@ -728,11 +763,15 @@ The fluctuating conditional condensation and deposition rates are
 
 Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively.
 """
-function simulate_nonstationary_langevin_model(;parameters, t_max, dt_save, dt = nothing, adaptive = true, progress = false, progress_steps = 1000)
+function simulate_nonstationary_langevin_model(;parameters, t_max, dt_save, fast_condensation_model = false, dt = nothing, adaptive = true, progress = false, progress_steps = 1000)
   u_0 = ArrayPartition(log.(parameters.r_w_initial), log.(parameters.r_i_initial), parameters.fluct_s_w_w_initial, parameters.fluct_s_w_i_initial, parameters.fluct_s_w_initial)
   t_span = (0.0, t_max)
 
-  prob = SDEProblem(drift_nSLM!, diffusion_nSLM!, u_0, t_span, parameters)
+  prob = if fast_condensation_model
+    SDEProblem(drift_nSLM_fast!, diffusion_nSLM!, u_0, t_span, parameters)
+  else
+    SDEProblem(drift_nSLM!, diffusion_nSLM!, u_0, t_span, parameters)
+  end
 
   if !adaptive && isnothing(dt)
     throw(ArgumentError("dt must be provided when adaptive = false"))
