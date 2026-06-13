@@ -290,9 +290,10 @@ for this Model" step; the user-facing System stays purely physical.
 
 Because every rung realizes the same `System`, the rungs are oracles for one another — which is at once
 the research program and the test strategy. The Langevin model should reduce to the parcel model in the
-appropriate limit; the analytic glaciation-time formulas in the literature (Mazin; Korolev–Mazin;
-Pinsky–Khain–Korolev; and ours) are independent oracles for the parcel ODE; and "run the statistical
-model for the conditions of a given DNS" becomes a regression test. The architecture makes cross-model
+appropriate limit; the warm (no-ice) parcel has a known closed-form analytical solution — an *exact*
+oracle for the single-phase ODE; published analytic glaciation-time formulas are independent oracles for
+the mixed-phase parcel ODE; and "run the statistical model for the conditions of a given DNS" becomes a
+regression test. The architecture makes cross-model
 comparison a built-in, not a separate study — and an observer defined once (§7) runs on every rung, so
 the compared outputs are like-for-like.
 
