@@ -20,9 +20,10 @@ behind them. Match that notation in code and docstrings.
 GBGCloudPhysics simulates the microphysics of **mixed-phase clouds**: coexisting water droplets and ice
 particles in a turbulent, moist air parcel (which may be sub- or supersaturated — typically
 water-subsaturated while ice-supersaturated). Its defining ambition is **one physical system, many
-models** — the *same* scenario studied at a hierarchy of **levels of description**, from a 0-D parcel
-ODE, through stochastic (Langevin) models, to a 3-D pseudospectral DNS, and later LES. The field/DNS
-layer is built on [GBGPeriodicFields.jl](https://github.com/GrigorySarnitsky/GBGPeriodicFields.jl) (§9).
+models** — the *same* scenario studied at a hierarchy of **levels of description**, from fine to coarse:
+a 3-D pseudospectral **DNS** (and, later, **LES**), through the stochastic (Langevin) models, down to
+the 0-D parcel ODE. The field/DNS layer is built on
+[GBGPeriodicFields.jl](https://github.com/GrigorySarnitsky/GBGPeriodicFields.jl) (§9).
 
 ## 2. The central principle: two orthogonal axes
 
