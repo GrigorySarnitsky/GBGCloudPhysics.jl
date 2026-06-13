@@ -36,34 +36,31 @@ using Test
     @test haskey(mid, :s_w) && haskey(mid, :s_i)
   end
 
-  # Warm (no-ice) parcel: exact analytic oracles, with no updraft. (1) The supersaturation
-  # invariant fixes the equilibrium the droplets relax to: ⟨s_w⟩ → 0 and ⟨r_w⟩ → r_w_inf.
-  # (2) Full trajectory — the time as a function of mean radius, from quadrature of the
-  # reduced 1-D ODE  dt = ⟨r_w⟩ d⟨r_w⟩ / (A_3,w (s_w_inv − A_2,w ⟨q_w⟩)),  with
-  # ⟨q_w⟩ = (4/3)π (ρ_w/ρ_0) n_w ⟨r_w⟩³,  must reproduce the solver's time at every point.
-  @testset "warm cloud: equilibrium + full trajectory (exact)" begin
+  # Warm (no-ice) parcel: exact analytic oracles, no updraft.
+  # (1) The supersaturation invariant fixes the equilibrium the droplets relax to:
+  #     ⟨s_w⟩ → 0 and ⟨r_w⟩ → R, the equilibrium radius (R³ = s_w_inv / (A_2,w C),
+  #     C = (4/3)π (ρ_w/ρ_0) n_w).
+  # (2) Full trajectory — the closed-form time t(⟨r_w⟩) reproduces the solver's time at every
+  #     point. This is Pinsky et al. (2016, ACP, "Homogeneous mixing", eq. 20), dimensionalised;
+  #     the derivation and the correction to our notes are in
+  #     inspiration/warm_cloud_solution_corrected.tex.
+  @testset "warm cloud: equilibrium + full-trajectory closed form (exact)" begin
     wmp = parcel_model_parameters(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, u_vert = 0.0,
       s_w = 0.01, n_w = 20e6, n_i = 0.0, r_w = 5e-6, r_i = 1e-6)
     wms = simulate_parcel_model(parameters = wmp, stop_condition = :t_max, t_max = 3000.0)
     q = wms.parameters
     C = (4/3) * π * q.ρ_w / q.ρ_0 * q.n_w
+    R = (q.s_w_inv / (q.A_2_w * C))^(1/3)          # equilibrium radius
 
-    r_w_inf = (q.s_w_inv / (q.A_2_w * C))^(1/3)
-    @test wms.s_w[end] ≈ 0.0     atol = 1e-8
-    @test wms.r_w[end] ≈ r_w_inf rtol = 1e-6
+    @test wms.s_w[end] ≈ 0.0 atol = 1e-8
+    @test wms.r_w[end] ≈ R   rtol = 1e-6
 
-    g(r) = r / (q.A_3_w * (q.s_w_inv - q.A_2_w * C * r^3))
-    function t_of_r(r0, r1; n = 40000)             # Simpson quadrature of the reduced ODE
-      h = (r1 - r0) / n
-      s = g(r0) + g(r1)
-      for i in 1:(n - 1)
-        s += (iseven(i) ? 2 : 4) * g(r0 + i * h)
-      end
-      return s * h / 3
-    end
-    r0 = wms.r_w[1]
+    # t − t0 = ζ(⟨r_w⟩) − ζ(⟨r_w⟩(0))
+    ζ(r) = R^2 / (6 * q.A_3_w * q.s_w_inv) *
+      (log((r^2 + R * r + R^2) / (R - r)^2) - 2 * sqrt(3) * atan((2r + R) / (sqrt(3) * R)))
+    ζ0 = ζ(wms.r_w[1])
     for T in (5.0, 20.0, 50.0, 80.0)               # transient, before equilibrium
-      @test t_of_r(r0, wms(T).r_w) ≈ T rtol = 1e-4
+      @test ζ(wms(T).r_w) - ζ0 ≈ T rtol = 1e-4
     end
   end
 end
