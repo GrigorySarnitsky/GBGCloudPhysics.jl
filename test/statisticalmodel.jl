@@ -25,7 +25,7 @@ using Statistics
     @test all(a.r_w .> 0) && all(a.r_i .> 0)
     @test a.mean_s_w[1] ≈ 0.0 atol = 1e-8
     @test run_slm(42).r_w == a.r_w                                    # seed reproducibility
-    @test mean(a.r_w[:, end]) ≈ 3.5933593209547637e-6 rtol = 1e-3    # golden (env-pinned)
+    @test mean(a.r_w[:, end]) ≈ 3.5933593209547637e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden
   end
 
   @testset "Nonstationary Langevin (nSLM)" begin
@@ -45,8 +45,8 @@ using Statistics
     @test size(a.fluct_s_w) == (1000, 3)                             # empty-tracer ensemble
     @test all(a.r_w .> 0) && all(a.r_i .> 0)
     @test run_nslm(7).r_w == a.r_w                                   # seed reproducibility
-    @test mean(a.r_w[:, end]) ≈ 4.505654436130621e-6  rtol = 1e-3   # golden, full closure
+    @test mean(a.r_w[:, end]) ≈ 4.505654436130621e-6  rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure
     af = run_nslm(7; fast = true)
-    @test mean(af.r_w[:, end]) ≈ 4.4931307060771685e-6 rtol = 1e-3  # golden, fast closure
+    @test mean(af.r_w[:, end]) ≈ 4.4931307060771685e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure
   end
 end

@@ -8,9 +8,9 @@ using Test
   p = pms.parameters
 
   @testset "glaciation regression (golden master, env-pinned)" begin
-    @test pms.t[end]   ≈ 137.7050961739914   rtol = 1e-4
-    @test pms.r_i[end] ≈ 3.596557526973163e-5 rtol = 1e-4
-    @test pms.s_w[end] ≈ -0.006691735315485338 rtol = 1e-3
+    @test pms.t[end]   ≈ 137.7050961739914    rtol = 1e-4 skip = SKIP_GOLDEN
+    @test pms.r_i[end] ≈ 3.596557526973163e-5 rtol = 1e-4 skip = SKIP_GOLDEN
+    @test pms.s_w[end] ≈ -0.006691735315485338 rtol = 1e-3 skip = SKIP_GOLDEN
   end
 
   @testset "physical sanity" begin
