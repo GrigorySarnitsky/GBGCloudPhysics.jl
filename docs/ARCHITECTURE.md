@@ -15,7 +15,7 @@ the terse operational summary; this file carries the reasoning and an append-onl
 ## 1. What this models, and the goal
 
 **The physics in brief.** A *cloud parcel* is a small blob of cloudy air, uniform enough to describe by
-a handful of bulk quantities. In a **mixed-phase cloud** (roughly $-38$ to $0\,^\circ\mathrm{C}$)
+a handful of bulk quantities. In a **mixed-phase cloud** (roughly $-38$ to $0 ^\circ\mathrm{C}$)
 supercooled liquid **droplets** and **ice crystals** coexist. Particle growth is driven by the
 **supersaturation** — the fractional excess of water vapor over its saturation value: positive
 supersaturation grows particles, negative (subsaturation) evaporates them. We write it $s_\mathrm{w}$
@@ -67,7 +67,7 @@ The enabling fact — which follows from how the coarse models are *derived* fro
 A droplet's radius $r$ grows as vapor diffuses to its surface. To a good approximation
 
 ```math
-\frac{\mathrm{d}\,r^{2}}{\mathrm{d}t} \;=\; 2\,A_{3}\,a_{3}(r)\,\bigl(s_\mathrm{w} - s_\mathrm{K}(r)\bigr),
+\frac{\mathrm{d} r^{2}}{\mathrm{d}t}  =  2 A_{3} a_{3}(r) \bigl(s_\mathrm{w} - s_\mathrm{K}(r)\bigr),
 ```
 
 where $A_{3}$ is a **growth coefficient** fixed by the vapor diffusivity, the latent heat, and the
@@ -78,7 +78,7 @@ and *lowered* by dissolved solute (the **Köhler** effect). Ice obeys an analogo
 this per-particle law is identical on every rung — what differs is only the supersaturation the particle
 *sees*:
 
-- the parcel mean $\langle s_\mathrm{w}\rangle$ (parcel model), where $\langle\,\cdot\,\rangle$ is an
+- the parcel mean $\langle s_\mathrm{w}\rangle$ (parcel model), where $\langle \cdot \rangle$ is an
   average over the parcel;
 - the mean plus a fluctuation, $\langle s_\mathrm{w}\rangle + s_\mathrm{w}'$ (Langevin models);
 - the fully resolved field value $s_\mathrm{w}(\mathbf{x}_\alpha)$ at particle $\alpha$'s location (DNS).
@@ -142,7 +142,7 @@ radius.) Properties that make this the right core:
   O(processes × models).
 - **Mass via capacitance.** Growth is written for the particle's **mass** $m$ through its
   **capacitance** $C$ — a geometric factor that equals the radius for a sphere ($C = r$) and generalizes
-  to non-spherical ice: $\mathrm{d}m/\mathrm{d}t = 4\pi\,C\,A_{3}'\,s$. The spherical-radius law above is
+  to non-spherical ice: $\mathrm{d}m/\mathrm{d}t = 4\pi C A_{3}' s$. The spherical-radius law above is
   the special case; writing growth this way lets ice **habit** (crystal shape) enter later without
   disturbing it.
 - **Open to extension.** A user can define a new correction type that implements the interface; it
@@ -266,7 +266,7 @@ for this Model" step; the user-facing System stays purely physical.
      stops the run at glaciation) or an `SDEProblem` (SLM/nSLM), with output saved at a chosen interval
      and adaptive steps.
    - **DNS / LES** run a **bespoke pseudospectral loop** on GBGPeriodicFields: the linear diffusion term
-     is advanced exactly by an integrating factor $\exp(-\nu\,|\mathbf{k}|^{2}\,\Delta t)$ (with $\nu$ the
+     is advanced exactly by an integrating factor $\exp(-\nu |\mathbf{k}|^{2} \Delta t)$ (with $\nu$ the
      viscosity, $\mathbf{k}$ the spatial wavenumber, $\Delta t$ the step), the nonlinear advection by an
      explicit, de-aliased Runge–Kutta step, the particles by advecting them along the interpolated
      velocity, and the two-way vapor exchange by scattering condensation back to the fields, each step.
