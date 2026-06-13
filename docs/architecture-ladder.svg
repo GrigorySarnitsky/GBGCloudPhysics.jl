@@ -1,79 +1,108 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 580" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 600" font-family="'Comic Sans MS', 'Segoe Print', 'Helvetica Rounded', Helvetica, Arial, sans-serif">
   <defs>
-    <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto-start-reverse">
-      <path d="M0,0 L9,4.5 L0,9 z" fill="#9aa3b2"/>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf5ff"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <marker id="ah" markerWidth="10" markerHeight="10" refX="7" refY="5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#8aa0c0"/>
     </marker>
-    <marker id="vh" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto-start-reverse">
-      <path d="M0,0 L9,4.5 L0,9 z" fill="#444"/>
+    <marker id="vh" markerWidth="11" markerHeight="11" refX="7.5" refY="5.5" orient="auto-start-reverse">
+      <path d="M0,1 L10,5.5 L0,10 z" fill="#5a6275"/>
     </marker>
   </defs>
 
-  <rect x="0" y="0" width="820" height="580" fill="#ffffff"/>
+  <rect x="0" y="0" width="840" height="600" fill="url(#sky)"/>
+  <!-- ground (the foundation) -->
+  <rect x="0" y="558" width="840" height="42" fill="#d7ecc0"/>
+  <path d="M0,558 Q210,548 420,558 T840,558 L840,562 L0,562 z" fill="#c4e2a6"/>
 
-  <text x="410" y="34" text-anchor="middle" font-size="21" font-weight="700" fill="#2b2b2b">One system, many models — a ladder of descriptions</text>
+  <text x="420" y="36" text-anchor="middle" font-size="23" font-weight="700" fill="#2b3550">One system, every rung — the ladder of cloud models</text>
 
-  <!-- cloud doodle -->
+  <!-- ladder rails (hand-drawn wobble) + feet -->
+  <g stroke="#b5814f" stroke-width="11" fill="none" stroke-linecap="round">
+    <path d="M300,92 C295,210 305,400 300,556"/>
+    <path d="M608,92 C613,210 603,400 608,556"/>
+    <line x1="300" y1="556" x2="286" y2="582"/>
+    <line x1="608" y1="556" x2="622" y2="582"/>
+  </g>
+
+  <!-- rungs: top = coarsest (Parcel), bottom = DNS foundation -->
   <g>
-    <ellipse cx="120" cy="64" rx="30" ry="16" fill="#dceafb"/>
-    <circle cx="104" cy="58" r="13" fill="#dceafb"/>
-    <circle cx="132" cy="54" r="16" fill="#dceafb"/>
-    <circle cx="116" cy="62" r="2.2" fill="#5878a8"/>
-    <circle cx="132" cy="60" r="2.2" fill="#5878a8"/>
-    <path d="M112,68 Q123,76 134,68" stroke="#5878a8" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <rect x="300" y="118" width="308" height="64" rx="14" fill="#ef9d4e"/>
+    <text x="454" y="146" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">Parcel</text>
+    <text x="454" y="166" text-anchor="middle" font-size="11" fill="#fff1e2">well-mixed means · ODE</text>
+
+    <rect x="300" y="238" width="308" height="64" rx="14" fill="#46b394"/>
+    <text x="454" y="266" text-anchor="middle" font-size="17" font-weight="700" fill="#ffffff">SLM · nSLM</text>
+    <text x="454" y="286" text-anchor="middle" font-size="11" fill="#e9f8f2">particle ensemble · SDE</text>
+
+    <rect x="300" y="358" width="308" height="64" rx="14" fill="#5aa0e0"/>
+    <text x="454" y="386" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">LES</text>
+    <text x="454" y="406" text-anchor="middle" font-size="11" fill="#eaf3fd">filtered fields + particles · PDE</text>
+
+    <rect x="300" y="478" width="308" height="64" rx="14" fill="#3a55a8"/>
+    <text x="454" y="503" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">DNS</text>
+    <text x="454" y="522" text-anchor="middle" font-size="10.5" fill="#dde6fa">resolved fields + Lagrangian particles · PDE</text>
+    <text x="454" y="536" text-anchor="middle" font-size="9.5" font-style="italic" fill="#c3d0f0">the microscopic foundation</text>
   </g>
 
-  <!-- System box -->
-  <rect x="26" y="214" width="170" height="152" rx="14" fill="#eef0f4" stroke="#9aa3b2" stroke-width="2"/>
-  <text x="111" y="250" text-anchor="middle" font-size="16" font-weight="700" fill="#33394a">SYSTEM</text>
-  <text x="111" y="270" text-anchor="middle" font-size="11" font-style="italic" fill="#5a6275">the physics, once</text>
-  <text x="111" y="296" text-anchor="middle" font-size="11.5" fill="#33394a">phases · growth laws</text>
-  <text x="111" y="316" text-anchor="middle" font-size="11.5" fill="#33394a">reference state</text>
-  <text x="111" y="336" text-anchor="middle" font-size="11.5" fill="#33394a">environment</text>
-  <text x="111" y="386" text-anchor="middle" font-size="10.5" font-style="italic" fill="#7a8294">realized by every rung →</text>
-
-  <!-- ladder rails -->
-  <rect x="292" y="92" width="12" height="420" rx="6" fill="#b07a4f"/>
-  <rect x="596" y="92" width="12" height="420" rx="6" fill="#b07a4f"/>
-
-  <!-- arrows: System feeds every rung -->
-  <g stroke="#9aa3b2" stroke-width="2" fill="none">
-    <line x1="198" y1="250" x2="290" y2="140" marker-end="url(#ah)"/>
-    <line x1="198" y1="276" x2="290" y2="240" marker-end="url(#ah)"/>
-    <line x1="198" y1="304" x2="290" y2="340" marker-end="url(#ah)"/>
-    <line x1="198" y1="330" x2="290" y2="440" marker-end="url(#ah)"/>
+  <!-- closure labels: climbing up coarse-grains -->
+  <g text-anchor="middle" font-size="11.5" font-style="italic" fill="#5b6470">
+    <text x="454" y="214">↑ well-mixed · monodisperse</text>
+    <text x="454" y="334">↑ Langevin mixing + ensemble</text>
+    <text x="454" y="454">↑ spatial filter</text>
   </g>
 
-  <!-- rungs -->
+  <!-- the System, as a friendly cloud feeding every rung -->
   <g>
-    <rect x="298" y="108" width="304" height="64" rx="12" fill="#4f74c9"/>
-    <text x="450" y="135" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">DNS</text>
-    <text x="450" y="155" text-anchor="middle" font-size="11" fill="#eaf0fb">resolved fields + Lagrangian particles · PDE</text>
-
-    <rect x="298" y="208" width="304" height="64" rx="12" fill="#5fa0d8"/>
-    <text x="450" y="235" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">LES</text>
-    <text x="450" y="255" text-anchor="middle" font-size="11" fill="#eef5fc">filtered fields + particles · PDE</text>
-
-    <rect x="298" y="308" width="304" height="64" rx="12" fill="#4fb08a"/>
-    <text x="450" y="335" text-anchor="middle" font-size="17" font-weight="700" fill="#ffffff">SLM · nSLM</text>
-    <text x="450" y="355" text-anchor="middle" font-size="11" fill="#ecf7f2">particle ensemble · SDE</text>
-
-    <rect x="298" y="408" width="304" height="64" rx="12" fill="#e08a4f"/>
-    <text x="450" y="435" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">Parcel</text>
-    <text x="450" y="455" text-anchor="middle" font-size="11" fill="#fcefe4">well-mixed means · ODE</text>
+    <ellipse cx="138" cy="300" rx="74" ry="42" fill="#ffffff" stroke="#bcd0ea" stroke-width="2"/>
+    <circle cx="92" cy="296" r="30" fill="#ffffff" stroke="#bcd0ea" stroke-width="2"/>
+    <circle cx="170" cy="284" r="36" fill="#ffffff" stroke="#bcd0ea" stroke-width="2"/>
+    <circle cx="138" cy="276" r="30" fill="#ffffff" stroke="#bcd0ea" stroke-width="2"/>
+    <!-- patch interior seams -->
+    <ellipse cx="138" cy="300" rx="70" ry="36" fill="#ffffff"/>
+    <!-- face -->
+    <circle cx="126" cy="292" r="3" fill="#3a55a8"/>
+    <circle cx="152" cy="292" r="3" fill="#3a55a8"/>
+    <path d="M122,304 Q139,316 156,304" stroke="#3a55a8" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <text x="138" y="338" text-anchor="middle" font-size="13" font-weight="700" fill="#33394a">the System</text>
+    <text x="138" y="355" text-anchor="middle" font-size="9.5" fill="#5a6275">phases · growth laws ·</text>
+    <text x="138" y="368" text-anchor="middle" font-size="9.5" fill="#5a6275">reference state · environment</text>
+  </g>
+  <!-- speech bubble -->
+  <g>
+    <rect x="40" y="150" width="186" height="50" rx="14" fill="#fff7e6" stroke="#e6b96b" stroke-width="2"/>
+    <path d="M150,198 L162,222 L172,200 z" fill="#fff7e6" stroke="#e6b96b" stroke-width="2"/>
+    <text x="133" y="172" text-anchor="middle" font-size="12" font-weight="700" fill="#9a6a17">same physics —</text>
+    <text x="133" y="189" text-anchor="middle" font-size="12" font-weight="700" fill="#9a6a17">every rung!</text>
+  </g>
+  <!-- arrows: System feeds each rung -->
+  <g stroke="#8aa0c0" stroke-width="2" fill="none" stroke-dasharray="5 4">
+    <line x1="206" y1="286" x2="296" y2="150" marker-end="url(#ah)"/>
+    <line x1="212" y1="298" x2="296" y2="270" marker-end="url(#ah)"/>
+    <line x1="212" y1="312" x2="296" y2="390" marker-end="url(#ah)"/>
+    <line x1="206" y1="322" x2="296" y2="510" marker-end="url(#ah)"/>
   </g>
 
-  <!-- closure labels between rungs -->
-  <g text-anchor="middle" font-size="11" font-style="italic" fill="#6b7280">
-    <text x="450" y="193">↓ spatial filter</text>
-    <text x="450" y="293">↓ Langevin mixing + ensemble closure</text>
-    <text x="450" y="393">↓ well-mixed · monodisperse</text>
+  <!-- resolved particles sitting on the foundation (cartoon droplet + snowflake) -->
+  <g>
+    <path d="M662,512 C672,524 678,532 662,544 C646,532 652,524 662,512 z" fill="#5aa0e0" stroke="#3a6fb0" stroke-width="1.5"/>
+    <circle cx="658" cy="532" r="1.6" fill="#13315e"/>
+    <circle cx="667" cy="532" r="1.6" fill="#13315e"/>
+    <path d="M656,537 Q662,541 668,537" stroke="#13315e" stroke-width="1.3" fill="none" stroke-linecap="round"/>
+  </g>
+  <g stroke="#7fb4e6" stroke-width="2.4" stroke-linecap="round">
+    <line x1="704" y1="516" x2="704" y2="546"/>
+    <line x1="690" y1="524" x2="718" y2="538"/>
+    <line x1="690" y1="538" x2="718" y2="524"/>
   </g>
 
-  <!-- resolution axis on the right -->
-  <line x1="700" y1="116" x2="700" y2="464" stroke="#444" stroke-width="2" marker-start="url(#vh)" marker-end="url(#vh)"/>
-  <text x="700" y="94" text-anchor="middle" font-size="11.5" font-weight="700" fill="#444">more resolved</text>
-  <text x="700" y="108" text-anchor="middle" font-size="10.5" fill="#777">(costly)</text>
-  <text x="700" y="482" text-anchor="middle" font-size="11.5" font-weight="700" fill="#444">more reduced</text>
-  <text x="700" y="496" text-anchor="middle" font-size="10.5" fill="#777">(cheaper)</text>
-  <text x="744" y="290" text-anchor="middle" font-size="11" font-style="italic" fill="#8a91a0" transform="rotate(90 744 290)">each step down adds a closure</text>
+  <!-- resolution axis (flipped): top coarse/cheap, bottom fine/costly -->
+  <line x1="784" y1="124" x2="784" y2="540" stroke="#5a6275" stroke-width="2" marker-start="url(#vh)" marker-end="url(#vh)"/>
+  <text x="784" y="104" text-anchor="middle" font-size="11.5" font-weight="700" fill="#5a6275">coarser</text>
+  <text x="784" y="118" text-anchor="middle" font-size="10" fill="#8a91a0">(cheaper)</text>
+  <text x="784" y="556" text-anchor="middle" font-size="11.5" font-weight="700" fill="#5a6275">finer</text>
+  <text x="784" y="570" text-anchor="middle" font-size="10" fill="#8a91a0">(costlier)</text>
+  <text x="820" y="332" text-anchor="middle" font-size="11" font-style="italic" fill="#8a91a0" transform="rotate(90 820 332)">climb up = coarse-grain</text>
 </svg>

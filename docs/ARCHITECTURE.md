@@ -31,13 +31,14 @@ layer is built on [GBGPeriodicFields.jl](https://github.com/GrigorySarnitsky/GBG
 Cloud modeling varies along two axes that must stay independent:
 
 - **Level of description — the `Model`.** *How* the system is discretized and evolved. We picture the
-  levels as a **ladder**, and one **rung** of it is one level — one `Model`. Most-resolved (top) to
-  most-reduced (bottom): **DNS** (microscopic Navier–Stokes + resolved supersaturation field +
-  Lagrangian particles) → **LES** (filtered) → **nSLM / SLM** (parcel-averaged statistical models) →
-  **ParcelModel** (well-mixed, monodisperse ODEs). Each rung is reached from the one above by a
-  **closure**: spatial filtering (LES); a Langevin model of how supersaturation fluctuations mix and
-  decorrelate along particle trajectories (the statistical models); the well-mixed and monodisperse
-  assumptions (the parcel ODEs).
+  levels as a **ladder** standing on its microscopic foundation, and one **rung** of it is one level —
+  one `Model`. From the foundation (bottom) upward — most-resolved to most-reduced — **DNS** (microscopic
+  Navier–Stokes + resolved supersaturation field + Lagrangian particles), then **LES** (filtered),
+  **nSLM / SLM** (parcel-averaged statistical models), up to **ParcelModel** (well-mixed, monodisperse
+  ODEs) at the top. Each rung is reached from the one **below** it by a **closure** — climbing the ladder
+  coarse-grains: spatial filtering (DNS → LES); a Langevin model of how supersaturation fluctuations mix
+  and decorrelate along particle trajectories (→ the statistical models); the well-mixed and monodisperse
+  assumptions (→ the parcel ODEs).
 - **Physics — the processes.** *What* is being solved: which processes are active and how each is
   modeled. Droplet/ice growth with optional Köhler, Kelvin, kinetic/accommodation corrections; the
   supersaturation source from vertical motion; later sedimentation, collision–coalescence, charge,
@@ -205,6 +206,34 @@ coefficients, and the environmental forcing. Naming the models after the rungs k
 physical, not arbitrary. The derived-parameter precomputation (A-coefficients, `s_w_inv`, `ln_r_min`) is
 an internal "compile the System for this Model" step; the user-facing System stays purely physical.
 
+### Evaluation: compile → integrate → observe
+
+`simulate(model, system; tspan, …)` runs in three stages.
+
+1. **Compile.** `(System, Model)` lowers to an internal `Problem`: the concrete SoA state containers, the
+   precomputed coefficients (A-parameters, `s_w_inv`, `ln_r_min`), and the right-hand side. The user
+   never writes it.
+2. **Integrate.** Time-stepping, by rung:
+   - **0-D rungs** delegate to **SciML** — an `ODEProblem` (parcel; stiff solver + a glaciation
+     `terminate!` callback) or `SDEProblem` (SLM/nSLM; SRA2 / SRIW1), with `saveat` and adaptivity.
+   - **DNS / LES** run a **bespoke pseudospectral loop** on GBGPeriodicFields: an integrating factor
+     `exp(−ν|k|²Δt)` for the linear term, a dealiased explicit Runge–Kutta for advection
+     (`spectral_cutoff`), particle advection (`interpolate` u), and the two-way coupling (`anterpolate`
+     condensation) each step. We deliberately do **not** force the field+particle PDE through SciML's
+     vector-state integrator (decision 10); the rungs share only the `simulate` verb and the observer
+     interface below.
+3. **Observe.** Output is an **observer** layer: declared reductions of the state, evaluated during the
+   run at a chosen cadence (with optional full snapshots). The *same* observer — mean radius, `τ_gl`,
+   energy spectrum, ⟨s_w ∣ Δ_i⟩, RDF, … — runs on every rung, so cross-model outputs are directly
+   comparable (§8). For the 0-D rungs the natural observer just records the small state each `saveat`,
+   returned as a callable, interpolating `Solution` (today's pattern); for DNS the field history cannot
+   be stored, so observers are how anything comes out at all.
+
+   The *catalogue* of diagnostics and the (potentially advanced) statistics processing are **deferred to
+   a separate module** — a `Diagnostics`/`Statistics` layer, specified later. The architecture fixes only
+   the **hook**: the integrator exposes the current state at a cadence and observers consume it; *what*
+   they compute is open (decision 11).
+
 ## 8. A design payoff: cross-model validation
 
 Because every rung realizes the same `System`, the rungs are oracles for each other — simultaneously the
@@ -284,3 +313,10 @@ them.*
    `T <: AbstractFloat`, chosen per run and preserved end-to-end — `Float32` for GPU throughput,
    `Float64` for CPU reference accuracy; no precision mixing within a run; element-type preservation is
    a tested invariant. (§4, §6)
+10. **Evaluation pipeline: compile → integrate → observe.** 0-D rungs delegate to SciML; DNS/LES use a
+    bespoke pseudospectral loop on GBGPeriodicFields, *not* forced through SciML's vector-state
+    integrator. Rungs share only the `simulate` verb and the observer interface. (§7)
+11. **Output via observers; statistics in a separate module (deferred).** Output is declared reductions
+    accumulated during the run; the same observer runs on every rung (comparable cross-model outputs).
+    The diagnostics catalogue + advanced statistics processing live in a separate module, specified
+    later. (§7)
