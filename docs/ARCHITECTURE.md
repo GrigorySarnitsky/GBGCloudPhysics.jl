@@ -344,7 +344,7 @@ implemented:
 
 Discipline: **wide interfaces, narrow implementations** — introduce an interface seam only where at
 least two concrete implementations are actually named (decision 6). Water and ice stay explicit; there
-is no arbitrary-$N$-phase framework.
+is no framework for an arbitrary number of phases.
 
 ## 12. Decision log
 
