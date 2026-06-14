@@ -3,36 +3,20 @@
 ## Modules
 
 ```@autodocs
-Modules = [GBGCloudPhysics.StatisticalModel]
+Modules = [GBGCloudPhysics.StatisticalModels]
 Order   = [:module]
 ```
 
-## Stationary Langeving model
+## Types
 
-### Types
-
-```@docs
-GBGCloudPhysics.StatisticalModel.StationaryLangevinModelSolution 
+```@autodocs
+Modules = [GBGCloudPhysics.StatisticalModels]
+Order   = [:type]
 ```
 
-### Functions
+## Functions
 
-```@docs
-GBGCloudPhysics.StatisticalModel.stationary_langevin_model_parameters 
-GBGCloudPhysics.StatisticalModel.simulate_stationary_langevin_model
-```
-
-## Nonstationary Langeving model
-
-### Types
-
-```@docs
-GBGCloudPhysics.StatisticalModel.NonStationaryLangevinModelSolution 
-```
-
-### Functions
-
-```@docs
-GBGCloudPhysics.StatisticalModel.nonstationary_langevin_model_parameters 
-GBGCloudPhysics.StatisticalModel.simulate_nonstationary_langevin_model
+```@autodocs
+Modules = [GBGCloudPhysics.StatisticalModels]
+Order   = [:function]
 ```

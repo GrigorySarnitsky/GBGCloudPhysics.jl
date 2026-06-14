@@ -8,8 +8,8 @@ export thermodynamic_parameters,
        growth_rate, equilibrium_supersaturation, kinetic_factor,
        ReferenceState, Population, CloudSystem,
        ParcelModel, simulate, ParcelSolution,
-       stationary_langevin_model_parameters,    simulate_stationary_langevin_model,
-       nonstationary_langevin_model_parameters, simulate_nonstationary_langevin_model
+       StationaryLangevin, NonstationaryLangevin,
+       StationaryLangevinSolution, NonstationaryLangevinSolution
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -25,8 +25,8 @@ include("ParcelModel.jl")
 using .ParcelModels: ParcelModel, ParcelSolution
 
 include("StatisticalModel.jl")
-using .StatisticalModel: stationary_langevin_model_parameters,    simulate_stationary_langevin_model,
-                         nonstationary_langevin_model_parameters, simulate_nonstationary_langevin_model
+using .StatisticalModels: StationaryLangevin, NonstationaryLangevin,
+                          StationaryLangevinSolution, NonstationaryLangevinSolution
 
 
 end # module GBGCloudPhysics

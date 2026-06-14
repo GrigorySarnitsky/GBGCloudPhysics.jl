@@ -16,7 +16,7 @@ A substantial refactor is underway. **Read `docs/ARCHITECTURE.md` before any str
 
 Target architecture in one breath: two orthogonal axes — a **`System`** (the representation-independent physical scenario: phases, their constitutive laws, reference state, environment) and a **`Model`** (the level of description, one rung of the ladder: ParcelModel → SLM/nSLM → DNS → LES) — over a **shared, representation-independent constitutive core** (pure per-particle laws: growth + composable Köhler/Kelvin/kinetic corrections). Laws **query** an air/particle state interface (so richer state — `(q_v, T)` air, ice habit, charge, chemistry — slots in later); particle state is **SoA, population-typed**. DNS/LES build on GBGPeriodicFields (the condensation kernel G = `interpolate`/`anterpolate`).
 
-Until each rung is ported onto this core, the current `ParcelModel` / `StatisticalModel` code described below is **retained as the validated regression oracle** — it is not the target shape.
+The 0-D rungs are now realized on this core: **`ParcelModel`**, **`StationaryLangevin`** and **`NonstationaryLangevin`** are all `simulate(model, system)` methods over the shared `Processes` (constitutive) + `Systems` (declarative) core; **DNS** and **LES** remain to be built. The old two-step `*_parameters` / `simulate_*` API has been retired; the regression oracle is now the captured **golden-master values + analytic oracles** in `test/`, not a parallel copy of the old code.
 
 ## Commands
 
@@ -24,41 +24,45 @@ Julia ≥ 1.10 (currently developed on 1.12). `Manifest.toml` is gitignored, so 
 
 - **Instantiate the package env:** `julia --project=. -e 'using Pkg; Pkg.instantiate()'`
 - **Use it interactively:** `julia --project=.` then `using GBGCloudPhysics` (or `]activate .` from the REPL).
-- **Build docs** (the only CI check): instantiate the docs env once — from `docs/`, run `julia`, then `]activate .` and `]instantiate` — then build with `julia --project=docs docs/make.jl`. `make.jl` activates `docs/` itself and deletes stray `.ipynb_checkpoints` before building.
-- **Tests:** there is no test suite yet (no `test/`, no test dependency). The docstring `# Example` blocks are plain ` ```julia ` blocks (not `jldoctest`), so the doc build does **not** execute them; they also rely on `Plots`, `PGFPlotsX`, `LaTeXStrings`, and `TerminalLoggers`, which are *not* package dependencies — add them to a scratch environment to run an example as a smoke test.
+- **Run the tests:** `julia --project=. -e 'using Pkg; Pkg.test()'`. `test/runtests.jl` includes `parcelmodel.jl`, `statisticalmodel.jl`, `processes.jl`, `aqua.jl`. Golden-master *values* (solver/RNG-dependent) are skipped when the `CI` env var is set (`SKIP_GOLDEN`); the environment-robust oracles always run. The suite is small — to iterate on one file, just re-run `Pkg.test()`.
+- **Build docs:** instantiate once with `julia --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'`, then build with `julia --project=docs docs/make.jl` (`make.jl` activates `docs/` itself and deletes stray `.ipynb_checkpoints`). `makedocs` is **strict** — undocumented exported symbols or broken `@ref`s fail the build, so a new module needs an `api/<Module>.md` page wired into `make.jl`. The docstring `# Example` blocks are plain ` ```julia ` blocks (not `jldoctest`), so the build does **not** execute them; some rely on `Plots`/`LaTeXStrings`, which are *not* package dependencies.
 
-CI (`.github/workflows/docs.yml`) only builds and deploys the docs on push to `master` and on PRs.
+CI: `.github/workflows/CI.yml` runs the test suite (Julia 1.10 and 1); `.github/workflows/docs.yml` builds and deploys the docs on push to `master` and on PRs.
 
 ## Architecture
 
-_This section describes the current, pre-refactor code — the porting **oracle**. The target architecture is in `docs/ARCHITECTURE.md`._
+_This describes the realized architecture for the 0-D rungs. The full spec (incl. DNS/LES) is in `docs/ARCHITECTURE.md`._
 
-One top-level module `GBGCloudPhysics` (`src/GBGCloudPhysics.jl`) that `include`s and re-exports three submodules:
+One top-level module `GBGCloudPhysics` (`src/GBGCloudPhysics.jl`) `include`s and re-exports the submodules, layered bottom-up:
 
-- **`Thermodynamics`** (`src/Thermodynamics.jl`) — physical constants (`R_a`, `c_p`, `ρ_w`, …) and thermodynamic relations as small functions of `(p, T)` / `(q_v, p, T)`: saturation vapor pressures `p_v_w`/`p_v_i`, latent heats `L_w`/`L_i`, diffusivities `ν`/`ϰ`, the supersaturation-equation coefficients `A_1`, `A_2_w`, `A_2_i`, `A_3_w`, `A_3_i`, `A_4`, and supersaturation conversions `s_w`/`s_i`/`q_v`. `thermodynamic_parameters(p_0, T_0, s_w_0)` evaluates all of these at reference (domain-averaged Oberbeck–Boussinesq) values and returns them as a `NamedTuple` — this is the base parameter set every model builds on.
-- **`ParcelModel`** (`src/ParcelModel.jl`) — the classic adiabatic parcel model (ODE).
-- **`StatisticalModel`** (`src/StatisticalModel.jl`) — the **Stationary Langevin Model (SLM)** and **Nonstationary Langevin Model (nSLM)** (SDEs). The single file holds both; they share helpers.
+- **`Thermodynamics`** (`src/Thermodynamics.jl`) — physical constants (`R_a`, `c_p`, `ρ_w`, …) and thermodynamic relations as small functions of `(p, T)` / `(q_v, p, T)`: saturation vapor pressures `p_v_w`/`p_v_i`, latent heats `L_w`/`L_i`, diffusivities `ν`/`ϰ`, the supersaturation-equation coefficients `A_1`, `A_2_w`, `A_2_i`, `A_3_w`, `A_3_i`, `A_4`, and supersaturation conversions `s_w`/`s_i`/`q_v`. `thermodynamic_parameters(p_0, T_0, s_w_0)` evaluates all of these at reference (domain-averaged Oberbeck–Boussinesq) values and returns them as a `NamedTuple` — the base parameter set every model builds on. (Untouched by the refactor; it is the oracle for the constitutive numbers.)
+- **`Processes`** (`src/Processes.jl`) — the **representation-independent constitutive core**. `growth_rate(law, A_3, s, r)` is the pure, broadcastable per-particle growth law; `DiffusionalGrowth{E,K}` composes an optional `equilibrium` term (κ-Köhler/Kelvin via `KöhlerKelvin`) and `kinetic` term (`KineticCorrection`), each disabled by `nothing` (Nothing-dispatch, compile-time, zero cost). Bare `DiffusionalGrowth()` = `2·A_3·s`, matching the validated models. Called identically by every rung (parcel on means, SDE on per-particle arrays).
+- **`Systems`** (`src/Systems.jl`) — the **declarative layer**: `ReferenceState`, `Population(; n, r, growth)`, `CloudSystem(; reference, droplets, ice, u_vert, s_w, r_min)`. A `CloudSystem` is the representation-independent physical scenario — it carries no notion of fidelity. Also defines the shared verb `function simulate end`, which each rung extends.
+- **`ParcelModels`** (`src/ParcelModel.jl`) — the 0-D parcel rung: `ParcelModel`, `ParcelSolution`, `simulate(::ParcelModel, ::CloudSystem; stop_condition, t_max)` (ODE).
+- **`StatisticalModels`** (`src/StatisticalModel.jl`) — the Langevin rungs: `StationaryLangevin`, `NonstationaryLangevin`, their solution types, and `simulate(::StationaryLangevin | ::NonstationaryLangevin, ::CloudSystem; …)` (SDE).
 
-The patterns below cut across modules and matter most when refactoring:
+(Note the file/module name mismatch: `ParcelModel.jl` → `module ParcelModels`, `StatisticalModel.jl` → `module StatisticalModels`.)
 
-### Two-step API: `*_parameters(...)` then `simulate_*(...)`
-Each model exposes exactly two public functions. `*_parameters(; …)` takes keyword arguments of *physical quantities* and returns a `NamedTuple`; `simulate_*(; parameters, …)` takes that tuple plus solver controls and returns a solution object. Keep new models to this shape.
+The patterns below cut across rungs and matter most when refactoring:
+
+### Headline API: build a `CloudSystem`, point a model at it
+The user specifies one `CloudSystem`; every rung realizes it via `simulate(model, system)`. Pointing several models at the *same* `system` is the package's headline capability. Each rung has a private `compile(system)` / `compile_common(...)` that merges `thermodynamic_parameters` with the conserved invariant, concentrations, and growth laws into the SciML parameter `NamedTuple` `p`. Keep new rungs to this shape (a `Model` type + a `simulate` method + a callable solution).
 
 ### Parameters flow as one merged `NamedTuple` `p`
-`*_parameters` calls `thermodynamic_parameters(...)` for the base tuple and `merge`s in model-specific fields. This single `p` is threaded into every right-hand-side function (`get_*`, `∂ₜ*`, `drift_*!`, `diffusion_*!`) as the SciML parameter object, so RHS functions read everything (constants, coefficients, `n_w`, `n_i`, `τ`s, `ln_r_min`, …) off `p.<field>`. Add derived/precomputed quantities here, not inside the RHS.
+`compile` calls `thermodynamic_parameters(...)` for the base tuple and `merge`s in rung-specific fields (concentrations, growth laws, `τ`s, `ln_r_min`, …). This single `p` is threaded into every right-hand-side function (`get_*`, `∂ₜ*`, `drift_*!`, `diffusion_*!`) as the SciML parameter object, so RHS functions read everything off `p.<field>`. Add derived/precomputed quantities here, not inside the RHS.
 
 ### Supersaturation is reconstructed, not integrated
-The parameters constructor precomputes an invariant `s_w_inv` (the conserved combination of mean supersaturation and condensed water/ice). `get_s_w`/`get_mean_s_w` then reconstruct the mean supersaturation at time `t` analytically from `s_w_inv`, the forcing `A_1 g u_vert t`, and the current condensation terms; `get_s_i` follows via `A_4`. **This is why `s_w` is not a state variable** in the ODE/SDE — the supersaturation equation has been integrated in closed form. Preserve this elimination if you rework a RHS.
+`compile` precomputes an invariant `s_w_inv` (the conserved combination of mean supersaturation and condensed water/ice). `get_mean_s_w` then reconstructs the mean supersaturation at time `t` analytically from `s_w_inv`, the forcing `A_1 g u_vert t`, and the current condensation terms; `get_s_i` follows via `A_4`. **This is why `s_w` is not a state variable** in the ODE/SDE — the supersaturation equation has been integrated in closed form. Preserve this elimination if you rework a RHS.
 
 ### Radii are integrated in log-space with an evaporation cutoff
-State holds `ln_r`; outputs exponentiate it. Growth `∂ₜln_r = A_3 · s · exp(−2·ln_r)` is forced to `0` once `ln_r ≤ ln_r_min` (i.e. `r ≤ r_min`, default `1e-8` m) — droplets/ice are then treated as evaporated/sublimated. The parcel model additionally takes a `stop_condition`: `:glaciation` (default) attaches a `DiscreteCallback` that `terminate!`s when the droplet radius reaches the cutoff, vs `:t_max`.
+State holds `ln_r`; outputs exponentiate it. Growth `∂ₜln_r = growth_rate(law, A_3, s, r) · exp(−2·ln_r) / 2` is forced to `0` once `ln_r ≤ ln_r_min` (i.e. `r ≤ r_min`, default `1e-8` m) — droplets/ice are then treated as evaporated/sublimated. For the bare `DiffusionalGrowth()` the `2·` inside `growth_rate` and this `/2` cancel **bitwise**, so the refactor reproduces the old `A_3·s·exp(−2·ln_r)` exactly (this is what keeps the golden masters green). The parcel model additionally takes a `stop_condition`: `:glaciation` (default) attaches a `DiscreteCallback` that `terminate!`s when the droplet radius reaches the cutoff, vs `:t_max`.
 
-### SDE state layout (`ArrayPartition`) and RHS split
-The Langevin models pack state into a `RecursiveArrayTools.ArrayPartition`:
-SLM `u.x = (ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i)`; nSLM appends `fluct_s_w` — "empty tracers" with no condensed phase that sample the Eulerian supersaturation PDF. `drift_*!`/`diffusion_*!` mutate `du.x[k]` in place. SLM's diffusion amplitude is constant (`√(2σ_s_w²/τ_s_w)`); nSLM's is **dynamic**, `√(2·var(tracers)/τ_s_w)`. The nSLM has two closures selected by the `fast_condensation_model` kwarg of `simulate_nonstationary_langevin_model`: the full `drift_nSLM!` (conditional condensation rates via a `KernelDensity` KDE estimate of `⟨r | s_w'⟩`) and the linearized `drift_nSLM_fast!` (`linear_conditional_condensation_rate_factors`, a Gaussian-closure `⟨C' s_w'⟩/⟨s_w'²⟩`).
+### SDE state layout (`ArrayPartition`), ensemble sampling, RHS split
+The Langevin rungs pack state into a `RecursiveArrayTools.ArrayPartition`:
+SLM `u.x = (ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i)`; nSLM appends `fluct_s_w` — "empty tracers" with no condensed phase that sample the Eulerian supersaturation PDF. The particle ensemble is sampled **inside `simulate`** from the monodisperse `Population` (radii via `fill`, initial `s_w'` via `σ_s_w·randn`), so the rungs draw from the global RNG — seed it (`Random.seed!`) before `simulate` for reproducible runs. `drift_*!`/`diffusion_*!` mutate `du.x[k]` in place. SLM's diffusion amplitude is constant (`√(2σ_s_w²/τ_s_w)`); nSLM's is **dynamic**, `√(2·var(tracers)/τ_s_w)`. The nSLM has two closures selected by the `fast_condensation_model` kwarg of `simulate`: the full `drift_nSLM!` (conditional condensation rates via a `KernelDensity` KDE estimate of `⟨r | s_w'⟩`) and the linearized `drift_nSLM_fast!` (`linear_conditional_condensation_rate_factors`, a Gaussian-closure `⟨C' s_w'⟩/⟨s_w'²⟩`).
 
 ### Callable solution structs
-`ParcelModelSolution`, `StationaryLangevinModelSolution`, `NonStationaryLangevinModelSolution` each store post-processed time series (e.g. `t`, `s_w`/`mean_s_w`, `r_w`, `r_i`) **plus** the raw `ode_solution`/`sde_solution` and `parameters`. Their inner constructor takes `(raw_solution, parameters)` and does the post-processing. The structs are themselves callable: `sol(t)` interpolates through the underlying SciML solution and returns a `NamedTuple` of physical variables at `t`.
+`ParcelSolution`, `StationaryLangevinSolution`, `NonstationaryLangevinSolution` each store post-processed time series (e.g. `t`, `s_w`/`mean_s_w`, `r_w`, `r_i`) **plus** the raw `ode_solution`/`sde_solution` and `parameters`. Their inner constructor takes `(raw_solution, parameters)` and does the post-processing. The structs are themselves callable: `sol(t)` interpolates through the underlying SciML solution and returns a `NamedTuple` of physical variables at `t`.
 
 Solvers: parcel → `ROS34PW1a` (stiff, OrdinaryDiffEq, `reltol = 1e-8`); SLM → `SRA2`, nSLM → `SRIW1` (StochasticDiffEq); both SDE solvers use `saveat = dt_save` and an `adaptive`/`dt` switch.
 
