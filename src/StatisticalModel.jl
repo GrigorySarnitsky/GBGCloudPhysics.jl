@@ -89,17 +89,52 @@ distributions are sampled.
 # Example
 
 ```julia
-using GBGCloudPhysics, Random
+using GBGCloudPhysics
+using Plots
+using LaTeXStrings
+using Statistics
+using Logging: global_logger
+using TerminalLoggers: TerminalLogger
+
+global_logger(TerminalLogger())
+
+pgfplotsx()
+
+for command in ["\\\\usepackage{amsmath}"]
+  if command ∉ PGFPlotsX.CUSTOM_PREAMBLE
+    push!(PGFPlotsX.CUSTOM_PREAMBLE, command)
+  end
+end
 
 system = CloudSystem(
   reference = ReferenceState(700e2, 258.15, 0.0),
   droplets  = Population(n = 20e6,  r = 5e-6),
   ice       = Population(n = 0.1e6, r = 1e-6))
 
-Random.seed!(1)
-sol = simulate(StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0),
-               system; t_max = 350.0, dt_save = 1.0, adaptive = false, dt = 0.01)
+sms = @time simulate(
+  StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0),
+  system;
+  t_max = 350,
+  dt_save = 1.0,
+  adaptive = false,
+  dt = 0.01,
+  progress = true,
+)
+
+plot(sms.t, [vec(mean(sms.r_w, dims = 1)), vec(mean(sms.r_i, dims = 1))] / 1e-6, xlabel = L"\$t\$, [s]", size = (640, 480),
+  label = [L"\$\\langle r_\\text{w} \\rangle\$, [\$\\mu\$m]" L"\$\\langle r_\\text{i} \\rangle\$, [\$\\mu\$m]"],
+  xlims = (0, 350), ylims = (0, 60),
+  legend = :topleft,
+)
+
+display(plot!())
+
+savefig("stationary_langevin_solution.svg")
 ```
+
+This should result in the following plot:
+
+![Stationary Langevin Model radii plot](stationary_langevin_solution.svg)
 
 # The Stationary Langevin Model
 
@@ -342,6 +377,56 @@ particles without a condensed phase that track the parcel's supersaturation fiel
 
 As for the SLM, ``N_\\text{w}``, ``N_\\text{i}`` and ``N`` only control sampling quality, not the
 physical particle numbers, which enter through the concentrations ``n_\\text{w}``, ``n_\\text{i}``.
+
+# Example
+
+```julia
+using GBGCloudPhysics
+using Plots
+using LaTeXStrings
+using Statistics
+using Logging: global_logger
+using TerminalLoggers: TerminalLogger
+
+global_logger(TerminalLogger())
+
+pgfplotsx()
+
+for command in ["\\\\usepackage{amsmath}"]
+  if command ∉ PGFPlotsX.CUSTOM_PREAMBLE
+    push!(PGFPlotsX.CUSTOM_PREAMBLE, command)
+  end
+end
+
+system = CloudSystem(
+  reference = ReferenceState(700e2, 258.15, 0.0),
+  droplets  = Population(n = 20e6,  r = 5e-6),
+  ice       = Population(n = 0.1e6, r = 1e-6))
+
+sms = @time simulate(
+  NonstationaryLangevin(N_w = 10^3, N_i = 10^3, N = 10^4, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),
+  system;
+  t_max = 350,
+  dt_save = 1.0,
+  adaptive = false,
+  dt = 0.01,
+  progress = true,
+)
+
+plot(sms.t, [vec(mean(sms.r_w, dims = 1)), vec(mean(sms.r_i, dims = 1))] / 1e-6, xlabel = L"\$t\$, [s]", size = (640, 480),
+  label = [L"\$\\langle r_\\text{w} \\rangle\$, [\$\\mu\$m]" L"\$\\langle r_\\text{i} \\rangle\$, [\$\\mu\$m]"],
+  xlims = (0, 350), ylims = (0, 60),
+  legend = :topleft,
+)
+
+display(plot!())
+
+savefig("nonstationary_langevin_solution.svg")
+```
+
+This should result in the following plot:
+
+![Nonstationary Langevin Model radii plot](nonstationary_langevin_solution.svg)
 
 # The Nonstationary Langevin Model
 

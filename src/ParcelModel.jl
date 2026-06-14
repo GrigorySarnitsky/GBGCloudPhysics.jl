@@ -95,6 +95,45 @@ end
 
 Solve the parcel model for `system`. `stop_condition` is `:glaciation` (stop when the droplets
 reach the cutoff radius) or `:t_max` (stop at `t_max` [s]). Returns a [`ParcelSolution`](@ref).
+
+# Example
+
+```julia
+using GBGCloudPhysics
+using Plots
+using LaTeXStrings
+
+pgfplotsx()
+
+for command in ["\\\\usepackage{amsmath}"]
+  if command ∉ PGFPlotsX.CUSTOM_PREAMBLE
+    push!(PGFPlotsX.CUSTOM_PREAMBLE, command)
+  end
+end
+
+system = CloudSystem(
+  reference = ReferenceState(700e2, 258.15, 0.0),
+  droplets  = Population(n = 20e6,  r = 5e-6),
+  ice       = Population(n = 0.1e6, r = 1e-6))
+
+pms = @time simulate(ParcelModel(), system; stop_condition = :glaciation)
+
+Plots.scalefontsizes(1.5)
+
+plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"\$t\$, [s]", size = (640, 480),
+  label = [L"\$\\langle r_\\text{w} \\rangle\$, [\$\\mu\$m]" L"\$\\langle r_\\text{i} \\rangle\$, [\$\\mu\$m]"],
+  xlims = (0, 140), ylims = (0, 40),
+  legend = :topleft,
+)
+
+display(plot!())
+
+savefig("parcel_model_solution.svg")
+```
+
+This should result in the following plot:
+
+![Parcel model radii plot](parcel_model_solution.svg)
 """
 function simulate(::ParcelModel, system::CloudSystem; stop_condition = :glaciation, t_max = 1e6)
   p = compile(system)
