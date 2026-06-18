@@ -10,16 +10,18 @@ using ..Processes: DiffusionalGrowth
 export ReferenceState, Population, CloudSystem, simulate
 
 """
-    ReferenceState(p_0, T_0, s_w_0)
+    ReferenceState(; p_0, T_0, s_w_0 = 0)
 
 Reference thermodynamic state about which the governing equations are linearized: pressure `p_0`
-[Pa], temperature `T_0` [K], and reference supersaturation over water `s_w_0`.
+[Pa], temperature `T_0` [K], and reference supersaturation over water `s_w_0` (default `0`, i.e.
+saturation).
 """
 struct ReferenceState{T}
   p_0   :: T
   T_0   :: T
   s_w_0 :: T
 end
+ReferenceState(; p_0, T_0, s_w_0 = 0) = ReferenceState(promote(p_0, T_0, s_w_0)...)
 
 """
     Population(; n, r, growth = DiffusionalGrowth())
@@ -35,26 +37,30 @@ end
 Population(; n, r, growth = DiffusionalGrowth()) = Population(promote(n, r)..., growth)
 
 """
-    CloudSystem(; reference, droplets, ice, u_vert = 0, s_w = 0, r_min = 1e-8)
+    CloudSystem(; reference_state, droplets, ice, u_vert = 0, s_w = 0, r_min = 1e-8)
 
-The physical scenario realized by every model: the `reference` state ([`ReferenceState`](@ref)),
+The physical scenario realized by every model: the `reference_state` ([`ReferenceState`](@ref)),
 the `droplets` and `ice` [`Population`](@ref)s, the parcel updraft velocity `u_vert` [m/s], the
 initial parcel-mean supersaturation `s_w`, and the numerical evaporation cutoff `r_min` [m]. The
 same `CloudSystem` is representation-independent — any model rung can realize it.
+
+`s_w` is the *initial* parcel-mean supersaturation — an initial condition that evolves — distinct
+from the `reference_state`'s `s_w_0`, the fixed base state about which the governing equations are
+linearized.
 """
 struct CloudSystem{T, D, I}
-  reference :: ReferenceState{T}
-  droplets  :: Population{T, D}
-  ice       :: Population{T, I}
-  u_vert    :: T
-  s_w       :: T
-  r_min     :: T
+  reference_state :: ReferenceState{T}
+  droplets        :: Population{T, D}
+  ice             :: Population{T, I}
+  u_vert          :: T
+  s_w             :: T
+  r_min           :: T
 end
-function CloudSystem(; reference, droplets, ice,
-                     u_vert = zero(reference.p_0),
-                     s_w    = zero(reference.p_0),
-                     r_min  = oftype(reference.p_0, 1e-8))
-  CloudSystem(reference, droplets, ice, u_vert, s_w, r_min)
+function CloudSystem(; reference_state, droplets, ice,
+                     u_vert = zero(reference_state.p_0),
+                     s_w    = zero(reference_state.p_0),
+                     r_min  = oftype(reference_state.p_0, 1e-8))
+  CloudSystem(reference_state, droplets, ice, u_vert, s_w, r_min)
 end
 
 """

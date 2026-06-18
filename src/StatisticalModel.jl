@@ -49,7 +49,7 @@ get_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
 # concentrations, the growth laws, and the ln-radius cutoff. Each rung merges in its own turbulence
 # parameters on top of this.
 function compile_common(system::CloudSystem, r_w, r_i)
-  ref = system.reference
+  ref = system.reference_state
   p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
   n_w = system.droplets.n
   n_i = system.ice.n
@@ -107,9 +107,9 @@ for command in ["\\\\usepackage{amsmath}"]
 end
 
 system = CloudSystem(
-  reference = ReferenceState(700e2, 258.15, 0.0),
-  droplets  = Population(n = 20e6,  r = 5e-6),
-  ice       = Population(n = 0.1e6, r = 1e-6))
+  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  droplets        = Population(n = 20e6,  r = 5e-6),
+  ice             = Population(n = 0.1e6, r = 1e-6))
 
 sms = @time simulate(
   StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0),
@@ -399,9 +399,9 @@ for command in ["\\\\usepackage{amsmath}"]
 end
 
 system = CloudSystem(
-  reference = ReferenceState(700e2, 258.15, 0.0),
-  droplets  = Population(n = 20e6,  r = 5e-6),
-  ice       = Population(n = 0.1e6, r = 1e-6))
+  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  droplets        = Population(n = 20e6,  r = 5e-6),
+  ice             = Population(n = 0.1e6, r = 1e-6))
 
 sms = @time simulate(
   NonstationaryLangevin(N_w = 10^3, N_i = 10^3, N = 10^4, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),

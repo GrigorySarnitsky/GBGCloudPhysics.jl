@@ -3,10 +3,10 @@ using Test
 
 @testset "ParcelModel" begin
   system = CloudSystem(
-    reference = ReferenceState(700e2, 258.15, 0.0),
-    droplets  = Population(n = 20e6, r = 5e-6),
-    ice       = Population(n = 0.1e6, r = 1e-6),
-    s_w       = 0.0)
+    reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    droplets        = Population(n = 20e6, r = 5e-6),
+    ice             = Population(n = 0.1e6, r = 1e-6),
+    s_w             = 0.0)
   ps = simulate(ParcelModel(), system; stop_condition = :glaciation)
   p = ps.parameters
 
@@ -49,10 +49,10 @@ using Test
   #     inspiration/warm_cloud_solution_corrected.tex.
   @testset "warm cloud: equilibrium + full-trajectory closed form (exact)" begin
     warm = CloudSystem(
-      reference = ReferenceState(700e2, 258.15, 0.0),
-      droplets  = Population(n = 20e6, r = 5e-6),
-      ice       = Population(n = 0.0,  r = 1e-6),
-      s_w       = 0.01)
+      reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      droplets        = Population(n = 20e6, r = 5e-6),
+      ice             = Population(n = 0.0,  r = 1e-6),
+      s_w             = 0.01)
     wms = simulate(ParcelModel(), warm; stop_condition = :t_max, t_max = 3000.0)
     q = wms.parameters
     C = (4/3) * π * q.ρ_w / q.ρ_0 * q.n_w

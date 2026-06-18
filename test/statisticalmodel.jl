@@ -10,10 +10,10 @@ using Statistics
 
 @testset "StatisticalModel" begin
   system = CloudSystem(
-    reference = ReferenceState(700e2, 258.15, 0.0),
-    droplets  = Population(n = 20e6,  r = 5e-6),
-    ice       = Population(n = 0.1e6, r = 1e-6),
-    s_w       = 0.0)
+    reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    droplets        = Population(n = 20e6,  r = 5e-6),
+    ice             = Population(n = 0.1e6, r = 1e-6),
+    s_w             = 0.0)
 
   @testset "Stationary Langevin (SLM)" begin
     function run_slm(seed)

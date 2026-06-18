@@ -27,7 +27,7 @@ struct ParcelModel end
 # Compile a CloudSystem into the ODE parameter set: thermodynamic coefficients plus the conserved
 # invariant s_w_inv, concentrations, growth laws, and the ln-radius cutoff.
 function compile(system::CloudSystem)
-  ref = system.reference
+  ref = system.reference_state
   p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
   n_w = system.droplets.n; r_w = system.droplets.r
   n_i = system.ice.n;      r_i = system.ice.r
@@ -112,9 +112,9 @@ for command in ["\\\\usepackage{amsmath}"]
 end
 
 system = CloudSystem(
-  reference = ReferenceState(700e2, 258.15, 0.0),
-  droplets  = Population(n = 20e6,  r = 5e-6),
-  ice       = Population(n = 0.1e6, r = 1e-6))
+  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  droplets        = Population(n = 20e6,  r = 5e-6),
+  ice             = Population(n = 0.1e6, r = 1e-6))
 
 pms = @time simulate(ParcelModel(), system; stop_condition = :glaciation)
 
