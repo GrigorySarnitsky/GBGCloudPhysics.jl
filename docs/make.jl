@@ -23,6 +23,8 @@ makedocs(
       "Overview"         => "api.md",
       "GBGCloudPhysics"  => "api/GBGCloudPhysics.md",
       "Thermodynamics"   => "api/Thermodynamics.md",
+      "Processes"        => "api/Processes.md",
+      "Systems"          => "api/Systems.md",
       "ParcelModel"      => "api/ParcelModel.md",
       "StatisticalModel" => "api/StatisticalModel.md",
     ],

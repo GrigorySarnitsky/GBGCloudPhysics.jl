@@ -3,20 +3,20 @@
 ## Modules
 
 ```@autodocs
-Modules = [GBGCloudPhysics.ParcelModel]
+Modules = [GBGCloudPhysics.ParcelModels]
 Order   = [:module]
 ```
 
 ## Types
 
 ```@autodocs
-Modules = [GBGCloudPhysics.ParcelModel]
+Modules = [GBGCloudPhysics.ParcelModels]
 Order   = [:type]
 ```
 
 ## Functions
 
 ```@autodocs
-Modules = [GBGCloudPhysics.ParcelModel]
+Modules = [GBGCloudPhysics.ParcelModels]
 Order   = [:function]
 ```

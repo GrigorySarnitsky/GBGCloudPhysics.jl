@@ -1,4 +1,4 @@
-# GBGCloudPhysics,jl
+# GBGCloudPhysics.jl
 
 ## Modules
 
