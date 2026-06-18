@@ -46,6 +46,17 @@ using Test
       2 * A_3 * kinetic_factor(k, r) * (s - equilibrium_supersaturation(e, r))
   end
 
+  @testset "rate_scale multiplies the growth rate" begin
+    A_3, s, r = 3.0e-11, 0.01, 5.0e-6
+    bare = growth_rate(DiffusionalGrowth(), A_3, s, r)
+    @test growth_rate(DiffusionalGrowth(rate_scale = 2.0), A_3, s, r) == 2.0 * bare
+    @test growth_rate(DiffusionalGrowth(rate_scale = 1), A_3, s, r) == bare     # default = 1, unchanged
+    e = KöhlerKelvin(0.6, 1.0e-7, 1.2e-9); k = KineticCorrection(2.0e-6)
+    g1 = DiffusionalGrowth(equilibrium = e, kinetic = k)
+    g2 = DiffusionalGrowth(rate_scale = 3.0, equilibrium = e, kinetic = k)
+    @test growth_rate(g2, A_3, s, r) ≈ 3.0 * growth_rate(g1, A_3, s, r)        # composes with corrections
+  end
+
   @testset "element-type generic (Float32 / Float64)" begin
     g0 = DiffusionalGrowth()
     @test growth_rate(g0, 3.0e-11, 0.01, 5.0e-6) isa Float64

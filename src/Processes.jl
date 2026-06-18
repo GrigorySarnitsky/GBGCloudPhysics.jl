@@ -95,20 +95,24 @@ kinetic_factor(k::KineticCorrection, r) = inv(1 + k.r_A3 / r)
 #####################################################
 
 """
-    DiffusionalGrowth(; equilibrium = nothing, kinetic = nothing)
+    DiffusionalGrowth(; rate_scale = 1, equilibrium = nothing, kinetic = nothing)
 
 Diffusional growth law for a single condensed-phase particle, assembled from optional corrections.
-`equilibrium` is `nothing` or a [`KöhlerKelvin`](@ref) model of the equilibrium supersaturation
-``s_\\text{K}(r)``; `kinetic` is `nothing` or a [`KineticCorrection`](@ref) giving ``a_3(r)``. With
-both disabled it is the bare law ``\\mathrm{d}r^2/\\mathrm{d}t = 2 A_3 s``. See [`growth_rate`](@ref).
+`rate_scale` is a dimensionless multiplier on the whole growth rate (default `1`); it scales the
+particle-growth Damköhler number, a knob for artificially speeding up or slowing down a phase's
+growth to reach cloud regimes otherwise out of computational reach. `equilibrium` is `nothing` or a
+[`KöhlerKelvin`](@ref) model of the equilibrium supersaturation ``s_\\text{K}(r)``; `kinetic` is
+`nothing` or a [`KineticCorrection`](@ref) giving ``a_3(r)``. With both corrections disabled and
+`rate_scale = 1` it is the bare law ``\\mathrm{d}r^2/\\mathrm{d}t = 2 A_3 s``. See [`growth_rate`](@ref).
 """
-struct DiffusionalGrowth{E, K}
+struct DiffusionalGrowth{T, E, K}
+  rate_scale  :: T
   equilibrium :: E
   kinetic     :: K
 end
 
-DiffusionalGrowth(; equilibrium = nothing, kinetic = nothing) =
-  DiffusionalGrowth(equilibrium, kinetic)
+DiffusionalGrowth(; rate_scale = 1, equilibrium = nothing, kinetic = nothing) =
+  DiffusionalGrowth(rate_scale, equilibrium, kinetic)
 
 """
     growth_rate(law, A_3, s, r)
@@ -117,14 +121,15 @@ Rate of change of the squared radius, ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s], o
 radius `r` [m] in supersaturation `s`, for the diffusional growth `law` ([`DiffusionalGrowth`](@ref))
 with growth coefficient `A_3` [m²/s]:
 ```math
-  \\frac{\\mathrm{d}r^2}{\\mathrm{d}t} = 2 A_3\\, a_3(r)\\, \\bigl(s - s_\\text{K}(r)\\bigr).
+  \\frac{\\mathrm{d}r^2}{\\mathrm{d}t} = \\lambda\\, 2 A_3\\, a_3(r)\\, \\bigl(s - s_\\text{K}(r)\\bigr),
 ```
-This is the representation-independent per-particle kernel: written for one particle, it is broadcast
-over a population (`growth_rate.(Ref(law), A_3, s, r)`) and is the same on every model rung. It is
-generic in the floating-point type and allocation-free.
+where ``\\lambda`` is the law's `rate_scale` (default `1`). This is the representation-independent
+per-particle kernel: written for one particle, it is broadcast over a population
+(`growth_rate.(Ref(law), A_3, s, r)`) and is the same on every model rung. It is generic in the
+floating-point type and allocation-free.
 """
 growth_rate(law::DiffusionalGrowth, A_3, s, r) =
-  2 * A_3 * kinetic_factor(law.kinetic, r) * (s - equilibrium_supersaturation(law.equilibrium, r))
+  law.rate_scale * (2 * A_3 * kinetic_factor(law.kinetic, r) * (s - equilibrium_supersaturation(law.equilibrium, r)))
 
 
 end # module Processes

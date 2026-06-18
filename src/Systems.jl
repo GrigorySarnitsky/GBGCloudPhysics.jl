@@ -7,7 +7,7 @@ module Systems
 
 using ..Processes: DiffusionalGrowth
 
-export ReferenceState, Population, CloudSystem, simulate
+export ReferenceState, Air, Population, CloudSystem, simulate
 
 """
     ReferenceState(; p_0, T_0, s_w_0 = 0)
@@ -24,6 +24,28 @@ end
 ReferenceState(; p_0, T_0, s_w_0 = 0) = ReferenceState(promote(p_0, T_0, s_w_0)...)
 
 """
+    Air(; s_w = 0, u_vert = 0, condensation_scale = (;))
+
+The vapor phase — the supersaturation field that the condensed phases exchange with. It carries the
+initial parcel-mean supersaturation over water `s_w`, the updraft velocity `u_vert` [m/s] that forces
+the supersaturation equation, and `condensation_scale`, a per-phase dimensionless multiplier on the
+condensation/deposition sink in that equation, given as `(droplets = …, ice = …)` (each defaults to
+`1`; any omitted phase keeps `1`). Raising a `condensation_scale` strengthens how fast that phase
+depletes supersaturation — its supersaturation Damköhler number — independently of the per-particle
+growth rate (set by the growth law's `rate_scale`, see [`DiffusionalGrowth`](@ref)).
+
+`s_w` here is the *initial* supersaturation, an initial condition that evolves — distinct from the
+[`ReferenceState`](@ref)'s `s_w_0`, the fixed base state the governing equations are linearized about.
+"""
+struct Air{T, C}
+  s_w                :: T
+  u_vert             :: T
+  condensation_scale :: C
+end
+Air(; s_w = 0, u_vert = 0, condensation_scale = (;)) =
+  Air(promote(s_w, u_vert)..., merge((droplets = 1, ice = 1), condensation_scale))
+
+"""
     Population(; n, r, growth = DiffusionalGrowth())
 
 A monodisperse population of one condensed phase: number concentration `n` [m⁻³], initial radius
@@ -37,30 +59,23 @@ end
 Population(; n, r, growth = DiffusionalGrowth()) = Population(promote(n, r)..., growth)
 
 """
-    CloudSystem(; reference_state, droplets, ice, u_vert = 0, s_w = 0, r_min = 1e-8)
+    CloudSystem(; reference_state, air = Air(), droplets, ice, r_min = 1e-8)
 
-The physical scenario realized by every model: the `reference_state` ([`ReferenceState`](@ref)),
-the `droplets` and `ice` [`Population`](@ref)s, the parcel updraft velocity `u_vert` [m/s], the
-initial parcel-mean supersaturation `s_w`, and the numerical evaporation cutoff `r_min` [m]. The
+The physical scenario realized by every model: the `reference_state` ([`ReferenceState`](@ref)), the
+`air` ([`Air`](@ref) — the vapor phase, holding the initial supersaturation and the updraft forcing),
+the `droplets` and `ice` [`Population`](@ref)s, and the numerical evaporation cutoff `r_min` [m]. The
 same `CloudSystem` is representation-independent — any model rung can realize it.
-
-`s_w` is the *initial* parcel-mean supersaturation — an initial condition that evolves — distinct
-from the `reference_state`'s `s_w_0`, the fixed base state about which the governing equations are
-linearized.
 """
-struct CloudSystem{T, D, I}
+struct CloudSystem{T, A, D, I}
   reference_state :: ReferenceState{T}
+  air             :: A
   droplets        :: Population{T, D}
   ice             :: Population{T, I}
-  u_vert          :: T
-  s_w             :: T
   r_min           :: T
 end
-function CloudSystem(; reference_state, droplets, ice,
-                     u_vert = zero(reference_state.p_0),
-                     s_w    = zero(reference_state.p_0),
-                     r_min  = oftype(reference_state.p_0, 1e-8))
-  CloudSystem(reference_state, droplets, ice, u_vert, s_w, r_min)
+function CloudSystem(; reference_state, air = Air(), droplets, ice,
+                     r_min = oftype(reference_state.p_0, 1e-8))
+  CloudSystem(reference_state, air, droplets, ice, r_min)
 end
 
 """

@@ -29,12 +29,14 @@ struct ParcelModel end
 function compile(system::CloudSystem)
   ref = system.reference_state
   p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
+  cs = system.air.condensation_scale
+  p = merge(p, (A_2_w = cs.droplets * p.A_2_w, A_2_i = cs.ice * p.A_2_i))  # condensation Damköhler knob
   n_w = system.droplets.n; r_w = system.droplets.r
   n_i = system.ice.n;      r_i = system.ice.r
-  s_w_inv = system.s_w +
+  s_w_inv = system.air.s_w +
     p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * n_w * r_w^3 +
     p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * n_i * r_i^3
-  return merge(p, (u_vert = system.u_vert, n_w = n_w, n_i = n_i, s_w_inv = s_w_inv,
+  return merge(p, (u_vert = system.air.u_vert, n_w = n_w, n_i = n_i, s_w_inv = s_w_inv,
     r_w_initial = r_w, r_i_initial = r_i, r_min = system.r_min, ln_r_min = log(system.r_min),
     droplet_growth = system.droplets.growth, ice_growth = system.ice.growth))
 end
@@ -113,6 +115,7 @@ end
 
 system = CloudSystem(
   reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  air             = Air(s_w = 0.0, u_vert = 0.0),
   droplets        = Population(n = 20e6,  r = 5e-6),
   ice             = Population(n = 0.1e6, r = 1e-6))
 

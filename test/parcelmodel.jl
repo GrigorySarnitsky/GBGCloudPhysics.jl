@@ -4,9 +4,9 @@ using Test
 @testset "ParcelModel" begin
   system = CloudSystem(
     reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    air             = Air(s_w = 0.0),
     droplets        = Population(n = 20e6, r = 5e-6),
-    ice             = Population(n = 0.1e6, r = 1e-6),
-    s_w             = 0.0)
+    ice             = Population(n = 0.1e6, r = 1e-6))
   ps = simulate(ParcelModel(), system; stop_condition = :glaciation)
   p = ps.parameters
 
@@ -50,9 +50,9 @@ using Test
   @testset "warm cloud: equilibrium + full-trajectory closed form (exact)" begin
     warm = CloudSystem(
       reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      air             = Air(s_w = 0.01),
       droplets        = Population(n = 20e6, r = 5e-6),
-      ice             = Population(n = 0.0,  r = 1e-6),
-      s_w             = 0.01)
+      ice             = Population(n = 0.0,  r = 1e-6))
     wms = simulate(ParcelModel(), warm; stop_condition = :t_max, t_max = 3000.0)
     q = wms.parameters
     C = (4/3) * π * q.ρ_w / q.ρ_0 * q.n_w
@@ -68,5 +68,28 @@ using Test
     for T in (5.0, 20.0, 50.0, 80.0)               # transient, before equilibrium
       @test ζ(wms(T).r_w) - ζ0 ≈ T rtol = 1e-4
     end
+  end
+
+  # The Damköhler knobs reach the compiled coefficients: rate_scale on the growth law scales the
+  # per-particle growth (A_3 side); air.condensation_scale scales the supersaturation sink (A_2 side).
+  @testset "Damköhler knobs (rate_scale, condensation_scale)" begin
+    base = simulate(ParcelModel(), system; stop_condition = :t_max, t_max = 1.0).parameters
+    scaled = simulate(ParcelModel(),
+      CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+                  air      = Air(condensation_scale = (droplets = 2.0, ice = 3.0)),
+                  droplets = Population(n = 20e6,  r = 5e-6),
+                  ice      = Population(n = 0.1e6, r = 1e-6));
+      stop_condition = :t_max, t_max = 1.0).parameters
+    @test scaled.A_2_w ≈ 2.0 * base.A_2_w          # condensation_scale.droplets scales the A_2_w sink
+    @test scaled.A_2_i ≈ 3.0 * base.A_2_i          # condensation_scale.ice    scales the A_2_i sink
+
+    # rate_scale speeds the growth ODE: the rate_scale = 2 droplet outgrows the default at early time
+    grow(rate_scale) = simulate(ParcelModel(),
+      CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+                  air      = Air(s_w = 0.01),
+                  droplets = Population(n = 20e6, r = 5e-6, growth = DiffusionalGrowth(; rate_scale)),
+                  ice      = Population(n = 0.0,  r = 1e-6));
+      stop_condition = :t_max, t_max = 0.5)
+    @test grow(2.0)(0.05).r_w > grow(1.0)(0.05).r_w
   end
 end

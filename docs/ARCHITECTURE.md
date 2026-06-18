@@ -170,7 +170,10 @@ growth_rate(law, particle, air, thermo)
   the *same* physical state in two descriptions; the second resolves latent-heat feedback explicitly,
   the first folds it into the thermodynamic coefficients. A condensation event therefore updates the air
   through a method that dispatches on the representation. This mirrors GBGPeriodicFields' "one object,
-  two representations" idea — here it is genuine physics, not borrowed genericity.
+  two representations" idea — here it is genuine physics, not borrowed genericity. Declaratively, the
+  user specifies this vapor phase as the `Air` component of a `CloudSystem` (§2) — its initial
+  supersaturation `s_w`, the updraft forcing `u_vert`, and a per-phase `condensation_scale` (the
+  supersaturation-sink Damköhler knob) — which `compile` folds into the parameter set.
 - **Particle state — an open attribute record.** The core attribute is geometry (radius/mass and
   capacitance). Others are added only as the physics demands them: electric charge, chemical
   composition, surface temperature. Laws read what they need via queries (`radius`, `capacitance`,
@@ -384,3 +387,11 @@ them.*
     reductions accumulated during the run; the same observer runs on every rung (comparable cross-model
     outputs). The diagnostics catalogue and any advanced statistics live in a separate module, specified
     later. (§7)
+12. **Explicit vapor phase + Damköhler knobs.** The `System` carries an explicit `Air` component (the
+    vapor phase: initial supersaturation `s_w` and updraft forcing `u_vert`), restoring symmetry with
+    the condensed `Population`s and giving the supersaturation equation a declarative home — `Air` is a
+    continuum field, *not* a `Population`. Two dimensionless similarity knobs tune the Damköhler numbers
+    without disturbing the reference state: `rate_scale` on the growth law (the particle-growth $A_3$
+    side) and a per-phase `condensation_scale` on `air` (the supersaturation-sink $A_2$ side). Both
+    default to 1, bitwise-identical to the unscaled model; together they let one study larger systems /
+    higher-Damköhler regimes otherwise out of computational reach. (§2, §5)
