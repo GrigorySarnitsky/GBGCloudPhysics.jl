@@ -1,11 +1,14 @@
 name: CI
 
+# Tests are not run on push/PR — the suite is run locally before every push
+# (`julia --project=. -e 'using Pkg; Pkg.test()'`), so a push-triggered run would only
+# re-verify what is already green. Kept manual (`workflow_dispatch`) plus on release tags,
+# which a single local run cannot give: a from-scratch, clean-environment resolve. Mirrors
+# GBGPeriodicFields' CI cost policy; docs build automatically (docs.yml).
 on:
+  workflow_dispatch:
   push:
-    branches:
-      - master
     tags: '*'
-  pull_request:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
