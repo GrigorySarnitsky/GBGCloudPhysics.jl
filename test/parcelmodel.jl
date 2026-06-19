@@ -4,9 +4,9 @@ using Test
 @testset "ParcelModel" begin
   system = CloudSystem(
     reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air             = Air(s_w = 0.0),
-    droplets        = Population(n = 20e6, r = 5e-6),
-    ice             = Population(n = 0.1e6, r = 1e-6))
+    air             = GasPhase(s_w = 0.0),
+    droplets        = CondensedPhase(n = 20e6, r = 5e-6),
+    ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
   ps = simulate(ParcelModel(), system; stop_condition = :glaciation)
   p = ps.parameters
 
@@ -50,9 +50,9 @@ using Test
   @testset "warm cloud: equilibrium + full-trajectory closed form (exact)" begin
     warm = CloudSystem(
       reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air             = Air(s_w = 0.01),
-      droplets        = Population(n = 20e6, r = 5e-6),
-      ice             = Population(n = 0.0,  r = 1e-6))
+      air             = GasPhase(s_w = 0.01),
+      droplets        = CondensedPhase(n = 20e6, r = 5e-6),
+      ice             = CondensedPhase(n = 0.0,  r = 1e-6))
     wms = simulate(ParcelModel(), warm; stop_condition = :t_max, t_max = 3000.0)
     q = wms.parameters
     C = (4/3) * π * q.ρ_w / q.ρ_0 * q.n_w
@@ -76,9 +76,9 @@ using Test
     base = simulate(ParcelModel(), system; stop_condition = :t_max, t_max = 1.0).parameters
     scaled = simulate(ParcelModel(),
       CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                  air      = Air(),
-                  droplets = Population(n = 20e6,  r = 5e-6),
-                  ice      = Population(n = 0.1e6, r = 1e-6),
+                  air      = GasPhase(),
+                  droplets = CondensedPhase(n = 20e6,  r = 5e-6),
+                  ice      = CondensedPhase(n = 0.1e6, r = 1e-6),
                   processes = (Condensation(:air => :droplets, sink_scale = 2.0),
                                Deposition(:air => :ice, sink_scale = 3.0)));
       stop_condition = :t_max, t_max = 1.0).parameters
@@ -88,9 +88,9 @@ using Test
     # rate_scale speeds the growth ODE: the rate_scale = 2 droplet outgrows the default at early time
     grow(rate_scale) = simulate(ParcelModel(),
       CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                  air      = Air(s_w = 0.01),
-                  droplets = Population(n = 20e6, r = 5e-6),
-                  ice      = Population(n = 0.0,  r = 1e-6),
+                  air      = GasPhase(s_w = 0.01),
+                  droplets = CondensedPhase(n = 20e6, r = 5e-6),
+                  ice      = CondensedPhase(n = 0.0,  r = 1e-6),
                   processes = (Condensation(:air => :droplets; rate_scale),
                                Deposition(:air => :ice)));
       stop_condition = :t_max, t_max = 0.5)

@@ -163,7 +163,7 @@ growth_rate(law, particle, air, thermo)
 #   inside: s = supersaturation_over_ice(air);  c = capacitance(particle);  …
 ```
 
-- **Air thermodynamic state — one object, several representations.** A law asks the air for a derived
+- **Gas-phase thermodynamic state — one object, several representations.** A law asks the air for a derived
   quantity (`supersaturation_over_water(air)`, `supersaturation_over_ice(air)`, …); *how* the air stores
   its state is a separate choice. Today: a single supersaturation value (`SingleSupersaturation`, the
   linearized form the current code uses). Later: the vapor mixing ratio $q_\mathrm{v}$ (the mass of
@@ -172,9 +172,9 @@ growth_rate(law, particle, air, thermo)
   the first folds it into the thermodynamic coefficients. A condensation event therefore updates the air
   through a method that dispatches on the representation. This mirrors GBGPeriodicFields' "one object,
   two representations" idea — here it is genuine physics, not borrowed genericity. Declaratively, the
-  user specifies this vapor phase as the `Air` component of a `CloudSystem` (§2) — its initial
-  supersaturation `s_w`, the updraft forcing `u_vert`, and a per-phase `condensation_scale` (the
-  supersaturation-sink Damköhler knob) — which `compile` folds into the parameter set.
+  user specifies this vapor phase as the `GasPhase` component of a `CloudSystem` (§2) — its initial
+  supersaturation `s_w` and the updraft forcing `u_vert` — which `compile` folds into the parameter set.
+  (The supersaturation-sink Damköhler knob `sink_scale` lives on the condensation/deposition process, §12.)
 - **Particle state — an open attribute record.** The core attribute is geometry (radius/mass and
   capacitance). Others are added only as the physics demands them: electric charge, chemical
   composition, surface temperature. Laws read what they need via queries (`radius`, `capacitance`,
@@ -367,11 +367,11 @@ The `System` of §2 has a structure worth stating outright — it governs how ne
 nodes, and the **processes** that exchange water between phases are its edges.
 
 - **Phases (nodes).** The phases share a common supertype `Phase`. The vapor phase is the carrier,
-  `Air` — the continuum supersaturation field of §5, holding the initial $s_\mathrm{w}$ and the updraft
-  forcing; the condensed phases are particle `Population`s — droplets and ice, each a number
-  concentration and a representative size (§6). `Air` and a `Population` have *disjoint* state (one
-  continuum field versus a size-resolved particle ensemble), so they are distinct `Phase` subtypes
-  rather than one type: there is exactly one carrier and, today, two particle populations.
+  `GasPhase` — the continuum supersaturation field of §5, holding the initial $s_\mathrm{w}$ and the
+  updraft forcing; droplets and ice are `CondensedPhase`s — each a number concentration and a
+  representative size (§6). `GasPhase` and a `CondensedPhase` have *disjoint* state (one continuum field
+  versus a size-resolved particle ensemble), so they are distinct `Phase` subtypes rather than one type:
+  there is exactly one carrier and, today, two particle populations.
 - **Processes (edges).** A `Process` joins two phases and carries the constitutive rate law of §4 that
   moves water along the edge, together with the two dimensionless Damköhler knobs that scale it —
   `rate_scale` (the particle-growth side) and `sink_scale` (the supersaturation-sink side), co-located
@@ -427,10 +427,10 @@ the structure the mixed-phase physics already has.
 The step is incremental:
 
 1. **Done.** The `Phase` supertype and a `processes` field (defaulting to the two implied edges) are
-   realized: `Air`/`Population` are `Phase`s, `Condensation`/`Deposition` are `Process`es carrying the
-   growth law and the `rate_scale`/`sink_scale` knobs, and each rung's `compile` reads them off the
-   edges (`process_onto`) while staying specialized to the two known edges. Default knobs reproduce the
-   golden masters bitwise, and the `Air`-versus-`Population` naming asymmetry is dissolved.
+   realized: `GasPhase`/`CondensedPhase` are `Phase`s, `Condensation`/`Deposition` are `Process`es
+   carrying the growth law and the `rate_scale`/`sink_scale` knobs, and each rung's `compile` reads them
+   off the edges (`process_onto`) while staying specialized to the two known edges. Default knobs
+   reproduce the golden masters bitwise.
 2. Convert `compile` to the type-stable reduction over the process tuple only once a third process
    (freezing, riming) or a new rung makes the hardcoding a genuine constraint.
 
@@ -471,16 +471,17 @@ them.*
     reductions accumulated during the run; the same observer runs on every rung (comparable cross-model
     outputs). The diagnostics catalogue and any advanced statistics live in a separate module, specified
     later. (§7)
-12. **Explicit vapor phase + Damköhler knobs.** The `System` carries an explicit `Air` component (the
-    vapor phase: initial supersaturation `s_w` and updraft forcing `u_vert`), restoring symmetry with
-    the condensed `Population`s and giving the supersaturation equation a declarative home — `Air` is a
-    continuum field, *not* a `Population`. Two dimensionless similarity knobs tune the Damköhler numbers
-    without disturbing the reference state: `rate_scale` on the growth law (the particle-growth $A_3$
-    side) and a per-phase `condensation_scale` on `air` (the supersaturation-sink $A_2$ side). Both
-    default to 1, bitwise-identical to the unscaled model; together they let one study larger systems /
-    higher-Damköhler regimes otherwise out of computational reach. (§2, §5)
+12. **Explicit vapor phase + Damköhler knobs.** The `System` carries an explicit `GasPhase` component
+    (the vapor phase: initial supersaturation `s_w` and updraft forcing `u_vert`), restoring symmetry
+    with the `CondensedPhase`s and giving the supersaturation equation a declarative home — `GasPhase`
+    is a continuum field, *not* a `CondensedPhase`. Two dimensionless similarity knobs tune the Damköhler
+    numbers without disturbing the reference state: a particle-growth knob (the $A_3$ side) and a
+    supersaturation-sink knob (the $A_2$ side). Both default to 1, bitwise-identical to the unscaled
+    model; together they let one study larger systems / higher-Damköhler regimes otherwise out of
+    computational reach. (Both knobs were later co-located on the condensation/deposition process as
+    `rate_scale` / `sink_scale` — decision 13.) (§2, §5)
 13. **The System is an open reaction network; processes become first-class (the target structure).** A
-    `CloudSystem` is a graph — `Phase` nodes (the carrier `Air`; the particle `Population`s) joined by
+    `CloudSystem` is a graph — `Phase` nodes (the carrier `GasPhase`; the `CondensedPhase`s) joined by
     `Process` edges (`Condensation`, `Deposition`; later `Freezing` / `Melting` / `Riming`) that move
     conserved water with a fixed stoichiometry, so **mass conservation is structural**. We adopt applied
     category theory's **open-reaction-network / Petri-net picture as the mental model** (the conservation
@@ -494,3 +495,12 @@ them.*
     Implementation is incremental — the `Phase` / `processes` data model first (0-D `compile` still
     hardcoded), then the type-stable reduction over the process tuple when a third process needs it.
     (§12, §10, §6)
+14. **Phases named by thermodynamic role: `GasPhase` / `CondensedPhase`.** The carrier is `GasPhase`
+    (the vapor); droplets and ice are `CondensedPhase`s — the native mixed-phase carving (gas vs
+    condensed), self-documenting and same-register, superseding the earlier `Air` / `Population`. The
+    condensed phases share one concrete `CondensedPhase` type today (droplets and ice differ only by
+    their process edge and parameters); when ice **habit** (§11) gives ice shape state droplets lack,
+    `CondensedPhase` lifts to an abstract supertype over concrete liquid/ice types (decision 6's
+    two-implementations rule), hosting the shared particle-population interface (concentration,
+    sampling, the supersaturation-sink contribution). `GasPhase` stays a one-off concrete type — there
+    is only ever one carrier. (§5, §12)

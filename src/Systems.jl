@@ -2,15 +2,15 @@
 Declarative, representation-independent description of a cloud scenario — the `CloudSystem` a user
 specifies and every model rung realizes — together with the `simulate` verb that realizes it.
 
-A `CloudSystem` is a small **graph**: [`Phase`](@ref) nodes (the continuous carrier [`Air`](@ref); the
-dispersed particle [`Population`](@ref)s) joined by [`Process`](@ref) edges ([`Condensation`](@ref),
+A `CloudSystem` is a small **graph**: [`Phase`](@ref) nodes (the continuous carrier [`GasPhase`](@ref); the
+dispersed particle [`CondensedPhase`](@ref)s) joined by [`Process`](@ref) edges ([`Condensation`](@ref),
 [`Deposition`](@ref)) that exchange water between phases. See `docs/ARCHITECTURE.md` §2, §7 and §12.
 """
 module Systems
 
 using ..Processes: DiffusionalGrowth
 
-export ReferenceState, Phase, Air, Population,
+export ReferenceState, Phase, GasPhase, CondensedPhase,
        Process, Condensation, Deposition, CloudSystem, simulate
 
 """
@@ -36,14 +36,14 @@ ReferenceState(; p_0, T_0, s_w_0 = 0) = ReferenceState(promote(p_0, T_0, s_w_0).
     Phase
 
 Abstract supertype of the phases that make up a [`CloudSystem`](@ref) — the nodes of its phase graph.
-There are two kinds, with disjoint state: the single continuous carrier phase ([`Air`](@ref), a
-supersaturation field) and the dispersed particle phases ([`Population`](@ref)s, size-resolved
+There are two kinds, with disjoint state: the single continuous carrier phase ([`GasPhase`](@ref), a
+supersaturation field) and the dispersed particle phases ([`CondensedPhase`](@ref)s, size-resolved
 ensembles of droplets or ice). See `docs/ARCHITECTURE.md` §12.
 """
 abstract type Phase end
 
 """
-    Air(; s_w = 0, u_vert = 0)
+    GasPhase(; s_w = 0, u_vert = 0)
 
 The vapor phase — the continuous carrier whose supersaturation the condensed phases exchange with. It
 carries the initial parcel-mean supersaturation over water `s_w` and the updraft velocity `u_vert`
@@ -54,24 +54,24 @@ process, not here.
 `s_w` here is the *initial* supersaturation, an initial condition that evolves — distinct from the
 [`ReferenceState`](@ref)'s `s_w_0`, the fixed base state the governing equations are linearized about.
 """
-struct Air{T} <: Phase
+struct GasPhase{T} <: Phase
   s_w    :: T
   u_vert :: T
 end
-Air(; s_w = 0, u_vert = 0) = Air(promote(s_w, u_vert)...)
+GasPhase(; s_w = 0, u_vert = 0) = GasPhase(promote(s_w, u_vert)...)
 
 """
-    Population(; n, r)
+    CondensedPhase(; n, r)
 
 A monodisperse population of one condensed phase: number concentration `n` [m⁻³] and initial radius
 `r` [m]. The constitutive growth law that governs how this phase exchanges vapor is carried by the
 [`Condensation`](@ref)/[`Deposition`](@ref) process targeting it, not by the population.
 """
-struct Population{T} <: Phase
+struct CondensedPhase{T} <: Phase
   n :: T
   r :: T
 end
-Population(; n, r) = Population(promote(n, r)...)
+CondensedPhase(; n, r) = CondensedPhase(promote(n, r)...)
 
 
 #####################################################
@@ -93,7 +93,7 @@ abstract type Process end
     Condensation(source => target; law = DiffusionalGrowth(), rate_scale = 1, sink_scale = 1)
 
 The condensation/evaporation process: the edge exchanging water between the vapor phase `source` and a
-liquid-droplet [`Population`](@ref) `target`, both named by their keys in the [`CloudSystem`](@ref)'s
+liquid-droplet [`CondensedPhase`](@ref) `target`, both named by their keys in the [`CloudSystem`](@ref)'s
 phases (e.g. `:air => :droplets`). It carries the diffusional growth `law` ([`DiffusionalGrowth`](@ref))
 and two dimensionless Damköhler knobs, each default `1`: `rate_scale` multiplies the per-particle
 growth rate (the ``A_3`` side) and `sink_scale` multiplies how fast this phase depletes the
@@ -113,7 +113,7 @@ Condensation(edge::Pair{Symbol, Symbol}; law = DiffusionalGrowth(), rate_scale =
     Deposition(source => target; law = DiffusionalGrowth(), rate_scale = 1, sink_scale = 1)
 
 The deposition/sublimation process: the edge exchanging water between the vapor phase `source` and an
-ice [`Population`](@ref) `target` (named by their keys in the [`CloudSystem`](@ref), e.g.
+ice [`CondensedPhase`](@ref) `target` (named by their keys in the [`CloudSystem`](@ref), e.g.
 `:air => :ice`). Same fields and Damköhler knobs as [`Condensation`](@ref), but for the vapor–ice
 exchange.
 """
@@ -133,13 +133,13 @@ Deposition(edge::Pair{Symbol, Symbol}; law = DiffusionalGrowth(), rate_scale = 1
 #####################################################
 
 """
-    CloudSystem(; reference_state, air = Air(), droplets, ice,
+    CloudSystem(; reference_state, air = GasPhase(), droplets, ice,
                 processes = (Condensation(:air => :droplets), Deposition(:air => :ice)),
                 r_min = 1e-8)
 
 The physical scenario realized by every model: a `reference_state` ([`ReferenceState`](@ref)) and a
 small graph of phases joined by mass-exchange processes. The phases are the continuous carrier `air`
-([`Air`](@ref)) and the `droplets` and `ice` [`Population`](@ref)s; the `processes` are the
+([`GasPhase`](@ref)) and the `droplets` and `ice` [`CondensedPhase`](@ref)s; the `processes` are the
 [`Condensation`](@ref) and [`Deposition`](@ref) edges (defaulting to the bare vapor→droplet and
 vapor→ice exchanges). `r_min` [m] is the numerical evaporation cutoff. The same `CloudSystem` is
 representation-independent — any model rung can realize it. See `docs/ARCHITECTURE.md` §12.
@@ -151,7 +151,7 @@ struct CloudSystem{T, P, R}
   r_min           :: T
 end
 
-function CloudSystem(; reference_state, air = Air(), droplets, ice,
+function CloudSystem(; reference_state, air = GasPhase(), droplets, ice,
                      processes = (Condensation(:air => :droplets), Deposition(:air => :ice)),
                      r_min = oftype(reference_state.p_0, 1e-8))
   phases = (air = air, droplets = droplets, ice = ice)
