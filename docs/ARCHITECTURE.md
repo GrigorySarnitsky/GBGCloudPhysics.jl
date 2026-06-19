@@ -4,7 +4,7 @@ This document is the project's **entry point**. It is meant to be read on its ow
 knowledge of the source code or of the notation in our research notes — so it defines every physical
 term and symbol it uses. It records the architecture and, above all, *why* it is the way it is, so that
 future work (human or AI) extends the design instead of accidentally reverting it. `CLAUDE.md` carries
-the terse operational summary; this file carries the reasoning and an append-only **decision log** (§12).
+the terse operational summary; this file carries the reasoning and an append-only **decision log** (§13).
 
 > **Status.** This describes the **target architecture** of an in-progress refactor. The pre-refactor
 > code (the `ParcelModel` and `StatisticalModel` modules) is physically validated against our research
@@ -87,7 +87,8 @@ This gives the organizing split:
 
 - A **`System`** is the representation-independent physical truth: the phases present, their growth
   laws, the reference thermodynamic state, and the environment (e.g. the parcel's vertical motion). It
-  is what the user specifies.
+  is what the user specifies. Structurally it is a small **graph** — the phases, joined by the processes
+  that exchange water between them — an *open reaction network* in the sense of §12.
 - A **`Model`** is a lens that realizes a `System` at a chosen level of description.
 - Both reuse a **shared constitutive core** of pure, representation-independent physical laws (§4).
 
@@ -325,6 +326,14 @@ scheme in the *Parcel Theory* interpolation appendix is exactly the scheme GBGPe
   cover only the lower rungs and fragment the design; and what we actually need to share is a
   per-particle constitutive law, not a symbolic equation graph. We use plain typed structs, multiple
   dispatch, and the SciML *problem* interface instead.
+- **A reaction-network / Petri-net library as the engine** (Catalyst.jl; AlgebraicJulia's
+  AlgebraicPetri / Catlab). These generate dynamics under *mass-action kinetics* over *well-mixed scalar
+  species*, which matches none of our case — size-resolved per-particle populations, a supersaturation
+  reconstructed from a conserved invariant rather than integrated, and non-mass-action growth laws (§12)
+  — and they add a heavy symbolic/categorical dependency to a package we keep lean. The reasoning is the
+  ModelingToolkit one again: what we share across rungs is a per-particle constitutive law, not a
+  symbolic equation graph. We keep the open-reaction-network picture as the **mental model** (§12) and
+  build it from our own light `Phase` / `Process` structs.
 
 ## 11. Roadmap (named — not built)
 
@@ -348,9 +357,81 @@ implemented:
 
 Discipline: **wide interfaces, narrow implementations** — introduce an interface seam only where at
 least two concrete implementations are actually named (decision 6). Water and ice stay explicit; there
-is no framework for an arbitrary number of phases.
+is no framework for an arbitrary number of phases — though the *processes* that exchange water between
+the fixed phases become first-class (§12).
 
-## 12. Decision log
+## 12. The System as a process graph (the target structure)
+
+The `System` of §2 has a structure worth stating outright, because converging on it is the next refactor
+step and it governs how new physics enters. A `CloudSystem` is a small **graph**: the **phases** are its
+nodes, and the **processes** that exchange water between phases are its edges.
+
+- **Phases (nodes).** The phases share a common supertype `Phase`. The vapor phase is the carrier,
+  `Air` — the continuum supersaturation field of §5, holding the initial $s_\mathrm{w}$ and the updraft
+  forcing; the condensed phases are particle `Population`s — droplets and ice, each a number
+  concentration and a representative size (§6). `Air` and a `Population` have *disjoint* state (one
+  continuum field versus a size-resolved particle ensemble), so they are distinct `Phase` subtypes
+  rather than one type: there is exactly one carrier and, today, two particle populations.
+- **Processes (edges).** A `Process` joins two phases and carries the constitutive rate law of §4 that
+  moves water along the edge, together with the dimensionless Damköhler knobs that scale it (today these
+  sit split across the growth law's `rate_scale` and `Air`'s `condensation_scale`; on an edge they
+  co-locate on the process they parameterize). The two present edges are **condensation/evaporation**
+  (`Condensation`, vapor ↔ liquid) and **deposition/sublimation** (`Deposition`, vapor ↔ ice). Making
+  the process first-class is precisely what lets *condensed-to-condensed* processes enter later —
+  **freezing**, **melting**, **riming** (ice growing by collecting droplets) — which the present
+  vapor-centric wiring cannot express at all. The Wegener–Bergeron–Findeisen transfer (§1) is *not* such
+  an edge: it is the emergent competition of the two vapor edges through the shared vapor node, and the
+  graph captures it as exactly that, with no special case.
+
+**Mass is conserved by construction.** Every edge takes the *same* conserved stuff — water — out of one
+phase and puts it into another; summed over the edges, total water is invariant by the shape of the
+graph alone, independent of the rate laws. That is the structural payoff: a new process is a new edge
+with a balanced pair of endpoints, so conservation is automatic rather than something each `compile`
+re-derives.
+
+### The mental model: an open reaction network (applied category theory)
+
+This object is exactly what **applied category theory** calls an **open reaction network** — equivalently
+a rate-decorated **Petri net**: *species* (here the phases) joined by *reactions* / *transitions* (here
+the processes) that consume and produce a conserved quantity with a fixed **stoichiometry** (here the
+mass balance on each edge), the network left **open** at its boundary so that networks compose (the
+compositional framework of Baez & Pollard, 2017; Petri nets after Petri, 1962). We take this as the
+**mental model**: it certifies that the graph is principled, names the conservation guarantee, and
+supplies a composition story (gluing a warm subnetwork onto an ice subnetwork) for if we ever need it.
+
+We adopt the **concept, not the machinery**. The standard reaction-network tooling generates dynamics
+under **mass-action kinetics** — a reaction's rate is a rate constant times the product of its reactant
+amounts — over **well-mixed scalar species**. Neither premise holds here: our species are *size-resolved
+per-particle ensembles*, not scalar pools; the supersaturation is *reconstructed from a conserved
+invariant, not integrated* as a species (§7); and our rates are the §4 diffusional-growth laws, *not*
+mass-action. An off-the-shelf reaction-network engine would therefore work against the architecture, so
+we keep the implementation light — our own `Phase` and `Process` structs — and use the categorical
+picture only to think with. The library rejection is recorded in §10.
+
+### Shape and the implementation path
+
+A `CloudSystem` holds its phases as a `NamedTuple` (so a process names its endpoints) and its processes
+as a `Tuple` — heterogeneous yet type-stable, never an abstractly-typed vector (which would allocate and
+de-specialize the per-step hot loop, §6). `compile` becomes a reduction over the process tuple: each
+process contributes its growth term to the population it grows and its sink term to the supersaturation
+equation. With the two current edges and the default knobs this reproduces today's results **bitwise** —
+the graph re-expresses the same arithmetic, it is not new physics.
+
+This **refines decision 6** ("water and ice stay explicit; no framework for an arbitrary number of
+phases"): we make *processes* first-class — justified by the concrete need for condensed-to-condensed
+processes, with the two-implementations rule (decision 6) already met by condensation and deposition —
+while keeping the *phases* concrete (vapor, liquid, ice). It is not generality for its own sake; it is
+the structure the mixed-phase physics already has.
+
+The step is incremental:
+
+1. Introduce the `Phase` supertype and a `processes` field that defaults to the two implied edges, with
+   `compile` still hardcoded for the 0-D rungs. This fixes the data model — and dissolves the
+   `Air`-versus-`Population` naming asymmetry, since both become `Phase`s — at near-zero risk.
+2. Convert `compile` to the type-stable reduction over the process tuple only once a third process
+   (freezing, riming) or a new rung makes the hardcoding a genuine constraint.
+
+## 13. Decision log
 
 *Chronological, append-only. Later entries supersede earlier "deferred" notes rather than contradicting
 them.*
@@ -395,3 +476,18 @@ them.*
     side) and a per-phase `condensation_scale` on `air` (the supersaturation-sink $A_2$ side). Both
     default to 1, bitwise-identical to the unscaled model; together they let one study larger systems /
     higher-Damköhler regimes otherwise out of computational reach. (§2, §5)
+13. **The System is an open reaction network; processes become first-class (the target structure).** A
+    `CloudSystem` is a graph — `Phase` nodes (the carrier `Air`; the particle `Population`s) joined by
+    `Process` edges (`Condensation`, `Deposition`; later `Freezing` / `Melting` / `Riming`) that move
+    conserved water with a fixed stoichiometry, so **mass conservation is structural**. We adopt applied
+    category theory's **open-reaction-network / Petri-net picture as the mental model** (the conservation
+    guarantee, plus a composition story) but the **concept, not the machinery**: our species are
+    size-resolved per-particle ensembles, supersaturation is reconstructed not integrated (§7), and the
+    rates are the §4 diffusional-growth laws, not mass-action — so a reaction-network library (Catalyst,
+    AlgebraicPetri) is rejected (§10) and we use our own light `Phase` / `Process` structs. This refines
+    decision 6: *processes* are first-class (justified by condensed-to-condensed processes; the
+    two-implementations rule met by condensation + deposition), while *phases* stay concrete (vapor,
+    liquid, ice) — not arbitrary-$N$ generality. Default knobs reproduce today's results bitwise.
+    Implementation is incremental — the `Phase` / `processes` data model first (0-D `compile` still
+    hardcoded), then the type-stable reduction over the process tuple when a third process needs it.
+    (§12, §10, §6)
