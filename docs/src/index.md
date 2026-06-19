@@ -34,7 +34,7 @@ using GBGCloudPhysics
 ### General documentation
 
 ```@contents
-Pages = ["index.md", "development.md"]
+Pages = ["index.md", "architecture.md"]
 ```
 
 

@@ -68,7 +68,7 @@ Solvers: parcel → `ROS34PW1a` (stiff, OrdinaryDiffEq, `reltol = 1e-8`); SLM �
 
 ## Conventions
 
-`docs/src/development.md` is the authoritative style guide. The high-impact rules:
+`docs/ARCHITECTURE.md` §3 (Conventions and documentation) is the authoritative source; the high-impact rules, mirrored here:
 
 - **2-space indentation** — deliberately *not* Julia's standard 4.
 - **Unicode mirrors the notation in our notes and papers.** Greek letters (`σ`, `τ`, `ϰ`, `ρ`, `ν`) and superscripts for powers (`r²`), but **no subscripts** (`τ_u`, not `τᵤ`). `var"…"` identifiers (e.g. `var"⟨C_w' | s_w'⟩"`) carry heavy math notation but are reserved for *internal* code — keep them out of the public API. Enter Unicode via LaTeX-like tab completion.
@@ -77,6 +77,15 @@ Solvers: parcel → `ROS34PW1a` (stiff, OrdinaryDiffEq, `reltol = 1e-8`); SLM �
 - **Mutating functions end in `!`** (Julia bang convention).
 - **Every exported entity needs a docstring** that says what it does and how to call it (not how it's implemented), with the physical formula in LaTeX and a DOI link when it implements a specific relation. These docstrings are the published API reference.
 - Prefer short, pure functions; avoid side effects and mutation in high-level logic (local mutation in hot inner loops is fine); no global variables.
+
+**Editing the docs.** `docs/ARCHITECTURE.md` is rendered on the site and is the spec — edit it with care:
+
+- Run the five-point check on every doc change: **Correct** (claims true and precise), **Self-contained** (every symbol introduced at first use), **Formatted** (math is rendered LaTeX, never Unicode-glyph or backtick; code identifiers always backticked), **Current** (matches the code's present state, and complete), **Cited** (author–year; full ref in `ARCHITECTURE.md` §14; never cite an inaccessible source — the gitignored notes stay private).
+- A flagged defect is a *sample of a class* — fix the class across all doc surfaces, not just the line.
+- **Verify a doc edit by building** (`julia --project=docs docs/make.jl`), not by eyeballing the diff — the strict build is the source of truth for broken `@ref`s and undocumented exports.
+- Markdown tables must be top-level, never indented inside a list item (Documenter renders them as literal text otherwise).
+
+**Definition of done** for a new rung or process: it ships a golden master plus, where a closed form exists, an independent analytic oracle (a new process: a cross-model reduction check); the suite stays green (`Pkg.test()`, goldens bitwise-unchanged for default knobs); and the docs are updated — `ARCHITECTURE.md` (a decision-log entry **and** the relevant section), the API page if it is a new module, and this file.
 
 ## Reference material
 

@@ -41,10 +41,7 @@ makedocs(
       "ParcelModel"      => "api/ParcelModel.md",
       "StatisticalModel" => "api/StatisticalModel.md",
     ],
-    "Design & Internals" => Any[
-      "Architecture" => "architecture.md",
-      "Development"  => "development.md",
-    ],
+    "Architecture" => "architecture.md",
   ]
 )
 
