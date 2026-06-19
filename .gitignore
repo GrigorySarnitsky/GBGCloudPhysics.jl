@@ -2,6 +2,9 @@
 Manifest.toml
 docs/build/
 docs/site/
+# Build-time copies of the design-rationale docs (sources live in docs/)
+docs/src/architecture.md
+docs/src/architecture-ladder.svg
 
 # Local reference material (papers, notes, code) — not for GitHub
 inspiration/
