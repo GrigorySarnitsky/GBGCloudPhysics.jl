@@ -15,7 +15,7 @@ using Random: randn
 
 using ..Thermodynamics: thermodynamic_parameters
 using ..Processes: growth_rate
-using ..Systems: CloudSystem
+using ..Systems: CloudSystem, process_onto
 import ..Systems: simulate
 
 export StationaryLangevin, NonstationaryLangevin,
@@ -41,8 +41,8 @@ get_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
 # supersaturation `s` already includes the local fluctuation; growth stops below the cutoff radius.
 # For the bare law the ×2 inside growth_rate and the ÷2 here cancel exactly, so this reproduces the
 # validated models bitwise while letting Köhler/kinetic corrections compose for free.
-∂ₜln_r(law, A_3, s, ln_r, ln_r_min) =
-  ln_r > ln_r_min ? growth_rate(law, A_3, s, exp(ln_r)) * exp(-2 * ln_r) / 2 : zero(ln_r)
+∂ₜln_r(law, rate_scale, A_3, s, ln_r, ln_r_min) =
+  ln_r > ln_r_min ? rate_scale * growth_rate(law, A_3, s, exp(ln_r)) * exp(-2 * ln_r) / 2 : zero(ln_r)
 
 # Compile the representation-independent CloudSystem plus a sampled ensemble (radii r_w, r_i) into
 # the shared SDE parameter set: thermodynamic coefficients, the conserved invariant s_w_inv, the
@@ -51,16 +51,19 @@ get_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
 function compile_common(system::CloudSystem, r_w, r_i)
   ref = system.reference_state
   p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
-  cs = system.air.condensation_scale
-  p = merge(p, (A_2_w = cs.droplets * p.A_2_w, A_2_i = cs.ice * p.A_2_i))  # condensation Damköhler knob
-  n_w = system.droplets.n
-  n_i = system.ice.n
-  s_w_inv = system.air.s_w +
+  air  = system.phases.air
+  cond = process_onto(system, :droplets)   # the condensation edge (vapor → droplets)
+  dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
+  p = merge(p, (A_2_w = cond.sink_scale * p.A_2_w, A_2_i = dep.sink_scale * p.A_2_i))  # supersaturation-sink Damköhler knob
+  n_w = system.phases.droplets.n
+  n_i = system.phases.ice.n
+  s_w_inv = air.s_w +
     p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * n_w * mean(r_w .^ 3) +
     p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * n_i * mean(r_i .^ 3)
-  return merge(p, (u_vert = system.air.u_vert, n_w = n_w, n_i = n_i, s_w_inv = s_w_inv,
+  return merge(p, (u_vert = air.u_vert, n_w = n_w, n_i = n_i, s_w_inv = s_w_inv,
     r_min = system.r_min, ln_r_min = log(system.r_min),
-    droplet_growth = system.droplets.growth, ice_growth = system.ice.growth))
+    droplet_growth = cond.law, ice_growth = dep.law,
+    rate_scale_w = cond.rate_scale, rate_scale_i = dep.rate_scale))
 end
 
 
@@ -296,8 +299,8 @@ function drift_SLM!(du, u, p, t)
   mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
   mean_s_i = get_s_i(mean_s_w, p)
 
-  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
-  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
+  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
+  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
 
   inv_τ_s_w = -1 / p.τ_s_w
   du.x[3] .= inv_τ_s_w .* fluct_s_w_w
@@ -332,8 +335,8 @@ Returns a [`StationaryLangevinSolution`](@ref).
 function simulate(model::StationaryLangevin, system::CloudSystem;
                   t_max, dt_save, dt = nothing, adaptive = true,
                   progress = false, progress_steps = 1000)
-  r_w = fill(system.droplets.r, model.N_w)
-  r_i = fill(system.ice.r,      model.N_i)
+  r_w = fill(system.phases.droplets.r, model.N_w)
+  r_i = fill(system.phases.ice.r,      model.N_i)
   fluct_s_w_w = model.σ_s_w * randn(model.N_w)
   fluct_s_w_i = model.σ_s_w * randn(model.N_i)
 
@@ -645,8 +648,8 @@ function drift_nSLM!(du, u, p, t)
   mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
   mean_s_i = get_s_i(mean_s_w, p)
 
-  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
-  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
+  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
+  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
 
   inv_τ = -(1 / p.τ_s_w + 1 / p.τ_ε_s_w)
 
@@ -664,8 +667,8 @@ function drift_nSLM_fast!(du, u, p, t)
   mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
   mean_s_i = get_s_i(mean_s_w, p)
 
-  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
-  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
+  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
+  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
 
   inv_τ = -(1 / p.τ_s_w + 1 / p.τ_ε_s_w)
 
@@ -708,8 +711,8 @@ Returns a [`NonstationaryLangevinSolution`](@ref).
 function simulate(model::NonstationaryLangevin, system::CloudSystem;
                   t_max, dt_save, fast_condensation_model = false,
                   dt = nothing, adaptive = true, progress = false, progress_steps = 1000)
-  r_w = fill(system.droplets.r, model.N_w)
-  r_i = fill(system.ice.r,      model.N_i)
+  r_w = fill(system.phases.droplets.r, model.N_w)
+  r_i = fill(system.phases.ice.r,      model.N_i)
   fluct_s_w_w = model.σ_s_w * randn(model.N_w)
   fluct_s_w_i = model.σ_s_w * randn(model.N_i)
   fluct_s_w   = model.σ_s_w * randn(model.N)

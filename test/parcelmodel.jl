@@ -70,25 +70,29 @@ using Test
     end
   end
 
-  # The Damköhler knobs reach the compiled coefficients: rate_scale on the growth law scales the
-  # per-particle growth (A_3 side); air.condensation_scale scales the supersaturation sink (A_2 side).
-  @testset "Damköhler knobs (rate_scale, condensation_scale)" begin
+  # The Damköhler knobs live on the process edges and reach the compiled coefficients: a process's
+  # sink_scale scales the supersaturation sink (A_2 side); rate_scale scales the per-particle growth.
+  @testset "Damköhler knobs (rate_scale, sink_scale)" begin
     base = simulate(ParcelModel(), system; stop_condition = :t_max, t_max = 1.0).parameters
     scaled = simulate(ParcelModel(),
       CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                  air      = Air(condensation_scale = (droplets = 2.0, ice = 3.0)),
+                  air      = Air(),
                   droplets = Population(n = 20e6,  r = 5e-6),
-                  ice      = Population(n = 0.1e6, r = 1e-6));
+                  ice      = Population(n = 0.1e6, r = 1e-6),
+                  processes = (Condensation(:air => :droplets, sink_scale = 2.0),
+                               Deposition(:air => :ice, sink_scale = 3.0)));
       stop_condition = :t_max, t_max = 1.0).parameters
-    @test scaled.A_2_w ≈ 2.0 * base.A_2_w          # condensation_scale.droplets scales the A_2_w sink
-    @test scaled.A_2_i ≈ 3.0 * base.A_2_i          # condensation_scale.ice    scales the A_2_i sink
+    @test scaled.A_2_w ≈ 2.0 * base.A_2_w          # Condensation sink_scale scales the A_2_w sink
+    @test scaled.A_2_i ≈ 3.0 * base.A_2_i          # Deposition   sink_scale scales the A_2_i sink
 
     # rate_scale speeds the growth ODE: the rate_scale = 2 droplet outgrows the default at early time
     grow(rate_scale) = simulate(ParcelModel(),
       CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                   air      = Air(s_w = 0.01),
-                  droplets = Population(n = 20e6, r = 5e-6, growth = DiffusionalGrowth(; rate_scale)),
-                  ice      = Population(n = 0.0,  r = 1e-6));
+                  droplets = Population(n = 20e6, r = 5e-6),
+                  ice      = Population(n = 0.0,  r = 1e-6),
+                  processes = (Condensation(:air => :droplets; rate_scale),
+                               Deposition(:air => :ice)));
       stop_condition = :t_max, t_max = 0.5)
     @test grow(2.0)(0.05).r_w > grow(1.0)(0.05).r_w
   end

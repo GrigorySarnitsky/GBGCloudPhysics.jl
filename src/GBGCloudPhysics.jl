@@ -6,7 +6,8 @@ module GBGCloudPhysics
 export thermodynamic_parameters,
        DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
        growth_rate, equilibrium_supersaturation, kinetic_factor,
-       ReferenceState, Air, Population, CloudSystem,
+       ReferenceState, Phase, Air, Population,
+       Process, Condensation, Deposition, CloudSystem,
        ParcelModel, simulate, ParcelSolution,
        StationaryLangevin, NonstationaryLangevin,
        StationaryLangevinSolution, NonstationaryLangevinSolution
@@ -19,7 +20,8 @@ using .Processes: DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
                   growth_rate, equilibrium_supersaturation, kinetic_factor
 
 include("Systems.jl")
-using .Systems: ReferenceState, Air, Population, CloudSystem, simulate
+using .Systems: ReferenceState, Phase, Air, Population,
+                Process, Condensation, Deposition, CloudSystem, simulate
 
 include("ParcelModel.jl")
 using .ParcelModels: ParcelModel, ParcelSolution

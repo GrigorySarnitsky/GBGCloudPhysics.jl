@@ -360,10 +360,10 @@ least two concrete implementations are actually named (decision 6). Water and ic
 is no framework for an arbitrary number of phases — though the *processes* that exchange water between
 the fixed phases become first-class (§12).
 
-## 12. The System as a process graph (the target structure)
+## 12. The System as a process graph
 
-The `System` of §2 has a structure worth stating outright, because converging on it is the next refactor
-step and it governs how new physics enters. A `CloudSystem` is a small **graph**: the **phases** are its
+The `System` of §2 has a structure worth stating outright — it governs how new physics enters, and the
+0-D rungs are now built on it. A `CloudSystem` is a small **graph**: the **phases** are its
 nodes, and the **processes** that exchange water between phases are its edges.
 
 - **Phases (nodes).** The phases share a common supertype `Phase`. The vapor phase is the carrier,
@@ -373,9 +373,9 @@ nodes, and the **processes** that exchange water between phases are its edges.
   continuum field versus a size-resolved particle ensemble), so they are distinct `Phase` subtypes
   rather than one type: there is exactly one carrier and, today, two particle populations.
 - **Processes (edges).** A `Process` joins two phases and carries the constitutive rate law of §4 that
-  moves water along the edge, together with the dimensionless Damköhler knobs that scale it (today these
-  sit split across the growth law's `rate_scale` and `Air`'s `condensation_scale`; on an edge they
-  co-locate on the process they parameterize). The two present edges are **condensation/evaporation**
+  moves water along the edge, together with the two dimensionless Damköhler knobs that scale it —
+  `rate_scale` (the particle-growth side) and `sink_scale` (the supersaturation-sink side), co-located
+  on the edge they parameterize. The two present edges are **condensation/evaporation**
   (`Condensation`, vapor ↔ liquid) and **deposition/sublimation** (`Deposition`, vapor ↔ ice). Making
   the process first-class is precisely what lets *condensed-to-condensed* processes enter later —
   **freezing**, **melting**, **riming** (ice growing by collecting droplets) — which the present
@@ -412,10 +412,11 @@ picture only to think with. The library rejection is recorded in §10.
 
 A `CloudSystem` holds its phases as a `NamedTuple` (so a process names its endpoints) and its processes
 as a `Tuple` — heterogeneous yet type-stable, never an abstractly-typed vector (which would allocate and
-de-specialize the per-step hot loop, §6). `compile` becomes a reduction over the process tuple: each
-process contributes its growth term to the population it grows and its sink term to the supersaturation
-equation. With the two current edges and the default knobs this reproduces today's results **bitwise** —
-the graph re-expresses the same arithmetic, it is not new physics.
+de-specialize the per-step hot loop, §6). Each rung's `compile` reads each phase's growth law and
+Damköhler knobs off the edge that grows it (`process_onto`); for now the 0-D `compile`/RHS stay
+specialized to the two known edges, and eventually `compile` becomes a full reduction over the process
+tuple (step 2 below). With the two current edges and the default knobs this reproduces the validated
+models **bitwise** — the graph re-expresses the same arithmetic, it is not new physics.
 
 This **refines decision 6** ("water and ice stay explicit; no framework for an arbitrary number of
 phases"): we make *processes* first-class — justified by the concrete need for condensed-to-condensed
@@ -425,9 +426,11 @@ the structure the mixed-phase physics already has.
 
 The step is incremental:
 
-1. Introduce the `Phase` supertype and a `processes` field that defaults to the two implied edges, with
-   `compile` still hardcoded for the 0-D rungs. This fixes the data model — and dissolves the
-   `Air`-versus-`Population` naming asymmetry, since both become `Phase`s — at near-zero risk.
+1. **Done.** The `Phase` supertype and a `processes` field (defaulting to the two implied edges) are
+   realized: `Air`/`Population` are `Phase`s, `Condensation`/`Deposition` are `Process`es carrying the
+   growth law and the `rate_scale`/`sink_scale` knobs, and each rung's `compile` reads them off the
+   edges (`process_onto`) while staying specialized to the two known edges. Default knobs reproduce the
+   golden masters bitwise, and the `Air`-versus-`Population` naming asymmetry is dissolved.
 2. Convert `compile` to the type-stable reduction over the process tuple only once a third process
    (freezing, riming) or a new rung makes the hardcoding a genuine constraint.
 

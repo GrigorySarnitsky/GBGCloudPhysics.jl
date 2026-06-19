@@ -11,7 +11,7 @@ using OrdinaryDiffEq: ROS34PW1a
 
 using ..Thermodynamics: thermodynamic_parameters
 using ..Processes: growth_rate
-using ..Systems: CloudSystem
+using ..Systems: CloudSystem, process_onto
 import ..Systems: simulate
 
 export ParcelModel, ParcelSolution
@@ -25,20 +25,24 @@ struct ParcelModel end
 
 
 # Compile a CloudSystem into the ODE parameter set: thermodynamic coefficients plus the conserved
-# invariant s_w_inv, concentrations, growth laws, and the ln-radius cutoff.
+# invariant s_w_inv, concentrations, the growth laws and Damköhler knobs read off the condensation /
+# deposition edges of the phase graph, and the ln-radius cutoff.
 function compile(system::CloudSystem)
   ref = system.reference_state
   p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
-  cs = system.air.condensation_scale
-  p = merge(p, (A_2_w = cs.droplets * p.A_2_w, A_2_i = cs.ice * p.A_2_i))  # condensation Damköhler knob
-  n_w = system.droplets.n; r_w = system.droplets.r
-  n_i = system.ice.n;      r_i = system.ice.r
-  s_w_inv = system.air.s_w +
+  air  = system.phases.air
+  cond = process_onto(system, :droplets)   # the condensation edge (vapor → droplets)
+  dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
+  p = merge(p, (A_2_w = cond.sink_scale * p.A_2_w, A_2_i = dep.sink_scale * p.A_2_i))  # supersaturation-sink Damköhler knob
+  n_w = system.phases.droplets.n; r_w = system.phases.droplets.r
+  n_i = system.phases.ice.n;      r_i = system.phases.ice.r
+  s_w_inv = air.s_w +
     p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * n_w * r_w^3 +
     p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * n_i * r_i^3
-  return merge(p, (u_vert = system.air.u_vert, n_w = n_w, n_i = n_i, s_w_inv = s_w_inv,
+  return merge(p, (u_vert = air.u_vert, n_w = n_w, n_i = n_i, s_w_inv = s_w_inv,
     r_w_initial = r_w, r_i_initial = r_i, r_min = system.r_min, ln_r_min = log(system.r_min),
-    droplet_growth = system.droplets.growth, ice_growth = system.ice.growth))
+    droplet_growth = cond.law, ice_growth = dep.law,
+    rate_scale_w = cond.rate_scale, rate_scale_i = dep.rate_scale))
 end
 
 # Parcel-mean supersaturation reconstructed from the invariant, and s_i from s_w via A_4.
@@ -53,8 +57,8 @@ function parcel_system!(dln_r, ln_r, p, t)
   r_w = exp(ln_r[1]); r_i = exp(ln_r[2])
   s_w = get_mean_s_w(ln_r[1], ln_r[2], t, p)
   s_i = get_s_i(s_w, p)
-  dln_r[1] = ln_r[1] > p.ln_r_min ? growth_rate(p.droplet_growth, p.A_3_w, s_w, r_w) / (2 * r_w^2) : zero(r_w)
-  dln_r[2] = ln_r[2] > p.ln_r_min ? growth_rate(p.ice_growth, p.A_3_i, s_i, r_i) / (2 * r_i^2) : zero(r_i)
+  dln_r[1] = ln_r[1] > p.ln_r_min ? p.rate_scale_w * growth_rate(p.droplet_growth, p.A_3_w, s_w, r_w) / (2 * r_w^2) : zero(r_w)
+  dln_r[2] = ln_r[2] > p.ln_r_min ? p.rate_scale_i * growth_rate(p.ice_growth, p.A_3_i, s_i, r_i) / (2 * r_i^2) : zero(r_i)
 end
 
 glaciation_condition(ln_r, t, integrator) = ln_r[1] ≤ integrator.p.ln_r_min
