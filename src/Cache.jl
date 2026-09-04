@@ -9,25 +9,28 @@ derived from the scheme's schedule, so they follow the solver options. See `docs
 §9 and decision 16.
 
 - [`EnsembleCache`](@ref) — the cache of a Langevin rung: the slots, their epochs, and the counter.
+- [`ParcelCache`](@ref) — the cache of the parcel rung: the means, the growth rates, and the
+  Jacobian a linearly-implicit scheme reads at its first stage.
 - [`mean_s_w`](@ref GBGCloudPhysics.Observables.mean_s_w), [`mean_s_i`](@ref GBGCloudPhysics.Observables.mean_s_i),
   [`mean_cubed_radius`](@ref GBGCloudPhysics.Observables.mean_cubed_radius) — the checked reads of the
   deposited numbers (one generic each with the reduction in `Observables`).
 - [`growth_rates`](@ref), [`fluctuation_drift`](@ref), [`conditional_rates`](@ref),
-  [`tracer_variance`](@ref) — the checked reads of the deposited per-particle rates, the closure
-  estimate, and the tracer variance.
+  [`tracer_variance`](@ref), [`growth_jacobian`](@ref) — the checked reads of the deposited
+  per-particle rates, the closure estimate, the tracer variance, and the parcel's Jacobian.
 - [`state_modified!`](@ref) — announce a mutation of the state made outside the iteration.
 """
 module Cache
 
 using Statistics: var
 
-using ..State: PhaseSamples, TracerSamples, EnsembleState
+using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using ..Observables: mean_s_w_from_cubed_radii
-using ..Generator: LangevinGenerator, growth_rhs!, estimate_closure, fluctuation_sink!
+import ..Generator: growth_rates, growth_jacobian
+using ..Generator: ParcelGenerator, LangevinGenerator, growth_rhs!, estimate_closure, fluctuation_sink!
 
-export EnsembleCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
-       state_modified!
+export EnsembleCache, ParcelCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
+       growth_jacobian, state_modified!
 
 
 # Epoch sentinels: a slot's epoch is the counter value it was deposited at; the sentinels mark the
@@ -122,7 +125,7 @@ end
 
 
 # The checked read shared by every accessor: serve only when the slot's epoch is the current one.
-function _checked(cache::EnsembleCache, epoch::Int, what::String)
+function _checked(cache, epoch::Int, what::String)
   epoch == cache.epoch && return nothing
   if epoch == SCRATCH
     error("the cached $what is in use as the scheme's scratch: mid-iteration the slot holds a " *
@@ -276,11 +279,109 @@ function check_deposits(cache::EnsembleCache)
   return cache
 end
 
+#####################################################
+#                  The parcel cache                  #
+#####################################################
+
+"""
+    ParcelCache(state, generator, t)
+
+The observables cache of the parcel rung, built on the initial `state` (a
+[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) and its
+[`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator) at time `t` [s] — the
+construction is the seeding deposit. Its slots, on [`EnsembleCache`](@ref)'s terms (deposited at the
+iteration's close, read or thrown, never recomputed): the parcel-mean supersaturations
+``\\langle s_\\text{w} \\rangle``, ``\\langle s_\\text{i} \\rangle``; the growth rates
+``\\mathrm{d}\\ln r/\\mathrm{d}t`` of the two phases (the right-hand side at the stored instant — the
+first stage of the next step and the derivative the solution interpolates with); and the Jacobian
+with the explicit time derivative, which a linearly-implicit scheme forms at its first stage
+(`growth_jacobian`). Read through `mean_s_w`, `mean_s_i`, [`growth_rates`](@ref) and
+[`growth_jacobian`](@ref).
+
+# Fields
+- `mean_s_w`, `mean_s_i` — the deposited means, dated by `numbers_epoch`.
+- `growth_rate_w`, `growth_rate_i` — the deposited rates, dated by `growth_epoch`.
+- `jacobian` — the named tuple `growth_jacobian` returns, dated by `jacobian_epoch`.
+- `epoch` — the counter, advanced by every completed step and by [`state_modified!`](@ref).
+"""
+mutable struct ParcelCache{T, J}
+  mean_s_w      :: T
+  mean_s_i      :: T
+  growth_rate_w :: T
+  growth_rate_i :: T
+  jacobian      :: J
+  numbers_epoch  :: Int
+  growth_epoch   :: Int
+  jacobian_epoch :: Int
+  epoch          :: Int
+end
+
+function ParcelCache(state::ParcelState{T}, generator::ParcelGenerator, t) where {T}
+  s_w = mean_s_w(state, t, generator.conditions)
+  s_i = mean_s_i(s_w, generator.conditions)
+  cache = ParcelCache(T(s_w), T(s_i), zero(T), zero(T), growth_jacobian(generator, state, s_w, s_i),
+                      NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
+  deposit!(cache, state, generator, t)
+  return cache
+end
+
+mean_s_w(cache::ParcelCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_w)
+mean_s_i(cache::ParcelCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_i)
+
+# `growth_rates(cache)` — the parcel form of the checked read documented with the ensemble form.
+function growth_rates(cache::ParcelCache)
+  _checked(cache, cache.growth_epoch, "growth rates")
+  return (droplets = cache.growth_rate_w, ice = cache.growth_rate_i)
+end
+
+"""
+    growth_jacobian(cache)
+
+The Jacobian and explicit time derivative of the parcel's growth at the current epoch — the named
+tuple `(; ww, wi, iw, ii, dt_w, dt_i)` of
+[`growth_jacobian`](@ref GBGCloudPhysics.Generator.growth_jacobian) — the checked read of the
+[`ParcelCache`](@ref) `cache`'s Jacobian slot, deposited at the iteration's close for the next step's
+first stage.
+"""
+function growth_jacobian(cache::ParcelCache)
+  _checked(cache, cache.jacobian_epoch, "growth Jacobian")
+  return cache.jacobian
+end
+
+advance_epoch!(cache::ParcelCache) = (cache.epoch += 1; cache)
+
+function deposit!(cache::ParcelCache{T}, state::ParcelState, generator::ParcelGenerator, t) where {T}
+  s_w = mean_s_w(state, t, generator.conditions)
+  s_i = mean_s_i(s_w, generator.conditions)
+  cache.mean_s_w, cache.mean_s_i = T(s_w), T(s_i)
+  cache.numbers_epoch = cache.epoch
+  rates = growth_rates(generator, state, s_w, s_i)
+  cache.growth_rate_w, cache.growth_rate_i = T(rates.droplets), T(rates.ice)
+  cache.growth_epoch = cache.epoch
+  cache.jacobian = growth_jacobian(generator, state, s_w, s_i)
+  cache.jacobian_epoch = cache.epoch
+  return cache
+end
+
+function check_deposits(cache::ParcelCache)
+  cache.numbers_epoch == cache.epoch ||
+    error("iteration closed with the mean supersaturations undeposited — a scheduling bug")
+  cache.growth_epoch == cache.epoch ||
+    error("iteration closed with the growth rates undeposited — a scheduling bug")
+  cache.jacobian_epoch == cache.epoch ||
+    error("iteration closed with the growth Jacobian undeposited — a scheduling bug")
+  return cache
+end
+
+state_modified!(cache::ParcelCache) = advance_epoch!(cache)
+
+
 """
     state_modified!(cache)
 
 Announce that the state was changed outside the iteration (a re-seeded ensemble, any direct write
-to the state's arrays). Advances the epoch of `cache` (an [`EnsembleCache`](@ref)), so every cached
+to the state's arrays). Advances the epoch of `cache` (an [`EnsembleCache`](@ref) or a
+[`ParcelCache`](@ref)), so every cached
 observable is stale and reads throw until the next [`deposit!`](@ref) — the interval belongs to
 whoever made the change. The run's own `step!` advances the epoch itself. Returns `cache`.
 """

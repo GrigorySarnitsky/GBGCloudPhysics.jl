@@ -1,40 +1,53 @@
 """
-The interchangeable time-stepping schemes of the Langevin rungs, concrete `AbstractIntegrator`
-subtypes dispatched by [`step!`](@ref). Both are of the **exponential** family: the linear
-relaxation of the supersaturation fluctuations — an Ornstein–Uhlenbeck process — is advanced
-*exactly*, through its flow map ``\\mathrm{e}^{\\lambda \\Delta t}`` and the matching exact Gaussian
-increment, with no stability restriction; only the growth of the radii and the conditional-rate
-sink are advanced explicitly, by a Runge–Kutta stage combination.
+The interchangeable time-stepping schemes, concrete `AbstractIntegrator` subtypes dispatched by
+[`step!`](@ref) (the Langevin rungs, in place) and [`step`](@ref) (the parcel, whose two-number
+state is an immutable record).
+
+The Langevin schemes are of the **exponential** family: the linear relaxation of the
+supersaturation fluctuations — an Ornstein–Uhlenbeck process — is advanced *exactly*, through its
+flow map ``\\mathrm{e}^{\\lambda \\Delta t}`` and the matching exact Gaussian increment, with no
+stability restriction; only the growth of the radii and the conditional-rate sink are advanced
+explicitly, by a Runge–Kutta stage combination. The parcel scheme is **linearly implicit**: its
+evaporation stiffness is nonlinear and has no exact flow map, so each stage solves a ``2\\times2``
+system with the generator's Jacobian.
 
 - [`AbstractIntegrator`](@ref) — the scheme supertype a run's `scheme` is chosen from.
-- [`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref) — the schemes: the two-stage Heun (the
-  default, second order in the explicit part) and the one-stage Euler (first order, one evaluation
-  per step; the comparison scheme).
+- [`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref) — the Langevin schemes: the two-stage Heun
+  (the default, second order in the explicit part) and the one-stage Euler (first order, one
+  evaluation per step; the comparison scheme).
+- [`RosenbrockW34`](@ref) — the parcel scheme: the Rosenbrock-W method ROS34PW1a of Rang &
+  Angermann, order 3 with an embedded order-2 error estimate.
 - [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated per-step registers.
-- [`step!`](@ref) — advance the ensemble one timestep.
+- [`step!`](@ref), [`step`](@ref) — advance the state one timestep.
+- [`StepController`](@ref), [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
+  control of the parcel: the tolerance-weighted error norm, the PI controller, and the first step.
 - [`deposit!`](@ref GBGCloudPhysics.Cache.deposit!) — close the iteration (in `Cache`).
 """
 module Propagator
 
 using Random: randn!, AbstractRNG, default_rng
 
-using ..State: PhaseSamples, TracerSamples, EnsembleState
+using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using ..Observables: mean_s_w, mean_s_i
-using ..Generator: LangevinGenerator, StationaryFluctuations,
+using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations,
                    growth_rhs!, fluctuation_sink!, estimate_closure, relaxation_rate, noise_amplitude
-using ..Cache: EnsembleCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
-               take_closure!, take_drift!, advance_epoch!
+using ..Cache: EnsembleCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
+               tracer_variance, take_closure!, take_drift!, advance_epoch!
 
-export AbstractIntegrator, ExponentialHeun, ExponentialEuler, IntegratorBuffers, allocate_buffers, step!
+export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
+       IntegratorBuffers, allocate_buffers, step!, step,
+       StepController, error_norm, initial_step
 
 
 """
     AbstractIntegrator
 
-Supertype of the time-stepping schemes. A scheme implements
+Supertype of the time-stepping schemes. A Langevin scheme implements
 [`step!`](@ref)`(scheme, state, generator, buffers, cache, t, dt; rng)`, advancing the ensemble
-`state` by one timestep in place, and [`allocate_buffers`](@ref)`(scheme, state)`, building exactly
-the registers it writes.
+`state` by one timestep in place; a parcel scheme implements
+[`step`](@ref)`(scheme, state, generator, buffers, cache, t, dt)`, returning the advanced record and
+its error estimate. Every scheme implements [`allocate_buffers`](@ref)`(scheme, state)`, building
+exactly the registers it writes.
 """
 abstract type AbstractIntegrator end
 
@@ -249,6 +262,228 @@ function step!(::ExponentialEuler, state::EnsembleState, generator::LangevinGene
   end
   advance_epoch!(cache)
   return state
+end
+
+
+
+#####################################################
+#     The parcel scheme: Rosenbrock-W ROS34PW1a      #
+#####################################################
+
+"""
+    RosenbrockW34()
+
+The Rosenbrock-W method ROS34PW1a of Rang & Angermann (2005,
+[*New Rosenbrock W-methods of order 3 for partial differential algebraic equations of index 1*](https://doi.org/10.1007/s10543-005-0035-y),
+*BIT Numer. Math.* **45**, 761–787) — four stages, order 3, with an embedded order-2 estimate for
+step control — the parcel rung's scheme. It is linearly implicit: with ``\\boldsymbol{f}`` the
+growth ([`growth_rates`](@ref GBGCloudPhysics.Generator.growth_rates)), ``\\boldsymbol{J}`` its
+Jacobian and ``\\partial_t \\boldsymbol{f}`` its explicit time derivative at the start of the step
+(both from [`growth_jacobian`](@ref GBGCloudPhysics.Generator.growth_jacobian), read from the
+cache), each stage ``i = 1, \\dots, 4`` solves the ``2\\times2`` system
+
+```math
+\\Bigl(\\frac{\\boldsymbol{I}}{\\gamma\\Delta t} - \\boldsymbol{J}\\Bigr) \\boldsymbol{k}_i
+  = \\boldsymbol{f}\\Bigl(t_n + c_i \\Delta t,\\; \\boldsymbol{u}_n + \\sum_{j<i} a_{ij} \\boldsymbol{k}_j\\Bigr)
+  + d_i \\Delta t\\, \\partial_t \\boldsymbol{f}
+  + \\sum_{j<i} \\frac{c_{ij}}{\\Delta t} \\boldsymbol{k}_j ,
+```
+
+and the step is ``\\boldsymbol{u}_{n+1} = \\boldsymbol{u}_n + \\sum_i b_i \\boldsymbol{k}_i`` with the error
+estimate ``\\sum_i \\tilde b_i \\boldsymbol{k}_i``. Being a W-method it keeps its order with an
+inexact Jacobian, which is what licenses the finite-difference ``r``-derivative of a corrected growth
+law. The evaporation stiffness of the parcel — the rate ``\\propto 1/r^2`` as a droplet approaches
+the cutoff — is what makes an implicit treatment necessary; the coefficients are those the SciML
+implementation carries, so a run reproduces the solutions the package was validated with.
+
+Two evaluations of the growth law per step beyond the deposited first one (stage 3 re-uses it, its
+abscissa being zero), no registers.
+"""
+struct RosenbrockW34 <: AbstractIntegrator end
+
+allocate_buffers(::RosenbrockW34, ::ParcelState) = IntegratorBuffers(nothing, nothing)
+
+# The ROS34PW1a tableau in the Rodas form the SciML implementation uses (A, C, γ, c, d, b, b̃).
+const _ROS34PW1a_γ = 0.435866521508459
+const _ROS34PW1a_A = ((0.0, 0.0, 0.0), (5.0905205106702045, 0.0, 0.0), (0.0, 0.0, 0.0),
+                      (4.005173696367865, 0.19316470237944158, 1.147140180139521))
+const _ROS34PW1a_C = ((0.0, 0.0, 0.0), (-11.679081231228288, 0.0, 0.0), (-0.7100952636543062, -0.04165460771675499, 0.0),
+                      (-11.979557762226603, -0.48054400523894975, 1.4350493021655284))
+const _ROS34PW1a_c = (0.0, 2.218787467653286, 0.0, 1.7837037931914073)
+const _ROS34PW1a_d = (0.435866521508459, -1.7829209461448272, 0.33333333333333337, -1.258070496147625)
+const _ROS34PW1a_b = (6.1538321465310215, -0.8364233759732359, -0.8614792120957679, 2.294280360279042)
+const _ROS34PW1a_b̃ = (-5.429679341539398, -1.3273810331413745, 0.0, 0.0)
+
+"""
+    step(scheme, state, generator, buffers, cache, t, dt) -> (state, error)
+
+Advance the parcel `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) from time
+`t` by one timestep `dt` [s] under the concrete `scheme` (see [`RosenbrockW34`](@ref)), and return
+the advanced record together with the scheme's embedded error estimate — a tuple of the two
+components, in the state's own units of ``\\ln r``, for [`error_norm`](@ref) to weigh.
+
+The arguments are those of [`step!`](@ref) without the random stream: `generator` the
+[`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator), `buffers` the scheme's
+[`IntegratorBuffers`](@ref), `cache` the run's [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache).
+The first stage reads the deposited growth rates and Jacobian from `cache`; the later stages
+reconstruct the mean supersaturations and evaluate the growth through the generator.
+
+The record is immutable, so this is a pure step: the caller replaces its state and, on acceptance,
+advances the cache's epoch and closes the iteration with
+[`deposit!`](@ref GBGCloudPhysics.Cache.deposit!) — a rejected step leaves the cache current at
+``t_n``, as it should.
+"""
+function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,
+              cache::ParcelCache, t, dt) where {T}
+  p = generator.conditions
+  Δt = T(dt)
+  f₁ = growth_rates(cache)
+  J = growth_jacobian(cache)
+  # (I/(γΔt) − J) k = b, solved by the 2×2 inverse formed once per step.
+  invγΔt = inv(_ROS34PW1a_γ * Δt)
+  m11, m12, m21, m22 = invγΔt - J.ww, -J.wi, -J.iw, invγΔt - J.ii
+  det = m11 * m22 - m12 * m21
+  solve(b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m11 * b_i - m21 * b_w) / det)
+  A, C, c, d = _ROS34PW1a_A, _ROS34PW1a_C, _ROS34PW1a_c, _ROS34PW1a_d
+  k = ntuple(_ -> (zero(T), zero(T)), 4)
+  for i in 1:4
+    # the stage state and the growth there (stage 3 sits at the step's start: c₃ = 0, a₃ⱼ = 0)
+    if i == 1 || i == 3
+      f = f₁
+    else
+      u_w = x.ln_r_w + sum(A[i][j] * k[j][1] for j in 1:(i - 1))
+      u_i = x.ln_r_i + sum(A[i][j] * k[j][2] for j in 1:(i - 1))
+      u = ParcelState(u_w, u_i)
+      s_w = mean_s_w(u, t + c[i] * Δt, p)
+      f = growth_rates(generator, u, s_w, mean_s_i(s_w, p))
+    end
+    b_w = f.droplets + d[i] * Δt * J.dt_w + (i == 1 ? zero(T) : sum(C[i][j] / Δt * k[j][1] for j in 1:(i - 1)))
+    b_i = f.ice      + d[i] * Δt * J.dt_i + (i == 1 ? zero(T) : sum(C[i][j] / Δt * k[j][2] for j in 1:(i - 1)))
+    k = Base.setindex(k, solve(b_w, b_i), i)
+  end
+  b, b̃ = _ROS34PW1a_b, _ROS34PW1a_b̃
+  u_w = x.ln_r_w + sum(b[i] * k[i][1] for i in 1:4)
+  u_i = x.ln_r_i + sum(b[i] * k[i][2] for i in 1:4)
+  e_w = sum(b̃[i] * k[i][1] for i in 1:4)
+  e_i = sum(b̃[i] * k[i][2] for i in 1:4)
+  return ParcelState(u_w, u_i), (e_w, e_i)
+end
+
+
+#####################################################
+#           Embedded-error step control              #
+#####################################################
+
+"""
+    error_norm(error, state, state_new, abstol, reltol)
+
+The tolerance-weighted norm of a scheme's embedded `error` estimate (the tuple [`step`](@ref)
+returns) between the parcel states `state` and `state_new`,
+
+```math
+\\mathrm{err} = \\sqrt{\\frac{1}{2} \\sum_{\\phi} \\Bigl(\\frac{e_\\phi}{\\texttt{abstol} + \\max(\\lvert u_\\phi\\rvert, \\lvert u_\\phi^{\\mathrm{new}}\\rvert)\\, \\texttt{reltol}}\\Bigr)^2},
+```
+
+the Hairer–Nørsett–Wanner norm over the two log-radii: a step is accepted when it is at most 1.
+The state is ``\\ln r \\approx -12``, so with the defaults (`abstol = 1e-6`, `reltol = 1e-8`) the
+absolute tolerance governs — one part in ``10^6`` of ``\\ln r``, i.e. one part in ``10^6`` of the
+radius.
+"""
+function error_norm(error, x::ParcelState, y::ParcelState, abstol, reltol)
+  w = error[1] / (abstol + max(abs(x.ln_r_w), abs(y.ln_r_w)) * reltol)
+  i = error[2] / (abstol + max(abs(x.ln_r_i), abs(y.ln_r_i)) * reltol)
+  return sqrt((w^2 + i^2) / 2)
+end
+
+"""
+    StepController(; reltol = 1e-8, abstol = 1e-6, order = 3)
+
+The proportional–integral step controller of the parcel run: from a step's error estimate
+``\\mathrm{err}`` ([`error_norm`](@ref)) it proposes the next step by
+``\\Delta t_{n+1} = \\Delta t_n / q``, ``q = \\max\\bigl(1/q_{\\max}, \\min(1/q_{\\min}, \\mathrm{err}^{\\beta_1} \\mathrm{err}_{\\text{old}}^{-\\beta_2} / \\gamma)\\bigr)``
+with ``\\beta_1 = 7/(10\\,p)``, ``\\beta_2 = 2/(5\\,p)`` for a scheme of order ``p``, the safety factor
+``\\gamma = 0.9``, and the growth bounds ``q_{\\min} = 0.2``, ``q_{\\max} = 10``; a proposed factor
+within ``[1, 1.2]`` keeps the step. A rejected step is shortened by ``\\min(1/q_{\\min}, \\mathrm{err}^{\\beta_1}/\\gamma)``.
+These are the conventions of the SciML integrators the parcel was validated with, so a run under
+the defaults reproduces their step sequence to within the differences of the two implementations.
+
+The controller carries the previous accepted error (its integral memory, seeded at ``10^{-4}``), so
+build a fresh one per run. `reltol` and `abstol` are stored here for [`error_norm`](@ref).
+
+# Fields
+- `reltol`, `abstol` — the tolerances.
+- `beta1`, `beta2`, `gamma`, `qmin`, `qmax`, `qsteady_min`, `qsteady_max`, `qoldinit` — the
+  constants above.
+- `qold`, `q11` — the memory: the previous accepted error and the last proportional factor.
+"""
+mutable struct StepController{T}
+  const reltol :: T
+  const abstol :: T
+  const beta1  :: T
+  const beta2  :: T
+  const gamma  :: T
+  const qmin   :: T
+  const qmax   :: T
+  const qsteady_min :: T
+  const qsteady_max :: T
+  const qoldinit    :: T
+  qold :: T
+  q11  :: T
+end
+
+function StepController(; reltol = 1e-8, abstol = 1e-6, order::Integer = 3)
+  T = float(promote_type(typeof(reltol), typeof(abstol)))
+  qoldinit = T(1 // 10^4)
+  return StepController(T(reltol), T(abstol), T(7 // (10order)), T(2 // (5order)), T(9 // 10), T(1 // 5), T(10),
+                        T(1), T(6 // 5), qoldinit, qoldinit, one(T))
+end
+
+# The proposed factor q for a step with error `err` (the step is accepted when err ≤ 1).
+function step_factor!(c::StepController, err)
+  iszero(err) && return inv(c.qmax)
+  c.q11 = err^c.beta1
+  q = c.q11 / c.qold^c.beta2
+  return max(inv(c.qmax), min(inv(c.qmin), q / c.gamma))
+end
+
+# Accept: record the error in the memory and return the next step.
+function accept_step!(c::StepController, err, dt, q)
+  c.qsteady_min ≤ q ≤ c.qsteady_max && (q = one(q))
+  c.qold = max(err, c.qoldinit)
+  return dt / q
+end
+
+# Reject: shorten the step from the last proportional factor.
+reject_step!(c::StepController, dt) = dt / min(inv(c.qmin), c.q11 / c.gamma)
+
+"""
+    initial_step(generator, state, cache, t; abstol, reltol, order = 3, dt_max = Inf)
+
+The first step of a parcel run, by the estimate of Hairer, Nørsett & Wanner (1993, *Solving Ordinary
+Differential Equations I*, §II.4): a trial step ``\\Delta t_0 = 0.01\\, d_0 / d_1`` from the
+tolerance-weighted norms ``d_0`` of the state and ``d_1`` of its growth rate, an explicit Euler probe
+to estimate the second derivative ``d_2``, and ``\\Delta t = \\min\\bigl(100\\,\\Delta t_0,\\ (0.01/\\max(d_1, d_2))^{1/(p+1)},\\ \\texttt{dt\\_max}\\bigr)``
+for a scheme of order ``p``. The growth rate at `state` is read from `cache` (a
+[`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache)); the probe evaluates the generator once.
+"""
+function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::ParcelCache, t;
+                      abstol, reltol, order::Integer = 3, dt_max = Inf) where {T}
+  p = generator.conditions
+  f₀ = growth_rates(cache)
+  sk_w = abstol + abs(x.ln_r_w) * reltol
+  sk_i = abstol + abs(x.ln_r_i) * reltol
+  rms(a, b) = sqrt((a^2 + b^2) / 2)
+  d₀ = rms(x.ln_r_w / sk_w, x.ln_r_i / sk_i)
+  d₁ = rms(f₀.droplets / sk_w, f₀.ice / sk_i)
+  small = T(1 // 10^6)
+  dt₀ = (d₀ < 1e-5 || d₁ < 1e-5) ? small : T(d₀ / d₁ / 100)
+  dt₀ = min(dt₀, T(dt_max))
+  u₁ = ParcelState(x.ln_r_w + dt₀ * f₀.droplets, x.ln_r_i + dt₀ * f₀.ice)
+  s_w = mean_s_w(u₁, t + dt₀, p)
+  f₁ = growth_rates(generator, u₁, s_w, mean_s_i(s_w, p))
+  d₂ = rms((f₁.droplets - f₀.droplets) / sk_w, (f₁.ice - f₀.ice) / sk_i) / dt₀
+  dt₁ = max(d₁, d₂) ≤ 1e-15 ? max(small, dt₀ * T(1 // 10^3)) : T((1 // 100 / max(d₁, d₂))^(1 / (order + 1)))
+  return min(100 * dt₀, dt₁, T(dt_max))
 end
 
 end # module Propagator

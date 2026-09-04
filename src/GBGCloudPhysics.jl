@@ -11,7 +11,7 @@ export thermodynamic_parameters,
        ParcelModel, simulate, ParcelSolution,
        StationaryLangevin, NonstationaryLangevin,
        StationaryLangevinSolution, NonstationaryLangevinSolution,
-       ExponentialHeun, ExponentialEuler
+       ExponentialHeun, ExponentialEuler, RosenbrockW34
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -29,7 +29,7 @@ include("Observables.jl")
 include("Generator.jl")
 include("Cache.jl")
 include("Propagator.jl")
-using .Propagator: ExponentialHeun, ExponentialEuler
+using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34
 
 include("ParcelModel.jl")
 using .ParcelModels: ParcelModel, ParcelSolution

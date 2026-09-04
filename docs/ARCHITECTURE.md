@@ -167,8 +167,8 @@ The package is four layers; each depends only on those above it in this table.
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol: the growth of the radii, the drift of the fluctuations, their linear relaxation rate, the noise amplitude. A scheme does stage arithmetic over these verbs and never assembles the physics itself (§9). |
 | **`Cache`** | The observables cache of a run (`EnsembleCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. A slot is its producer's register; a read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
-| **`Propagator`** | The interchangeable time-stepping schemes of the Langevin rungs — `ExponentialHeun` (default), `ExponentialEuler` — as stateless tags dispatched by `step!`, with per-scheme registers built exactly by `allocate_buffers` (no fallback). Of the exponential family: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment; only the growth and the sink are explicit (§9). |
-| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES`. Each realizes a `System` at one level of description: it samples the initial state, builds its generator and cache, and advances the state — the Langevin rungs with a `Propagator` scheme in a fixed-step loop that deposits after every step and records at the storage cadence; the parcel still through a thin adapter onto SciML's Rosenbrock solver, to be replaced next (decision 15) (§9). |
+| **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable record: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
+| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES`. Each realizes a `System` at one level of description: it samples the initial state, builds its generator and cache, and advances the state with a `Propagator` scheme — the Langevin rungs in a fixed-step loop, the parcel under step control and landing on the evaporation cutoff — depositing after every step and recording (§9). |
 
 Cross-module access is through explicit `using ..Module: name` lists.
 
@@ -421,11 +421,17 @@ for this Model" step; the user-facing System stays purely physical.
      order). Each iteration is `step!` then the closing `deposit!` into the `Cache`, from which the
      next step's first stage reads the mean supersaturations, the growth rates, the sink and the
      tracer variance; the step is fixed (`dt`), and the solution is recorded at the storage cadence.
-   - **The parcel** today still delegates to **SciML** through a thin adapter — the right-hand side
-     is the generator's verbs on a `ParcelState` view — an `ODEProblem` solved by a stiff Rosenbrock
-     method plus a callback that stops the run at glaciation. The next stage of decision 15 replaces
-     it by a linearly-implicit scheme with an analytic Jacobian and an embedded-error step controller,
-     since the evaporation stiffness is nonlinear and has no exact flow map.
+   - **The parcel** advances with the linearly-implicit `RosenbrockW34` (decision 18): each of the
+     four stages solves a $2\times2$ system with the generator's Jacobian
+     (`growth_jacobian` — exact in the supersaturation coupling, which is where the stiffness lives),
+     under the embedded-error `StepController` (the Hairer–Nørsett–Wanner norm, a PI controller,
+     the Hairer initial step). The evaporation stiffness — a rate $\propto 1/r^2$ as a droplet
+     approaches the cutoff — is nonlinear and has no exact flow map, which is why the parcel takes
+     an implicit scheme where the Langevin rungs take an exponential one. A cutoff crossing is an
+     **event**: the run bisects the crossing step and lands on it, so glaciation is located, not
+     step-resolved, and a phase's growth is frozen at a step boundary. Every accepted step is
+     recorded; the solution interpolates by the cubic Hermite polynomial through the recorded
+     log-radii and growth rates.
    - **DNS / LES** run a **bespoke pseudospectral loop** on GBGPeriodicFields: the linear diffusion term
      is advanced exactly by an integrating factor $\exp(-\nu |\mathbf{k}|^{2} \Delta t)$ (with $\nu$ the
      viscosity, $\mathbf{k}$ the spatial wavenumber, $\Delta t$ the step), the nonlinear advection by an
@@ -700,6 +706,31 @@ them.*
     found to blow up at $\Delta t = 0.2$ s on the standard case (the initial ice growth), which the
     exponential schemes survive at every step size for the fluctuations and at $\Delta t \lesssim 0.1$ s
     for the growth. (§4, §9, §10)
+18. **The parcel steps on the package's own Rosenbrock-W scheme; the last SciML dependencies are
+    retired (decision 15, stage 3).** `RosenbrockW34` is the ROS34PW1a tableau of Rang & Angermann
+    (2005) — the very method the parcel was validated with — in the Rodas form and with the step
+    conventions of the SciML implementation it replaces (the tolerance-weighted norm, the PI
+    controller with $\beta_1 = 7/(10p)$, $\beta_2 = 2/(5p)$, safety $0.9$, growth bounds $[0.2, 10]$,
+    the $[1, 1.2]$ steady band, the Hairer initial step), so that a run reproduces the solutions the
+    goldens were captured from. The Jacobian is a generator verb, `growth_jacobian`: the coupling
+    through the reconstructed supersaturation is analytic, the law's $s$-derivative exact (the law
+    is linear in $s$), and its $r$-derivative at fixed $s$ exactly zero for the bare law and a central
+    difference under corrections — a W-method keeps its order with an inexact Jacobian. The parcel
+    gets a `ParcelCache` (means, growth rates — the FSAL first stage and the interpolation
+    derivatives — and the Jacobian, all deposited at the close) and a pure `step` on its immutable
+    two-number record, the run loop advancing the epoch on acceptance so a rejected step leaves the
+    cache current at $t_n$. A cutoff crossing is located by bisecting the crossing step (a few dozen
+    $2\times2$ solves once per crossing); `stop_condition = :glaciation` stops there, `:t_max` lands
+    and continues with the phase's growth frozen; both are bounded by `t_max`. Measured: glaciation
+    at $t = 137.7050961499$ s against the retired solver's step-resolved $137.7050961740$ s
+    ($\Delta t = -2.4\times10^{-8}$ s), the ice radius there within $8\times10^{-11}$ relative,
+    1839 accepted steps against 1842 — the goldens pass unchanged; the warm-cloud closed form is
+    reproduced to $2\times10^{-7}$ relative through the solution's cubic Hermite interpolation (the
+    SciML dense output is gone); the fixed-step Cauchy ratio is 8.07 at $\Delta t = 0.05/0.025/0.0125$ s
+    (order 3), and the Jacobian matches central differences to $10^{-6}$. `OrdinaryDiffEq` and
+    `SciMLBase` leave the dependencies: the package now depends on `KernelDensity`, `Random` and
+    `Statistics` only. Decision 15's stages 1–3 are complete; the run layer (stage 4) and the docs
+    sweep remain. (§4, §9, §10)
 
 ## 14. References
 

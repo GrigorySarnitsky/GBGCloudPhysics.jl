@@ -8,6 +8,8 @@ parameters) behind a small verb protocol a scheme consumes:
 - [`growth_rates`](@ref) / [`growth_rhs!`](@ref) — the per-particle growth of the log-radii at a
   stage state, the shared constitutive law of `Processes` applied to the supersaturation each
   particle sees;
+- [`growth_jacobian`](@ref) — on the parcel rung, the Jacobian and the explicit time derivative of
+  that growth, which a linearly-implicit scheme consumes;
 - [`relaxation_rate`](@ref) — the linear relaxation of the supersaturation fluctuations, the
   exactly integrable part of their dynamics;
 - [`estimate_closure`](@ref), [`fluctuation_sink!`](@ref), [`conditional_sink`](@ref) — on the
@@ -25,14 +27,14 @@ using Statistics: mean, var
 using KernelDensity: kde, InterpKDE, pdf
 
 using ..Thermodynamics: thermodynamic_parameters
-using ..Processes: growth_rate
+using ..Processes: DiffusionalGrowth, growth_rate
 using ..Systems: CloudSystem, process_onto
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 
 export ParcelGenerator, LangevinGenerator,
        StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
-       growth_rates, growth_rhs!, relaxation_rate, noise_amplitude,
+       growth_rates, growth_rhs!, growth_jacobian, relaxation_rate, noise_amplitude,
        estimate_closure, fluctuation_sink!, conditional_sink
 
 
@@ -109,6 +111,70 @@ function growth_rates(generator::ParcelGenerator, state::ParcelState, s_w, s_i)
   droplets = state.ln_r_w > p.ln_r_min ? p.rate_scale_w * growth_rate(p.droplet_growth, p.A_3_w, s_w, r_w) / (2 * r_w^2) : zero(r_w)
   ice      = state.ln_r_i > p.ln_r_min ? p.rate_scale_i * growth_rate(p.ice_growth,     p.A_3_i, s_i, r_i) / (2 * r_i^2) : zero(r_i)
   return (; droplets, ice)
+end
+
+# The growth law is linear in the supersaturation — g = 2 A_3 a_3(r) (s − s_K(r)) — so its
+# s-derivative is exactly the difference of two evaluations one unit apart, whatever the corrections.
+∂ₛgrowth_rate(law, A_3, s, r) = growth_rate(law, A_3, s + one(s), r) - growth_rate(law, A_3, s, r)
+
+# The r-derivative at fixed s: identically zero for the bare law (no r-dependence at all), and a
+# central difference for a law carrying corrections — a W-method keeps its order with an inexact
+# Jacobian, so the approximation costs stability margin at most, never accuracy.
+∂ᵣgrowth_rate(::DiffusionalGrowth{Nothing, Nothing}, A_3, s, r) = zero(r)
+function ∂ᵣgrowth_rate(law::DiffusionalGrowth, A_3, s, r)
+  h = sqrt(eps(one(r))) * r
+  return (growth_rate(law, A_3, s, r + h) - growth_rate(law, A_3, s, r - h)) / (2h)
+end
+
+# One phase's growth f = k g(s, r)/(2 r²) (k the edge's rate_scale) differentiated at a state above
+# the cutoff: ∂f/∂s and ∂f/∂ln r at fixed s. Below the cutoff f ≡ 0 and so are both.
+function _growth_partials(law, k, A_3, s, ln_r, ln_r_min)
+  ln_r > ln_r_min || return (zero(ln_r), zero(ln_r))
+  r = exp(ln_r)
+  g = growth_rate(law, A_3, s, r)
+  ∂s   = k * ∂ₛgrowth_rate(law, A_3, s, r) / (2 * r^2)
+  ∂lnr = k * (∂ᵣgrowth_rate(law, A_3, s, r) * r - 2 * g) / (2 * r^2)
+  return ∂s, ∂lnr
+end
+
+"""
+    growth_jacobian(generator, state, s_w, s_i)
+
+The Jacobian of the parcel's growth ([`growth_rates`](@ref)) with respect to the state
+``(\\ln r_\\text{w}, \\ln r_\\text{i})``, and its explicit time derivative, at `state` (a
+[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) and the parcel-mean supersaturations `s_w`,
+`s_i`, for the [`ParcelGenerator`](@ref) `generator` — what a linearly-implicit scheme consumes.
+Returns the named tuple `(; ww, wi, iw, ii, dt_w, dt_i)`: the four entries
+``\\partial f_\\phi / \\partial \\ln r_\\psi`` and the two ``\\partial f_\\phi / \\partial t``.
+
+The coupling runs through the reconstructed supersaturation: with
+``f_\\phi = k_\\phi\\, g_\\phi(s_\\phi, r_\\phi) / (2 r_\\phi^2)`` and
+``\\langle s_\\text{w} \\rangle`` a function of both cubed radii and of ``t`` (the updraft forcing),
+
+```math
+\\frac{\\partial f_\\phi}{\\partial \\ln r_\\psi}
+  = \\frac{\\partial f_\\phi}{\\partial s_\\phi} \\frac{\\partial s_\\phi}{\\partial \\ln r_\\psi}
+  + \\delta_{\\phi\\psi} \\frac{\\partial f_\\phi}{\\partial \\ln r_\\phi}\\Big|_{s},
+\\qquad
+\\frac{\\partial s_\\text{w}}{\\partial \\ln r_\\psi} = -3 A_{2,\\psi} \\tfrac{4}{3}\\pi \\tfrac{\\rho_\\psi}{\\rho_0} n_\\psi r_\\psi^3,
+\\qquad
+\\frac{\\partial s_\\text{i}}{\\partial x} = A_4 \\frac{\\partial s_\\text{w}}{\\partial x},
+```
+
+the ``s``-derivative of the law being exact (the law is linear in ``s``) and its ``r``-derivative
+at fixed ``s`` exactly zero for the bare law and a central difference under corrections. A phase at
+or below the cutoff has a zero row.
+"""
+function growth_jacobian(generator::ParcelGenerator, state::ParcelState, s_w, s_i)
+  p = generator.conditions
+  ∂s_w, ∂lnr_w = _growth_partials(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.ln_r_w, p.ln_r_min)
+  ∂s_i, ∂lnr_i = _growth_partials(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.ln_r_i, p.ln_r_min)
+  σ_w = -3 * p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * exp(3 * state.ln_r_w)   # ∂⟨s_w⟩/∂ln r_w
+  σ_i = -3 * p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * exp(3 * state.ln_r_i)   # ∂⟨s_w⟩/∂ln r_i
+  forcing = p.A_1 * p.g * p.u_vert                                                 # ∂⟨s_w⟩/∂t
+  return (ww = ∂s_w * σ_w + ∂lnr_w,        wi = ∂s_w * σ_i,
+          iw = ∂s_i * p.A_4 * σ_w,         ii = ∂s_i * p.A_4 * σ_i + ∂lnr_i,
+          dt_w = ∂s_w * forcing,           dt_i = ∂s_i * p.A_4 * forcing)
 end
 
 

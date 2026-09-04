@@ -1,11 +1,12 @@
 using GBGCloudPhysics
-using GBGCloudPhysics.State: PhaseSamples, TracerSamples, EnsembleState
-using GBGCloudPhysics.Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
-                                 KDEConditionalRates, LinearConditionalRates
-using GBGCloudPhysics.Cache: EnsembleCache, deposit!, check_deposits, growth_rates, fluctuation_drift,
+using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
+using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
+                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian
+using GBGCloudPhysics.Cache: EnsembleCache, ParcelCache, deposit!, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance, state_modified!
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
-using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!
+using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, step,
+                                  StepController, error_norm, initial_step
 using Random
 using Statistics
 using Test
@@ -116,6 +117,78 @@ struct NoSuchScheme <: AbstractIntegrator end
       deposit!(cache, state, generator, 0.05)
       @test conditional_rates(cache) isa estimate
     end
+  end
+
+  # The parcel scheme: a hand-run fixed-step loop (the controller off) must converge at third
+  # order; the Jacobian must match a finite difference of the growth; the cache must throw between
+  # a step and its deposit; the controller must shorten a rejected step and grow an easy one.
+  @testset "RosenbrockW34 is third order and its Jacobian is exact" begin
+    generator = ParcelGenerator(system)
+    function integrate(dt, t_end = 40.0)
+      x = ParcelState(log(5e-6), log(1e-6))
+      cache = ParcelCache(x, generator, 0.0)
+      buffers = allocate_buffers(RosenbrockW34(), x)
+      t = 0.0
+      for _ in 1:round(Int, t_end / dt)
+        x, _ = step(RosenbrockW34(), x, generator, buffers, cache, t, dt)
+        t += dt; advance_epoch!(cache); deposit!(cache, x, generator, t)
+      end
+      return [x.ln_r_w, x.ln_r_i]
+    end
+    u1, u2, u4 = integrate(0.05), integrate(0.025), integrate(0.0125)   # the asymptotic regime (measured 8.07)
+    @test 5.0 < sqrt(sum(abs2, u1 - u2)) / sqrt(sum(abs2, u2 - u4)) < 12.0   # third order ⇒ ≈ 8
+    # the Jacobian against central differences of the growth rates
+    x = ParcelState(log(4e-6), log(3e-6)); t = 7.0
+    p = generator.conditions
+    f(y) = (s_w = mean_s_w(y, t, p); GBGCloudPhysics.Generator.growth_rates(generator, y, s_w, mean_s_i(s_w, p)))
+    J = growth_jacobian(generator, x, mean_s_w(x, t, p), mean_s_i(mean_s_w(x, t, p), p))
+    h = 1e-6
+    fd_w = (f(ParcelState(x.ln_r_w + h, x.ln_r_i)), f(ParcelState(x.ln_r_w - h, x.ln_r_i)))
+    fd_i = (f(ParcelState(x.ln_r_w, x.ln_r_i + h)), f(ParcelState(x.ln_r_w, x.ln_r_i - h)))
+    @test J.ww ≈ (fd_w[1].droplets - fd_w[2].droplets) / 2h rtol = 1e-6
+    @test J.iw ≈ (fd_w[1].ice      - fd_w[2].ice)      / 2h rtol = 1e-6
+    @test J.wi ≈ (fd_i[1].droplets - fd_i[2].droplets) / 2h rtol = 1e-6
+    @test J.ii ≈ (fd_i[1].ice      - fd_i[2].ice)      / 2h rtol = 1e-6
+    @test J.dt_w == 0 && J.dt_i == 0                              # no updraft in this system
+  end
+
+  @testset "the parcel cache and step control" begin
+    generator = ParcelGenerator(system)
+    x = ParcelState(log(5e-6), log(1e-6))
+    cache = ParcelCache(x, generator, 0.0)
+    buffers = allocate_buffers(RosenbrockW34(), x)
+    @test buffers.predictor === nothing && buffers.noise === nothing
+    @test growth_rates(cache).ice > 0                              # ice grows at the start
+    dt = initial_step(generator, x, cache, 0.0; abstol = 1e-6, reltol = 1e-8)
+    @test 0 < dt < 1
+    # The Hairer estimate is a starting guess; the controller rejects and shrinks it until a step
+    # passes the tolerance (measured: the first attempt sits at err ≈ 33), and the cache stays
+    # current at t₀ through every rejection.
+    controller = StepController(; reltol = 1e-8, abstol = 1e-6, order = 3)
+    y, taken, attempts = x, dt, 0
+    while true
+      y, error = step(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
+      err = error_norm(error, x, y, 1e-6, 1e-8)
+      q = GBGCloudPhysics.Propagator.step_factor!(controller, err)
+      @test growth_rates(cache).ice > 0                            # a rejection leaves the cache readable
+      attempts += 1
+      if err ≤ 1
+        taken = dt
+        @test GBGCloudPhysics.Propagator.accept_step!(controller, err, dt, q) > 0
+        break
+      end
+      dt = GBGCloudPhysics.Propagator.reject_step!(controller, dt)
+      @test dt < taken; taken = dt                                 # a failed step shrinks
+      attempts < 20 || error("no step accepted in 20 attempts")
+    end
+    @test 1 < attempts < 20
+    advance_epoch!(cache)
+    @test_throws ErrorException growth_rates(cache)                # stale until the deposit
+    @test_throws ErrorException growth_jacobian(cache)
+    deposit!(cache, y, generator, taken)
+    @test check_deposits(cache) === cache
+    q_easy = GBGCloudPhysics.Propagator.step_factor!(controller, 1e-3)
+    @test GBGCloudPhysics.Propagator.accept_step!(controller, 1e-3, 1.0, q_easy) > 1.0   # an easy step grows
   end
 
   @testset "a stationary step allocates nothing at the ensemble's scale" begin
