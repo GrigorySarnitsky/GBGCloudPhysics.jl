@@ -541,9 +541,10 @@ implemented:
 
 0. The nonstationary rung's conditional-rate estimator — the kernel-density conditional mean
    $\langle r \mid s_\mathrm{w}'\rangle$, today a `KernelDensity` fit at its default bandwidth with
-   no error control. Two separate items, neither about hardware (the 0-D rungs need no GPU: a
-   full nSLM run is seconds to minutes on one core at the ensembles used, and a sweep is
-   embarrassingly parallel). Near term, the estimator functions build temporaries before reducing
+   no error control. Two separate items, neither about hardware: **the statistical models stay on
+   the CPU** (owner-ruled 2026-09-04) — a full nSLM run is seconds to minutes on one core at the
+   ensembles used, a sweep is embarrassingly parallel, and GBGStreamingStatistics' CPU path is
+   used as such; the GPU story belongs to the DNS rung. Near term, the estimator functions build temporaries before reducing
    — some 14 MiB per step at $10^5$ particles under *either* closure — which fused reductions
    remove in place. Longer term, raise the estimator to GBGStreamingStatistics, where a
    conditional-mean estimator with bias and variance control belongs (the "raise, don't
