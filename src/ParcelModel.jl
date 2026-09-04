@@ -2,26 +2,24 @@
 The parcel-model rung: realize a `CloudSystem` as a 0-D ODE for the parcel-mean state. Well-mixed
 and monodisperse; the parcel-mean supersaturation is reconstructed from the conserved invariant
 ``s_{\\text{w},\\text{inv}}`` rather than integrated, and the radii are evolved as ``\\ln r`` to
-stay positive. The run is a linearly-implicit scheme under embedded-error step control, landing
-exactly on a phase's evaporation cutoff. See `docs/ARCHITECTURE.md` §9.
+stay positive. This module holds the rung's model and solution types and the event location at a
+phase's evaporation cutoff; the run itself — a linearly-implicit scheme under embedded-error step
+control — is the run layer's (`SimulationRun`), reached through `simulate(ParcelModel(), system)`
+or a `Simulation`. See `docs/ARCHITECTURE.md` §9.
 """
 module ParcelModels
 
-using ..Systems: CloudSystem
 using ..State: ParcelState
 using ..Observables: mean_s_w, mean_s_i
-using ..Generator: ParcelGenerator
-using ..Cache: ParcelCache, deposit!, check_deposits, advance_epoch!, growth_rates
-using ..Propagator: AbstractIntegrator, RosenbrockW34, allocate_buffers, step,
-                    StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!
-import ..Systems: simulate
+using ..Propagator: step
 
 export ParcelModel, ParcelSolution
 
 """
     ParcelModel()
 
-The 0-D parcel-model rung. Realize a scenario with `simulate(ParcelModel(), system)`.
+The 0-D parcel-model rung. Realize a scenario with `simulate(ParcelModel(), system)`, or assemble a
+`Simulation(ParcelModel(), system)` and drive it yourself.
 """
 struct ParcelModel end
 
@@ -96,131 +94,5 @@ function _land_on_cutoff(scheme, x, generator, buffers, cache, t, dt, ln_r_min)
   return hi, y_hi
 end
 
-
-"""
-    simulate(::ParcelModel, system; stop_condition = :glaciation, t_max = 1e6,
-             scheme = RosenbrockW34(), reltol = 1e-8, abstol = 1e-6)
-
-Solve the parcel model for `system`. The arguments are:
-
-- `stop_condition`: `:glaciation` (the default) stops the run when the droplets reach the
-  evaporation cutoff ``r_\\text{min}`` — the run lands on the crossing exactly, by bisecting the
-  step that crosses — or at `t_max` if that comes first; `:t_max` runs to `t_max` [s], landing on
-  any cutoff crossing on the way (the phase's growth is frozen there) and continuing.
-- `t_max`: the run's time bound [s].
-- `scheme`: the time-stepping scheme, an
-  [`AbstractIntegrator`](@ref GBGCloudPhysics.Propagator.AbstractIntegrator) —
-  [`RosenbrockW34`](@ref GBGCloudPhysics.Propagator.RosenbrockW34) by default.
-- `reltol`, `abstol`: the tolerances of the embedded-error step control
-  ([`StepController`](@ref GBGCloudPhysics.Propagator.StepController)); the state is ``\\ln r``, so
-  the absolute tolerance is one in the radius itself.
-
-Every accepted step is recorded. Returns a [`ParcelSolution`](@ref).
-
-# Example
-
-```julia
-using GBGCloudPhysics
-using Plots
-using LaTeXStrings
-
-pgfplotsx()
-
-for command in ["\\\\usepackage{amsmath}"]
-  if command ∉ PGFPlotsX.CUSTOM_PREAMBLE
-    push!(PGFPlotsX.CUSTOM_PREAMBLE, command)
-  end
-end
-
-system = CloudSystem(
-  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air             = GasPhase(s_w = 0.0, u_vert = 0.0),
-  droplets        = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
-
-pms = @time simulate(ParcelModel(), system; stop_condition = :glaciation)
-
-Plots.scalefontsizes(1.5)
-
-plot(pms.t, [pms.r_w, pms.r_i] / 1e-6, xlabel = L"\$t\$, [s]", size = (640, 480),
-  label = [L"\$\\langle r_\\text{w} \\rangle\$, [\$\\mu\$m]" L"\$\\langle r_\\text{i} \\rangle\$, [\$\\mu\$m]"],
-  xlims = (0, 140), ylims = (0, 40),
-  legend = :topleft,
-)
-
-display(plot!())
-
-savefig("parcel_model_solution.svg")
-```
-
-This should result in the following plot:
-
-![Parcel model radii plot](parcel_model_solution.svg)
-"""
-function simulate(::ParcelModel, system::CloudSystem; stop_condition = :glaciation, t_max = 1e6,
-                  scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-8, abstol = 1e-6)
-  stop_condition in (:glaciation, :t_max) ||
-    throw(ArgumentError("`stop_condition` must be `:glaciation` or `:t_max`, got `$stop_condition`"))
-  t_max > 0 || throw(ArgumentError("`t_max` must be positive, got $t_max"))
-  generator = ParcelGenerator(system)
-  p = generator.conditions
-  state = ParcelState(log(p.r_w_initial), log(p.r_i_initial))
-  cache = ParcelCache(state, generator, 0.0)                      # the seeding deposit
-  buffers = allocate_buffers(scheme, state)
-  controller = StepController(; reltol, abstol, order = 3)
-
-  record = (t = Float64[], ln_r_w = Float64[], ln_r_i = Float64[], dln_r_w = Float64[], dln_r_i = Float64[])
-  _run!(record, state, generator, cache, buffers, scheme, controller, stop_condition, Float64(t_max))
-  s_w = [mean_s_w(ParcelState(record.ln_r_w[k], record.ln_r_i[k]), record.t[k], p) for k in eachindex(record.t)]
-  s_i = mean_s_i.(s_w, Ref(p))
-  return ParcelSolution(record.t, s_w, s_i, exp.(record.ln_r_w), exp.(record.ln_r_i), p,
-                        record.ln_r_w, record.ln_r_i, record.dln_r_w, record.dln_r_i)
-end
-
-# Record the instant t: the state and the deposited growth rates (the interpolation derivatives).
-function _record!(record, t, state::ParcelState, cache::ParcelCache)
-  rates = growth_rates(cache)
-  push!(record.t, t); push!(record.ln_r_w, state.ln_r_w); push!(record.ln_r_i, state.ln_r_i)
-  push!(record.dln_r_w, rates.droplets); push!(record.dln_r_i, rates.ice)
-  return record
-end
-
-# The parcel run loop, in its own function so every local stays concretely typed (a closure over
-# the reassigned `state` and `t` would box them and make the loop dynamic — measured as a 12×
-# slowdown before the loop was carved out).
-function _run!(record, state::ParcelState, generator::ParcelGenerator, cache::ParcelCache, buffers, scheme,
-               controller::StepController, stop_condition::Symbol, t_max::Float64)
-  p = generator.conditions
-  abstol, reltol = controller.abstol, controller.reltol
-  t = 0.0
-  _record!(record, t, state, cache)
-  dt = initial_step(generator, state, cache, t; abstol, reltol, order = 3, dt_max = t_max)
-  steps = 0
-  while t < t_max
-    dt = min(dt, t_max - t)
-    proposal, error = step(scheme, state, generator, buffers, cache, t, dt)
-    err = error_norm(error, state, proposal, abstol, reltol)
-    q = step_factor!(controller, err)
-    if err ≤ 1
-      crossing = _crosses(state, proposal, p.ln_r_min)
-      taken = dt
-      if crossing
-        taken, proposal = _land_on_cutoff(scheme, state, generator, buffers, cache, t, dt, p.ln_r_min)
-      end
-      t += taken
-      state = proposal
-      advance_epoch!(cache)
-      deposit!(cache, state, generator, t)                        # the closing deposit
-      check_deposits(cache)
-      _record!(record, t, state, cache)
-      dt = accept_step!(controller, err, dt, q)                   # the controller judges the full step
-      crossing && stop_condition === :glaciation && state.ln_r_w ≤ p.ln_r_min && break
-    else
-      dt = reject_step!(controller, dt)
-    end
-    (steps += 1) < 10^7 || error("the parcel run exceeded 10^7 step attempts at t = $t; the tolerances or t_max are unreasonable")
-  end
-  return record
-end
 
 end # module ParcelModels

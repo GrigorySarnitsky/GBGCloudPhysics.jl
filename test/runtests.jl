@@ -16,6 +16,7 @@ const SKIP_GOLDEN = haskey(ENV, "CI")
   include("parcelmodel.jl")
   include("statisticalmodel.jl")
   include("propagator.jl")
+  include("simulation_run.jl")
   include("processes.jl")
   include("aqua.jl")
 end

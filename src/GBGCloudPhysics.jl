@@ -11,7 +11,8 @@ export thermodynamic_parameters,
        ParcelModel, simulate, ParcelSolution,
        StationaryLangevin, NonstationaryLangevin,
        StationaryLangevinSolution, NonstationaryLangevinSolution,
-       ExponentialHeun, ExponentialEuler, RosenbrockW34
+       ExponentialHeun, ExponentialEuler, RosenbrockW34,
+       Simulation, advance!, run!, GlaciationCriterion, current_time, current_step
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -37,6 +38,9 @@ using .ParcelModels: ParcelModel, ParcelSolution
 include("StatisticalModel.jl")
 using .StatisticalModels: StationaryLangevin, NonstationaryLangevin,
                           StationaryLangevinSolution, NonstationaryLangevinSolution
+
+include("SimulationRun.jl")
+using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step
 
 
 end # module GBGCloudPhysics

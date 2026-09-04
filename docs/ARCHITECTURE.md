@@ -168,7 +168,8 @@ The package is four layers; each depends only on those above it in this table.
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol: the growth of the radii, the drift of the fluctuations, their linear relaxation rate, the noise amplitude. A scheme does stage arithmetic over these verbs and never assembles the physics itself (§9). |
 | **`Cache`** | The observables cache of a run (`EnsembleCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. A slot is its producer's register; a read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable record: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
-| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES`. Each realizes a `System` at one level of description: it samples the initial state, builds its generator and cache, and advances the state with a `Propagator` scheme — the Langevin rungs in a fixed-step loop, the parcel under step control and landing on the evaporation cutoff — depositing after every step and recording (§9). |
+| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES` — the rung types and their solution types (with the interpolation a solution offers; the parcel's event location at the cutoff). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
+| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; the rungs' `simulate` methods are sugar — a recording observation over the cache (§9). |
 
 Cross-module access is through explicit `using ..Module: name` lists.
 
@@ -439,14 +440,24 @@ for this Model" step; the user-facing System stays purely physical.
      velocity, and the two-way vapor exchange by scattering condensation back to the fields, each step.
      We deliberately do **not** force the field + particle problem through SciML's vector-state
      integrator (decision 10); the rungs share only the `simulate` verb and the observer interface below.
-3. **Observe.** Output is an **observer** layer: declared reductions of the state, evaluated during the
-   run at a chosen cadence (with optional full snapshots). The *same* observer — mean radius, the
-   **glaciation time** $\tau_\mathrm{gl}$ (when the parcel finishes freezing), the turbulent energy
-   spectrum, the mean supersaturation at a given distance from an ice particle, the radial distribution
-   function (a measure of particle clustering), … — runs on every rung, so cross-model outputs are
-   directly comparable (§10). For the 0-D rungs the natural observer simply records the small state at
-   each save, returned as a callable, interpolating `Solution`; for the DNS the full field history
-   cannot be stored, so observers are the only way anything comes out.
+3. **Observe.** The loop is **observation-first** (`SimulationRun`, decision 19): a `Simulation`
+   bundles what one iteration advances and reads; `advance!` owns the iteration and closes it with
+   the deposit into the cache; `run!(callback, sim)` calls the caller's callback after every
+   iteration and once at the initial instant — ``n`` iterations, ``n + 1`` observations — and the
+   callback's `Bool` return decides whether the run continues. An observation reads the state
+   through `sim.state` and the deposited observables through `sim.cache` (the mean supersaturations,
+   the growth rates, the closure estimate, …) and records what it wants; **stopping is the caller's
+   decision on observables, never a run option** — a time budget compares `current_time` against
+   a target (and `t_stop` lands the run on it exactly), a step budget compares `current_step`,
+   glaciation is the packaged `GlaciationCriterion`, the *same* criterion on every rung, read off
+   each rung's own state (the parcel's mean droplet, or every sampled droplet, at the cutoff). The
+   0-D rungs' `simulate` methods are this loop under a recording observation, returning the
+   callable, interpolating `Solution` objects. The *same* observation — mean radius, the
+   **glaciation time** $\tau_\mathrm{gl}$ (when the parcel finishes freezing), and later the
+   turbulent energy spectrum, the mean supersaturation at a given distance from an ice particle,
+   the radial distribution function — runs on every rung, so cross-model outputs are directly
+   comparable (§10); for the DNS the full field history cannot be stored, so observations are the
+   only way anything comes out.
 
    The *catalogue* of diagnostics and the (potentially advanced) statistics processing are **deferred to
    a separate module**, specified later. The architecture fixes only the **hook**: the integrator
@@ -736,6 +747,32 @@ them.*
     four stages are written out. `OrdinaryDiffEq` and `SciMLBase` leave the dependencies: the
     package now depends on `KernelDensity`, `Random` and `Statistics` only. Decision 15's stages 1–3 are complete; the run layer (stage 4) and the docs
     sweep remain. (§4, §9, §10)
+19. **The run layer: `Simulation`, `advance!`, the observation-first `run!`, and `simulate` as
+    sugar (decision 15, stage 4).** IT's §4.7 carried over: a `Simulation` is a **container, not a
+    reading surface** — the state is read through `sim.state`, the observables through
+    `sim.cache`, each with the accessor that owns it, and the layer adds no forwarding methods;
+    `advance!(sim; dt, t_stop)` owns one iteration — on the parcel the step control's next accepted
+    step with its rejections and the event location, on a Langevin rung one fixed step — closed by
+    the deposit and its completeness check, a hand-fixed `dt` taken as given (no control) and
+    `t_stop` clipping the step so a run lands on a time exactly; `run!(callback, sim)` observes
+    $n + 1$ instants for $n$ iterations and stops only when the callback says so, any non-`Bool`
+    return refused. `GlaciationCriterion(; t_max)` is the packaged observation and it is **one
+    criterion on every rung** — glaciation is the liquid being gone, which the parcel reads off its
+    mean droplet and a Langevin rung off every sampled droplet (a deterministic $\sigma = 0$
+    ensemble glaciates at the parcel's time; a stochastic one keeps the droplets that see positive
+    fluctuations alive much longer, which is the physics; both tested). The rungs' `simulate`
+    methods move into this layer as sugar: a recording observation — the parcel's records every
+    accepted instant and its deposited growth rates, the Langevin's a snapshot every `dt_save` —
+    over the same `run!`; they reproduce a hand-run loop **bitwise** and the goldens unchanged. The
+    model modules keep only the rung and solution types (and the parcel's event location), which
+    is the honest reading of "a rung owns its closure and state layout": how it is run is not the
+    rung's. The recorders are plain callable structs, never closures over loop locals, for the
+    reason decision 18 records. Two things are deliberately *not* here: an adaptive step for the
+    Langevin rungs — the cached growth rates would let one bound the step by the fastest particle,
+    but a growth-rate bound degenerates at the cutoff (the frozen particles have rate zero while
+    the approaching ones diverge), so an ensemble step governed by its fastest particle is not
+    meaningful and a fixed `dt` chosen by the user stays — and a spin-up criterion, the parcel
+    having no stationary state to detect. (§4, §9)
 
 ## 14. References
 

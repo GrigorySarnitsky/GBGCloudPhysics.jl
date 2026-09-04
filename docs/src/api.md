@@ -13,6 +13,7 @@ This package is layered bottom-up into the following modules:
 - [Propagator](api/Propagator.md): the interchangeable time-stepping schemes — `ExponentialHeun` / `ExponentialEuler` for the Langevin rungs, `RosenbrockW34` with embedded-error step control for the parcel — and their per-scheme registers.
 - [ParcelModel](api/ParcelModel.md): the 0-D parcel-model rung (ODE).
 - [StatisticalModel](api/StatisticalModel.md): the Stationary and Nonstationary Langevin rungs (SDE).
+- [SimulationRun](api/SimulationRun.md): the run layer — `Simulation`, `advance!`, the observation-first `run!`, `GlaciationCriterion`, and the `simulate` front doors of the rungs.
 
 ```@contents
 Pages = [
@@ -27,6 +28,7 @@ Pages = [
   "api/Propagator.md",
   "api/ParcelModel.md",
   "api/StatisticalModel.md",
+  "api/SimulationRun.md",
 ]
 Depth = 2
 ```

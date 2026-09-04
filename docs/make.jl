@@ -45,6 +45,7 @@ makedocs(
       "Propagator"       => "api/Propagator.md",
       "ParcelModel"      => "api/ParcelModel.md",
       "StatisticalModel" => "api/StatisticalModel.md",
+      "SimulationRun"    => "api/SimulationRun.md",
     ],
     "Architecture" => "architecture.md",
   ]

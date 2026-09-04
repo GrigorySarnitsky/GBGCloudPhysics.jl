@@ -314,6 +314,19 @@ const _ROS34PW1a_d = (0.435866521508459, -1.7829209461448272, 0.3333333333333333
 const _ROS34PW1a_b = (6.1538321465310215, -0.8364233759732359, -0.8614792120957679, 2.294280360279042)
 const _ROS34PW1a_b̃ = (-5.429679341539398, -1.3273810331413745, 0.0, 0.0)
 
+# The 2×2 solve of (I/(γΔt) − J) k = b with the inverse's entries formed once per step.
+_solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m11 * b_i - m21 * b_w) / det)
+
+# The growth at a stage state (u_w, u_i) at time t.
+function _stage_growth(generator::ParcelGenerator, u_w, u_i, t)
+  u = ParcelState(u_w, u_i)
+  s_w = mean_s_w(u, t, generator.conditions)
+  return growth_rates(generator, u, s_w, mean_s_i(s_w, generator.conditions))
+end
+
+# The stages are written out (no loop over a stage register): the step is two scalars per stage,
+# and a loop that rebinds a tuple of stages inside generator expressions would box it and cost
+# an allocation per stage — measured as a 12× slowdown of the parcel run before this was unrolled.
 """
     step(scheme, state, generator, buffers, cache, t, dt) -> (state, error)
 
@@ -333,19 +346,6 @@ advances the cache's epoch and closes the iteration with
 [`deposit!`](@ref GBGCloudPhysics.Cache.deposit!) — a rejected step leaves the cache current at
 ``t_n``, as it should.
 """
-# The 2×2 solve of (I/(γΔt) − J) k = b with the inverse's entries formed once per step.
-_solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m11 * b_i - m21 * b_w) / det)
-
-# The growth at a stage state (u_w, u_i) at time t.
-function _stage_growth(generator::ParcelGenerator, u_w, u_i, t)
-  u = ParcelState(u_w, u_i)
-  s_w = mean_s_w(u, t, generator.conditions)
-  return growth_rates(generator, u, s_w, mean_s_i(s_w, generator.conditions))
-end
-
-# The stages are written out (no loop over a stage register): the step is two scalars per stage,
-# and a loop that rebinds a tuple of stages inside generator expressions would box it and cost
-# an allocation per stage — measured as a 12× slowdown of the parcel run before this was unrolled.
 function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,
               cache::ParcelCache, t, dt) where {T}
   Δt = T(dt)

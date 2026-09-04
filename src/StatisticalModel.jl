@@ -1,55 +1,20 @@
 """
 Statistical (Langevin) model rungs. The Stationary and Nonstationary Langevin Models realize a
 `CloudSystem` as a population of Lagrangian particles whose supersaturation along each trajectory
-follows a Langevin equation; the particle radii grow by the shared constitutive law. Each rung
-samples its initial `State`, builds its `Generator` and `Cache`, and advances the ensemble with a
-`Propagator` scheme, recording the solution at the storage cadence. See `docs/ARCHITECTURE.md` §9.
+follows a Langevin equation; the particle radii grow by the shared constitutive law. This module
+holds the rungs' model and solution types; the run — the ensemble sampled, advanced with a
+`Propagator` scheme, recorded at the storage cadence — is the run layer's (`SimulationRun`),
+reached through `simulate(model, system)` or a `Simulation`. See `docs/ARCHITECTURE.md` §9.
 """
 module StatisticalModels
 
-using Statistics: mean
-using Random: AbstractRNG, default_rng, randn
-
-using ..Systems: CloudSystem
+using ..Systems: CloudSystem, simulate           # referenced by the docstrings
 using ..State: PhaseSamples, TracerSamples, EnsembleState
 using ..Observables: mean_s_w, mean_s_i
-using ..Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear
-using ..Cache: EnsembleCache, deposit!, check_deposits
-using ..Propagator: AbstractIntegrator, ExponentialHeun, allocate_buffers, step!
-import ..Systems: simulate
 
 export StationaryLangevin, NonstationaryLangevin,
        StationaryLangevinSolution, NonstationaryLangevinSolution
 
-
-#####################################################
-#                    The run loop                   #
-#####################################################
-
-# The run loop of the Langevin rungs until the run layer lands: fixed steps of `dt`, the closing
-# deposit and its completeness check after every step, a snapshot through `record!(k, t)` at every
-# multiple of `dt_save`, the initial instant included. The clock is `step * dt`, never accumulated.
-function _run!(record!, state, generator, cache, buffers, scheme, t_max, dt, dt_save, rng)
-  dt > 0 || throw(ArgumentError("`dt` must be positive, got $dt"))
-  save_every = round(Int, dt_save / dt)
-  save_every ≥ 1 && isapprox(save_every * dt, dt_save; rtol = 1e-8) ||
-    throw(ArgumentError("`dt_save` must be a positive multiple of `dt`, got dt_save = $dt_save, dt = $dt"))
-  n_saves = round(Int, t_max / dt_save)
-  n_saves ≥ 1 && isapprox(n_saves * dt_save, t_max; rtol = 1e-8) ||
-    throw(ArgumentError("`t_max` must be a positive multiple of `dt_save`, got t_max = $t_max, dt_save = $dt_save"))
-  record!(1, zero(dt))
-  n = 0
-  for k in 1:n_saves
-    for _ in 1:save_every
-      step!(scheme, state, generator, buffers, cache, n * dt, dt; rng)
-      n += 1
-      deposit!(cache, state, generator, n * dt)
-      check_deposits(cache)
-    end
-    record!(k + 1, k * dt_save)
-  end
-  return nothing
-end
 
 # The bracket [t_k, t_{k+1}] of a stored time series containing `t`, and the interpolation weight.
 function _bracket(ts, t)
@@ -255,56 +220,6 @@ function (sms::StationaryLangevinSolution)(t)
 end
 
 
-"""
-    simulate(model::StationaryLangevin, system::CloudSystem;
-             t_max, dt, dt_save, scheme = ExponentialHeun(), rng = Random.default_rng())
-
-Solve the Stationary Langevin Model for `system`. The droplet/ice ensembles are sampled from the
-system's populations; the initial supersaturation fluctuations are drawn from a Gaussian with
-standard deviation `model.σ_s_w`. The arguments are:
-
-- `t_max`: simulation duration [s], a multiple of `dt_save`.
-- `dt`: the fixed timestep [s].
-- `dt_save`: how often to store the solution [s], a multiple of `dt`.
-- `scheme`: the time-stepping scheme, an
-  [`AbstractIntegrator`](@ref GBGCloudPhysics.Propagator.AbstractIntegrator) —
-  [`ExponentialHeun`](@ref GBGCloudPhysics.Propagator.ExponentialHeun) by default, or
-  [`ExponentialEuler`](@ref GBGCloudPhysics.Propagator.ExponentialEuler).
-- `rng`: the random stream the ensemble is sampled from and the noise is drawn from; seed it (or
-  pass a seeded generator) for a reproducible run.
-
-Returns a [`StationaryLangevinSolution`](@ref).
-"""
-function simulate(model::StationaryLangevin, system::CloudSystem;
-                  t_max, dt, dt_save, scheme::AbstractIntegrator = ExponentialHeun(),
-                  rng::AbstractRNG = default_rng())
-  r_w = fill(system.phases.droplets.r, model.N_w)
-  r_i = fill(system.phases.ice.r,      model.N_i)
-  fluct_s_w_w = model.σ_s_w * randn(rng, model.N_w)
-  fluct_s_w_i = model.σ_s_w * randn(rng, model.N_i)
-
-  state = EnsembleState(PhaseSamples(log.(r_w), fluct_s_w_w), PhaseSamples(log.(r_i), fluct_s_w_i), nothing)
-  generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i;
-                                σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w)
-  cache = EnsembleCache(state, generator, 0.0)                 # the seeding deposit
-  buffers = allocate_buffers(scheme, state)
-
-  N_t = round(Int, t_max / dt_save) + 1
-  t, s_w, s_i = zeros(N_t), zeros(N_t), zeros(N_t)
-  r_w_series = Matrix{Float64}(undef, model.N_w, N_t); r_i_series = Matrix{Float64}(undef, model.N_i, N_t)
-  fluct_w_series = similar(r_w_series); fluct_i_series = similar(r_i_series)
-  record!(k, tk) = begin
-    t[k] = tk; s_w[k] = mean_s_w(cache); s_i[k] = mean_s_i(cache)
-    r_w_series[:, k] .= exp.(state.droplets.ln_r); r_i_series[:, k] .= exp.(state.ice.ln_r)
-    fluct_w_series[:, k] .= state.droplets.fluct_s_w; fluct_i_series[:, k] .= state.ice.fluct_s_w
-    nothing
-  end
-  _run!(record!, state, generator, cache, buffers, scheme, t_max, dt, dt_save, rng)
-  return StationaryLangevinSolution(t, s_w, s_i, r_w_series, r_i_series, fluct_w_series, fluct_i_series,
-                                    generator.conditions)
-end
-
-
 ########################################################
 #             Nonstationary Langevin Model             #
 ########################################################
@@ -496,64 +411,5 @@ function (sms::NonstationaryLangevinSolution)(t)
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
 end
 
-
-"""
-    simulate(model::NonstationaryLangevin, system::CloudSystem;
-             t_max, dt, dt_save, fast_condensation_model = false,
-             scheme = ExponentialHeun(), rng = Random.default_rng())
-
-Solve the Nonstationary Langevin Model for `system`. The droplet, ice and empty-tracer ensembles
-are sampled from the system's populations; the initial supersaturation fluctuations are drawn from
-a Gaussian with standard deviation `model.σ_s_w` (the tracer fluctuations are centered). The
-arguments are:
-
-- `t_max`: simulation duration [s], a multiple of `dt_save`.
-- `dt`: the fixed timestep [s].
-- `dt_save`: how often to store the solution [s], a multiple of `dt`.
-- `fast_condensation_model`: use the linear (Gaussian-closure) conditional rates
-  ([`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear)) instead of
-  the full kernel-density closure
-  ([`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE)).
-- `scheme`: the time-stepping scheme, an
-  [`AbstractIntegrator`](@ref GBGCloudPhysics.Propagator.AbstractIntegrator) —
-  [`ExponentialHeun`](@ref GBGCloudPhysics.Propagator.ExponentialHeun) by default.
-- `rng`: the random stream the ensemble is sampled from and the noise is drawn from.
-
-Returns a [`NonstationaryLangevinSolution`](@ref).
-"""
-function simulate(model::NonstationaryLangevin, system::CloudSystem;
-                  t_max, dt, dt_save, fast_condensation_model = false,
-                  scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
-  r_w = fill(system.phases.droplets.r, model.N_w)
-  r_i = fill(system.phases.ice.r,      model.N_i)
-  fluct_s_w_w = model.σ_s_w * randn(rng, model.N_w)
-  fluct_s_w_i = model.σ_s_w * randn(rng, model.N_i)
-  fluct_s_w   = model.σ_s_w * randn(rng, model.N)
-  fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
-
-  state = EnsembleState(PhaseSamples(log.(r_w), fluct_s_w_w), PhaseSamples(log.(r_i), fluct_s_w_i),
-                        TracerSamples(fluct_s_w))
-  closure = fast_condensation_model ? ConditionalRatesLinear() : ConditionalRatesKDE()
-  generator = LangevinGenerator(system, closure, r_w, r_i;
-                                σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w, τ_ε_s_w = model.τ_ε_s_w)
-  cache = EnsembleCache(state, generator, 0.0)                 # the seeding deposit
-  buffers = allocate_buffers(scheme, state)
-
-  N_t = round(Int, t_max / dt_save) + 1
-  t, s_w, s_i = zeros(N_t), zeros(N_t), zeros(N_t)
-  r_w_series = Matrix{Float64}(undef, model.N_w, N_t); r_i_series = Matrix{Float64}(undef, model.N_i, N_t)
-  fluct_w_series = similar(r_w_series); fluct_i_series = similar(r_i_series)
-  tracer_series = Matrix{Float64}(undef, model.N, N_t)
-  record!(k, tk) = begin
-    t[k] = tk; s_w[k] = mean_s_w(cache); s_i[k] = mean_s_i(cache)
-    r_w_series[:, k] .= exp.(state.droplets.ln_r); r_i_series[:, k] .= exp.(state.ice.ln_r)
-    fluct_w_series[:, k] .= state.droplets.fluct_s_w; fluct_i_series[:, k] .= state.ice.fluct_s_w
-    tracer_series[:, k] .= state.tracers.fluct_s_w
-    nothing
-  end
-  _run!(record!, state, generator, cache, buffers, scheme, t_max, dt, dt_save, rng)
-  return NonstationaryLangevinSolution(t, s_w, s_i, r_w_series, r_i_series, fluct_w_series, fluct_i_series,
-                                       tracer_series, generator.conditions)
-end
 
 end # module StatisticalModels
