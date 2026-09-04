@@ -8,9 +8,11 @@ parameters) behind a small verb protocol a scheme consumes:
 - [`growth_rates`](@ref) / [`growth_rhs!`](@ref) — the per-particle growth of the log-radii at a
   stage state, the shared constitutive law of `Processes` applied to the supersaturation each
   particle sees;
-- [`fluctuation_rhs!`](@ref) — the drift of the supersaturation fluctuations: their linear
-  relaxation ([`relaxation_rate`](@ref)) and, on the nonstationary rung, the conditional
-  condensation-rate sink of the chosen closure;
+- [`relaxation_rate`](@ref) — the linear relaxation of the supersaturation fluctuations, the
+  exactly integrable part of their dynamics;
+- [`estimate_closure`](@ref), [`fluctuation_sink!`](@ref), [`conditional_sink`](@ref) — on the
+  nonstationary rung, the conditional condensation-rate closure estimated from the ensemble at a
+  stage state, and the sink it puts on every particle's fluctuation;
 - [`noise_amplitude`](@ref) — the diffusion coefficient of the fluctuation channel.
 
 A scheme does only stage arithmetic over these verbs and never assembles the physics itself; the
@@ -29,7 +31,9 @@ using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 
 export ParcelGenerator, LangevinGenerator,
        StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
-       growth_rates, growth_rhs!, fluctuation_rhs!, relaxation_rate, noise_amplitude
+       KDEConditionalRates, LinearConditionalRates,
+       growth_rates, growth_rhs!, relaxation_rate, noise_amplitude,
+       estimate_closure, fluctuation_sink!, conditional_sink
 
 
 #####################################################
@@ -127,7 +131,8 @@ struct StationaryFluctuations end
 The full closure of the nonstationary Langevin rung: the conditional condensation and deposition
 rates ``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle`` are estimated from the particle ensemble by
 kernel density estimation of the size-versus-fluctuation statistics (the formulas are given with
-[`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin)).
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin)); the
+estimate at a stage state is a [`KDEConditionalRates`](@ref).
 """
 struct ConditionalRatesKDE end
 
@@ -137,7 +142,8 @@ struct ConditionalRatesKDE end
 The linear (Gaussian) closure of the nonstationary Langevin rung: the conditional rates are
 replaced by their regression slopes ``\\langle C_\\phi' s_\\text{w}' \\rangle / \\langle s_\\text{w}'^2 \\rangle``
 times the fluctuation — the `fast_condensation_model` of
-[`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin).
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin); the
+estimate at a stage state is a [`LinearConditionalRates`](@ref).
 """
 struct ConditionalRatesLinear end
 
@@ -178,7 +184,8 @@ of every droplet and ice particle of `state` (an [`EnsembleState`](@ref GBGCloud
 each at the supersaturation it sees — the parcel means `s_w`, `s_i` plus its own fluctuation
 (``s_\\text{i}' = A_4 s_\\text{w}'`` for ice) — for the [`LangevinGenerator`](@ref) `generator`.
 The shared constitutive law of `Processes` is broadcast over each population, scaled by its edge's
-`rate_scale`, and forced to zero below the cutoff ``r_\\text{min}``. Returns `dstate`.
+`rate_scale`, and forced to zero below the cutoff ``r_\\text{min}``. `dstate` may be `state` itself:
+the rates are formed elementwise over the log-radii they read. Returns `dstate`.
 """
 function growth_rhs!(d::EnsembleState, generator::LangevinGenerator, x::EnsembleState, s_w, s_i)
   p = generator.conditions
@@ -190,71 +197,136 @@ end
 """
     relaxation_rate(generator)
 
-The linear relaxation rate of the supersaturation fluctuations — the coefficient ``-\\lambda`` in
-``\\mathrm{d} s_\\text{w}' / \\mathrm{d}t = -\\lambda s_\\text{w}' + \\dots`` — for the
-[`LangevinGenerator`](@ref) `generator`: ``\\lambda = 1/\\tau_{s_\\text{w}}`` under
-[`StationaryFluctuations`](@ref), and ``\\lambda = 1/\\tau_{s_\\text{w}} + 1/\\tau_{\\varepsilon_{s_\\text{w}}}``
-under the nonstationary closures. This is the exactly integrable part of the fluctuation dynamics.
+The linear relaxation rate of the supersaturation fluctuations — the coefficient ``\\lambda`` in
+``\\mathrm{d} s_\\text{w}' / \\mathrm{d}t = \\lambda s_\\text{w}' + \\dots`` — for the
+[`LangevinGenerator`](@ref) `generator`: ``\\lambda = -1/\\tau_{s_\\text{w}}`` under
+[`StationaryFluctuations`](@ref), and ``\\lambda = -(1/\\tau_{s_\\text{w}} + 1/\\tau_{\\varepsilon_{s_\\text{w}}})``
+under the nonstationary closures. This is the exactly integrable part of the fluctuation dynamics:
+its flow map over a step ``\\Delta t`` is ``\\mathrm{e}^{\\lambda \\Delta t}``.
 """
 relaxation_rate(generator::LangevinGenerator{<:Any, StationaryFluctuations}) = -1 / generator.conditions.τ_s_w
 relaxation_rate(generator::LangevinGenerator) = -(1 / generator.conditions.τ_s_w + 1 / generator.conditions.τ_ε_s_w)
 
 """
-    fluctuation_rhs!(dstate, generator, state, s_w, s_i)
-
-Write into the fluctuation slots of `dstate` the drift of the supersaturation fluctuation
-``s_\\text{w}'`` of every particle of `state` (an [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState)):
-the linear relaxation at the [`relaxation_rate`](@ref) and, under the nonstationary closures of
-the [`LangevinGenerator`](@ref) `generator`, minus the conditional condensation and deposition
-sinks ``A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle + A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``
-evaluated at each particle's fluctuation, with the parcel means `s_w`, `s_i` entering the rates.
-Returns `dstate`.
-"""
-function fluctuation_rhs!(d::EnsembleState, generator::LangevinGenerator{<:Any, StationaryFluctuations},
-                          x::EnsembleState, s_w, s_i)
-  inv_τ = relaxation_rate(generator)
-  d.droplets.fluct_s_w .= inv_τ .* x.droplets.fluct_s_w
-  d.ice.fluct_s_w      .= inv_τ .* x.ice.fluct_s_w
-  return d
-end
-
-function fluctuation_rhs!(d::EnsembleState, generator::LangevinGenerator{<:Any, ConditionalRatesKDE},
-                          x::EnsembleState, s_w, s_i)
-  p = generator.conditions
-  inv_τ = relaxation_rate(generator)
-  var"⟨C_w' | s_w'⟩", var"⟨C_i' | s_w'⟩" =
-    conditional_condensation_rates(x.droplets.ln_r, x.ice.ln_r, x.droplets.fluct_s_w, x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p)
-  d.droplets.fluct_s_w .= inv_τ .* x.droplets.fluct_s_w .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(x.droplets.fluct_s_w) .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(x.droplets.fluct_s_w)
-  d.ice.fluct_s_w      .= inv_τ .* x.ice.fluct_s_w      .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(x.ice.fluct_s_w)      .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(x.ice.fluct_s_w)
-  d.tracers.fluct_s_w  .= inv_τ .* x.tracers.fluct_s_w  .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(x.tracers.fluct_s_w)  .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(x.tracers.fluct_s_w)
-  return d
-end
-
-function fluctuation_rhs!(d::EnsembleState, generator::LangevinGenerator{<:Any, ConditionalRatesLinear},
-                          x::EnsembleState, s_w, s_i)
-  p = generator.conditions
-  inv_τ = relaxation_rate(generator)
-  var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩", var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" =
-    linear_conditional_condensation_rate_factors(x.droplets.ln_r, x.ice.ln_r, x.droplets.fluct_s_w, x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p)
-  d.droplets.fluct_s_w .= inv_τ .* x.droplets.fluct_s_w .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* x.droplets.fluct_s_w .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* x.droplets.fluct_s_w
-  d.ice.fluct_s_w      .= inv_τ .* x.ice.fluct_s_w      .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* x.ice.fluct_s_w      .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* x.ice.fluct_s_w
-  d.tracers.fluct_s_w  .= inv_τ .* x.tracers.fluct_s_w  .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* x.tracers.fluct_s_w  .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* x.tracers.fluct_s_w
-  return d
-end
-
-"""
-    noise_amplitude(generator, state)
+    noise_amplitude(generator, tracer_variance)
 
 The diffusion coefficient ``b`` of the fluctuation channel, ``\\mathrm{d} s_\\text{w}' = \\dots + b\\, \\mathrm{d}W``,
-for the [`LangevinGenerator`](@ref) `generator` at `state`: ``b = \\sqrt{2 \\sigma_{s_\\text{w}}^2 / \\tau_{s_\\text{w}}}``
-under [`StationaryFluctuations`](@ref) (the constant variance is a parameter), and
-``b = \\sqrt{2 \\langle s_\\text{w}'^2 \\rangle / \\tau_{s_\\text{w}}}`` under the nonstationary closures,
-with the variance read off the empty tracers of `state` so that it evolves with the ensemble.
+for the [`LangevinGenerator`](@ref) `generator`: ``b = \\sqrt{2 \\sigma_{s_\\text{w}}^2 / \\tau_{s_\\text{w}}}``
+under [`StationaryFluctuations`](@ref), where the constant variance is a parameter and
+`tracer_variance` is ignored, and ``b = \\sqrt{2 \\langle s_\\text{w}'^2 \\rangle / \\tau_{s_\\text{w}}}``
+under the nonstationary closures, with the variance `tracer_variance` read off the empty tracers
+at the start of the step so that it evolves with the ensemble.
 """
-noise_amplitude(generator::LangevinGenerator{<:Any, StationaryFluctuations}, x::EnsembleState) =
+noise_amplitude(generator::LangevinGenerator{<:Any, StationaryFluctuations}, tracer_variance) =
   √(2 * generator.conditions.σ_s_w^2 / generator.conditions.τ_s_w)
-noise_amplitude(generator::LangevinGenerator, x::EnsembleState) =
-  √(2 * var(x.tracers.fluct_s_w) / generator.conditions.τ_s_w)
+noise_amplitude(generator::LangevinGenerator, tracer_variance) =
+  √(2 * tracer_variance / generator.conditions.τ_s_w)
+
+
+#####################################################
+#        The conditional-rate closure estimates     #
+#####################################################
+
+"""
+    KDEConditionalRates
+
+The kernel-density estimate of the conditional condensation and deposition rates at one stage
+state — what [`estimate_closure`](@ref) returns under [`ConditionalRatesKDE`](@ref). Call its
+fields on a fluctuation: `C_w(s)` and `C_i(s)` are ``\\langle C_\\text{w}' \\mid s_\\text{w}' = s \\rangle``
+and ``\\langle C_\\text{i}' \\mid s_\\text{w}' = s \\rangle``; `A_2_w`, `A_2_i` the sink coefficients
+that weight them in [`conditional_sink`](@ref).
+
+# Fields
+- `C_w`, `C_i` — the conditional rates as callables of the fluctuation.
+- `A_2_w`, `A_2_i` — the supersaturation-sink coefficients of the two phases.
+"""
+struct KDEConditionalRates{FW, FI, T}
+  C_w   :: FW
+  C_i   :: FI
+  A_2_w :: T
+  A_2_i :: T
+end
+
+"""
+    LinearConditionalRates
+
+The linear (Gaussian-closure) estimate of the conditional rates at one stage state — what
+[`estimate_closure`](@ref) returns under [`ConditionalRatesLinear`](@ref): the regression slopes
+``\\langle C_\\phi' s_\\text{w}' \\rangle / \\langle s_\\text{w}'^2 \\rangle`` of the two phases, so
+that ``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle \\approx \\texttt{slope}_\\phi\\, s_\\text{w}'``.
+
+# Fields
+- `slope_w`, `slope_i` — the regression slopes of the condensation and deposition rates.
+- `A_2_w`, `A_2_i` — the supersaturation-sink coefficients of the two phases.
+"""
+struct LinearConditionalRates{T}
+  slope_w :: T
+  slope_i :: T
+  A_2_w   :: T
+  A_2_i   :: T
+end
+
+"""
+    estimate_closure(generator, state, s_w, s_i)
+
+Estimate the conditional-rate closure of the [`LangevinGenerator`](@ref) `generator` from the
+ensemble `state` (an [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState)) at the parcel-mean
+supersaturations `s_w`, `s_i`: a [`KDEConditionalRates`](@ref) under
+[`ConditionalRatesKDE`](@ref), a [`LinearConditionalRates`](@ref) under
+[`ConditionalRatesLinear`](@ref), and `nothing` under [`StationaryFluctuations`](@ref), whose
+fluctuations carry no sink. A scheme calls this at every stage state; the closing deposit stores
+the estimate at the new instant in the cache.
+"""
+function estimate_closure end
+
+estimate_closure(::LangevinGenerator{<:Any, StationaryFluctuations}, x::EnsembleState, s_w, s_i) = nothing
+
+function estimate_closure(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::EnsembleState, s_w, s_i)
+  p = generator.conditions
+  C_w, C_i = conditional_condensation_rates(x.droplets.ln_r, x.ice.ln_r, x.droplets.fluct_s_w, x.ice.fluct_s_w,
+                                            x.tracers.fluct_s_w, s_w, s_i, p)
+  return KDEConditionalRates(C_w, C_i, promote(p.A_2_w, p.A_2_i)...)
+end
+
+function estimate_closure(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::EnsembleState, s_w, s_i)
+  p = generator.conditions
+  slope_w, slope_i = linear_conditional_condensation_rate_factors(x.droplets.ln_r, x.ice.ln_r, x.droplets.fluct_s_w,
+                                                                  x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p)
+  return LinearConditionalRates(promote(slope_w, slope_i, p.A_2_w, p.A_2_i)...)
+end
+
+"""
+    conditional_sink(closure, s)
+
+The sink the conditional-rate `closure` (a [`KDEConditionalRates`](@ref) or
+[`LinearConditionalRates`](@ref)) puts on the fluctuation of one particle seeing ``s_\\text{w}' = s``:
+``A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s \\rangle + A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s \\rangle``.
+The fluctuation's drift is minus this, plus its linear relaxation.
+"""
+conditional_sink(c::KDEConditionalRates, s) = c.A_2_w * c.C_w(s) + c.A_2_i * c.C_i(s)
+conditional_sink(c::LinearConditionalRates, s) = (c.A_2_w * c.slope_w + c.A_2_i * c.slope_i) * s
+
+"""
+    fluctuation_sink!(dstate, generator, state, closure)
+
+Write into the fluctuation slots of `dstate` the conditional-rate drift
+``-\\texttt{conditional\\_sink}(\\texttt{closure}, s_\\text{w}')`` of every droplet, ice particle and
+tracer of `state` (an [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState)), for the
+[`LangevinGenerator`](@ref) `generator` and the `closure` estimated at that state by
+[`estimate_closure`](@ref). The linear relaxation is **not** included — a scheme advances it exactly
+through [`relaxation_rate`](@ref). Under [`StationaryFluctuations`](@ref) there is no sink and this
+does nothing. Returns `dstate`.
+"""
+function fluctuation_sink! end
+
+fluctuation_sink!(d::EnsembleState, ::LangevinGenerator{<:Any, StationaryFluctuations}, x::EnsembleState, closure) = d
+
+function fluctuation_sink!(d::EnsembleState, ::LangevinGenerator, x::EnsembleState, closure)
+  d.droplets.fluct_s_w .= .-conditional_sink.(Ref(closure), x.droplets.fluct_s_w)
+  d.ice.fluct_s_w      .= .-conditional_sink.(Ref(closure), x.ice.fluct_s_w)
+  d.tracers.fluct_s_w  .= .-conditional_sink.(Ref(closure), x.tracers.fluct_s_w)
+  return d
+end
 
 
 # Conditional condensation/deposition rates ⟨C' | s_w'⟩ estimated from the ensemble by kernel

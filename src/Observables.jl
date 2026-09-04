@@ -9,7 +9,7 @@ module Observables
 
 using ..State: ParcelState, EnsembleState
 
-export mean_cubed_radius, mean_s_w, mean_s_i
+export mean_cubed_radius, mean_s_w, mean_s_i, mean_s_w_from_cubed_radii
 
 """
     mean_cubed_radius(ln_r)
@@ -40,12 +40,21 @@ condensed water and ice, ``\\langle r^3 \\rangle`` being [`mean_cubed_radius`](@
 [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState); `conditions` the rung's compiled
 parameter set.
 """
-mean_s_w(state::ParcelState, t, p) = _mean_s_w(state.ln_r_w, state.ln_r_i, t, p)
-mean_s_w(state::EnsembleState, t, p) = _mean_s_w(state.droplets.ln_r, state.ice.ln_r, t, p)
+mean_s_w(state::ParcelState, t, p) =
+  mean_s_w_from_cubed_radii(mean_cubed_radius(state.ln_r_w), mean_cubed_radius(state.ln_r_i), t, p)
+mean_s_w(state::EnsembleState, t, p) =
+  mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.ln_r), mean_cubed_radius(state.ice.ln_r), t, p)
 
-_mean_s_w(ln_r_w, ln_r_i, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
-  - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * mean_cubed_radius(ln_r_w)
-  - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * mean_cubed_radius(ln_r_i))
+"""
+    mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, conditions)
+
+The reconstruction of [`mean_s_w`](@ref) from the already-reduced mean cubed radii
+``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle`` — the form a closing deposit
+uses, having formed the two reductions once for its own slots.
+"""
+mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
+  - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * r_w_cubed
+  - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * r_i_cubed)
 
 """
     mean_s_i(s_w, conditions)

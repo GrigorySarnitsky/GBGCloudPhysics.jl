@@ -166,7 +166,9 @@ The package is four layers; each depends only on those above it in this table.
 | **`State`** | The evolving state a rung advances, as a bare record with every operation external: `ParcelState` (the parcel means) and `EnsembleState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). |
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol: the growth of the radii, the drift of the fluctuations, their linear relaxation rate, the noise amplitude. A scheme does stage arithmetic over these verbs and never assembles the physics itself (§9). |
-| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES`. Each realizes a `System` at one level of description: it samples the initial state, builds its generator, and advances it — today through a thin adapter onto SciML's solvers, to be replaced by the package's own `Propagator` (decision 15) (§9). |
+| **`Cache`** | The observables cache of a run (`EnsembleCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. A slot is its producer's register; a read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
+| **`Propagator`** | The interchangeable time-stepping schemes of the Langevin rungs — `ExponentialHeun` (default), `ExponentialEuler` — as stateless tags dispatched by `step!`, with per-scheme registers built exactly by `allocate_buffers` (no fallback). Of the exponential family: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment; only the growth and the sink are explicit (§9). |
+| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES`. Each realizes a `System` at one level of description: it samples the initial state, builds its generator and cache, and advances the state — the Langevin rungs with a `Propagator` scheme in a fixed-step loop that deposits after every step and records at the storage cadence; the parcel still through a thin adapter onto SciML's Rosenbrock solver, to be replaced next (decision 15) (§9). |
 
 Cross-module access is through explicit `using ..Module: name` lists.
 
@@ -409,16 +411,21 @@ for this Model" step; the user-facing System stays purely physical.
    evaluating both right-hand sides at one stage state; it can never assemble the right-hand side from
    a mismatched intermediate.
 2. **Integrate.** Time-stepping, by rung:
-   - **0-D rungs** today still delegate to **SciML** through a thin adapter — the solver's
-     `ArrayPartition` is read and written through a zero-copy `EnsembleState` view, and the ODE / SDE
-     right-hand sides are the generator's verbs — an `ODEProblem` (parcel; a stiff Rosenbrock solver
-     plus a callback that stops the run at glaciation) or an `SDEProblem` (SLM/nSLM), with output saved
-     at a chosen interval and adaptive steps. The next stages of decision 15 replace the solvers by
-     the package's own `Propagator` schemes: the exactly integrable Ornstein–Uhlenbeck relaxation of
-     the fluctuations (its flow map over a step is the scalar $\exp(-\lambda\,\Delta t)$, with the
-     matching exact noise increment) combined with a Heun stage on the growth for the Langevin rungs,
-     and a linearly-implicit scheme with an analytic Jacobian and an embedded-error step controller
-     for the parcel, whose evaporation stiffness is nonlinear.
+   - **The Langevin rungs** advance with a `Propagator` scheme of the **exponential family**
+     (decision 17): the fluctuations' linear relaxation at rate $\lambda < 0$ — an Ornstein–Uhlenbeck
+     process — is integrated *exactly*, through its flow map $\alpha = \mathrm{e}^{\lambda\,\Delta t}$ and the
+     matching Gaussian increment of standard deviation $b\sqrt{(\alpha^2 - 1)/(2\lambda)}$, so it carries
+     no stability restriction and, on the stationary rung, no error at all; only the growth of the
+     radii and the conditional-rate sink are explicit, by a Heun predictor–corrector
+     (`ExponentialHeun`, second order in that part) or an Euler step (`ExponentialEuler`, first
+     order). Each iteration is `step!` then the closing `deposit!` into the `Cache`, from which the
+     next step's first stage reads the mean supersaturations, the growth rates, the sink and the
+     tracer variance; the step is fixed (`dt`), and the solution is recorded at the storage cadence.
+   - **The parcel** today still delegates to **SciML** through a thin adapter — the right-hand side
+     is the generator's verbs on a `ParcelState` view — an `ODEProblem` solved by a stiff Rosenbrock
+     method plus a callback that stops the run at glaciation. The next stage of decision 15 replaces
+     it by a linearly-implicit scheme with an analytic Jacobian and an embedded-error step controller,
+     since the evaporation stiffness is nonlinear and has no exact flow map.
    - **DNS / LES** run a **bespoke pseudospectral loop** on GBGPeriodicFields: the linear diffusion term
      is advanced exactly by an integrating factor $\exp(-\nu |\mathbf{k}|^{2} \Delta t)$ (with $\nu$ the
      viscosity, $\mathbf{k}$ the spatial wavenumber, $\Delta t$ the step), the nonlinear advection by an
@@ -660,6 +667,39 @@ them.*
     solver's `u` history disappears with the solvers. The cache is the exchange bus the propagator, the
     generator and the run layer are built around, so it is designed and lands **in stage 2**, with the
     first scheme. (§9, §10)
+17. **The Langevin rungs step on the package's own exponential schemes; the SDE solvers are
+    retired (decision 15, stage 2).** The `Propagator` and `Cache` modules land together, as decision
+    16 required. The schemes are `ExponentialHeun` (default) and `ExponentialEuler`: the
+    fluctuations' relaxation $\lambda s'$ is advanced exactly by its flow map
+    $\alpha = \mathrm{e}^{\lambda\Delta t}$ with the exact Gaussian increment
+    $b\sqrt{(\alpha^2-1)/(2\lambda)}\,\xi$ — IT's integrating-factor split applied to the SDE, and
+    the very update IT's own stochastic forcing uses — while the growth and the conditional-rate sink
+    take a Heun predictor–corrector (one shared increment, IT's `IFHeun` shape) or an Euler step. A
+    scheme does stage arithmetic only: its first stage reads the deposited observables from the cache,
+    its second reconstructs the means and re-estimates the closure at the predictor (taking the
+    closure and sink slots as scratch), and the closing deposit refills every slot from the new state.
+    Registers are per scheme and exact (`allocate_buffers`, no fallback): a predictor state for Heun,
+    noise registers for Euler. Measured, not asserted: the relaxation is exact at steps of $2\tau$
+    (variance within 2 % of $\sigma^2$ over five such steps, $N = 20\,000$); the deterministic
+    ($\sigma = 0$) Cauchy ratios are 3.96 (Heun) and 2.02 (Euler) at $\Delta t = 0.02/0.01/0.005$ s —
+    a triple starting at $0.4$ s measures the pre-asymptotic transient of the initial ice growth
+    (rate $\sim 7\ \mathrm{s^{-1}}$), not the order; against the parcel model at $\Delta t = 0.05$ s
+    Heun is at $2\times10^{-5}$ relative, Euler at $2\times10^{-3}$; the ensemble means reproduce the
+    retired `SRA2` / `SRIW1` integrations within $|z| \le 1.8$ (SLM, $N = 20\,000$) and $|z| \le 0.3$
+    (nSLM, both closures) of the combined sampling error — the transitional oracle, now a test; and a
+    stationary step allocates below one ensemble array (the KDE closure allocates, as `KernelDensity`
+    does — the recorded reason to raise it to GBGStreamingStatistics). The stepping is $\sim 25\times$
+    faster than the fixed-step SDE solvers it replaces. Consequences: `simulate` takes a fixed `dt`
+    (`t_max` a multiple of `dt_save`, itself a multiple of `dt`), a `scheme`, and an `rng`; the
+    `adaptive` / `progress` keywords are gone (an accuracy-adaptive step over an ensemble is not
+    meaningful — the fastest particle would govern — and a *stability* bound from the cached growth
+    rates is the run layer's business); the solution objects hold the recorded series and interpolate
+    **linearly** between stored instants (the run has no state between them; the SciML dense output
+    is gone); the SDE goldens are re-baselined in this same commit; `StochasticDiffEq` and
+    `RecursiveArrayTools` leave the dependencies. Along the way the fixed-step `SRA2` reference was
+    found to blow up at $\Delta t = 0.2$ s on the standard case (the initial ice growth), which the
+    exponential schemes survive at every step size for the fluctuations and at $\Delta t \lesssim 0.1$ s
+    for the growth. (§4, §9, §10)
 
 ## 14. References
 

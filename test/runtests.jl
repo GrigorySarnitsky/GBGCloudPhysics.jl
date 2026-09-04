@@ -15,6 +15,7 @@ const SKIP_GOLDEN = haskey(ENV, "CI")
 @testset "GBGCloudPhysics" begin
   include("parcelmodel.jl")
   include("statisticalmodel.jl")
+  include("propagator.jl")
   include("processes.jl")
   include("aqua.jl")
 end

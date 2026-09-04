@@ -10,7 +10,8 @@ export thermodynamic_parameters,
        Process, Condensation, Deposition, CloudSystem,
        ParcelModel, simulate, ParcelSolution,
        StationaryLangevin, NonstationaryLangevin,
-       StationaryLangevinSolution, NonstationaryLangevinSolution
+       StationaryLangevinSolution, NonstationaryLangevinSolution,
+       ExponentialHeun, ExponentialEuler
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -26,6 +27,9 @@ using .Systems: ReferenceState, Phase, GasPhase, CondensedPhase,
 include("State.jl")
 include("Observables.jl")
 include("Generator.jl")
+include("Cache.jl")
+include("Propagator.jl")
+using .Propagator: ExponentialHeun, ExponentialEuler
 
 include("ParcelModel.jl")
 using .ParcelModels: ParcelModel, ParcelSolution

@@ -19,12 +19,21 @@ GBGCloudPhysics.Generator.ConditionalRatesKDE
 GBGCloudPhysics.Generator.ConditionalRatesLinear
 ```
 
+## The closure estimates
+
+```@docs
+GBGCloudPhysics.Generator.KDEConditionalRates
+GBGCloudPhysics.Generator.LinearConditionalRates
+```
+
 ## The protocol
 
 ```@docs
 GBGCloudPhysics.Generator.growth_rates
 GBGCloudPhysics.Generator.growth_rhs!
-GBGCloudPhysics.Generator.fluctuation_rhs!
 GBGCloudPhysics.Generator.relaxation_rate
+GBGCloudPhysics.Generator.estimate_closure
+GBGCloudPhysics.Generator.fluctuation_sink!
+GBGCloudPhysics.Generator.conditional_sink
 GBGCloudPhysics.Generator.noise_amplitude
 ```

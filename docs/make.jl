@@ -41,6 +41,8 @@ makedocs(
       "State"            => "api/State.md",
       "Observables"      => "api/Observables.md",
       "Generator"        => "api/Generator.md",
+      "Cache"            => "api/Cache.md",
+      "Propagator"       => "api/Propagator.md",
       "ParcelModel"      => "api/ParcelModel.md",
       "StatisticalModel" => "api/StatisticalModel.md",
     ],

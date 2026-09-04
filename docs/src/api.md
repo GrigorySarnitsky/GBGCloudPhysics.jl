@@ -9,6 +9,8 @@ This package is layered bottom-up into the following modules:
 - [State](api/State.md): the evolving state a rung advances — the parcel means, or the SoA particle ensemble of the Langevin rungs.
 - [Observables](api/Observables.md): the measured functions of the state — the mean supersaturations reconstructed from the conserved invariant.
 - [Generator](api/Generator.md): a `CloudSystem` compiled for one rung into the right-hand side its time-stepping advances, behind a small verb protocol.
+- [Cache](api/Cache.md): the observables cache — the dated slots an iteration deposits its observables into, for the run's components and for a callback to read.
+- [Propagator](api/Propagator.md): the interchangeable time-stepping schemes of the Langevin rungs (`ExponentialHeun`, `ExponentialEuler`) and their per-scheme registers.
 - [ParcelModel](api/ParcelModel.md): the 0-D parcel-model rung (ODE).
 - [StatisticalModel](api/StatisticalModel.md): the Stationary and Nonstationary Langevin rungs (SDE).
 
@@ -21,6 +23,8 @@ Pages = [
   "api/State.md",
   "api/Observables.md",
   "api/Generator.md",
+  "api/Cache.md",
+  "api/Propagator.md",
   "api/ParcelModel.md",
   "api/StatisticalModel.md",
 ]
