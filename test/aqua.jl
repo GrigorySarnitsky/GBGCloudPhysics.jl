@@ -3,8 +3,8 @@ using Test
 using Aqua
 
 @testset "Aqua quality assurance" begin
-  # persistent_tasks disabled: its subprocess-precompile probe is flaky under the heavy
-  # SciML deps here (it failed to write done.log), not a real issue — our package starts
-  # no background tasks.
+  # persistent_tasks disabled: its subprocess-precompile probe was flaky under the solver
+  # dependencies the package once carried (it failed to write done.log); the package starts no
+  # background tasks, and the probe is left off so the suite's cost does not depend on it.
   Aqua.test_all(GBGCloudPhysics; persistent_tasks = false)
 end

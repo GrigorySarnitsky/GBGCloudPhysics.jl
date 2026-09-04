@@ -94,6 +94,13 @@ function ParcelGenerator(system::CloudSystem)
   return ParcelGenerator(merge(p, (s_w_inv = s_w_inv, r_w_initial = r_w, r_i_initial = r_i)))
 end
 
+# The one growth kernel of every rung: ∂ₜ ln r = (∂ₜ r²)/(2 r²) = growth_rate(law, A_3, s, r) · exp(-2 ln r)/2, where the total
+# supersaturation `s` already includes the local fluctuation; growth stops below the cutoff radius.
+# For the bare law the ×2 inside growth_rate and the ÷2 here cancel exactly, so this reproduces the
+# validated models bitwise while letting Köhler/kinetic corrections compose for free.
+∂ₜln_r(law, rate_scale, A_3, s, ln_r, ln_r_min) =
+  ln_r > ln_r_min ? rate_scale * growth_rate(law, A_3, s, exp(ln_r)) * exp(-2 * ln_r) / 2 : zero(ln_r)
+
 """
     growth_rates(generator, state, s_w, s_i)
 
@@ -107,10 +114,8 @@ sublimated). Returns the named tuple `(; droplets, ice)` of the two rates.
 """
 function growth_rates(generator::ParcelGenerator, state::ParcelState, s_w, s_i)
   p = generator.conditions
-  r_w = exp(state.ln_r_w); r_i = exp(state.ln_r_i)
-  droplets = state.ln_r_w > p.ln_r_min ? p.rate_scale_w * growth_rate(p.droplet_growth, p.A_3_w, s_w, r_w) / (2 * r_w^2) : zero(r_w)
-  ice      = state.ln_r_i > p.ln_r_min ? p.rate_scale_i * growth_rate(p.ice_growth,     p.A_3_i, s_i, r_i) / (2 * r_i^2) : zero(r_i)
-  return (; droplets, ice)
+  return (droplets = ∂ₜln_r(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.ln_r_w, p.ln_r_min),
+          ice      = ∂ₜln_r(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.ln_r_i, p.ln_r_min))
 end
 
 # The growth law is linear in the supersaturation — g = 2 A_3 a_3(r) (s − s_K(r)) — so its
@@ -234,13 +239,6 @@ function LangevinGenerator(system::CloudSystem, closure, r_w, r_i; turbulence...
   s_w_inv = supersaturation_invariant(p, system.phases.air.s_w, mean(r_w .^ 3), mean(r_i .^ 3))
   return LangevinGenerator(merge(p, (s_w_inv = s_w_inv,), values(turbulence)), closure)
 end
-
-# ∂ₜ ln r = (∂ₜ r²)/(2 r²) = growth_rate(law, A_3, s, r) · exp(-2 ln r)/2, where the total
-# supersaturation `s` already includes the local fluctuation; growth stops below the cutoff radius.
-# For the bare law the ×2 inside growth_rate and the ÷2 here cancel exactly, so this reproduces the
-# validated models bitwise while letting Köhler/kinetic corrections compose for free.
-∂ₜln_r(law, rate_scale, A_3, s, ln_r, ln_r_min) =
-  ln_r > ln_r_min ? rate_scale * growth_rate(law, A_3, s, exp(ln_r)) * exp(-2 * ln_r) / 2 : zero(ln_r)
 
 """
     growth_rhs!(dstate, generator, state, s_w, s_i)

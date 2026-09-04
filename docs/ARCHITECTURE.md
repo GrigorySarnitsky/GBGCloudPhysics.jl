@@ -7,13 +7,14 @@ future work (human or AI) extends the design instead of accidentally reverting i
 the terse operational summary; this file carries the reasoning and an append-only **decision log** (§13).
 
 > **Status.** The 0-D rungs — `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — are realized
-> on this architecture; **DNS** and **LES** remain to be built (§12). A second refactor is under way
-> (decision 15): the numerics are being re-carved on the sibling package GBGIsotropicTurbulence's
-> pattern — state, generator, observables and propagator as separate roles — and the SciML solvers are
-> being replaced by the package's own integrators, stage by stage, each stage verified against the
-> previous one. Sections 1–12 describe the present state; §13 is the append-only record of *why* it is
-> so. Read this file before any structural or design change, and do not re-litigate a recorded decision
-> without the user.
+> on this architecture, on the package's own numerics: the state, generator, observables, cache and
+> propagator are separate roles (the carving of the sibling package GBGIsotropicTurbulence, decisions
+> 15–19), the schemes are the package's own (`ExponentialHeun` / `ExponentialEuler` for the Langevin
+> rungs, `RosenbrockW34` under step control for the parcel), and the only dependencies are
+> `KernelDensity`, `Random` and `Statistics`. **DNS** and **LES** remain to be built (§12). Sections
+> 1–12 describe the present state; §13 is the append-only record of *why* it is so. Read this file
+> before any structural or design change, and do not re-litigate a recorded decision without the
+> user.
 
 ## 1. What this models, and the goal
 
@@ -110,10 +111,12 @@ them. Change one only deliberately, with the user.
   state variable (§9). Preserve this elimination when reworking a right-hand side.
 - **Radii are evolved in log-space**, so a radius can never go negative; growth is forced to zero below
   the cutoff $r_\mathrm{min}$ (the particle is then treated as evaporated / sublimated) (§9).
-- **Default knobs reproduce the validated models bitwise.** With `rate_scale = sink_scale = 1` the
-  refactored arithmetic is identical to the original to the last bit — the golden-master guards (§10)
-  check exactly this. A change that shifts the goldens must be justified as physics, never tolerated as
-  drift.
+- **Default knobs reproduce the validated models.** With `rate_scale = sink_scale = 1` the growth
+  arithmetic is identical to the unscaled law to the last bit, and the schemes reproduce the solutions
+  the models were validated with to their tolerance — the parcel's glaciation to $10^{-10}$, the
+  Langevin ensembles within the sampling error of the retired solvers (decisions 17–18) — which the
+  golden-master guards (§10) pin. A change that shifts the goldens must be justified as physics or as
+  a recorded change of scheme, never tolerated as drift.
 - **Element type is preserved end to end** — a run is `Float32` or `Float64` throughout, never mixed
   (§8).
 - **Water and ice stay explicit** — there is no framework for an arbitrary number of phases; only the
@@ -370,13 +373,16 @@ double-precision throughout — precisions are never mixed within a run.
 Each `Model` maps a `System` to something solvable and owns the representation-specific physics — it is
 not thin glue:
 
-- **`ParcelModel`** → an `ODEProblem`. Uses the *well-mixed* and *monodisperse* closures; reconstructs
-  the mean supersaturation $\langle s_\mathrm{w}\rangle$ from a conserved quantity (a fixed combination
-  of the mean supersaturation and the condensed-water mass that does not change as the parcel evolves)
-  rather than integrating it; and evolves $\ln r$ so the radius can never go negative. (These are the
-  *Parcel Theory* "practical implementation" recommendations, and what the current code does.)
-- **`StationaryLangevin` / `NonstationaryLangevin`** → `SDEProblem`s (stochastic differential
-  equations). The supersaturation fluctuation $s_\mathrm{w}'$ along each particle's path follows a
+- **`ParcelModel`** → two ordinary differential equations for the parcel-mean log-radii. Uses the
+  *well-mixed* and *monodisperse* closures; reconstructs the mean supersaturation
+  $\langle s_\mathrm{w}\rangle$ from a conserved quantity (a fixed combination of the mean
+  supersaturation and the condensed-water mass that does not change as the parcel evolves) rather than
+  integrating it; and evolves $\ln r$ so the radius can never go negative. (These are the *Parcel
+  Theory* "practical implementation" recommendations, and what the code does.) Its state is the
+  immutable `ParcelState`; its stiffness — the evaporation rate $\propto 1/r^2$ near the cutoff — is
+  what the implicit scheme below is for.
+- **`StationaryLangevin` / `NonstationaryLangevin`** → an ensemble of stochastic differential
+  equations, one particle each (the `EnsembleState`, §8). The supersaturation fluctuation $s_\mathrm{w}'$ along each particle's path follows a
   **Langevin (Ornstein–Uhlenbeck) equation** — relaxation toward the mean plus white-noise forcing — with
   a constant fluctuation variance in the SLM and an extra dissipation timescale $\tau_\varepsilon$ (how
   fast fluctuations decay) in the nSLM. The **conditional condensation rate**
@@ -401,16 +407,20 @@ for this Model" step; the user-facing System stays purely physical.
 
 ### Evaluation: compile → integrate → observe
 
-`simulate(model, system; tspan, …)` runs in three stages.
+A run — `Simulation(model, system; …)` driven by `run!`, or its sugar `simulate(model, system; …)` —
+proceeds in three stages, and the three are three modules' business, not one function's.
 
-1. **Compile.** `(System, Model)` lowers to a `State` record — the concrete SoA containers of the
-   rung's initial condition — and a **generator** (`Generator`): the `System` compiled into the rung's
+1. **Compile.** `Simulation` lowers `(System, Model)` to a `State` record — the concrete SoA
+   containers of the rung's initial condition, sampled from the monodisperse populations with the
+   run's random stream — and a **generator** (`Generator`): the `System` compiled into the rung's
    `conditions` (the precomputed coefficients, the conserved invariant, the growth laws and knobs read
-   off the process edges) behind the verb protocol of §4 — `growth_rates` / `growth_rhs!`,
-   `fluctuation_rhs!`, `relaxation_rate`, `noise_amplitude`. The user never writes either. The
-   generator is reified so that a scheme can only *consume* the physics through the protocol,
-   evaluating both right-hand sides at one stage state; it can never assemble the right-hand side from
-   a mismatched intermediate.
+   off the process edges) behind the verb protocol of §4 — `growth_rates` / `growth_rhs!` and, on the
+   parcel, `growth_jacobian`; `relaxation_rate`; on the nonstationary rung `estimate_closure` and
+   `fluctuation_sink!`; `noise_amplitude`. The user never writes either. The generator is reified so
+   that a scheme can only *consume* the physics through the protocol, evaluating every right-hand side
+   at one stage state; it can never assemble one from a mismatched intermediate. The construction
+   ends with the **seeding deposit** into the `Cache`, so the first observation finds the initial
+   instant's observables.
 2. **Integrate.** Time-stepping, by rung:
    - **The Langevin rungs** advance with a `Propagator` scheme of the **exponential family**
      (decision 17): the fluctuations' linear relaxation at rate $\lambda < 0$ — an Ornstein–Uhlenbeck
@@ -438,8 +448,9 @@ for this Model" step; the user-facing System stays purely physical.
      viscosity, $\mathbf{k}$ the spatial wavenumber, $\Delta t$ the step), the nonlinear advection by an
      explicit, de-aliased Runge–Kutta step, the particles by advecting them along the interpolated
      velocity, and the two-way vapor exchange by scattering condensation back to the fields, each step.
-     We deliberately do **not** force the field + particle problem through SciML's vector-state
-     integrator (decision 10); the rungs share only the `simulate` verb and the observer interface below.
+     It will lift GBGIsotropicTurbulence's `Propagator` designs — the integrating-factor Runge–Kutta
+     schemes, the per-scheme registers, the field-side cache — onto the same `State` / `Generator` /
+     `Cache` carving the 0-D rungs already run on, and share the run layer below.
 3. **Observe.** The loop is **observation-first** (`SimulationRun`, decision 19): a `Simulation`
    bundles what one iteration advances and reads; `advance!` owns the iteration and closes it with
    the deposit into the cache; `run!(callback, sim)` calls the caller's callback after every
@@ -493,7 +504,11 @@ research program and the test strategy. Correctness rests on three kinds of chec
   like-for-like.
 
 **Coverage contract.** A new rung ships a golden master plus, wherever a closed form exists, an
-independent analytic oracle; a new process ships a cross-model reduction check. Shape, positivity, and
+independent analytic oracle; a new process ships a cross-model reduction check; a new **scheme** ships
+an order test (Cauchy self-convergence, with the step triple shown to lie in the asymptotic regime —
+decision 17's $0.4/0.2/0.1$ s triple measured the pre-asymptotic transient, not the order) and an
+allocation guard on its step, and a change to the parcel's loop or scheme is benchmarked against the
+previous commit (decision 18: the parcel is run by the million). Shape, positivity, and
 seed-reproducibility are version-robust and always run.
 
 **Known gaps.** DNS/LES are unbuilt, so their cross-model checks against the 0-D rungs do not yet exist;
@@ -524,8 +539,14 @@ scheme in the *Parcel Theory* interpolation appendix is exactly the scheme GBGPe
 In rough order; each is added when the physics demands it, behind interfaces designed (§7) but not yet
 implemented:
 
+0. Raise the nonstationary rung's conditional-rate estimator — the kernel-density conditional mean
+   $\langle r \mid s_\mathrm{w}'\rangle$, today `KernelDensity` and the one allocating, CPU-only
+   piece of a step — to GBGStreamingStatistics, where a conditional-mean estimator belongs (the
+   "raise, don't reimplement" rule of the sibling packages); it is what stands between the Langevin
+   rungs and a GPU backend.
 1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
-   droplets/ice + two-way vapor exchange.
+   droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
+   this package's `State` / `Generator` / `Cache` carving.
 2. The two-field air representation — vapor mixing ratio $q_\mathrm{v}$ and temperature $T$ — making
    latent-heat feedback explicit.
 3. Ice **habit** (crystal shape): capacitance-based growth and shape evolution.
@@ -569,14 +590,17 @@ them.*
 8. **ModelingToolkit rejected as the core.** A symbolic equation-DSL spans only the 0-D rungs — DNS/LES
    are a PDE plus particles on GBGPeriodicFields, not a symbolic ODE system — and what we share across
    rungs is a per-particle constitutive law, not a symbolic equation graph. Plain typed structs, multiple
-   dispatch, and the SciML *problem* interface instead.
+   dispatch, and the SciML *problem* interface instead. *(The SciML half is superseded: decisions
+   15–19 replaced the solvers by the package's own schemes; the rejection of a symbolic DSL stands.)*
 9. **Element type is parametric (`Float32` / `Float64`).** State and laws are generic in
    `T <: AbstractFloat`, chosen per run and preserved end to end — single precision for GPU throughput,
    double for reference accuracy; no mixing within a run; element-type preservation is a tested
    invariant. (§6, §8)
 10. **Evaluation pipeline: compile → integrate → observe.** 0-D rungs delegate to SciML; DNS/LES use a
     bespoke pseudospectral loop on GBGPeriodicFields, *not* forced through SciML's vector-state
-    integrator. The rungs share only the `simulate` verb and the observer interface. (§9)
+    integrator. The rungs share only the `simulate` verb and the observer interface. (§9) *(Superseded
+    by decisions 15–19: every rung now runs on the package's own schemes under one run layer, and
+    the three stages are the `Generator`, `Propagator` and `SimulationRun` modules.)*
 11. **Output via observers; statistics in a separate module (deferred).** Output is a set of declared
     reductions accumulated during the run; the same observer runs on every rung (comparable cross-model
     outputs). The diagnostics catalogue and any advanced statistics live in a separate module, specified
@@ -773,6 +797,17 @@ them.*
     the approaching ones diverge), so an ensemble step governed by its fastest particle is not
     meaningful and a fixed `dt` chosen by the user stays — and a spin-up criterion, the parcel
     having no stationary state to detect. (§4, §9)
+20. **The docs sweep closes decision 15 (stage 5).** Every surface was swept for the retired
+    vocabulary and re-read whole: the status, §2's invariant (the bitwise claim now stated for what
+    it covers — the knobs — with the schemes' agreement stated for what it is), §9 rewritten as one
+    piece from the run layer down, §10's coverage contract extended to schemes (an order test in a
+    measured asymptotic regime, an allocation guard, a benchmark against the previous commit for the
+    parcel), §12 opened with the estimator raise to GBGStreamingStatistics, decisions 8 and 10 marked
+    superseded in place, and the references completed. One duplication was retired with it: the
+    parcel's growth kernel now *is* the ensemble's `∂ₜln_r` (the `/(2r^2)` spelling is gone), which
+    moved the parcel goldens at roundoff only — the two spellings had been kept apart for the bitwise
+    stage, whose reason ended with the scheme change. The `README` and the docs' front page gain the
+    run layer's example. Decision 15 is complete. (§1–§12)
 
 ## 14. References
 
@@ -791,3 +826,13 @@ The works this package implements or pins to (cited short in the text above; ful
 - J. C. Baez & B. S. Pollard, *Rev. Math. Phys.* **29**, 1750028 (2017) — a compositional framework for
   reaction networks (the open-reaction-network mental model, §5).
 - C. A. Petri, *Kommunikation mit Automaten*, Ph.D. thesis, Univ. Bonn (1962) — Petri nets (§5).
+- J. Rang & L. Angermann, *BIT Numer. Math.* **45**, 761–787 (2005),
+  [doi:10.1007/s10543-005-0035-y](https://doi.org/10.1007/s10543-005-0035-y) — the Rosenbrock-W
+  method ROS34PW1a the parcel steps on (`RosenbrockW34`, §9, decision 18).
+- E. Hairer, S. P. Nørsett & G. Wanner, *Solving Ordinary Differential Equations I: Nonstiff
+  Problems*, 2nd ed., Springer (1993), §II.4 — the embedded-error norm, the step controller's form,
+  and the initial-step estimate (`StepController`, `initial_step`, §9).
+- G. Sarnitsky, *GBGIsotropicTurbulence.jl* (2026),
+  [github.com/GrigorySarnitsky/GBGIsotropicTurbulence.jl](https://github.com/GrigorySarnitsky/GBGIsotropicTurbulence.jl)
+  — the sibling DNS package whose carving (state, generator, observables, cache, propagator, the
+  observation-first run layer) this package adopted (decisions 15–19).

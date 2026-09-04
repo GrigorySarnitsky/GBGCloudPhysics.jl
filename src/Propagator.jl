@@ -293,8 +293,9 @@ and the step is ``\\boldsymbol{u}_{n+1} = \\boldsymbol{u}_n + \\sum_i b_i \\bold
 estimate ``\\sum_i \\tilde b_i \\boldsymbol{k}_i``. Being a W-method it keeps its order with an
 inexact Jacobian, which is what licenses the finite-difference ``r``-derivative of a corrected growth
 law. The evaporation stiffness of the parcel — the rate ``\\propto 1/r^2`` as a droplet approaches
-the cutoff — is what makes an implicit treatment necessary; the coefficients are those the SciML
-implementation carries, so a run reproduces the solutions the package was validated with.
+the cutoff — is what makes an implicit treatment necessary; the coefficients are those of
+OrdinaryDiffEq.jl's `ROS34PW1a`, the implementation the parcel was validated with, so a run
+reproduces those solutions.
 
 Two evaluations of the growth law per step beyond the deposited first one (stage 3 re-uses it, its
 abscissa being zero), no registers.
@@ -303,7 +304,7 @@ struct RosenbrockW34 <: AbstractIntegrator end
 
 allocate_buffers(::RosenbrockW34, ::ParcelState) = IntegratorBuffers(nothing, nothing)
 
-# The ROS34PW1a tableau in the Rodas form the SciML implementation uses (A, C, γ, c, d, b, b̃).
+# The ROS34PW1a tableau in the Rodas form OrdinaryDiffEq.jl uses (A, C, γ, c, d, b, b̃).
 const _ROS34PW1a_γ = 0.435866521508459
 const _ROS34PW1a_A = ((0.0, 0.0, 0.0), (5.0905205106702045, 0.0, 0.0), (0.0, 0.0, 0.0),
                       (4.005173696367865, 0.19316470237944158, 1.147140180139521))
@@ -416,8 +417,9 @@ The proportional–integral step controller of the parcel run: from a step's err
 with ``\\beta_1 = 7/(10\\,p)``, ``\\beta_2 = 2/(5\\,p)`` for a scheme of order ``p``, the safety factor
 ``\\gamma = 0.9``, and the growth bounds ``q_{\\min} = 0.2``, ``q_{\\max} = 10``; a proposed factor
 within ``[1, 1.2]`` keeps the step. A rejected step is shortened by ``\\min(1/q_{\\min}, \\mathrm{err}^{\\beta_1}/\\gamma)``.
-These are the conventions of the SciML integrators the parcel was validated with, so a run under
-the defaults reproduces their step sequence to within the differences of the two implementations.
+These are the conventions of OrdinaryDiffEq.jl, the integrator the parcel was validated with, so a
+run under the defaults reproduces its step sequence to within the differences of the two
+implementations.
 
 The controller carries the previous accepted error (its integral memory, seeded at ``10^{-4}``), so
 build a fresh one per run. `reltol` and `abstol` are stored here for [`error_norm`](@ref).
