@@ -727,9 +727,14 @@ them.*
     1839 accepted steps against 1842 — the goldens pass unchanged; the warm-cloud closed form is
     reproduced to $2\times10^{-7}$ relative through the solution's cubic Hermite interpolation (the
     SciML dense output is gone); the fixed-step Cauchy ratio is 8.07 at $\Delta t = 0.05/0.025/0.0125$ s
-    (order 3), and the Jacobian matches central differences to $10^{-6}$. `OrdinaryDiffEq` and
-    `SciMLBase` leave the dependencies: the package now depends on `KernelDensity`, `Random` and
-    `Statistics` only. Decision 15's stages 1–3 are complete; the run layer (stage 4) and the docs
+    (order 3), and the Jacobian matches central differences to $10^{-6}$. **Performance, since the
+    parcel is run by the million:** a glaciation run takes $0.41$ ms and allocates $0.26$ MiB
+    against the retired solver's $2.4$ ms and $1.5$ MiB — $6\times$ faster — and the suite guards the
+    allocation. The first version measured $28$ ms: a closure over the loop's reassigned state and a
+    stage tuple rebound inside generator expressions were boxed by the compiler, a $12\times$ slowdown
+    from type instability alone; the loop is now its own function with explicit arguments and the
+    four stages are written out. `OrdinaryDiffEq` and `SciMLBase` leave the dependencies: the
+    package now depends on `KernelDensity`, `Random` and `Statistics` only. Decision 15's stages 1–3 are complete; the run layer (stage 4) and the docs
     sweep remain. (§4, §9, §10)
 
 ## 14. References

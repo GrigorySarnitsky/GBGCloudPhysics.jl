@@ -333,39 +333,51 @@ advances the cache's epoch and closes the iteration with
 [`deposit!`](@ref GBGCloudPhysics.Cache.deposit!) — a rejected step leaves the cache current at
 ``t_n``, as it should.
 """
+# The 2×2 solve of (I/(γΔt) − J) k = b with the inverse's entries formed once per step.
+_solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m11 * b_i - m21 * b_w) / det)
+
+# The growth at a stage state (u_w, u_i) at time t.
+function _stage_growth(generator::ParcelGenerator, u_w, u_i, t)
+  u = ParcelState(u_w, u_i)
+  s_w = mean_s_w(u, t, generator.conditions)
+  return growth_rates(generator, u, s_w, mean_s_i(s_w, generator.conditions))
+end
+
+# The stages are written out (no loop over a stage register): the step is two scalars per stage,
+# and a loop that rebinds a tuple of stages inside generator expressions would box it and cost
+# an allocation per stage — measured as a 12× slowdown of the parcel run before this was unrolled.
 function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,
               cache::ParcelCache, t, dt) where {T}
-  p = generator.conditions
   Δt = T(dt)
   f₁ = growth_rates(cache)
   J = growth_jacobian(cache)
-  # (I/(γΔt) − J) k = b, solved by the 2×2 inverse formed once per step.
   invγΔt = inv(_ROS34PW1a_γ * Δt)
   m11, m12, m21, m22 = invγΔt - J.ww, -J.wi, -J.iw, invγΔt - J.ii
   det = m11 * m22 - m12 * m21
-  solve(b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m11 * b_i - m21 * b_w) / det)
   A, C, c, d = _ROS34PW1a_A, _ROS34PW1a_C, _ROS34PW1a_c, _ROS34PW1a_d
-  k = ntuple(_ -> (zero(T), zero(T)), 4)
-  for i in 1:4
-    # the stage state and the growth there (stage 3 sits at the step's start: c₃ = 0, a₃ⱼ = 0)
-    if i == 1 || i == 3
-      f = f₁
-    else
-      u_w = x.ln_r_w + sum(A[i][j] * k[j][1] for j in 1:(i - 1))
-      u_i = x.ln_r_i + sum(A[i][j] * k[j][2] for j in 1:(i - 1))
-      u = ParcelState(u_w, u_i)
-      s_w = mean_s_w(u, t + c[i] * Δt, p)
-      f = growth_rates(generator, u, s_w, mean_s_i(s_w, p))
-    end
-    b_w = f.droplets + d[i] * Δt * J.dt_w + (i == 1 ? zero(T) : sum(C[i][j] / Δt * k[j][1] for j in 1:(i - 1)))
-    b_i = f.ice      + d[i] * Δt * J.dt_i + (i == 1 ? zero(T) : sum(C[i][j] / Δt * k[j][2] for j in 1:(i - 1)))
-    k = Base.setindex(k, solve(b_w, b_i), i)
-  end
+  dT_w, dT_i = Δt * J.dt_w, Δt * J.dt_i
+  # stage 1 — at the deposited start-of-step growth
+  k1_w, k1_i = _solve2(m11, m12, m21, m22, det, f₁.droplets + d[1] * dT_w, f₁.ice + d[1] * dT_i)
+  # stage 2
+  f₂ = _stage_growth(generator, x.ln_r_w + A[2][1] * k1_w, x.ln_r_i + A[2][1] * k1_i, t + c[2] * Δt)
+  k2_w, k2_i = _solve2(m11, m12, m21, m22, det,
+                       f₂.droplets + d[2] * dT_w + C[2][1] / Δt * k1_w,
+                       f₂.ice      + d[2] * dT_i + C[2][1] / Δt * k1_i)
+  # stage 3 — sits at the step's start (c₃ = 0, a₃ⱼ = 0): the deposited growth again
+  k3_w, k3_i = _solve2(m11, m12, m21, m22, det,
+                       f₁.droplets + d[3] * dT_w + (C[3][1] * k1_w + C[3][2] * k2_w) / Δt,
+                       f₁.ice      + d[3] * dT_i + (C[3][1] * k1_i + C[3][2] * k2_i) / Δt)
+  # stage 4
+  f₄ = _stage_growth(generator, x.ln_r_w + A[4][1] * k1_w + A[4][2] * k2_w + A[4][3] * k3_w,
+                                x.ln_r_i + A[4][1] * k1_i + A[4][2] * k2_i + A[4][3] * k3_i, t + c[4] * Δt)
+  k4_w, k4_i = _solve2(m11, m12, m21, m22, det,
+                       f₄.droplets + d[4] * dT_w + (C[4][1] * k1_w + C[4][2] * k2_w + C[4][3] * k3_w) / Δt,
+                       f₄.ice      + d[4] * dT_i + (C[4][1] * k1_i + C[4][2] * k2_i + C[4][3] * k3_i) / Δt)
   b, b̃ = _ROS34PW1a_b, _ROS34PW1a_b̃
-  u_w = x.ln_r_w + sum(b[i] * k[i][1] for i in 1:4)
-  u_i = x.ln_r_i + sum(b[i] * k[i][2] for i in 1:4)
-  e_w = sum(b̃[i] * k[i][1] for i in 1:4)
-  e_i = sum(b̃[i] * k[i][2] for i in 1:4)
+  u_w = x.ln_r_w + b[1] * k1_w + b[2] * k2_w + b[3] * k3_w + b[4] * k4_w
+  u_i = x.ln_r_i + b[1] * k1_i + b[2] * k2_i + b[3] * k3_i + b[4] * k4_i
+  e_w = b̃[1] * k1_w + b̃[2] * k2_w                            # b̃₃ = b̃₄ = 0
+  e_i = b̃[1] * k1_i + b̃[2] * k2_i
   return ParcelState(u_w, u_i), (e_w, e_i)
 end
 

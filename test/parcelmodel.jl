@@ -33,6 +33,15 @@ using Test
     @test (maximum(vals) - minimum(vals)) / abs(vals[1]) < 1e-3
   end
 
+  # The parcel is run by the million: a glaciation run must stay allocation-light. The old SciML
+  # path allocated 1.5 MiB and took 2.4 ms; the package's own scheme 0.26 MiB and 0.41 ms
+  # (measured 2026-09-04). A boxed capture in the loop once cost 19 MiB and 28 ms — this guards it.
+  @testset "a glaciation run stays allocation-light" begin
+    simulate(ParcelModel(), system; stop_condition = :glaciation)          # warm up
+    bytes = @allocated simulate(ParcelModel(), system; stop_condition = :glaciation)
+    @test bytes < 512 * 1024
+  end
+
   @testset "interpolating solution is callable" begin
     mid = ps(ps.t[end] / 2)
     @test mid.r_w > 0 && mid.r_i > 0

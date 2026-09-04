@@ -169,15 +169,31 @@ function simulate(::ParcelModel, system::CloudSystem; stop_condition = :glaciati
   buffers = allocate_buffers(scheme, state)
   controller = StepController(; reltol, abstol, order = 3)
 
+  record = (t = Float64[], ln_r_w = Float64[], ln_r_i = Float64[], dln_r_w = Float64[], dln_r_i = Float64[])
+  _run!(record, state, generator, cache, buffers, scheme, controller, stop_condition, Float64(t_max))
+  s_w = [mean_s_w(ParcelState(record.ln_r_w[k], record.ln_r_i[k]), record.t[k], p) for k in eachindex(record.t)]
+  s_i = mean_s_i.(s_w, Ref(p))
+  return ParcelSolution(record.t, s_w, s_i, exp.(record.ln_r_w), exp.(record.ln_r_i), p,
+                        record.ln_r_w, record.ln_r_i, record.dln_r_w, record.dln_r_i)
+end
+
+# Record the instant t: the state and the deposited growth rates (the interpolation derivatives).
+function _record!(record, t, state::ParcelState, cache::ParcelCache)
+  rates = growth_rates(cache)
+  push!(record.t, t); push!(record.ln_r_w, state.ln_r_w); push!(record.ln_r_i, state.ln_r_i)
+  push!(record.dln_r_w, rates.droplets); push!(record.dln_r_i, rates.ice)
+  return record
+end
+
+# The parcel run loop, in its own function so every local stays concretely typed (a closure over
+# the reassigned `state` and `t` would box them and make the loop dynamic — measured as a 12×
+# slowdown before the loop was carved out).
+function _run!(record, state::ParcelState, generator::ParcelGenerator, cache::ParcelCache, buffers, scheme,
+               controller::StepController, stop_condition::Symbol, t_max::Float64)
+  p = generator.conditions
+  abstol, reltol = controller.abstol, controller.reltol
   t = 0.0
-  ts, ln_r_w, ln_r_i, dln_r_w, dln_r_i = Float64[], Float64[], Float64[], Float64[], Float64[]
-  record!() = begin
-    rates = growth_rates(cache)
-    push!(ts, t); push!(ln_r_w, state.ln_r_w); push!(ln_r_i, state.ln_r_i)
-    push!(dln_r_w, rates.droplets); push!(dln_r_i, rates.ice)
-    nothing
-  end
-  record!()
+  _record!(record, t, state, cache)
   dt = initial_step(generator, state, cache, t; abstol, reltol, order = 3, dt_max = t_max)
   steps = 0
   while t < t_max
@@ -196,7 +212,7 @@ function simulate(::ParcelModel, system::CloudSystem; stop_condition = :glaciati
       advance_epoch!(cache)
       deposit!(cache, state, generator, t)                        # the closing deposit
       check_deposits(cache)
-      record!()
+      _record!(record, t, state, cache)
       dt = accept_step!(controller, err, dt, q)                   # the controller judges the full step
       crossing && stop_condition === :glaciation && state.ln_r_w ≤ p.ln_r_min && break
     else
@@ -204,10 +220,7 @@ function simulate(::ParcelModel, system::CloudSystem; stop_condition = :glaciati
     end
     (steps += 1) < 10^7 || error("the parcel run exceeded 10^7 step attempts at t = $t; the tolerances or t_max are unreasonable")
   end
-
-  s_w = [mean_s_w(ParcelState(ln_r_w[k], ln_r_i[k]), ts[k], p) for k in eachindex(ts)]
-  s_i = mean_s_i.(s_w, Ref(p))
-  return ParcelSolution(ts, s_w, s_i, exp.(ln_r_w), exp.(ln_r_i), p, ln_r_w, ln_r_i, dln_r_w, dln_r_i)
+  return record
 end
 
 end # module ParcelModels
