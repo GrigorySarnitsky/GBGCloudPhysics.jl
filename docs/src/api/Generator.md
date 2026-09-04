@@ -30,7 +30,9 @@ GBGCloudPhysics.Generator.LinearConditionalRates
 
 ```@docs
 GBGCloudPhysics.Generator.growth_rates(::GBGCloudPhysics.Generator.ParcelGenerator, ::GBGCloudPhysics.State.ParcelState, ::Any, ::Any)
+GBGCloudPhysics.Generator.squared_growth_rates
 GBGCloudPhysics.Generator.growth_rhs!
+GBGCloudPhysics.Generator.growth_rhs_radius!
 GBGCloudPhysics.Generator.growth_jacobian(::GBGCloudPhysics.Generator.ParcelGenerator, ::GBGCloudPhysics.State.ParcelState, ::Any, ::Any)
 GBGCloudPhysics.Generator.relaxation_rate
 GBGCloudPhysics.Generator.estimate_closure

@@ -12,14 +12,14 @@ using ..State: ParcelState, EnsembleState
 export mean_cubed_radius, mean_s_w, mean_s_i, mean_s_w_from_cubed_radii
 
 """
-    mean_cubed_radius(ln_r)
+    mean_cubed_radius(r)
 
-The mean cubed radius ``\\langle r^3 \\rangle`` [m³] of a phase from its log-radii: for the parcel's
-single mean radius ``\\exp(3 \\ln r)``, for a sampled population the ensemble average
-``\\frac{1}{N} \\sum_\\alpha \\exp(3 \\ln r_\\alpha)``.
+The mean cubed radius ``\\langle r^3 \\rangle`` [m³] of a phase from its radii: for the parcel's
+single mean radius ``r^3``, for a sampled population the ensemble average
+``\\frac{1}{N} \\sum_\\alpha r_\\alpha^3``.
 """
-mean_cubed_radius(ln_r::Real) = exp(3 * ln_r)
-mean_cubed_radius(ln_r::AbstractVector) = mapreduce(x -> exp(3x), +, ln_r) / length(ln_r)
+mean_cubed_radius(r::Real) = r^3
+mean_cubed_radius(r::AbstractVector) = mapreduce(x -> x^3, +, r) / length(r)
 
 """
     mean_s_w(state, t, conditions)
@@ -41,9 +41,9 @@ condensed water and ice, ``\\langle r^3 \\rangle`` being [`mean_cubed_radius`](@
 parameter set.
 """
 mean_s_w(state::ParcelState, t, p) =
-  mean_s_w_from_cubed_radii(mean_cubed_radius(state.ln_r_w), mean_cubed_radius(state.ln_r_i), t, p)
+  mean_s_w_from_cubed_radii(mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i), t, p)
 mean_s_w(state::EnsembleState, t, p) =
-  mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.ln_r), mean_cubed_radius(state.ice.ln_r), t, p)
+  mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r), t, p)
 
 """
     mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, conditions)

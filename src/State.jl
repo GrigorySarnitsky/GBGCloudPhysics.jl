@@ -4,33 +4,40 @@ generator advances it and the observables read it, both as functions of the reco
 representations, one per family of rungs: [`ParcelState`](@ref), the parcel means, and
 [`EnsembleState`](@ref), the SoA particle ensemble of the Langevin rungs, assembled from one
 [`PhaseSamples`](@ref) per condensed phase and the optional [`TracerSamples`](@ref). The state holds
-only what is integrated; the mean supersaturation is *not* state — it is reconstructed from the
-conserved invariant by the `Observables` module. See `docs/ARCHITECTURE.md` §8 and §9.
+only what is integrated, in the variable the physics is written in — the radius ``r`` [m], not a
+numerically convenient function of it; the choice of working variable belongs to the scheme
+(`Propagator`), not to the representation. The mean supersaturation is *not* state — it is
+reconstructed from the conserved invariant by the `Observables` module. See
+`docs/ARCHITECTURE.md` §8 and §9.
 """
 module State
 
 export ParcelState, PhaseSamples, TracerSamples, EnsembleState
 
 """
-    ParcelState(ln_r_w, ln_r_i)
+    ParcelState(r_w, r_i)
 
-The parcel-model state: the logarithms ``\\ln r_\\text{w}``, ``\\ln r_\\text{i}`` of the parcel-mean
-droplet and ice radii [m]. Radii are evolved in log-space so they can never go negative.
+The parcel-model state: the parcel-mean droplet and ice radii ``r_\\text{w}``, ``r_\\text{i}`` [m].
+The radius itself is the state — the physical quantity every observable and every constitutive law
+already speaks — and a scheme integrates it through whatever function of it its own arithmetic
+wants (`Propagator` works in ``r^2``, in which diffusional growth is non-stiff). Positivity is not
+a property of the coordinate here but of the evaporation cutoff ``r_\\text{min}``, which every
+growth kernel and every scheme enforces. See `docs/ARCHITECTURE.md` §8.
 """
 struct ParcelState{T}
-  ln_r_w :: T
-  ln_r_i :: T
+  r_w :: T
+  r_i :: T
 end
 
 """
-    PhaseSamples(ln_r, fluct_s_w)
+    PhaseSamples(r, fluct_s_w)
 
-The sampled particles of one condensed phase, as Structure-of-Arrays: the per-particle log-radii
-`ln_r` (``\\ln r``, [m]) and the supersaturation fluctuation `fluct_s_w` (``s_\\text{w}'``) each
-particle sees along its trajectory. Both arrays have the population's length.
+The sampled particles of one condensed phase, as Structure-of-Arrays: the per-particle radii `r`
+(``r``, [m]) and the supersaturation fluctuation `fluct_s_w` (``s_\\text{w}'``) each particle sees
+along its trajectory. Both arrays have the population's length.
 """
 struct PhaseSamples{L, S}
-  ln_r      :: L
+  r         :: L
   fluct_s_w :: S
 end
 

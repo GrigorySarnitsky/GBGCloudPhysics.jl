@@ -27,7 +27,7 @@ using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using ..Observables: mean_s_w_from_cubed_radii
 import ..Generator: growth_rates, growth_jacobian
-using ..Generator: ParcelGenerator, LangevinGenerator, growth_rhs!, estimate_closure, fluctuation_sink!
+using ..Generator: ParcelGenerator, LangevinGenerator, growth_rhs_radius!, estimate_closure, fluctuation_sink!
 
 export EnsembleCache, ParcelCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
        growth_jacobian, state_modified!
@@ -55,7 +55,7 @@ materialized whole, and it survives to the iteration's end in a register the ite
 - the parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle``, ``\\langle s_\\text{i} \\rangle``
   and the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle`` —
   the closing reconstruction, read by the next step's first stage and by observations;
-- the per-particle growth rates ``\\mathrm{d}\\ln r/\\mathrm{d}t`` of the droplets and the ice —
+- the per-particle growth rates ``\\mathrm{d}r/\\mathrm{d}t`` of the droplets and the ice —
   the first-stage register of the scheme, deposited at the close;
 - under a nonstationary closure: the tracer variance ``\\langle s_\\text{w}'^2 \\rangle`` (the noise
   amplitude is scalar arithmetic on it), the closure estimate itself, and the per-particle
@@ -105,14 +105,14 @@ mutable struct EnsembleCache{T, W, I, C, D}
 end
 
 function EnsembleCache(state::EnsembleState, generator::LangevinGenerator, t)
-  T = eltype(state.droplets.ln_r)
-  growth_w, growth_i = similar(state.droplets.ln_r), similar(state.ice.ln_r)
+  T = eltype(state.droplets.r)
+  growth_w, growth_i = similar(state.droplets.r), similar(state.ice.r)
   drift = state.tracers === nothing ? nothing :
     (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
      tracers = similar(state.tracers.fluct_s_w))
   # The seeding deposit runs the producers once here, so the closure slot's type is the type the
   # generator actually produces and the first iteration finds every slot current.
-  r_w_cubed, r_i_cubed = mean_cubed_radius(state.droplets.ln_r), mean_cubed_radius(state.ice.ln_r)
+  r_w_cubed, r_i_cubed = mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r)
   s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, generator.conditions)
   s_i = mean_s_i(s_w, generator.conditions)
   closure = estimate_closure(generator, state, s_w, s_i)
@@ -168,7 +168,7 @@ end
 """
     growth_rates(cache)
 
-The per-particle growth rates ``\\mathrm{d}\\ln r/\\mathrm{d}t`` of the droplets and the ice at the
+The per-particle growth rates ``\\mathrm{d}r/\\mathrm{d}t`` of the droplets and the ice at the
 current epoch, as the named tuple `(; droplets, ice)` of arrays — the checked read of the
 [`EnsembleCache`](@ref) `cache`'s growth slots, the scheme's first-stage register deposited at the
 iteration's close. Read-only: the next step computes into these arrays.
@@ -247,14 +247,14 @@ Returns `cache`.
 """
 function deposit!(cache::EnsembleCache{T}, state::EnsembleState, generator::LangevinGenerator, t) where {T}
   p = generator.conditions
-  r_w_cubed, r_i_cubed = mean_cubed_radius(state.droplets.ln_r), mean_cubed_radius(state.ice.ln_r)
+  r_w_cubed, r_i_cubed = mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r)
   s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p)
   s_i = mean_s_i(s_w, p)
   cache.mean_r_w_cubed, cache.mean_r_i_cubed = T(r_w_cubed), T(r_i_cubed)
   cache.mean_s_w, cache.mean_s_i = T(s_w), T(s_i)
   cache.tracer_variance = state.tracers === nothing ? T(NaN) : T(var(state.tracers.fluct_s_w))
   cache.numbers_epoch = cache.epoch
-  growth_rhs!(_growth_view(cache), generator, state, s_w, s_i)
+  growth_rhs_radius!(_growth_view(cache), generator, state, s_w, s_i)
   cache.growth_epoch = cache.epoch
   cache.closure = estimate_closure(generator, state, s_w, s_i)
   cache.closure_epoch = cache.epoch
@@ -292,7 +292,7 @@ The observables cache of the parcel rung, built on the initial `state` (a
 construction is the seeding deposit. Its slots, on [`EnsembleCache`](@ref)'s terms (deposited at the
 iteration's close, read or thrown, never recomputed): the parcel-mean supersaturations
 ``\\langle s_\\text{w} \\rangle``, ``\\langle s_\\text{i} \\rangle``; the growth rates
-``\\mathrm{d}\\ln r/\\mathrm{d}t`` of the two phases (the right-hand side at the stored instant — the
+``\\mathrm{d}r/\\mathrm{d}t`` of the two phases (the right-hand side at the stored instant — the
 first stage of the next step and the derivative the solution interpolates with); and the Jacobian
 with the explicit time derivative, which a linearly-implicit scheme forms at its first stage
 (`growth_jacobian`). Read through `mean_s_w`, `mean_s_i`, [`growth_rates`](@ref) and

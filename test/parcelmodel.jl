@@ -34,12 +34,15 @@ using Test
   end
 
   # The parcel is run by the million: a glaciation run must stay allocation-light. The old SciML
-  # path allocated 1.5 MiB and took 2.4 ms; the package's own scheme 0.26 MiB and 0.41 ms
-  # (measured 2026-09-04). A boxed capture in the loop once cost 19 MiB and 28 ms — this guards it.
+  # path allocated 1.5 MiB and took 2.4 ms; the log-radius state with its own scheme 0.26 MiB and
+  # 0.41 ms; the radius state stepping in r² 35.9 KiB and 0.067 ms over 343 accepted steps rather
+  # than 1838 (measured 2026-09-04, decision 22). A boxed capture in the loop once cost 19 MiB and
+  # 28 ms — this guards that too.
   @testset "a glaciation run stays allocation-light" begin
     simulate(ParcelModel(), system; stop_condition = :glaciation)          # warm up
     bytes = @allocated simulate(ParcelModel(), system; stop_condition = :glaciation)
-    @test bytes < 512 * 1024
+    @test bytes < 64 * 1024
+    @test length(ps.t) < 600                                               # step count, not just bytes
   end
 
   @testset "interpolating solution is callable" begin
@@ -77,6 +80,34 @@ using Test
     for T in (5.0, 20.0, 50.0, 80.0)               # transient, before equilibrium
       @test ζ(wms(T).r_w) - ζ0 ≈ T rtol = 1e-4
     end
+  end
+
+  # The r² law, the exact oracle of decision 22. With no condensed-phase number concentration there
+  # is no supersaturation sink, and with no updraft no forcing, so ⟨s_w⟩ is exactly constant and the
+  # growth law integrates in closed form: r²(t) = r₀² + 2 A_3 s t. The scheme steps in r², so it
+  # reproduces this to machine precision at any step the controller picks — as does the solution's
+  # Hermite interpolant, which is built in the same variable. This is the sharpest regression net in
+  # the suite: it is exact, environment-robust and unit-free.
+  @testset "r² law: r² = r₀² + 2 A_3 s t at constant supersaturation (exact oracle)" begin
+    free = CloudSystem(
+      reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      air             = GasPhase(s_w = 0.01),
+      droplets        = CondensedPhase(n = 0.0, r = 5e-6),
+      ice             = CondensedPhase(n = 0.0, r = 1e-6))
+    fs = simulate(ParcelModel(), free; stop_condition = :t_max, t_max = 100.0)
+    q = fs.parameters
+    s_w = q.s_w_inv                                    # no sink, no forcing ⇒ ⟨s_w⟩ ≡ s_w_inv
+    s_i = q.A_4 * (s_w + 1) - 1
+    @test all(==(s_w), fs.s_w)                         # constant to the last bit
+    exact_w(t) = sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * t)
+    exact_i(t) = sqrt((1e-6)^2 + 2 * q.A_3_i * s_i * t)
+    for t in (10.0, 50.0, 100.0)                       # through the interpolant
+      @test fs(t).r_w ≈ exact_w(t) rtol = 1e-14
+      @test fs(t).r_i ≈ exact_i(t) rtol = 1e-14
+    end
+    @test fs.r_w[end] ≈ exact_w(100.0) rtol = 1e-14    # and at the recorded endpoint
+    @test fs.r_i[end] ≈ exact_i(100.0) rtol = 1e-14
+    @test length(fs.t) < 20                            # a straight line in r² costs a handful of steps
   end
 
   # The Damköhler knobs live on the process edges and reach the compiled coefficients: a process's

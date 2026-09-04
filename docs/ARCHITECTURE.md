@@ -109,8 +109,13 @@ them. Change one only deliberately, with the user.
 - **Supersaturation is reconstructed, not integrated.** Each rung's `compile` precomputes a conserved
   invariant; the mean supersaturation is recovered from it analytically, so $s_\mathrm{w}$ is *not* a
   state variable (§9). Preserve this elimination when reworking a right-hand side.
-- **Radii are evolved in log-space**, so a radius can never go negative; growth is forced to zero below
-  the cutoff $r_\mathrm{min}$ (the particle is then treated as evaporated / sublimated) (§9).
+- **The radius is the state; the working variable belongs to the scheme.** State holds $r$ — the
+  quantity every observable and every constitutive law already speaks — and a scheme integrates it
+  through whatever function of it its own arithmetic wants; `Propagator` works in $r^2$, in which
+  diffusional growth is linear and carries no stiffness. Positivity is not a property of the
+  coordinate but of the evaporation cutoff $r_\mathrm{min}$: growth is forced to zero at or below it
+  and a step that would cross it lands on it (the particle is then treated as evaporated /
+  sublimated) (§9; decision 22).
 - **Default knobs reproduce the validated models.** With `rate_scale = sink_scale = 1` the growth
   arithmetic is identical to the unscaled law to the last bit, and the schemes reproduce the solutions
   the models were validated with to their tolerance — the parcel's glaciation to $10^{-10}$, the
@@ -373,14 +378,16 @@ double-precision throughout — precisions are never mixed within a run.
 Each `Model` maps a `System` to something solvable and owns the representation-specific physics — it is
 not thin glue:
 
-- **`ParcelModel`** → two ordinary differential equations for the parcel-mean log-radii. Uses the
+- **`ParcelModel`** → two ordinary differential equations for the parcel-mean radii. Uses the
   *well-mixed* and *monodisperse* closures; reconstructs the mean supersaturation
   $\langle s_\mathrm{w}\rangle$ from a conserved quantity (a fixed combination of the mean
   supersaturation and the condensed-water mass that does not change as the parcel evolves) rather than
-  integrating it; and evolves $\ln r$ so the radius can never go negative. (These are the *Parcel
-  Theory* "practical implementation" recommendations, and what the code does.) Its state is the
-  immutable `ParcelState`; its stiffness — the evaporation rate $\propto 1/r^2$ near the cutoff — is
-  what the implicit scheme below is for.
+  integrating it. (These are the *Parcel Theory* "practical implementation" recommendations, and what
+  the code does.) Its state is the immutable `ParcelState`, holding the two radii; the scheme steps
+  in $r^2$, where the bare law reduces to $\mathrm{d}r^2/\mathrm{d}t = 2 A_3 s$ — a right-hand side
+  independent of the radius, so the Jacobian is the phase relaxation alone and the problem is not
+  stiff. The implicit scheme below is kept for the stiffness the Kelvin term brings near activation,
+  which is physical and survives any change of variable (decision 22).
 - **`StationaryLangevin` / `NonstationaryLangevin`** → an ensemble of stochastic differential
   equations, one particle each (the `EnsembleState`, §8). The supersaturation fluctuation $s_\mathrm{w}'$ along each particle's path follows a
   **Langevin (Ornstein–Uhlenbeck) equation** — relaxation toward the mean plus white-noise forcing — with
@@ -435,14 +442,15 @@ proceeds in three stages, and the three are three modules' business, not one fun
    - **The parcel** advances with the linearly-implicit `RosenbrockW34` (decision 18): each of the
      four stages solves a $2\times2$ system with the generator's Jacobian
      (`growth_jacobian` — exact in the supersaturation coupling, which is where the stiffness lives),
-     under the embedded-error `StepController` (the Hairer–Nørsett–Wanner norm, a PI controller,
-     the Hairer initial step). The evaporation stiffness — a rate $\propto 1/r^2$ as a droplet
-     approaches the cutoff — is nonlinear and has no exact flow map, which is why the parcel takes
-     an implicit scheme where the Langevin rungs take an exponential one. A cutoff crossing is an
-     **event**: the run bisects the crossing step and lands on it, so glaciation is located, not
-     step-resolved, and a phase's growth is frozen at a step boundary. Every accepted step is
-     recorded; the solution interpolates by the cubic Hermite polynomial through the recorded
-     log-radii and growth rates.
+     under the embedded-error `StepController` (the Hairer–Nørsett–Wanner norm over the two radii,
+     a PI controller, the Hairer initial step). Both families advance the growth in $r^2$; the
+     parcel keeps a linearly-implicit scheme for the Kelvin stiffness of a corrected law, and the
+     Langevin rungs an exponential one for the exactly-integrable relaxation of the fluctuations. A
+     cutoff crossing is an **event**: the run bisects the crossing step and lands on it, so
+     glaciation is located, not step-resolved, and a phase's growth is frozen at a step boundary.
+     Every accepted step is recorded; the solution interpolates by the cubic Hermite polynomial
+     through the recorded squared radii and their rates — the scheme's own variable, so for the bare
+     law at constant supersaturation the interpolant is exact rather than merely fourth-order.
    - **DNS / LES** run a **bespoke pseudospectral loop** on GBGPeriodicFields: the linear diffusion term
      is advanced exactly by an integrating factor $\exp(-\nu |\mathbf{k}|^{2} \Delta t)$ (with $\nu$ the
      viscosity, $\mathbf{k}$ the spatial wavenumber, $\Delta t$ the step), the nonlinear advection by an
@@ -488,9 +496,14 @@ research program and the test strategy. Correctness rests on three kinds of chec
   the SLM fluctuation is a stationary Ornstein–Uhlenbeck process (variance $\sigma^2$, correlation
   $\exp(-\Delta/\tau)$), and without particles the nSLM tracer variance decays as
   $\sigma^2 \exp(-2t/\tau_\varepsilon)$ — statistical oracles whose tolerances are set by the
-  ensemble's sampling noise, not by the solver, so they survive a change of scheme. The glaciation
-  time is currently pinned as a golden master; a published analytic glaciation formula would be an
-  independent oracle for it.
+  ensemble's sampling noise, not by the solver, so they survive a change of scheme. The sharpest of
+  all is the **$r^2$ law**: with $n_\mathrm{w} = n_\mathrm{i} = 0$ there is no supersaturation sink
+  and no updraft forcing, so $\langle s_\mathrm{w}\rangle$ is constant to the last bit and
+  $r^2(t) = r_0^2 + 2 A_3 s t$ holds exactly — reproduced to machine precision by the parcel
+  (through its interpolant, in a handful of steps) and by both Langevin schemes at *any* step size,
+  which is the property the move to an $r^2$ working variable bought (decision 22). It is exact,
+  environment-robust and unit-free. The glaciation time is pinned as a golden master; a published
+  analytic glaciation formula would be an independent oracle for it.
 - **Golden masters** — captured outputs of a trusted run (glaciation time, final radii, ensemble means)
   pinned as regression guards; they catch any drift where no closed form exists. They are
   solver/RNG/version-dependent, so they carry a tolerance and are **skipped on CI** (`SKIP_GOLDEN`),
@@ -539,6 +552,14 @@ scheme in the *Parcel Theory* interpolation appendix is exactly the scheme GBGPe
 In rough order; each is added when the physics demands it, behind interfaces designed (§7) but not yet
 implemented:
 
+0. Two loose ends left by decision 22, both small and both measurable. The Langevin rungs' default
+   $\Delta t = 10^{-2}\,\mathrm{s}$ was chosen under the log-radius formulation, where the smallest
+   droplet in the ensemble set it; nothing pins it there now, and a convergence study against
+   $\tau_{s_\mathrm{w}}$ and $\tau_\mathrm{phase}$ should set a new default — worth doing before
+   the nonstationary closure's cost is optimised, since it multiplies every step. And the parcel's
+   cutoff crossing is still located by bisecting the step (64 trial steps, once per run); in $r^2$
+   the crossing is transversal and, for the bare law, available in closed form as
+   $\Delta t^{*} = (r_\mathrm{min}^2 - r_n^2) / (2 A_3 s)$.
 1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
    droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
    this package's `State` / `Generator` / `Cache` carving.
@@ -685,7 +706,7 @@ them.*
     $\langle s_\mathrm{w}\rangle$, $\langle s_\mathrm{i}\rangle$ and the mean cubed radii
     $\langle r^3\rangle$ (the closing reconstruction — the next first stage's work moved earlier;
     read by both right-hand-side verbs, the callback, and the recorded solution), the per-particle
-    growth rates $\mathrm{d}\ln r/\mathrm{d}t$ (the Heun scheme's first-stage register, deposited at the
+    growth rates $\mathrm{d}r/\mathrm{d}t$ (the Heun scheme's first-stage register, deposited at the
     close — the per-particle condensation rates), and their maximum (the one number the
     physics-derived step choice reads, scalar arithmetic and no pass — IT's `max_speed` pattern);
     **depends on the configuration** — the tracer variance and mean (nSLM, formed in `prepare!` for
@@ -799,7 +820,8 @@ them.*
     measured asymptotic regime, an allocation guard, a benchmark against the previous commit for the
     parcel), §12 opened with the estimator raise to GBGStreamingStatistics, decisions 8 and 10 marked
     superseded in place, and the references completed. One duplication was retired with it: the
-    parcel's growth kernel now *is* the ensemble's `∂ₜln_r` (the `/(2r^2)` spelling is gone), which
+    parcel's growth kernel now *is* the ensemble's `∂ₜln_r` (the `/(2r^2)` spelling is gone) — a
+    single kernel that decision 22 later rewrote in $r^2$ as `∂ₜr²`, keeping the sharing — which
     moved the parcel goldens at roundoff only — the two spellings had been kept apart for the bitwise
     stage, whose reason ended with the scheme change. The `README` and the docs' front page gain the
     run layer's example. Decision 15 is complete. (§1–§12)
@@ -838,6 +860,77 @@ them.*
     inspectability; `bins` and `query_points` are keywords of `ConditionalRatesKDE` for a run that
     wants a different trade. `KernelDensity` leaves the dependencies: the package depends on
     `GBGStreamingStatistics`, `Random` and `Statistics`. Roadmap item 0 is closed. (§4, §9, §12)
+
+22. **The state becomes the radius; the schemes step in $r^2$.** The state records held $\ln r$ and
+    every rung exponentiated it — the constitutive core, the observables and the closure estimators
+    all speak $r$, so the state was the only layer in a different variable, and each crossing of
+    that boundary cost a transcendental. Worse, the coordinate *manufactured* the stiffness the
+    numerics were built around: the growth $\mathrm{d}\ln r/\mathrm{d}t = A_3 s\, \mathrm{e}^{-2\ln r}$
+    has $\partial f/\partial \ln r = -2f = -2 A_3 s / r^2$, which at the cutoff
+    $r_\mathrm{min} = 10^{-8}\,\mathrm{m}$ is $2.6 \times 10^{4}\,\mathrm{s^{-1}}$ — while the same
+    problem written in $y = r^2$ has
+
+    ```math
+    \frac{\partial}{\partial y}\frac{\mathrm{d}y}{\mathrm{d}t}
+      = -4\pi \frac{\rho_\mathrm{w}}{\rho_0} A_{2,\mathrm{w}} A_{3,\mathrm{w}} n_\mathrm{w} r
+      = -\frac{1}{\tau_\mathrm{phase}} \approx -3.4 \times 10^{-2}\,\mathrm{s^{-1}},
+    ```
+
+    *decreasing* as a droplet shrinks. Six orders of magnitude of stiffness, none of it physical:
+    for the bare law $\mathrm{d}r^2/\mathrm{d}t = 2 A_3 s$ does not depend on the radius at all, so
+    at constant supersaturation $r^2$ is linear in $t$ — the $r^2$ law every cloud-physics text
+    writes the solution as. The evidence was measured before the change: the parcel's accepted step
+    tracked $r^2$ across five decades of radius (median $\Delta t$ from $7.3\,\mu\mathrm{s}$ at
+    $10\,\mathrm{nm}$ to $9.3 \times 10^{-2}\,\mathrm{s}$ at $1\,\mu\mathrm{m}$, a ratio of
+    $1.1 \times 10^{9}$ within one run), spending $21\,\%$ of its steps below $0.1\,\mu\mathrm{m}$
+    where a droplet is dying and nothing physical happens; and the fixed-step Langevin rungs, which
+    adaptivity cannot rescue, left evaporating droplets at $r \sim 10^{-49}\,\mathrm{m}$ at the
+    default $\Delta t = 10^{-2}\,\mathrm{s}$ and produced `NaN` at $\Delta t = 1\,\mathrm{s}$.
+
+    **The change.** `ParcelState` holds `r_w`, `r_i` and `PhaseSamples` holds `r`; the growth kernel
+    is `∂ₜr²(law, rate_scale, A_3, s, r, r_min)` — the constitutive law itself, with no division —
+    and `∂ₜr` beside it for the derivative of the state, which the cache deposits and a solution
+    interpolates with. Every scheme squares on entry and takes the root on exit: `ExponentialHeun`
+    and `ExponentialEuler` advance $r^2$ by their stage combination while the fluctuations keep
+    their exact Ornstein–Uhlenbeck flow map, and `RosenbrockW34` runs its four stages on
+    $(r_\mathrm{w}^2, r_\mathrm{i}^2)$ with `growth_jacobian` taken in that variable, carrying its
+    embedded error back to the state as $e_r = e_{r^2}/(2r)$. A step that would take a radius below
+    $r_\mathrm{min}$ **lands on it** in one comparison — the evaporation event, not an excursion to
+    absorb.
+
+    **`error_norm` is corrected with it.** Weighting `reltol` by $\lvert \ln r \rvert$ was not
+    unit-covariant: the logarithm of a dimensional quantity is $\approx 12$ in metres and
+    $\approx 1.6$ in microns, so the same physical run was accepted on different criteria — and
+    against `abstol = 1e-6` the relative term never governed at all, leaving the knob dead. The norm
+    now weighs `abstol + |r| * reltol` in metres, and the defaults are restated in those units:
+    `reltol = 1e-6`, `abstol = 1e-12`, which reproduce the old effective accuracy on a micron-scale
+    droplet and deliberately relax it toward the cutoff, where nothing downstream can use the
+    precision.
+
+    **Measured.** The parcel glaciation run: **343 accepted steps, 0.067 ms, 35.9 KiB** against
+    1838 steps, 0.41 ms and 266 KiB on the log-radius state — $5.4\times$ fewer steps and
+    $6\times$ faster — *and* more accurate at the defaults (relative error $2.9 \times 10^{-8}$ in
+    the glaciation time against a converged reference, versus $4.5 \times 10^{-8}$ before). The
+    growth kernel over $10^4$ particles falls from $3.28$ to $0.18\,\mathrm{ns}$ per particle
+    ($18\times$; a hardware `sqrt` replacing `exp`). The Langevin rungs land every evaporating
+    droplet exactly on $r_\mathrm{min}$ at every step size tried, up to $\Delta t = 1\,\mathrm{s}$,
+    with no `NaN` — their $\Delta t$ is no longer pinned by the smallest droplet in the ensemble but
+    by the accuracy of the coupling, against $\tau_{s_\mathrm{w}} = 60\,\mathrm{s}$ and
+    $\tau_\mathrm{phase} = 29\,\mathrm{s}$.
+
+    **What is kept.** `RosenbrockW34` stays: the Kelvin term $\propto a/r$ near activation is
+    genuinely stiff in every variable, and a W-method keeps its order under the inexact Jacobian a
+    corrected law's finite-difference $r$-derivative gives. The physics is unchanged — the parcel's
+    golden masters, the warm-cloud closed-form trajectory, the $\Delta r^2$ conservation invariant,
+    the $\sigma \to 0$ cross-model reduction and the retired solvers' ensemble statistics all pass
+    untouched; the Langevin golden *values* are re-baselined, a change of scheme being exactly what
+    they are allowed to move for. **A new exact oracle** replaces what they pinned: with
+    $n_\mathrm{w} = n_\mathrm{i} = 0$ there is no supersaturation sink and no forcing, so
+    $\langle s_\mathrm{w}\rangle$ is constant to the last bit and
+    $r^2(t) = r_0^2 + 2 A_3 s t$ holds exactly — reproduced to machine precision by the parcel
+    (through its interpolant), and by both Langevin schemes at every step size including
+    $\Delta t = 50\,\mathrm{s}$. It is exact, environment-robust and unit-free, a sharper regression
+    net than the values it replaces. (§2, §8, §9, §10)
 
 ## 14. References
 

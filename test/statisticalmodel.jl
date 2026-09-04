@@ -28,7 +28,7 @@ using Statistics
     @test all(a.r_w .> 0) && all(a.r_i .> 0)
     @test a.mean_s_w[1] ≈ 0.0 atol = 1e-8
     @test run_slm(42).r_w == a.r_w                                    # seed reproducibility
-    @test mean(a.r_w[:, end]) ≈ 3.5576861268429859e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden (ExponentialHeun, re-baselined)
+    @test mean(a.r_w[:, end]) ≈ 3.5616585256368256e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden (ExponentialHeun on r², re-baselined)
 
     @testset "interpolating solution is callable" begin
       mid = a(a.t[end] / 2)
@@ -50,9 +50,9 @@ using Statistics
     @test size(a.fluct_s_w) == (1000, 3)                             # empty-tracer ensemble
     @test all(a.r_w .> 0) && all(a.r_i .> 0)
     @test run_nslm(7).r_w == a.r_w                                   # seed reproducibility
-    @test mean(a.r_w[:, end]) ≈ 4.5439713345388125e-06 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined on GBGStreamingStatistics)
+    @test mean(a.r_w[:, end]) ≈ 4.544594583894294e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined on r²)
     af = run_nslm(7; fast = true)
-    @test mean(af.r_w[:, end]) ≈ 4.5272625810283743e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure (re-baselined)
+    @test mean(af.r_w[:, end]) ≈ 4.527826234226512e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure (re-baselined on r²)
   end
 
   # ---------------------------------------------------------------------------------------------

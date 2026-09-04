@@ -67,7 +67,7 @@ The keywords follow the rung:
 
 A `Simulation` is a **container, not a reading surface**: read the state through `sim.state` and
 the deposited observables through `sim.cache`, each with the accessor that owns it —
-`mean_s_w(sim.cache)`, `growth_rates(sim.cache)`, `sim.state.droplets.ln_r`, … — and the clock
+`mean_s_w(sim.cache)`, `growth_rates(sim.cache)`, `sim.state.droplets.r`, … — and the clock
 through [`current_time`](@ref) / [`current_step`](@ref).
 
 # Fields
@@ -97,10 +97,10 @@ mutable struct Simulation{M, S, G, C, B, I, K, R}
 end
 
 function Simulation(model::ParcelModel, system::CloudSystem;
-                    scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-8, abstol = 1e-6)
+                    scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
   generator = ParcelGenerator(system)
   p = generator.conditions
-  state = ParcelState(log(p.r_w_initial), log(p.r_i_initial))
+  state = ParcelState(p.r_w_initial, p.r_i_initial)
   cache = ParcelCache(state, generator, 0.0)                      # the seeding deposit
   controller = StepController(; reltol, abstol, order = 3)
   dt = initial_step(generator, state, cache, 0.0; abstol, reltol, order = 3)
@@ -113,8 +113,8 @@ function Simulation(model::StationaryLangevin, system::CloudSystem;
   dt > 0 || throw(ArgumentError("`dt` must be positive, got $dt"))
   r_w = fill(system.phases.droplets.r, model.N_w)
   r_i = fill(system.phases.ice.r,      model.N_i)
-  state = EnsembleState(PhaseSamples(log.(r_w), model.σ_s_w * randn(rng, model.N_w)),
-                        PhaseSamples(log.(r_i), model.σ_s_w * randn(rng, model.N_i)), nothing)
+  state = EnsembleState(PhaseSamples(r_w, model.σ_s_w * randn(rng, model.N_w)),
+                        PhaseSamples(r_i, model.σ_s_w * randn(rng, model.N_i)), nothing)
   generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w)
   cache = EnsembleCache(state, generator, 0.0)                    # the seeding deposit
@@ -132,7 +132,7 @@ function Simulation(model::NonstationaryLangevin, system::CloudSystem;
   fluct_s_w_i = model.σ_s_w * randn(rng, model.N_i)
   fluct_s_w   = model.σ_s_w * randn(rng, model.N)
   fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
-  state = EnsembleState(PhaseSamples(log.(r_w), fluct_s_w_w), PhaseSamples(log.(r_i), fluct_s_w_i),
+  state = EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
                         TracerSamples(fluct_s_w))
   closure = fast_condensation_model ? ConditionalRatesLinear() : ConditionalRatesKDE()
   generator = LangevinGenerator(system, closure, r_w, r_i;
@@ -189,10 +189,10 @@ function advance!(sim::Simulation{<:ParcelModel}; dt = nothing, t_stop = Inf)
     err = error_norm(error, x, proposal, controller.abstol, controller.reltol)
     q = step_factor!(controller, err)
     if err ≤ 1 || dt !== nothing
-      crossing = _crosses(x, proposal, p.ln_r_min)
+      crossing = _crosses(x, proposal, p.r_min)
       taken = Δt
       if crossing
-        taken, proposal = _land_on_cutoff(sim.scheme, x, generator, sim.buffers, cache, t, Δt, p.ln_r_min)
+        taken, proposal = _land_on_cutoff(sim.scheme, x, generator, sim.buffers, cache, t, Δt, p.r_min)
       end
       sim.state = proposal
       sim.clock.time = t + taken
@@ -283,8 +283,8 @@ GlaciationCriterion(; t_max = 1e6) = GlaciationCriterion(Float64(t_max))
   !(glaciated(sim) || current_time(sim) ≥ criterion.t_max)
 
 # Glaciation on each rung's own state: the mean droplet, or every sampled droplet, at the cutoff.
-glaciated(sim::Simulation{<:ParcelModel}) = sim.state.ln_r_w ≤ sim.generator.conditions.ln_r_min
-glaciated(sim::Simulation{<:LangevinModel}) = all(≤(sim.generator.conditions.ln_r_min), sim.state.droplets.ln_r)
+glaciated(sim::Simulation{<:ParcelModel}) = sim.state.r_w ≤ sim.generator.conditions.r_min
+glaciated(sim::Simulation{<:LangevinModel}) = all(≤(sim.generator.conditions.r_min), sim.state.droplets.r)
 
 
 #####################################################
@@ -295,24 +295,24 @@ glaciated(sim::Simulation{<:LangevinModel}) = all(≤(sim.generator.conditions.l
 # (the solution's interpolation derivatives). A plain function of the run, not a closure over
 # loop locals — the loop is `run!`'s, and a boxed capture once cost the parcel 12× (decision 18).
 struct ParcelRecorder
-  t       :: Vector{Float64}
-  ln_r_w  :: Vector{Float64}
-  ln_r_i  :: Vector{Float64}
-  dln_r_w :: Vector{Float64}
-  dln_r_i :: Vector{Float64}
+  t    :: Vector{Float64}
+  r_w  :: Vector{Float64}
+  r_i  :: Vector{Float64}
+  dr_w :: Vector{Float64}
+  dr_i :: Vector{Float64}
 end
 ParcelRecorder() = ParcelRecorder(Float64[], Float64[], Float64[], Float64[], Float64[])
 
 function (record::ParcelRecorder)(sim::Simulation{<:ParcelModel})
   rates = growth_rates(sim.cache)
-  push!(record.t, current_time(sim)); push!(record.ln_r_w, sim.state.ln_r_w); push!(record.ln_r_i, sim.state.ln_r_i)
-  push!(record.dln_r_w, rates.droplets); push!(record.dln_r_i, rates.ice)
+  push!(record.t, current_time(sim)); push!(record.r_w, sim.state.r_w); push!(record.r_i, sim.state.r_i)
+  push!(record.dr_w, rates.droplets); push!(record.dr_i, rates.ice)
   return record
 end
 
 """
     simulate(::ParcelModel, system; stop_condition = :glaciation, t_max = 1e6,
-             scheme = RosenbrockW34(), reltol = 1e-8, abstol = 1e-6)
+             scheme = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
 
 Solve the parcel model for `system` — [`Simulation`](@ref) assembled with these keywords and run by
 [`run!`](@ref) under a recording observation. `stop_condition` is `:glaciation` (the default:
@@ -322,7 +322,7 @@ and the phase frozen there). Every accepted step is recorded. Returns a
 [`ParcelSolution`](@ref GBGCloudPhysics.ParcelModels.ParcelSolution).
 """
 function simulate(model::ParcelModel, system::CloudSystem; stop_condition = :glaciation, t_max = 1e6,
-                  scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-8, abstol = 1e-6)
+                  scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
   stop_condition in (:glaciation, :t_max) ||
     throw(ArgumentError("`stop_condition` must be `:glaciation` or `:t_max`, got `$stop_condition`"))
   t_max > 0 || throw(ArgumentError("`t_max` must be positive, got $t_max"))
@@ -334,10 +334,9 @@ function simulate(model::ParcelModel, system::CloudSystem; stop_condition = :gla
     stop(s)
   end
   p = sim.generator.conditions
-  s_w = [mean_s_w(ParcelState(record.ln_r_w[k], record.ln_r_i[k]), record.t[k], p) for k in eachindex(record.t)]
+  s_w = [mean_s_w(ParcelState(record.r_w[k], record.r_i[k]), record.t[k], p) for k in eachindex(record.t)]
   s_i = mean_s_i.(s_w, Ref(p))
-  return ParcelSolution(record.t, s_w, s_i, exp.(record.ln_r_w), exp.(record.ln_r_i), p,
-                        record.ln_r_w, record.ln_r_i, record.dln_r_w, record.dln_r_i)
+  return ParcelSolution(record.t, s_w, s_i, record.r_w, record.r_i, p, record.dr_w, record.dr_i)
 end
 
 
@@ -372,7 +371,7 @@ function (record::EnsembleRecorder)(sim::Simulation{<:LangevinModel})
     x = sim.state
     record.t[j] = j == 1 ? 0.0 : (j - 1) * record.dt_save
     record.s_w[j] = mean_s_w(sim.cache); record.s_i[j] = mean_s_i(sim.cache)
-    record.series.r_w[:, j] .= exp.(x.droplets.ln_r); record.series.r_i[:, j] .= exp.(x.ice.ln_r)
+    record.series.r_w[:, j] .= x.droplets.r; record.series.r_i[:, j] .= x.ice.r
     record.series.fluct_w[:, j] .= x.droplets.fluct_s_w; record.series.fluct_i[:, j] .= x.ice.fluct_s_w
     x.tracers === nothing || (record.series.tracers[:, j] .= x.tracers.fluct_s_w)
   end

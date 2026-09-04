@@ -3,13 +3,20 @@ The interchangeable time-stepping schemes, concrete `AbstractIntegrator` subtype
 [`step!`](@ref) (the Langevin rungs, in place) and [`step`](@ref) (the parcel, whose two-number
 state is an immutable record).
 
+Every scheme here advances the growth in ``r^2`` — the variable diffusional growth is linear in,
+where the bare law's rate ``2 A_3 s`` does not depend on the radius at all and the evaporation
+cutoff is a transversal crossing rather than an approach at unbounded speed. The state is the
+radius (`State`); the working variable belongs to the scheme, which squares on entry and takes the
+root on exit (`docs/ARCHITECTURE.md` decision 22).
+
 The Langevin schemes are of the **exponential** family: the linear relaxation of the
 supersaturation fluctuations — an Ornstein–Uhlenbeck process — is advanced *exactly*, through its
 flow map ``\\mathrm{e}^{\\lambda \\Delta t}`` and the matching exact Gaussian increment, with no
-stability restriction; only the growth of the radii and the conditional-rate sink are advanced
-explicitly, by a Runge–Kutta stage combination. The parcel scheme is **linearly implicit**: its
-evaporation stiffness is nonlinear and has no exact flow map, so each stage solves a ``2\\times2``
-system with the generator's Jacobian.
+stability restriction; the growth of the squared radii and the conditional-rate sink are advanced
+explicitly, by a Runge–Kutta stage combination. The parcel scheme is **linearly implicit**, each
+stage solving a ``2\\times2`` system with the generator's Jacobian — which in ``r^2`` is the phase
+relaxation alone for the bare law, and carries the genuine stiffness of the Kelvin term near
+activation when one is composed in.
 
 - [`AbstractIntegrator`](@ref) — the scheme supertype a run's `scheme` is chosen from.
 - [`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref) — the Langevin schemes: the two-stage Heun
@@ -30,7 +37,8 @@ using Random: randn!, AbstractRNG, default_rng
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using ..Observables: mean_s_w, mean_s_i
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations,
-                   growth_rhs!, fluctuation_sink!, estimate_closure, relaxation_rate, noise_amplitude
+                   growth_rhs!, squared_growth_rates, fluctuation_sink!, estimate_closure,
+                   relaxation_rate, noise_amplitude
 using ..Cache: EnsembleCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
                tracer_variance, take_closure!, take_drift!, advance_epoch!
 
@@ -58,24 +66,32 @@ The two-stage exponential Heun scheme — the default. With ``\\lambda < 0`` the
 relaxation rate ([`relaxation_rate`](@ref GBGCloudPhysics.Generator.relaxation_rate)),
 ``\\alpha = \\mathrm{e}^{\\lambda \\Delta t}`` its exact flow map over the step, ``b`` the noise
 amplitude ([`noise_amplitude`](@ref GBGCloudPhysics.Generator.noise_amplitude)), ``F`` the growth
-rate of a particle's log-radius and ``G`` the conditional-rate sink on its fluctuation (zero on the
-stationary rung), one step of a particle's ``(\\ln r, s_\\text{w}')`` is
+rate ``\\mathrm{d}r^2/\\mathrm{d}t`` of a particle's squared radius and ``G`` the conditional-rate
+sink on its fluctuation (zero on the stationary rung), one step of a particle's
+``(r^2, s_\\text{w}')`` is
 
 ```math
 \\begin{aligned}
-\\ln r^{*} &= \\ln r_n + \\Delta t F_n, &
+(r^{*})^2 &= r_n^2 + \\Delta t F_n, &
 s^{*} &= \\alpha \\bigl(s_n + \\Delta t G_n\\bigr) + \\eta, \\\\
-\\ln r_{n+1} &= \\ln r_n + \\tfrac{\\Delta t}{2}\\bigl(F_n + F^{*}\\bigr), &
+r_{n+1}^2 &= r_n^2 + \\tfrac{\\Delta t}{2}\\bigl(F_n + F^{*}\\bigr), &
 s_{n+1} &= s^{*} + \\tfrac{\\Delta t}{2}\\bigl(G^{*} - \\alpha G_n\\bigr),
 \\end{aligned}
 ```
 
 with ``F_n``, ``G_n`` evaluated at the start of the step (read from the cache), ``F^{*}``, ``G^{*}``
 at the predictor, and one Gaussian increment ``\\eta = b \\sqrt{(\\alpha^2 - 1)/(2\\lambda)}\\, \\xi``,
-``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector. The increment is the
-exact Ornstein–Uhlenbeck transition over ``\\Delta t``: on the stationary rung, where ``G \\equiv 0``,
-the fluctuation update is exact in distribution for *any* step, and only the radii carry
-truncation error. Each stage reconstructs the parcel-mean supersaturations at its own state.
+``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector. A squared radius that
+would fall below ``r_\\text{min}^2`` lands on the cutoff, where the particle is evaporated and its
+rate is zero.
+
+Both channels are then exact in their own exactly-integrable part. The increment is the exact
+Ornstein–Uhlenbeck transition over ``\\Delta t``: on the stationary rung, where ``G \\equiv 0``, the
+fluctuation update is exact in distribution for *any* step. The growth is exact for the bare law
+at frozen supersaturation, where ``F`` is constant and ``r^2`` is linear in ``t``, for any step as
+well; what remains is the truncation error of the coupling — the variation of the supersaturation a
+particle sees within the step — which is what the corrector is second order in. Each stage
+reconstructs the parcel-mean supersaturations at its own state.
 
 Two evaluations of the growth law (and of the closure) per step; one predictor register per state
 array.
@@ -86,7 +102,7 @@ struct ExponentialHeun <: AbstractIntegrator end
     ExponentialEuler()
 
 The one-stage exponential Euler scheme: the predictor of [`ExponentialHeun`](@ref) taken as the
-update, ``\\ln r_{n+1} = \\ln r_n + \\Delta t F_n`` and ``s_{n+1} = \\alpha (s_n + \\Delta t G_n) + \\eta``
+update, ``r_{n+1}^2 = r_n^2 + \\Delta t F_n`` and ``s_{n+1} = \\alpha (s_n + \\Delta t G_n) + \\eta``
 — first order in the explicit part, exact in the fluctuations' relaxation and noise. One
 evaluation of the growth law per step and no predictor register (only the noise registers); the
 scheme to compare the default against, and adequate when the growth is slow on the scale of the
@@ -108,7 +124,7 @@ sink are not here — they are the cache's slots, which the scheme reads at its 
 closing deposit refills.
 
 # Fields
-- `predictor` — the predictor state ``(\\ln r^{*}, s^{*})``, an
+- `predictor` — the predictor state ``(r^{*}, s^{*})``, an
   [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState) of registers shaped like the state;
   [`ExponentialHeun`](@ref) only, else `nothing`.
 - `noise` — the named tuple `(; droplets, ice, tracers)` of registers the Gaussian increments are
@@ -129,7 +145,7 @@ with no method here is a hard error; there is no over-allocating fallback.
 """
 function allocate_buffers end
 
-_similar_samples(x::PhaseSamples) = PhaseSamples(similar(x.ln_r), similar(x.fluct_s_w))
+_similar_samples(x::PhaseSamples) = PhaseSamples(similar(x.r), similar(x.fluct_s_w))
 _similar_tracers(::Nothing) = nothing
 _similar_tracers(x::TracerSamples) = TracerSamples(similar(x.fluct_s_w))
 
@@ -141,6 +157,13 @@ allocate_buffers(::ExponentialEuler, state::EnsembleState) =
   IntegratorBuffers(nothing, (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
                               tracers = state.tracers === nothing ? nothing : similar(state.tracers.fluct_s_w)))
 
+
+# One step of the growth channel. The schemes advance r² — the variable diffusional growth is
+# linear in — and return the radius: r_{n+1} = √(r_n² + Δy), landing exactly on the cutoff when the
+# increment would take it below. A particle reaching r_min has evaporated, and the arithmetic says
+# so in one comparison; there is no overshoot to absorb, because r² has no stiffness to overshoot
+# (docs/ARCHITECTURE.md decision 22). A particle already at the cutoff has Δy = 0 and stays.
+_advance_radius(r, Δy, r_min) = (y = muladd(r, r, Δy); y > r_min * r_min ? sqrt(y) : r_min)
 
 # The exact Ornstein–Uhlenbeck transition over dt: the flow map α = exp(λ dt) of the relaxation and
 # the standard deviation of the matching Gaussian increment, √(b² (α² − 1)/(2λ)), for λ < 0.
@@ -187,16 +210,18 @@ function step! end
 function step!(::ExponentialHeun, state::EnsembleState, generator::LangevinGenerator,
                buffers::IntegratorBuffers, cache::EnsembleCache, t, dt; rng::AbstractRNG = default_rng())
   x, x★ = state, buffers.predictor
-  T = eltype(x.droplets.ln_r)
+  T = eltype(x.droplets.r)
   Δt = T(dt); half = Δt / 2
+  r_min = T(generator.conditions.r_min)
   α, c = _relaxation(generator, _noise_amplitude(generator, cache), Δt)
-  F = growth_rates(cache)                                         # F_n, the deposited first stage
+  F = growth_rates(cache)                                         # dr/dt at t_n, the deposited first stage
   nonstationary = x.tracers !== nothing
   G = nonstationary ? fluctuation_drift(cache) : nothing          # G_n, the deposited sink
 
   # ---- stage 1: the predictor. ξ is drawn straight into the predictor's fluctuation registers.
-  x★.droplets.ln_r .= x.droplets.ln_r .+ Δt .* F.droplets
-  x★.ice.ln_r      .= x.ice.ln_r      .+ Δt .* F.ice
+  # The growth advances r², whose rate is 2 r · (dr/dt) — the constitutive law itself.
+  x★.droplets.r .= _advance_radius.(x.droplets.r, Δt .* 2 .* x.droplets.r .* F.droplets, r_min)
+  x★.ice.r      .= _advance_radius.(x.ice.r,      Δt .* 2 .* x.ice.r      .* F.ice,      r_min)
   randn!(rng, x★.droplets.fluct_s_w); randn!(rng, x★.ice.fluct_s_w)
   if nonstationary
     randn!(rng, x★.tracers.fluct_s_w)
@@ -212,13 +237,12 @@ function step!(::ExponentialHeun, state::EnsembleState, generator::LangevinGener
   s_w★ = mean_s_w(x★, t + Δt, generator.conditions)
   s_i★ = mean_s_i(s_w★, generator.conditions)
   closure★ = nonstationary ? (take_closure!(cache); estimate_closure(generator, x★, s_w★, s_i★)) : nothing
-  # The radii: bank the first stage, then form F* over the predictor's own log-radius registers
-  # (elementwise, so the read and the write of each entry do not interfere) and add it.
-  x.droplets.ln_r .+= half .* F.droplets
-  x.ice.ln_r      .+= half .* F.ice
-  growth_rhs!(x★, generator, x★, s_w★, s_i★)                          # x★.ln_r now holds F*
-  x.droplets.ln_r .+= half .* x★.droplets.ln_r
-  x.ice.ln_r      .+= half .* x★.ice.ln_r
+  # The radii: form the corrector rate over the predictor's own radius registers (elementwise, so
+  # the read and the write of each entry do not interfere), then advance r² by the trapezoid of the
+  # two rates. `x.droplets.r` still holds r_n on both sides — the broadcast is elementwise.
+  growth_rhs!(x★, generator, x★, s_w★, s_i★)                          # x★.r now holds d(r²)/dt at the predictor
+  x.droplets.r .= _advance_radius.(x.droplets.r, half .* (2 .* x.droplets.r .* F.droplets .+ x★.droplets.r), r_min)
+  x.ice.r      .= _advance_radius.(x.ice.r,      half .* (2 .* x.ice.r      .* F.ice      .+ x★.ice.r),      r_min)
   # The fluctuations: s_{n+1} = s* + (Δt/2)(G* − α G_n). G_n is consumed first, freeing its slots
   # for G*, which the sink verb forms over them (taken as scratch until the closing deposit).
   if nonstationary
@@ -243,12 +267,13 @@ end
 function step!(::ExponentialEuler, state::EnsembleState, generator::LangevinGenerator,
                buffers::IntegratorBuffers, cache::EnsembleCache, t, dt; rng::AbstractRNG = default_rng())
   x, ξ = state, buffers.noise
-  T = eltype(x.droplets.ln_r)
+  T = eltype(x.droplets.r)
   Δt = T(dt)
+  r_min = T(generator.conditions.r_min)
   α, c = _relaxation(generator, _noise_amplitude(generator, cache), Δt)
   F = growth_rates(cache)
-  x.droplets.ln_r .+= Δt .* F.droplets
-  x.ice.ln_r      .+= Δt .* F.ice
+  x.droplets.r .= _advance_radius.(x.droplets.r, Δt .* 2 .* x.droplets.r .* F.droplets, r_min)
+  x.ice.r      .= _advance_radius.(x.ice.r,      Δt .* 2 .* x.ice.r      .* F.ice,      r_min)
   randn!(rng, ξ.droplets); randn!(rng, ξ.ice)
   if x.tracers !== nothing
     G = fluctuation_drift(cache)
@@ -289,13 +314,17 @@ cache), each stage ``i = 1, \\dots, 4`` solves the ``2\\times2`` system
   + \\sum_{j<i} \\frac{c_{ij}}{\\Delta t} \\boldsymbol{k}_j ,
 ```
 
-and the step is ``\\boldsymbol{u}_{n+1} = \\boldsymbol{u}_n + \\sum_i b_i \\boldsymbol{k}_i`` with the error
-estimate ``\\sum_i \\tilde b_i \\boldsymbol{k}_i``. Being a W-method it keeps its order with an
-inexact Jacobian, which is what licenses the finite-difference ``r``-derivative of a corrected growth
-law. The evaporation stiffness of the parcel — the rate ``\\propto 1/r^2`` as a droplet approaches
-the cutoff — is what makes an implicit treatment necessary; the coefficients are those of
-OrdinaryDiffEq.jl's `ROS34PW1a`, the implementation the parcel was validated with, so a run
-reproduces those solutions.
+with ``\\boldsymbol{u} = (r_\\text{w}^2, r_\\text{i}^2)`` the scheme's working variable, and the step is
+``\\boldsymbol{u}_{n+1} = \\boldsymbol{u}_n + \\sum_i b_i \\boldsymbol{k}_i`` with the error estimate
+``\\sum_i \\tilde b_i \\boldsymbol{k}_i``, carried back to the state's radii as
+``e_r = e_{r^2}/(2r)``. Being a W-method it keeps its order with an inexact Jacobian, which is what
+licenses the finite-difference ``r``-derivative of a corrected growth law.
+
+In ``r^2`` the bare law contributes nothing to ``\\boldsymbol{J}``, which is then the phase
+relaxation alone (``\\sim 10^{-2}\\,\\text{s}^{-1}``): the implicit treatment costs a ``2\\times2``
+solve it does not presently need, and is kept for the stiffness the Kelvin term brings near
+activation, which is physical and survives any change of variable. The coefficients are those of
+OrdinaryDiffEq.jl's `ROS34PW1a`.
 
 Two evaluations of the growth law per step beyond the deposited first one (stage 3 re-uses it, its
 abscissa being zero), no registers.
@@ -318,11 +347,13 @@ const _ROS34PW1a_b̃ = (-5.429679341539398, -1.3273810331413745, 0.0, 0.0)
 # The 2×2 solve of (I/(γΔt) − J) k = b with the inverse's entries formed once per step.
 _solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m11 * b_i - m21 * b_w) / det)
 
-# The growth at a stage state (u_w, u_i) at time t.
-function _stage_growth(generator::ParcelGenerator, u_w, u_i, t)
-  u = ParcelState(u_w, u_i)
+# The growth d(r²)/dt at a stage state given as squared radii (y_w, y_i) at time t. A stage may
+# propose a negative y — a droplet the stage would evaporate past nothing — which is read as a
+# radius of zero, below the cutoff, where the rate is zero.
+function _stage_growth(generator::ParcelGenerator, y_w, y_i, t)
+  u = ParcelState(y_w > 0 ? sqrt(y_w) : zero(y_w), y_i > 0 ? sqrt(y_i) : zero(y_i))
   s_w = mean_s_w(u, t, generator.conditions)
-  return growth_rates(generator, u, s_w, mean_s_i(s_w, generator.conditions))
+  return squared_growth_rates(generator, u, s_w, mean_s_i(s_w, generator.conditions))
 end
 
 # The stages are written out (no loop over a stage register): the step is two scalars per stage,
@@ -334,7 +365,7 @@ end
 Advance the parcel `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) from time
 `t` by one timestep `dt` [s] under the concrete `scheme` (see [`RosenbrockW34`](@ref)), and return
 the advanced record together with the scheme's embedded error estimate — a tuple of the two
-components, in the state's own units of ``\\ln r``, for [`error_norm`](@ref) to weigh.
+components, in the state's own units of metres, for [`error_norm`](@ref) to weigh.
 
 The arguments are those of [`step!`](@ref) without the random stream: `generator` the
 [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator), `buffers` the scheme's
@@ -350,7 +381,13 @@ advances the cache's epoch and closes the iteration with
 function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,
               cache::ParcelCache, t, dt) where {T}
   Δt = T(dt)
-  f₁ = growth_rates(cache)
+  r_min = T(generator.conditions.r_min)
+  # The scheme's working variable is r², in which the growth law is linear and non-stiff; the state
+  # is the radius, so the step squares on entry and takes the root on exit. The deposited rate is
+  # dr/dt, the derivative of the state; d(r²)/dt = 2 r · (dr/dt) is the law itself.
+  y_w, y_i = x.r_w * x.r_w, x.r_i * x.r_i
+  F = growth_rates(cache)
+  f₁ = (droplets = 2 * x.r_w * F.droplets, ice = 2 * x.r_i * F.ice)
   J = growth_jacobian(cache)
   invγΔt = inv(_ROS34PW1a_γ * Δt)
   m11, m12, m21, m22 = invγΔt - J.ww, -J.wi, -J.iw, invγΔt - J.ii
@@ -360,7 +397,7 @@ function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::
   # stage 1 — at the deposited start-of-step growth
   k1_w, k1_i = _solve2(m11, m12, m21, m22, det, f₁.droplets + d[1] * dT_w, f₁.ice + d[1] * dT_i)
   # stage 2
-  f₂ = _stage_growth(generator, x.ln_r_w + A[2][1] * k1_w, x.ln_r_i + A[2][1] * k1_i, t + c[2] * Δt)
+  f₂ = _stage_growth(generator, y_w + A[2][1] * k1_w, y_i + A[2][1] * k1_i, t + c[2] * Δt)
   k2_w, k2_i = _solve2(m11, m12, m21, m22, det,
                        f₂.droplets + d[2] * dT_w + C[2][1] / Δt * k1_w,
                        f₂.ice      + d[2] * dT_i + C[2][1] / Δt * k1_i)
@@ -369,17 +406,21 @@ function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::
                        f₁.droplets + d[3] * dT_w + (C[3][1] * k1_w + C[3][2] * k2_w) / Δt,
                        f₁.ice      + d[3] * dT_i + (C[3][1] * k1_i + C[3][2] * k2_i) / Δt)
   # stage 4
-  f₄ = _stage_growth(generator, x.ln_r_w + A[4][1] * k1_w + A[4][2] * k2_w + A[4][3] * k3_w,
-                                x.ln_r_i + A[4][1] * k1_i + A[4][2] * k2_i + A[4][3] * k3_i, t + c[4] * Δt)
+  f₄ = _stage_growth(generator, y_w + A[4][1] * k1_w + A[4][2] * k2_w + A[4][3] * k3_w,
+                                y_i + A[4][1] * k1_i + A[4][2] * k2_i + A[4][3] * k3_i, t + c[4] * Δt)
   k4_w, k4_i = _solve2(m11, m12, m21, m22, det,
                        f₄.droplets + d[4] * dT_w + (C[4][1] * k1_w + C[4][2] * k2_w + C[4][3] * k3_w) / Δt,
                        f₄.ice      + d[4] * dT_i + (C[4][1] * k1_i + C[4][2] * k2_i + C[4][3] * k3_i) / Δt)
   b, b̃ = _ROS34PW1a_b, _ROS34PW1a_b̃
-  u_w = x.ln_r_w + b[1] * k1_w + b[2] * k2_w + b[3] * k3_w + b[4] * k4_w
-  u_i = x.ln_r_i + b[1] * k1_i + b[2] * k2_i + b[3] * k3_i + b[4] * k4_i
+  u_w = y_w + b[1] * k1_w + b[2] * k2_w + b[3] * k3_w + b[4] * k4_w
+  u_i = y_i + b[1] * k1_i + b[2] * k2_i + b[3] * k3_i + b[4] * k4_i
   e_w = b̃[1] * k1_w + b̃[2] * k2_w                            # b̃₃ = b̃₄ = 0
   e_i = b̃[1] * k1_i + b̃[2] * k2_i
-  return ParcelState(u_w, u_i), (e_w, e_i)
+  # Out of the working variable: the state's radii, landing on the cutoff rather than past it, and
+  # the embedded error carried back with them, e_r = e_{r²} / (2 r), so the controller weighs it in
+  # the units the tolerances are stated in.
+  return (ParcelState(u_w > r_min * r_min ? sqrt(u_w) : r_min, u_i > r_min * r_min ? sqrt(u_i) : r_min),
+          (e_w / (2 * max(x.r_w, r_min)), e_i / (2 * max(x.r_i, r_min))))
 end
 
 
@@ -397,19 +438,27 @@ returns) between the parcel states `state` and `state_new`,
 \\mathrm{err} = \\sqrt{\\frac{1}{2} \\sum_{\\phi} \\Bigl(\\frac{e_\\phi}{\\texttt{abstol} + \\max(\\lvert u_\\phi\\rvert, \\lvert u_\\phi^{\\mathrm{new}}\\rvert)\\, \\texttt{reltol}}\\Bigr)^2},
 ```
 
-the Hairer–Nørsett–Wanner norm over the two log-radii: a step is accepted when it is at most 1.
-The state is ``\\ln r \\approx -12``, so with the defaults (`abstol = 1e-6`, `reltol = 1e-8`) the
-absolute tolerance governs — one part in ``10^6`` of ``\\ln r``, i.e. one part in ``10^6`` of the
-radius.
+the Hairer–Nørsett–Wanner norm over the two radii [m]: a step is accepted when it is at most 1.
+With the defaults (`reltol = 1e-6`, `abstol = 1e-12` m) the relative tolerance governs a droplet of
+a few microns — one part in ``10^6`` of its radius — while the absolute floor takes over below
+``10^{-6}`` m, so a droplet on its way to the evaporation cutoff is not resolved to a precision
+nothing downstream can use.
+
+The scale multiplying `reltol` is the radius itself, which is what makes the criterion independent
+of the unit the radius is measured in. (The retired log-radius state weighted `reltol` by
+``\\lvert \\ln r \\rvert``, the logarithm of a dimensional quantity: measured in metres that scale is
+``\\approx 12`` and in microns ``\\approx 1.6``, so the same physical run was accepted on different
+criteria — and against `abstol = 1e-6` the relative term never governed at all. See
+`docs/ARCHITECTURE.md` decision 22.)
 """
 function error_norm(error, x::ParcelState, y::ParcelState, abstol, reltol)
-  w = error[1] / (abstol + max(abs(x.ln_r_w), abs(y.ln_r_w)) * reltol)
-  i = error[2] / (abstol + max(abs(x.ln_r_i), abs(y.ln_r_i)) * reltol)
+  w = error[1] / (abstol + max(abs(x.r_w), abs(y.r_w)) * reltol)
+  i = error[2] / (abstol + max(abs(x.r_i), abs(y.r_i)) * reltol)
   return sqrt((w^2 + i^2) / 2)
 end
 
 """
-    StepController(; reltol = 1e-8, abstol = 1e-6, order = 3)
+    StepController(; reltol = 1e-6, abstol = 1e-12, order = 3)
 
 The proportional–integral step controller of the parcel run: from a step's error estimate
 ``\\mathrm{err}`` ([`error_norm`](@ref)) it proposes the next step by
@@ -445,7 +494,7 @@ mutable struct StepController{T}
   q11  :: T
 end
 
-function StepController(; reltol = 1e-8, abstol = 1e-6, order::Integer = 3)
+function StepController(; reltol = 1e-6, abstol = 1e-12, order::Integer = 3)
   T = float(promote_type(typeof(reltol), typeof(abstol)))
   qoldinit = T(1 // 10^4)
   return StepController(T(reltol), T(abstol), T(7 // (10order)), T(2 // (5order)), T(9 // 10), T(1 // 5), T(10),
@@ -484,15 +533,16 @@ function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::Parc
                       abstol, reltol, order::Integer = 3, dt_max = Inf) where {T}
   p = generator.conditions
   f₀ = growth_rates(cache)
-  sk_w = abstol + abs(x.ln_r_w) * reltol
-  sk_i = abstol + abs(x.ln_r_i) * reltol
+  sk_w = abstol + abs(x.r_w) * reltol
+  sk_i = abstol + abs(x.r_i) * reltol
   rms(a, b) = sqrt((a^2 + b^2) / 2)
-  d₀ = rms(x.ln_r_w / sk_w, x.ln_r_i / sk_i)
+  d₀ = rms(x.r_w / sk_w, x.r_i / sk_i)
   d₁ = rms(f₀.droplets / sk_w, f₀.ice / sk_i)
   small = T(1 // 10^6)
   dt₀ = (d₀ < 1e-5 || d₁ < 1e-5) ? small : T(d₀ / d₁ / 100)
   dt₀ = min(dt₀, T(dt_max))
-  u₁ = ParcelState(x.ln_r_w + dt₀ * f₀.droplets, x.ln_r_i + dt₀ * f₀.ice)
+  r_min = T(p.r_min)
+  u₁ = ParcelState(max(x.r_w + dt₀ * f₀.droplets, r_min), max(x.r_i + dt₀ * f₀.ice, r_min))
   s_w = mean_s_w(u₁, t + dt₀, p)
   f₁ = growth_rates(generator, u₁, s_w, mean_s_i(s_w, p))
   d₂ = rms((f₁.droplets - f₀.droplets) / sk_w, (f₁.ice - f₀.ice) / sk_i) / dt₀

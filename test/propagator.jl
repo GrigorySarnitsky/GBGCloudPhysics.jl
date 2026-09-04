@@ -1,7 +1,7 @@
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
-                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian
+                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, squared_growth_rates
 using GBGCloudPhysics.Cache: EnsembleCache, ParcelCache, deposit!, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance, state_modified!
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
@@ -26,7 +26,7 @@ const system = CloudSystem(
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
 function assemble(scheme; N = 1000, σ_s_w = σ, rng = MersenneTwister(1))
   r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
-  state = EnsembleState(PhaseSamples(log.(r_w), σ_s_w * randn(rng, N)), PhaseSamples(log.(r_i), σ_s_w * randn(rng, N)), nothing)
+  state = EnsembleState(PhaseSamples(r_w, σ_s_w * randn(rng, N)), PhaseSamples(r_i, σ_s_w * randn(rng, N)), nothing)
   generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i; σ_s_w, τ_s_w = τ)
   cache = EnsembleCache(state, generator, 0.0)
   return state, generator, cache, allocate_buffers(scheme, state)
@@ -38,7 +38,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "registers are per scheme, with no fallback" begin
     state, _, _, heun = assemble(ExponentialHeun())
     @test heun.predictor isa EnsembleState && heun.noise === nothing
-    @test size(heun.predictor.droplets.ln_r) == size(state.droplets.ln_r)
+    @test size(heun.predictor.droplets.r) == size(state.droplets.r)
     euler = allocate_buffers(ExponentialEuler(), state)
     @test euler.predictor === nothing && euler.noise.tracers === nothing && length(euler.noise.droplets) == 1000
     @test_throws MethodError allocate_buffers(NoSuchScheme(), state)
@@ -56,6 +56,42 @@ struct NoSuchScheme <: AbstractIntegrator end
     end
     @test all(0.95 .< v ./ σ^2 .< 1.05)                       # sampling noise √(2/N) ≈ 1 %
     @test abs(mean(state.droplets.fluct_s_w)) < 4σ / sqrt(20000)
+  end
+
+  # The growth channel's counterpart to the exact relaxation above: the schemes advance r², in which
+  # the bare law's rate does not depend on the radius, so at constant supersaturation the growth is
+  # exact for ANY step — the property the state's move out of log-space bought (decision 22). With
+  # n_w = n_i = 0 there is no supersaturation sink and no updraft, so ⟨s_w⟩ is exactly constant.
+  @testset "the growth is exact at any step (r² law, σ = 0)" begin
+    free = CloudSystem(
+      reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      air             = GasPhase(s_w = 0.01),
+      droplets        = CondensedPhase(n = 0.0, r = 5e-6),
+      ice             = CondensedPhase(n = 0.0, r = 1e-6))
+    for scheme in (ExponentialHeun(), ExponentialEuler()), dt in (0.05, 5.0, 50.0)
+      Random.seed!(3)
+      a = simulate(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.0, τ_s_w = 60.0), free;
+                   t_max = 100.0, dt_save = 100.0, dt, scheme)
+      q = a.parameters
+      s_w = q.s_w_inv; s_i = q.A_4 * (s_w + 1) - 1
+      @test all(≈(sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * 100.0); rtol = 1e-13), a.r_w[:, end])
+      @test all(≈(sqrt((1e-6)^2 + 2 * q.A_3_i * s_i * 100.0); rtol = 1e-13), a.r_i[:, end])
+    end
+  end
+
+  # A step that would carry a droplet past the evaporation cutoff must land ON it, not overshoot:
+  # in r² the crossing is transversal and the arithmetic says so in one comparison. Under the
+  # retired log-radius formulation this same run left droplets at r ~ 1e-49 m even at dt = 0.01,
+  # and produced NaN at dt = 1 (decision 22).
+  @testset "an evaporating droplet lands on the cutoff at any step" begin
+    for dt in (0.01, 0.1, 1.0, 5.0)
+      Random.seed!(4)
+      a = simulate(StationaryLangevin(N_w = 200, N_i = 20, σ_s_w = 0.02, τ_s_w = 60.0), system;
+                   t_max = 350.0, dt_save = 350.0, dt)
+      @test all(isfinite, a.r_w[:, end])
+      @test minimum(a.r_w[:, end]) ≥ a.parameters.r_min      # never below the cutoff
+      @test any(==(a.parameters.r_min), a.r_w[:, end])       # and droplets do reach it
+    end
   end
 
   @testset "temporal order of the explicit part (σ = 0, Cauchy ratios)" begin
@@ -79,7 +115,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "the cache refuses stale, taken, and never-deposited reads" begin
     state, generator, cache, buffers = assemble(ExponentialHeun(); N = 50)
     @test mean_s_w(cache) ≈ mean_s_w(state, 0.0, generator.conditions)
-    @test mean_cubed_radius(cache, :droplets) ≈ mean_cubed_radius(state.droplets.ln_r)
+    @test mean_cubed_radius(cache, :droplets) ≈ mean_cubed_radius(state.droplets.r)
     @test growth_rates(cache).droplets isa AbstractVector
     @test_throws ArgumentError tracer_variance(cache)          # the stationary rung has none
     @test_throws ArgumentError fluctuation_drift(cache)
@@ -91,7 +127,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     deposit!(cache, state, generator, 0.05)
     @test check_deposits(cache) === cache
     @test mean_s_w(cache) ≈ mean_s_w(state, 0.05, generator.conditions)
-    state.droplets.ln_r .+= 0.1                                # an out-of-band mutation …
+    state.droplets.r .+= 1e-7                                  # an out-of-band mutation …
     state_modified!(cache)                                     # … announced
     @test_throws ErrorException mean_s_w(cache)
     deposit!(cache, state, generator, 0.05)
@@ -103,7 +139,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     rng = MersenneTwister(2)
     r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
     tracers = σ * randn(rng, 2N); tracers .-= mean(tracers)
-    state = EnsembleState(PhaseSamples(log.(r_w), σ * randn(rng, N)), PhaseSamples(log.(r_i), σ * randn(rng, N)), TracerSamples(tracers))
+    state = EnsembleState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), TracerSamples(tracers))
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
       generator = LangevinGenerator(system, closure, r_w, r_i; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ)
       cache = EnsembleCache(state, generator, 0.0)
@@ -125,7 +161,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "RosenbrockW34 is third order and its Jacobian is exact" begin
     generator = ParcelGenerator(system)
     function integrate(dt, t_end = 40.0)
-      x = ParcelState(log(5e-6), log(1e-6))
+      x = ParcelState(5e-6, 1e-6)
       cache = ParcelCache(x, generator, 0.0)
       buffers = allocate_buffers(RosenbrockW34(), x)
       t = 0.0
@@ -133,42 +169,56 @@ struct NoSuchScheme <: AbstractIntegrator end
         x, _ = step(RosenbrockW34(), x, generator, buffers, cache, t, dt)
         t += dt; advance_epoch!(cache); deposit!(cache, x, generator, t)
       end
-      return [x.ln_r_w, x.ln_r_i]
+      return [x.r_w, x.r_i]
     end
-    u1, u2, u4 = integrate(0.05), integrate(0.025), integrate(0.0125)   # the asymptotic regime (measured 8.07)
+    u1, u2, u4 = integrate(0.05), integrate(0.025), integrate(0.0125)
     @test 5.0 < sqrt(sum(abs2, u1 - u2)) / sqrt(sum(abs2, u2 - u4)) < 12.0   # third order ⇒ ≈ 8
-    # the Jacobian against central differences of the growth rates
-    x = ParcelState(log(4e-6), log(3e-6)); t = 7.0
+    # The Jacobian is taken with respect to the scheme's working variable r², so the finite
+    # difference is of `squared_growth_rates` in r² — perturbed relatively, r² being ~1e-11 m².
+    x = ParcelState(4e-6, 3e-6); t = 7.0
     p = generator.conditions
-    f(y) = (s_w = mean_s_w(y, t, p); GBGCloudPhysics.Generator.growth_rates(generator, y, s_w, mean_s_i(s_w, p)))
+    f(y_w, y_i) = (u = ParcelState(sqrt(y_w), sqrt(y_i)); s_w = mean_s_w(u, t, p);
+                   squared_growth_rates(generator, u, s_w, mean_s_i(s_w, p)))
     J = growth_jacobian(generator, x, mean_s_w(x, t, p), mean_s_i(mean_s_w(x, t, p), p))
-    h = 1e-6
-    fd_w = (f(ParcelState(x.ln_r_w + h, x.ln_r_i)), f(ParcelState(x.ln_r_w - h, x.ln_r_i)))
-    fd_i = (f(ParcelState(x.ln_r_w, x.ln_r_i + h)), f(ParcelState(x.ln_r_w, x.ln_r_i - h)))
-    @test J.ww ≈ (fd_w[1].droplets - fd_w[2].droplets) / 2h rtol = 1e-6
-    @test J.iw ≈ (fd_w[1].ice      - fd_w[2].ice)      / 2h rtol = 1e-6
-    @test J.wi ≈ (fd_i[1].droplets - fd_i[2].droplets) / 2h rtol = 1e-6
-    @test J.ii ≈ (fd_i[1].ice      - fd_i[2].ice)      / 2h rtol = 1e-6
+    y_w, y_i = x.r_w^2, x.r_i^2
+    h_w, h_i = 1e-6 * y_w, 1e-6 * y_i
+    fd_w = (f(y_w + h_w, y_i), f(y_w - h_w, y_i))
+    fd_i = (f(y_w, y_i + h_i), f(y_w, y_i - h_i))
+    @test J.ww ≈ (fd_w[1].droplets - fd_w[2].droplets) / 2h_w rtol = 1e-5
+    @test J.iw ≈ (fd_w[1].ice      - fd_w[2].ice)      / 2h_w rtol = 1e-5
+    @test J.wi ≈ (fd_i[1].droplets - fd_i[2].droplets) / 2h_i rtol = 1e-5
+    @test J.ii ≈ (fd_i[1].ice      - fd_i[2].ice)      / 2h_i rtol = 1e-5
     @test J.dt_w == 0 && J.dt_i == 0                              # no updraft in this system
+
+    # In r² the bare law contributes nothing to the diagonal: what is left is exactly minus the
+    # phase relaxation rate, −4π (ρ/ρ_0) A_2 A_3 n r — the analytic statement that the evaporation
+    # stiffness of the log-radius formulation was a coordinate artefact (decision 22).
+    @test J.ww ≈ -4 * π * p.ρ_w / p.ρ_0 * p.A_2_w * p.A_3_w * p.n_w * x.r_w rtol = 1e-12
+    @test abs(J.ww) < 1.0                                         # ~10⁻² s⁻¹: not stiff
   end
 
   @testset "the parcel cache and step control" begin
     generator = ParcelGenerator(system)
-    x = ParcelState(log(5e-6), log(1e-6))
+    x = ParcelState(5e-6, 1e-6)
     cache = ParcelCache(x, generator, 0.0)
     buffers = allocate_buffers(RosenbrockW34(), x)
     @test buffers.predictor === nothing && buffers.noise === nothing
     @test growth_rates(cache).ice > 0                              # ice grows at the start
-    dt = initial_step(generator, x, cache, 0.0; abstol = 1e-6, reltol = 1e-8)
+    dt = initial_step(generator, x, cache, 0.0; abstol = 1e-12, reltol = 1e-6)
     @test 0 < dt < 1
-    # The Hairer estimate is a starting guess; the controller rejects and shrinks it until a step
-    # passes the tolerance (measured: the first attempt sits at err ≈ 33), and the cache stays
-    # current at t₀ through every rejection.
-    controller = StepController(; reltol = 1e-8, abstol = 1e-6, order = 3)
-    y, taken, attempts = x, dt, 0
+    # In r² the Hairer estimate is now good enough to be accepted on the first attempt — under the
+    # retired log-radius formulation it landed at err ≈ 33 and had to be shrunk several times.
+    controller = StepController(; reltol = 1e-6, abstol = 1e-12, order = 3)
+    y₀, e₀ = step(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
+    @test error_norm(e₀, x, y₀, 1e-12, 1e-6) ≤ 1
+
+    # The rejection path, driven from a deliberately oversized step: the controller shrinks it until
+    # the embedded error passes, and the cache stays current at t₀ through every rejection.
+    y, taken, attempts = x, 10.0, 0
+    dt = 10.0
     while true
       y, error = step(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
-      err = error_norm(error, x, y, 1e-6, 1e-8)
+      err = error_norm(error, x, y, 1e-12, 1e-6)
       q = GBGCloudPhysics.Propagator.step_factor!(controller, err)
       @test growth_rates(cache).ice > 0                            # a rejection leaves the cache readable
       attempts += 1
