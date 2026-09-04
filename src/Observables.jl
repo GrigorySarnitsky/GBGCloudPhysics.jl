@@ -1,0 +1,59 @@
+"""
+The measured functions of the state. Today: the parcel-mean supersaturations, which are
+*reconstructed* from the conserved invariant rather than integrated — the elimination every 0-D
+rung rests on (`docs/ARCHITECTURE.md` §2, §9). Each observable is a pure function of a `State`
+record and the rung's compiled conditions; the generator reads them at every stage and the
+solution objects at every stored instant.
+"""
+module Observables
+
+using ..State: ParcelState, EnsembleState
+
+export mean_cubed_radius, mean_s_w, mean_s_i
+
+"""
+    mean_cubed_radius(ln_r)
+
+The mean cubed radius ``\\langle r^3 \\rangle`` [m³] of a phase from its log-radii: for the parcel's
+single mean radius ``\\exp(3 \\ln r)``, for a sampled population the ensemble average
+``\\frac{1}{N} \\sum_\\alpha \\exp(3 \\ln r_\\alpha)``.
+"""
+mean_cubed_radius(ln_r::Real) = exp(3 * ln_r)
+mean_cubed_radius(ln_r::AbstractVector) = mapreduce(x -> exp(3x), +, ln_r) / length(ln_r)
+
+"""
+    mean_s_w(state, t, conditions)
+
+The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` at time `t` [s],
+reconstructed from the conserved invariant ``s_{\\text{w},\\text{inv}}`` in `conditions`:
+
+```math
+\\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g u_\\text{vert} t
+  - A_{2,\\text{w}} \\tfrac{4}{3}\\pi \\tfrac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\langle r_\\text{w}^3 \\rangle
+  - A_{2,\\text{i}} \\tfrac{4}{3}\\pi \\tfrac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\langle r_\\text{i}^3 \\rangle ,
+```
+
+the supersaturation equation integrated in closed form: the updraft forcing ``A_1 g u_\\text{vert}``
+accumulates linearly while condensation and deposition deplete the vapor in proportion to the
+condensed water and ice, ``\\langle r^3 \\rangle`` being [`mean_cubed_radius`](@ref). `state` is a
+[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or an
+[`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState); `conditions` the rung's compiled
+parameter set.
+"""
+mean_s_w(state::ParcelState, t, p) = _mean_s_w(state.ln_r_w, state.ln_r_i, t, p)
+mean_s_w(state::EnsembleState, t, p) = _mean_s_w(state.droplets.ln_r, state.ice.ln_r, t, p)
+
+_mean_s_w(ln_r_w, ln_r_i, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
+  - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * mean_cubed_radius(ln_r_w)
+  - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * mean_cubed_radius(ln_r_i))
+
+"""
+    mean_s_i(s_w, conditions)
+
+The parcel-mean supersaturation over ice ``\\langle s_\\text{i} \\rangle = A_4 (\\langle s_\\text{w} \\rangle + 1) - 1``
+from the mean supersaturation over water `s_w` — the single-supersaturation relation, with ``A_4``
+the ratio of the saturation vapor pressures over water and ice in `conditions`.
+"""
+mean_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
+
+end # module Observables

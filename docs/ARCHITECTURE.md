@@ -7,9 +7,13 @@ future work (human or AI) extends the design instead of accidentally reverting i
 the terse operational summary; this file carries the reasoning and an append-only **decision log** (§13).
 
 > **Status.** The 0-D rungs — `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — are realized
-> on this architecture; **DNS** and **LES** remain to be built (§12). Sections 1–12 describe the present
-> state; §13 is the append-only record of *why* it is so. Read this file before any structural or design
-> change, and do not re-litigate a recorded decision without the user.
+> on this architecture; **DNS** and **LES** remain to be built (§12). A second refactor is under way
+> (decision 15): the numerics are being re-carved on the sibling package GBGIsotropicTurbulence's
+> pattern — state, generator, observables and propagator as separate roles — and the SciML solvers are
+> being replaced by the package's own integrators, stage by stage, each stage verified against the
+> previous one. Sections 1–12 describe the present state; §13 is the append-only record of *why* it is
+> so. Read this file before any structural or design change, and do not re-litigate a recorded decision
+> without the user.
 
 ## 1. What this models, and the goal
 
@@ -159,7 +163,10 @@ The package is four layers; each depends only on those above it in this table.
 | **`Thermodynamics`** | Physical constants, thermodynamic relations, and the reference-state coefficients — a small set of constants (the $A$-parameters $A_1,\dots,A_4$, including the growth coefficient $A_3$ above) obtained by linearizing the governing equations about the reference state. |
 | **`Processes`** (constitutive) | The representation-independent physical laws, as composable types — diffusional growth plus optional curvature/solute/kinetic corrections; later sedimentation, collisions. Pure, broadcastable rate functions. |
 | **`Systems`** | The declarative physical scenario: the phases and the processes that exchange water between them, the reference state, the environment. Representation-independent — what the user specifies. |
-| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES`. Each realizes a `System` at one level of description; owns its closure, state layout, and time-integration (§9). |
+| **`State`** | The evolving state a rung advances, as a bare record with every operation external: `ParcelState` (the parcel means) and `EnsembleState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). |
+| **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). |
+| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol: the growth of the radii, the drift of the fluctuations, their linear relaxation rate, the noise amplitude. A scheme does stage arithmetic over these verbs and never assembles the physics itself (§9). |
+| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES`. Each realizes a `System` at one level of description: it samples the initial state, builds its generator, and advances it — today through a thin adapter onto SciML's solvers, to be replaced by the package's own `Propagator` (decision 15) (§9). |
 
 Cross-module access is through explicit `using ..Module: name` lists.
 
@@ -393,12 +400,25 @@ for this Model" step; the user-facing System stays purely physical.
 
 `simulate(model, system; tspan, …)` runs in three stages.
 
-1. **Compile.** `(System, Model)` lowers to an internal `Problem`: the concrete SoA state containers, the
-   precomputed coefficients, and the right-hand side. The user never writes it.
+1. **Compile.** `(System, Model)` lowers to a `State` record — the concrete SoA containers of the
+   rung's initial condition — and a **generator** (`Generator`): the `System` compiled into the rung's
+   `conditions` (the precomputed coefficients, the conserved invariant, the growth laws and knobs read
+   off the process edges) behind the verb protocol of §4 — `growth_rates` / `growth_rhs!`,
+   `fluctuation_rhs!`, `relaxation_rate`, `noise_amplitude`. The user never writes either. The
+   generator is reified so that a scheme can only *consume* the physics through the protocol,
+   evaluating both right-hand sides at one stage state; it can never assemble the right-hand side from
+   a mismatched intermediate.
 2. **Integrate.** Time-stepping, by rung:
-   - **0-D rungs** delegate to **SciML** — an `ODEProblem` (parcel; a stiff solver plus a callback that
-     stops the run at glaciation) or an `SDEProblem` (SLM/nSLM), with output saved at a chosen interval
-     and adaptive steps.
+   - **0-D rungs** today still delegate to **SciML** through a thin adapter — the solver's
+     `ArrayPartition` is read and written through a zero-copy `EnsembleState` view, and the ODE / SDE
+     right-hand sides are the generator's verbs — an `ODEProblem` (parcel; a stiff Rosenbrock solver
+     plus a callback that stops the run at glaciation) or an `SDEProblem` (SLM/nSLM), with output saved
+     at a chosen interval and adaptive steps. The next stages of decision 15 replace the solvers by
+     the package's own `Propagator` schemes: the exactly integrable Ornstein–Uhlenbeck relaxation of
+     the fluctuations (its flow map over a step is the scalar $\exp(-\lambda\,\Delta t)$, with the
+     matching exact noise increment) combined with a Heun stage on the growth for the Langevin rungs,
+     and a linearly-implicit scheme with an analytic Jacobian and an embedded-error step controller
+     for the parcel, whose evaporation stiffness is nonlinear.
    - **DNS / LES** run a **bespoke pseudospectral loop** on GBGPeriodicFields: the linear diffusion term
      is advanced exactly by an integrating factor $\exp(-\nu |\mathbf{k}|^{2} \Delta t)$ (with $\nu$ the
      viscosity, $\mathbf{k}$ the spatial wavenumber, $\Delta t$ the step), the nonlinear advection by an
@@ -429,8 +449,13 @@ research program and the test strategy. Correctness rests on three kinds of chec
   (including CI). The warm (no-ice) parcel has a closed-form trajectory (Pinsky et al., 2016) — an
   *exact* oracle for the single-phase ODE; the mixed-phase parcel conserves a $\Delta r^2$ combination
   of the droplet and ice areas (an independent invariant); the equilibrium radius the droplets relax to
-  is fixed by the conserved supersaturation invariant. The glaciation time is currently pinned as a
-  golden master; a published analytic glaciation formula would be an independent oracle for it.
+  is fixed by the conserved supersaturation invariant. The Langevin fluctuation channel has its own:
+  the SLM fluctuation is a stationary Ornstein–Uhlenbeck process (variance $\sigma^2$, correlation
+  $\exp(-\Delta/\tau)$), and without particles the nSLM tracer variance decays as
+  $\sigma^2 \exp(-2t/\tau_\varepsilon)$ — statistical oracles whose tolerances are set by the
+  ensemble's sampling noise, not by the solver, so they survive a change of scheme. The glaciation
+  time is currently pinned as a golden master; a published analytic glaciation formula would be an
+  independent oracle for it.
 - **Golden masters** — captured outputs of a trusted run (glaciation time, final radii, ensemble means)
   pinned as regression guards; they catch any drift where no closed form exists. They are
   solver/RNG/version-dependent, so they carry a tolerance and are **skipped on CI** (`SKIP_GOLDEN`),
@@ -438,8 +463,9 @@ research program and the test strategy. Correctness rests on three kinds of chec
   trustworthiness comes from its provenance (captured from the physically-validated model) and from the
   analytic oracles that anchor correctness.
 - **Cross-model** — a coarse rung should reduce to a finer one in the appropriate limit (the Langevin
-  model to the parcel mean), and "run the statistical model for the conditions of a given DNS" is a
-  regression test. An observer defined once (§9) runs on every rung, so the compared outputs are
+  model to the parcel mean: with $\sigma = 0$ the SLM ensemble means reproduce the parcel trajectory at
+  every stored instant, tested), and "run the statistical model for the conditions of a given DNS" is
+  a regression test. An observer defined once (§9) runs on every rung, so the compared outputs are
   like-for-like.
 
 **Coverage contract.** A new rung ships a golden master plus, wherever a closed form exists, an
@@ -448,7 +474,8 @@ seed-reproducibility are version-robust and always run.
 
 **Known gaps.** DNS/LES are unbuilt, so their cross-model checks against the 0-D rungs do not yet exist;
 the conditional-condensation closures of the nSLM are guarded by golden masters but lack an independent
-analytic oracle.
+analytic oracle (the tracer-variance oracle above tests the variance equation with the sink switched
+off, not the closure that supplies the sink).
 
 ## 11. Relationship to GBGPeriodicFields
 
@@ -563,6 +590,37 @@ them.*
     two-implementations rule), hosting the shared particle-population interface (concentration,
     sampling, the supersaturation-sink contribution). `GasPhase` stays a one-off concrete type — there
     is only ever one carrier. (§5, §7)
+15. **Re-carve the numerics on GBGIsotropicTurbulence's pattern and retire the SciML solvers.** The
+    sibling package GBGIsotropicTurbulence (IT) — thin fixed physics over rich, interchangeable numerics,
+    the inverse of this package's rich physics over a thin numerical core — carries a numerics discipline
+    worth having here too: the Mori–Zwanzig roles **State** (a bare record, every operation external),
+    **Generator** (the right-hand side reified with its conditions and scratch behind a fixed verb
+    protocol, so a scheme can only consume the physics), **Observables** (pure functions of the state)
+    and **Propagator** (stateless scheme tags; per-scheme registers allocated exactly, with no abstract
+    fallback; `step!` doing stage arithmetic only), under an observation-first run loop in which
+    stopping is the caller's decision, never a run option. A role wears its role name (`State`,
+    `Generator`, `Observables`, `Propagator`); a concrete mechanism wears its job (`Processes`,
+    `Systems`). The second half of the decision is to **drop the four SciML dependencies**
+    (`OrdinaryDiffEq`, `StochasticDiffEq`, `SciMLBase`, `RecursiveArrayTools`) and write the
+    integrators the rungs need: the Langevin fluctuation is an Ornstein–Uhlenbeck relaxation whose
+    linear part is *exactly* integrable (the flow map over a step is $\exp(-\lambda\,\Delta t)$ with the
+    matching exact Gaussian increment — IT's integrating-factor split applied to an SDE), combined with
+    a Heun stage on the growth; the parcel's evaporation stiffness is nonlinear, so it takes a
+    linearly-implicit (Rosenbrock) scheme with an analytic $2\times2$ Jacobian as a generator verb and
+    an embedded-error step controller — the temporal-accuracy control IT deferred because a DNS is
+    stability-limited, which the accuracy-limited parcel needs. The work is staged so each stage is
+    verified against the previous one: (0) environment-robust oracles for the fluctuation channel
+    first (§10), since the seed-pinned goldens cannot survive a change of scheme; (1) the `State`,
+    `Observables` and `Generator` reification with SciML still stepping through a thin adapter —
+    **verified bitwise** on the parcel, the SLM, the nSLM under both closures, and the adaptive-SDE
+    path; (2) the `Propagator` for the Langevin rungs, with order measured by self-convergence and
+    statistical agreement with the retired solvers as the transitional oracle; (3) the parcel scheme
+    and controller; (4) the run layer (`Simulation`, `advance!`, `run!`, a glaciation criterion), with
+    `simulate` kept as the front door; (5) the dependencies retired and the goldens re-baselined in one
+    commit. Two of IT's mechanisms are deliberately *not* imported: the deposit-driven observables
+    cache (recovery costs nothing in 0-D — adopt it when a rung makes it expensive) and dimensionless
+    control (this package is SI). The study behind the decision, with the module map and the
+    integrator designs, is `inspiration/IT-architecture-study.md` (gitignored). (§4, §9, §10)
 
 ## 14. References
 

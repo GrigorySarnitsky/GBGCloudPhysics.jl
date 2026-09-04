@@ -9,9 +9,10 @@ module ParcelModels
 using SciMLBase: ODEProblem, solve, DiscreteCallback, terminate!
 using OrdinaryDiffEq: ROS34PW1a
 
-using ..Thermodynamics: thermodynamic_parameters
-using ..Processes: growth_rate
-using ..Systems: CloudSystem, process_onto
+using ..Systems: CloudSystem
+using ..State: ParcelState
+using ..Observables: mean_s_w, mean_s_i
+using ..Generator: ParcelGenerator, growth_rates
 import ..Systems: simulate
 
 export ParcelModel, ParcelSolution
@@ -24,44 +25,20 @@ The 0-D parcel-model rung. Realize a scenario with `simulate(ParcelModel(), syst
 struct ParcelModel end
 
 
-# Compile a CloudSystem into the ODE parameter set: thermodynamic coefficients plus the conserved
-# invariant s_w_inv, concentrations, the growth laws and Damköhler knobs read off the condensation /
-# deposition edges of the phase graph, and the ln-radius cutoff.
-function compile(system::CloudSystem)
-  ref = system.reference_state
-  p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
-  air  = system.phases.air
-  cond = process_onto(system, :droplets)   # the condensation edge (vapor → droplets)
-  dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
-  p = merge(p, (A_2_w = cond.sink_scale * p.A_2_w, A_2_i = dep.sink_scale * p.A_2_i))  # supersaturation-sink Damköhler knob
-  n_w = system.phases.droplets.n; r_w = system.phases.droplets.r
-  n_i = system.phases.ice.n;      r_i = system.phases.ice.r
-  s_w_inv = air.s_w +
-    p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * n_w * r_w^3 +
-    p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * n_i * r_i^3
-  return merge(p, (u_vert = air.u_vert, n_w = n_w, n_i = n_i, s_w_inv = s_w_inv,
-    r_w_initial = r_w, r_i_initial = r_i, r_min = system.r_min, ln_r_min = log(system.r_min),
-    droplet_growth = cond.law, ice_growth = dep.law,
-    rate_scale_w = cond.rate_scale, rate_scale_i = dep.rate_scale))
+# The SciML adapter: the ODE right-hand side is the generator protocol evaluated on a `ParcelState`
+# view of the solver's vector — the mean supersaturations reconstructed once per stage, then the
+# growth rates. The generator is the ODE's parameter object.
+function parcel_rhs!(dln_r, ln_r, generator, t)
+  state = ParcelState(ln_r[1], ln_r[2])
+  s_w = mean_s_w(state, t, generator.conditions)
+  s_i = mean_s_i(s_w, generator.conditions)
+  rates = growth_rates(generator, state, s_w, s_i)
+  dln_r[1] = rates.droplets
+  dln_r[2] = rates.ice
+  return nothing
 end
 
-# Parcel-mean supersaturation reconstructed from the invariant, and s_i from s_w via A_4.
-get_mean_s_w(ln_r_w, ln_r_i, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
-  - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * exp(3 * ln_r_w)
-  - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * exp(3 * ln_r_i))
-
-get_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
-
-# ∂ₜ ln r = (∂ₜ r²) / (2 r²); growth stops below the cutoff radius.
-function parcel_system!(dln_r, ln_r, p, t)
-  r_w = exp(ln_r[1]); r_i = exp(ln_r[2])
-  s_w = get_mean_s_w(ln_r[1], ln_r[2], t, p)
-  s_i = get_s_i(s_w, p)
-  dln_r[1] = ln_r[1] > p.ln_r_min ? p.rate_scale_w * growth_rate(p.droplet_growth, p.A_3_w, s_w, r_w) / (2 * r_w^2) : zero(r_w)
-  dln_r[2] = ln_r[2] > p.ln_r_min ? p.rate_scale_i * growth_rate(p.ice_growth, p.A_3_i, s_i, r_i) / (2 * r_i^2) : zero(r_i)
-end
-
-glaciation_condition(ln_r, t, integrator) = ln_r[1] ≤ integrator.p.ln_r_min
+glaciation_condition(ln_r, t, integrator) = ln_r[1] ≤ integrator.p.conditions.ln_r_min
 
 
 """
@@ -84,15 +61,15 @@ end
 
 function ParcelSolution(sol, p)
   r_w = exp.(sol[1, :]); r_i = exp.(sol[2, :])
-  s_w = get_mean_s_w.(sol[1, :], sol[2, :], sol.t, Ref(p))
-  s_i = get_s_i.(s_w, Ref(p))
+  s_w = [mean_s_w(ParcelState(sol[1, k], sol[2, k]), sol.t[k], p) for k in eachindex(sol.t)]
+  s_i = mean_s_i.(s_w, Ref(p))
   return ParcelSolution(sol.t, s_w, s_i, r_w, r_i, p, sol)
 end
 
 function (ps::ParcelSolution)(t)
   u = ps.ode_solution(t)
-  s_w = get_mean_s_w(u[1], u[2], t, ps.parameters)
-  return (s_w = s_w, s_i = get_s_i(s_w, ps.parameters), r_w = exp(u[1]), r_i = exp(u[2]))
+  s_w = mean_s_w(ParcelState(u[1], u[2]), t, ps.parameters)
+  return (s_w = s_w, s_i = mean_s_i(s_w, ps.parameters), r_w = exp(u[1]), r_i = exp(u[2]))
 end
 
 
@@ -143,10 +120,11 @@ This should result in the following plot:
 ![Parcel model radii plot](parcel_model_solution.svg)
 """
 function simulate(::ParcelModel, system::CloudSystem; stop_condition = :glaciation, t_max = 1e6)
-  p = compile(system)
+  generator = ParcelGenerator(system)
+  p = generator.conditions
   ln_r_0 = [log(p.r_w_initial), log(p.r_i_initial)]
   t_span = stop_condition === :glaciation ? (0.0, 1e14) : (0.0, t_max)
-  prob = ODEProblem(parcel_system!, ln_r_0, t_span, p)
+  prob = ODEProblem(parcel_rhs!, ln_r_0, t_span, generator)
   cb = DiscreteCallback(glaciation_condition, terminate!)
   solve_kwargs = stop_condition === :glaciation ? (; callback = cb) : (;)
   sol = solve(prob, ROS34PW1a(); reltol = 1e-8, solve_kwargs...)

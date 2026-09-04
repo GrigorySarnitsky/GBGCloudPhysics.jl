@@ -6,6 +6,9 @@ This package is layered bottom-up into the following modules:
 - [Thermodynamics](api/Thermodynamics.md): physical constants and thermodynamic relations; `thermodynamic_parameters` evaluates them at a reference state.
 - [Processes](api/Processes.md): the representation-independent constitutive core — composable per-particle growth laws (`growth_rate`, `DiffusionalGrowth`, and Köhler/Kelvin/kinetic corrections).
 - [Systems](api/Systems.md): the declarative layer — `ReferenceState`, `GasPhase`, `CondensedPhase`, `CloudSystem`, and the shared `simulate` verb each model rung extends.
+- [State](api/State.md): the evolving state a rung advances — the parcel means, or the SoA particle ensemble of the Langevin rungs.
+- [Observables](api/Observables.md): the measured functions of the state — the mean supersaturations reconstructed from the conserved invariant.
+- [Generator](api/Generator.md): a `CloudSystem` compiled for one rung into the right-hand side its time-stepping advances, behind a small verb protocol.
 - [ParcelModel](api/ParcelModel.md): the 0-D parcel-model rung (ODE).
 - [StatisticalModel](api/StatisticalModel.md): the Stationary and Nonstationary Langevin rungs (SDE).
 
@@ -15,6 +18,9 @@ Pages = [
   "api/Thermodynamics.md",
   "api/Processes.md",
   "api/Systems.md",
+  "api/State.md",
+  "api/Observables.md",
+  "api/Generator.md",
   "api/ParcelModel.md",
   "api/StatisticalModel.md",
 ]

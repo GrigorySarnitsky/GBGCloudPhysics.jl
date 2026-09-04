@@ -9,13 +9,14 @@ module StatisticalModels
 using SciMLBase: SDEProblem, solve
 using StochasticDiffEq: SRA2, SRIW1
 using RecursiveArrayTools: ArrayPartition
-using Statistics: mean, var
-using KernelDensity: kde, InterpKDE, pdf
+using Statistics: mean
 using Random: randn
 
-using ..Thermodynamics: thermodynamic_parameters
-using ..Processes: growth_rate
-using ..Systems: CloudSystem, process_onto
+using ..Systems: CloudSystem
+using ..State: PhaseSamples, TracerSamples, EnsembleState
+using ..Observables: mean_s_w, mean_s_i
+using ..Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
+                   growth_rhs!, fluctuation_rhs!, noise_amplitude
 import ..Systems: simulate
 
 export StationaryLangevin, NonstationaryLangevin,
@@ -23,47 +24,38 @@ export StationaryLangevin, NonstationaryLangevin,
 
 
 #####################################################
-#             Shared closure helpers                #
+#                  The SciML adapter                #
 #####################################################
 
-# Mean of exp(3 ln r) over the ensemble = mean cubed radius ⟨r³⟩.
-meanexp3(v) = mapreduce(x -> exp(3x), +, v) / length(v)
+# The solver holds the ensemble as an `ArrayPartition`; the generator reads and writes it through
+# a zero-copy `EnsembleState` view — four partitions for the stationary rung, five (the empty
+# tracers) for the nonstationary one.
+ensemble_view(u::ArrayPartition{<:Any, <:NTuple{4, Any}}) =
+  EnsembleState(PhaseSamples(u.x[1], u.x[3]), PhaseSamples(u.x[2], u.x[4]), nothing)
+ensemble_view(u::ArrayPartition{<:Any, <:NTuple{5, Any}}) =
+  EnsembleState(PhaseSamples(u.x[1], u.x[3]), PhaseSamples(u.x[2], u.x[4]), TracerSamples(u.x[5]))
 
-# Parcel-mean supersaturation reconstructed from the conserved invariant s_w_inv, evaluated over
-# the particle ensemble; s_i follows from s_w via A_4.
-get_mean_s_w(ln_r_w, ln_r_i, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
-  - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * meanexp3(ln_r_w)
-  - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * meanexp3(ln_r_i))
+# Drift: the mean supersaturations are reconstructed once per stage, then both right-hand sides
+# are evaluated at that stage state through the generator protocol.
+function drift!(du, u, generator, t)
+  x, d = ensemble_view(u), ensemble_view(du)
+  s_w = mean_s_w(x, t, generator.conditions)
+  s_i = mean_s_i(s_w, generator.conditions)
+  growth_rhs!(d, generator, x, s_w, s_i)
+  fluctuation_rhs!(d, generator, x, s_w, s_i)
+  return nothing
+end
 
-get_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
-
-# ∂ₜ ln r = (∂ₜ r²)/(2 r²) = growth_rate(law, A_3, s, r) · exp(-2 ln r)/2, where the total
-# supersaturation `s` already includes the local fluctuation; growth stops below the cutoff radius.
-# For the bare law the ×2 inside growth_rate and the ÷2 here cancel exactly, so this reproduces the
-# validated models bitwise while letting Köhler/kinetic corrections compose for free.
-∂ₜln_r(law, rate_scale, A_3, s, ln_r, ln_r_min) =
-  ln_r > ln_r_min ? rate_scale * growth_rate(law, A_3, s, exp(ln_r)) * exp(-2 * ln_r) / 2 : zero(ln_r)
-
-# Compile the representation-independent CloudSystem plus a sampled ensemble (radii r_w, r_i) into
-# the shared SDE parameter set: thermodynamic coefficients, the conserved invariant s_w_inv, the
-# concentrations, the growth laws, and the ln-radius cutoff. Each rung merges in its own turbulence
-# parameters on top of this.
-function compile_common(system::CloudSystem, r_w, r_i)
-  ref = system.reference_state
-  p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
-  air  = system.phases.air
-  cond = process_onto(system, :droplets)   # the condensation edge (vapor → droplets)
-  dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
-  p = merge(p, (A_2_w = cond.sink_scale * p.A_2_w, A_2_i = dep.sink_scale * p.A_2_i))  # supersaturation-sink Damköhler knob
-  n_w = system.phases.droplets.n
-  n_i = system.phases.ice.n
-  s_w_inv = air.s_w +
-    p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * n_w * mean(r_w .^ 3) +
-    p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * n_i * mean(r_i .^ 3)
-  return merge(p, (u_vert = air.u_vert, n_w = n_w, n_i = n_i, s_w_inv = s_w_inv,
-    r_min = system.r_min, ln_r_min = log(system.r_min),
-    droplet_growth = cond.law, ice_growth = dep.law,
-    rate_scale_w = cond.rate_scale, rate_scale_i = dep.rate_scale))
+# Diffusion: noise enters the fluctuation channels only, with the generator's amplitude.
+function diffusion!(du, u, generator, t)
+  x, d = ensemble_view(u), ensemble_view(du)
+  b = noise_amplitude(generator, x)
+  fill!(d.droplets.ln_r, zero(b))
+  fill!(d.ice.ln_r, zero(b))
+  fill!(d.droplets.fluct_s_w, b)
+  fill!(d.ice.fluct_s_w, b)
+  d.tracers === nothing || fill!(d.tracers.fluct_s_w, b)
+  return nothing
 end
 
 
@@ -277,42 +269,19 @@ function StationaryLangevinSolution(sde_solution, parameters)
     fluct_s_w_i[:, i] = sde_solution.u[i].x[4]
   end
 
-  mean_s_w = [get_mean_s_w(sde_solution.u[i].x[1], sde_solution.u[i].x[2], t[i], parameters) for i in 1:N_t]
-  mean_s_i = get_s_i.(mean_s_w, Ref(parameters))
+  s_w = [mean_s_w(ensemble_view(sde_solution.u[i]), t[i], parameters) for i in 1:N_t]
+  s_i = mean_s_i.(s_w, Ref(parameters))
 
-  return StationaryLangevinSolution(t, mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, parameters, sde_solution)
+  return StationaryLangevinSolution(t, s_w, s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, parameters, sde_solution)
 end
 
 function (sms::StationaryLangevinSolution)(t)
   u = sms.sde_solution(t)
   r_w, r_i = exp.(u.x[1]), exp.(u.x[2])
   fluct_s_w_w, fluct_s_w_i = u.x[3], u.x[4]
-  mean_s_w = get_mean_s_w(u.x[1], u.x[2], t, sms.parameters)
-  mean_s_i = get_s_i(mean_s_w, sms.parameters)
-  return (; mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i)
-end
-
-
-function drift_SLM!(du, u, p, t)
-  ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i = u.x
-
-  mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
-  mean_s_i = get_s_i(mean_s_w, p)
-
-  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
-  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
-
-  inv_τ_s_w = -1 / p.τ_s_w
-  du.x[3] .= inv_τ_s_w .* fluct_s_w_w
-  du.x[4] .= inv_τ_s_w .* fluct_s_w_i
-end
-
-function diffusion_SLM!(du, u, p, t)
-  b = √(2 * p.σ_s_w^2 / p.τ_s_w)
-  fill!(du.x[1], zero(b))
-  fill!(du.x[2], zero(b))
-  fill!(du.x[3], b)
-  fill!(du.x[4], b)
+  s_w = mean_s_w(ensemble_view(u), t, sms.parameters)
+  s_i = mean_s_i(s_w, sms.parameters)
+  return (mean_s_w = s_w, mean_s_i = s_i, r_w = r_w, r_i = r_i, fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i)
 end
 
 
@@ -340,12 +309,13 @@ function simulate(model::StationaryLangevin, system::CloudSystem;
   fluct_s_w_w = model.σ_s_w * randn(model.N_w)
   fluct_s_w_i = model.σ_s_w * randn(model.N_i)
 
-  p = merge(compile_common(system, r_w, r_i), (σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w))
+  generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i;
+                                σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w)
 
   u_0 = ArrayPartition(log.(r_w), log.(r_i), fluct_s_w_w, fluct_s_w_i)
   t_span = (0.0, t_max)
 
-  prob = SDEProblem(drift_SLM!, diffusion_SLM!, u_0, t_span, p)
+  prob = SDEProblem(drift!, diffusion!, u_0, t_span, generator)
 
   if !adaptive && isnothing(dt)
     throw(ArgumentError("dt must be provided when adaptive = false"))
@@ -355,7 +325,7 @@ function simulate(model::StationaryLangevin, system::CloudSystem;
 
   sol = solve(prob, SRA2(); kwargs..., saveat = dt_save, adaptive, progress, progress_steps)
 
-  return StationaryLangevinSolution(sol, p)
+  return StationaryLangevinSolution(sol, generator.conditions)
 end
 
 
@@ -569,124 +539,19 @@ function NonstationaryLangevinSolution(sde_solution, parameters)
     fluct_s_w[:, i]   = sde_solution.u[i].x[5]
   end
 
-  mean_s_w = [get_mean_s_w(sde_solution.u[i].x[1], sde_solution.u[i].x[2], t[i], parameters) for i in 1:N_t]
-  mean_s_i = get_s_i.(mean_s_w, Ref(parameters))
+  s_w = [mean_s_w(ensemble_view(sde_solution.u[i]), t[i], parameters) for i in 1:N_t]
+  s_i = mean_s_i.(s_w, Ref(parameters))
 
-  return NonstationaryLangevinSolution(t, mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w, parameters, sde_solution)
+  return NonstationaryLangevinSolution(t, s_w, s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w, parameters, sde_solution)
 end
 
 function (sms::NonstationaryLangevinSolution)(t)
   u = sms.sde_solution(t)
   r_w, r_i = exp.(u.x[1]), exp.(u.x[2])
   fluct_s_w_w, fluct_s_w_i, fluct_s_w = u.x[3], u.x[4], u.x[5]
-  mean_s_w = get_mean_s_w(u.x[1], u.x[2], t, sms.parameters)
-  mean_s_i = get_s_i(mean_s_w, sms.parameters)
-  return (; mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w)
-end
-
-
-# Conditional condensation/deposition rates ⟨C' | s_w'⟩ estimated from the ensemble by kernel
-# density estimation (the full nSLM closure). Returned as callables of the fluctuation s.
-function conditional_condensation_rates(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p)
-  r_w = ifelse.(ln_r_w .> p.ln_r_min, exp.(ln_r_w), 0.0)
-  r_i = ifelse.(ln_r_i .> p.ln_r_min, exp.(ln_r_i), 0.0)
-
-  var"f(s_w')"                = InterpKDE(kde(fluct_s_w))
-  var"f_w(s_w') ⟨r_w | s_w'⟩" = InterpKDE(kde(fluct_s_w_w, weights = r_w))
-  var"f_i(s_w') ⟨r_i | s_w'⟩" = InterpKDE(kde(fluct_s_w_i, weights = r_i))
-
-  var"⟨r_w⟩" = mean(r_w)
-  var"⟨r_i⟩" = mean(r_i)
-
-  var"⟨r_w s_w⟩" = mean(r_w .* (mean_s_w .+ fluct_s_w_w))
-  var"⟨r_i s_i⟩" = mean(r_i .* (mean_s_i .+ p.A_4 * fluct_s_w_i))
-
-  prefactor_C_w = 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w
-  prefactor_C_i = 4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i
-
-  var"⟨C_w' | s_w'⟩"(s) = begin
-    f = pdf(var"f(s_w')", s)
-    if f ≤ 1e-2 || iszero(var"⟨r_w⟩")
-      return 0.0
-    end
-    return prefactor_C_w * (var"⟨r_w⟩" * pdf(var"f_w(s_w') ⟨r_w | s_w'⟩", s) / f * (mean_s_w + s) - var"⟨r_w s_w⟩")
-  end
-
-  var"⟨C_i' | s_w'⟩"(s) = begin
-    f = pdf(var"f(s_w')", s)
-    if f ≤ 1e-2 || iszero(var"⟨r_i⟩")
-      return 0.0
-    end
-    return prefactor_C_i * (var"⟨r_i⟩" * pdf(var"f_i(s_w') ⟨r_i | s_w'⟩", s) / f * (mean_s_i + p.A_4 * s) - var"⟨r_i s_i⟩")
-  end
-
-  return var"⟨C_w' | s_w'⟩", var"⟨C_i' | s_w'⟩"
-end
-
-
-# Linear (Gaussian-closure) approximation of the conditional rates: the regression slopes
-# ⟨C' s_w'⟩ / ⟨s_w'²⟩ used by the fast condensation model.
-function linear_conditional_condensation_rate_factors(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p)
-  r_w = ifelse.(ln_r_w .> p.ln_r_min, exp.(ln_r_w), 0.0)
-  r_i = ifelse.(ln_r_i .> p.ln_r_min, exp.(ln_r_i), 0.0)
-
-  C_w = 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w * r_w .* (mean_s_w .+ fluct_s_w_w)
-  C_i = 4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i * r_i .* (mean_s_i .+ p.A_4 * fluct_s_w_i)
-
-  var"⟨s_w'²⟩" = var(fluct_s_w)
-
-  var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" = (mean(C_w .* fluct_s_w_w) - mean(C_w) * mean(fluct_s_w_w)) / var"⟨s_w'²⟩"
-  var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" = (mean(C_i .* fluct_s_w_i) - mean(C_i) * mean(fluct_s_w_i)) / var"⟨s_w'²⟩"
-
-  return var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩", var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩"
-end
-
-
-function drift_nSLM!(du, u, p, t)
-  ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w = u.x
-
-  mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
-  mean_s_i = get_s_i(mean_s_w, p)
-
-  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
-  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
-
-  inv_τ = -(1 / p.τ_s_w + 1 / p.τ_ε_s_w)
-
-  var"⟨C_w' | s_w'⟩", var"⟨C_i' | s_w'⟩" = conditional_condensation_rates(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w, mean_s_w, mean_s_i, p)
-
-  du.x[3] .= inv_τ .* fluct_s_w_w .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(fluct_s_w_w) .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(fluct_s_w_w)
-  du.x[4] .= inv_τ .* fluct_s_w_i .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(fluct_s_w_i) .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(fluct_s_w_i)
-  du.x[5] .= inv_τ .* fluct_s_w   .- p.A_2_w .* var"⟨C_w' | s_w'⟩".(fluct_s_w)   .- p.A_2_i .* var"⟨C_i' | s_w'⟩".(fluct_s_w)
-end
-
-
-function drift_nSLM_fast!(du, u, p, t)
-  ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w = u.x
-
-  mean_s_w = get_mean_s_w(ln_r_w, ln_r_i, t, p)
-  mean_s_i = get_s_i(mean_s_w, p)
-
-  du.x[1] .= ∂ₜln_r.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, mean_s_w .+ fluct_s_w_w,          ln_r_w, p.ln_r_min)
-  du.x[2] .= ∂ₜln_r.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, mean_s_i .+ p.A_4 .* fluct_s_w_i, ln_r_i, p.ln_r_min)
-
-  inv_τ = -(1 / p.τ_s_w + 1 / p.τ_ε_s_w)
-
-  var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩",  var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" = linear_conditional_condensation_rate_factors(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w, mean_s_w, mean_s_i, p)
-
-  du.x[3] .= inv_τ .* fluct_s_w_w .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w_w .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w_w
-  du.x[4] .= inv_τ .* fluct_s_w_i .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w_i .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w_i
-  du.x[5] .= inv_τ .* fluct_s_w   .- p.A_2_w .* var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w   .- p.A_2_i .* var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" .* fluct_s_w
-end
-
-
-function diffusion_nSLM!(du, u, p, t)
-  b = √(2 * var(u.x[5]) / p.τ_s_w)
-  fill!(du.x[1], zero(b))
-  fill!(du.x[2], zero(b))
-  fill!(du.x[3], b)
-  fill!(du.x[4], b)
-  fill!(du.x[5], b)
+  s_w = mean_s_w(ensemble_view(u), t, sms.parameters)
+  s_i = mean_s_i(s_w, sms.parameters)
+  return (mean_s_w = s_w, mean_s_i = s_i, r_w = r_w, r_i = r_i, fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
 end
 
 
@@ -718,14 +583,14 @@ function simulate(model::NonstationaryLangevin, system::CloudSystem;
   fluct_s_w   = model.σ_s_w * randn(model.N)
   fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
 
-  p = merge(compile_common(system, r_w, r_i),
-            (σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w, τ_ε_s_w = model.τ_ε_s_w))
+  closure = fast_condensation_model ? ConditionalRatesLinear() : ConditionalRatesKDE()
+  generator = LangevinGenerator(system, closure, r_w, r_i;
+                                σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w, τ_ε_s_w = model.τ_ε_s_w)
 
   u_0 = ArrayPartition(log.(r_w), log.(r_i), fluct_s_w_w, fluct_s_w_i, fluct_s_w)
   t_span = (0.0, t_max)
 
-  drift = fast_condensation_model ? drift_nSLM_fast! : drift_nSLM!
-  prob = SDEProblem(drift, diffusion_nSLM!, u_0, t_span, p)
+  prob = SDEProblem(drift!, diffusion!, u_0, t_span, generator)
 
   if !adaptive && isnothing(dt)
     throw(ArgumentError("dt must be provided when adaptive = false"))
@@ -735,7 +600,7 @@ function simulate(model::NonstationaryLangevin, system::CloudSystem;
 
   sol = solve(prob, SRIW1(); kwargs..., saveat = dt_save, adaptive, progress, progress_steps)
 
-  return NonstationaryLangevinSolution(sol, p)
+  return NonstationaryLangevinSolution(sol, generator.conditions)
 end
 
 end # module StatisticalModels

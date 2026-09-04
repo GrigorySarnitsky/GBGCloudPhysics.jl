@@ -23,6 +23,10 @@ include("Systems.jl")
 using .Systems: ReferenceState, Phase, GasPhase, CondensedPhase,
                 Process, Condensation, Deposition, CloudSystem, simulate
 
+include("State.jl")
+include("Observables.jl")
+include("Generator.jl")
+
 include("ParcelModel.jl")
 using .ParcelModels: ParcelModel, ParcelSolution
 
