@@ -56,7 +56,7 @@ observation finds the initial instant's observables. Advance it with [`advance!`
 
 The keywords follow the rung:
 
-- **Parcel** — `scheme = RosenbrockW34()`, `reltol = 1e-8`, `abstol = 1e-6`: the scheme and the
+- **Parcel** — `scheme = RosenbrockW34()`, `reltol = 1e-6`, `abstol = 1e-12`: the scheme and the
   tolerances of its embedded-error step control. The state is the parcel means at the phases'
   initial radii.
 - **Langevin** — `dt` (required, the fixed timestep [s]), `scheme = ExponentialHeun()`,
@@ -245,7 +245,7 @@ run!(GlaciationCriterion(), sim)                     # to glaciation
 radii = Float64[]
 sim = Simulation(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
 run!(sim; t_stop = 50.0) do s
-  push!(radii, exp(mean_cubed_radius(s.cache, :droplets))^(1/3))   # ⟨r_w³⟩^{1/3} at every instant
+  push!(radii, mean_cubed_radius(s.cache, :droplets)^(1/3))        # ⟨r_w³⟩^{1/3} at every instant
   current_time(s) < 50.0
 end
 ```

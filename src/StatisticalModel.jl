@@ -213,7 +213,7 @@ function (sms::StationaryLangevinSolution)(t)
   lerp(A) = @views (1 - θ) .* A[:, k] .+ θ .* A[:, k + 1]
   r_w, r_i = lerp(sms.r_w), lerp(sms.r_i)
   fluct_s_w_w, fluct_s_w_i = lerp(sms.fluct_s_w_w), lerp(sms.fluct_s_w_i)
-  s_w = mean_s_w(EnsembleState(PhaseSamples(log.(r_w), fluct_s_w_w), PhaseSamples(log.(r_i), fluct_s_w_i), nothing),
+  s_w = mean_s_w(EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i), nothing),
                  t, sms.parameters)
   return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, sms.parameters), r_w = r_w, r_i = r_i,
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i)
@@ -405,7 +405,7 @@ function (sms::NonstationaryLangevinSolution)(t)
   lerp(A) = @views (1 - θ) .* A[:, k] .+ θ .* A[:, k + 1]
   r_w, r_i = lerp(sms.r_w), lerp(sms.r_i)
   fluct_s_w_w, fluct_s_w_i, fluct_s_w = lerp(sms.fluct_s_w_w), lerp(sms.fluct_s_w_i), lerp(sms.fluct_s_w)
-  s_w = mean_s_w(EnsembleState(PhaseSamples(log.(r_w), fluct_s_w_w), PhaseSamples(log.(r_i), fluct_s_w_i),
+  s_w = mean_s_w(EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
                                TracerSamples(fluct_s_w)), t, sms.parameters)
   return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, sms.parameters), r_w = r_w, r_i = r_i,
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)

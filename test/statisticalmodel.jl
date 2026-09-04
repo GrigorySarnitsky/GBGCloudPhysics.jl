@@ -30,10 +30,23 @@ using Statistics
     @test run_slm(42).r_w == a.r_w                                    # seed reproducibility
     @test mean(a.r_w[:, end]) ≈ 3.5616585256368256e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden (ExponentialHeun on r², re-baselined)
 
-    @testset "interpolating solution is callable" begin
+    # The interpolant is checked by value, not by shape: at a stored instant it must return the
+    # stored columns and the stored mean supersaturation exactly; between instants the mean must be
+    # the reconstruction from the interpolated radii. (A `haskey` check once let a solution that
+    # cubed log-radii through — the audit of 2026-09-04.)
+    @testset "interpolating solution reproduces the stored instants by value" begin
+      k = 3
+      at = a(a.t[k])
+      @test at.r_w == a.r_w[:, k] && at.r_i == a.r_i[:, k]
+      @test at.mean_s_w ≈ a.mean_s_w[k] rtol = 1e-12
+      @test at.mean_s_i ≈ a.mean_s_i[k] rtol = 1e-12
       mid = a(a.t[end] / 2)
       @test length(mid.r_w) == 1000 && all(mid.r_w .> 0)
-      @test haskey(mid, :mean_s_w) && haskey(mid, :mean_s_i)
+      @test abs(mid.mean_s_w) < 1                                     # a supersaturation, not (ln r)³
+      p = a.parameters
+      s_w_expected = GBGCloudPhysics.Observables.mean_s_w_from_cubed_radii(
+        sum(mid.r_w .^ 3) / length(mid.r_w), sum(mid.r_i .^ 3) / length(mid.r_i), a.t[end] / 2, p)
+      @test mid.mean_s_w ≈ s_w_expected rtol = 1e-12
     end
   end
 
@@ -53,6 +66,9 @@ using Statistics
     @test mean(a.r_w[:, end]) ≈ 4.544594583894294e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined on r²)
     af = run_nslm(7; fast = true)
     @test mean(af.r_w[:, end]) ≈ 4.527826234226512e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure (re-baselined on r²)
+    at = a(a.t[2])                                                     # the nSLM interpolant, by value
+    @test at.r_w == a.r_w[:, 2] && at.fluct_s_w == a.fluct_s_w[:, 2]
+    @test at.mean_s_w ≈ a.mean_s_w[2] rtol = 1e-12
   end
 
   # ---------------------------------------------------------------------------------------------
