@@ -617,10 +617,49 @@ them.*
     statistical agreement with the retired solvers as the transitional oracle; (3) the parcel scheme
     and controller; (4) the run layer (`Simulation`, `advance!`, `run!`, a glaciation criterion), with
     `simulate` kept as the front door; (5) the dependencies retired and the goldens re-baselined in one
-    commit. Two of IT's mechanisms are deliberately *not* imported: the deposit-driven observables
-    cache (recovery costs nothing in 0-D — adopt it when a rung makes it expensive) and dimensionless
-    control (this package is SI). The study behind the decision, with the module map and the
-    integrator designs, is `inspiration/IT-architecture-study.md` (gitignored). (§4, §9, §10)
+    commit. One of IT's mechanisms is deliberately *not* imported: dimensionless control (this
+    package is SI). *(The entry originally also excluded IT's deposit-driven observables cache,
+    "since recovery costs nothing in 0-D" — a judgment on the one axis the cache is designed to be
+    free on, and wrong; decision 16 reverses it and derives the cache for this package.)* The study
+    behind the decision, with the module map and the integrator designs, is
+    `inspiration/IT-architecture-study.md` (gitignored). (§4, §9, §10)
+
+16. **The observables cache is adopted, and it enters with the propagator (stage 2).** IT's
+    `ObservablesCache` is not a memoization for speed — by construction it adds nothing to what an
+    iteration computes, moves, or stores — but the run's **data-flow contract**: the state holds only
+    what is integrated; every value one component computes for another is deposited into a dated
+    **slot** at the iteration's end, from the state just produced; a slot *is* the register its
+    producer computed it in (taken as scratch mid-iteration, its epoch says so and a read throws);
+    nothing is ever recomputed on a read; the observation (the caller's callback) reads through the
+    same door; and the **contents are derived from the schedule**, not declared — an observable is
+    cached exactly when it is a function of the state at one $t_n$, some component computes it anyway,
+    it is materialized whole, and it survives to the iteration's end in a register the iteration
+    already owns. So the contents follow the solver options, and a storage decision in a scheme can
+    add or remove a slot. Decision 15 excluded this on a cost argument that does not apply; it is
+    reversed here, and the reason it was not part of stage 1 is only that the contents are derived
+    from the *propagator's* schedule, which in stage 1 was still SciML's. Derived for this package by
+    the four tests, under the planned schemes: **cached** — the parcel-mean supersaturations
+    $\langle s_\mathrm{w}\rangle$, $\langle s_\mathrm{i}\rangle$ and the mean cubed radii
+    $\langle r^3\rangle$ (the closing reconstruction — the next first stage's work moved earlier;
+    read by both right-hand-side verbs, the callback, and the recorded solution), the per-particle
+    growth rates $\mathrm{d}\ln r/\mathrm{d}t$ (the Heun scheme's first-stage register, deposited at the
+    close — the per-particle condensation rates), and their maximum (the one number the
+    physics-derived step choice reads, scalar arithmetic and no pass — IT's `max_speed` pattern);
+    **depends on the configuration** — the tracer variance and mean (nSLM, formed in `prepare!` for
+    the noise amplitude), the conditional-rate closure itself (the fitted densities and moments under
+    `ConditionalRatesKDE`, the regression slopes under `ConditionalRatesLinear`: built at the closing
+    deposit into the generator's closure register, read by stage 1, taken as scratch by stage 2 — so
+    the closure, the research question, is readable at every instant), and the parcel's $2\times2$
+    Jacobian (a Rosenbrock scheme forms it, an explicit one never would); **never** — the exact
+    relaxation factor $\exp(-\lambda\,\Delta t)$, the noise increments, the predictor states, the
+    embedded error estimate and the controller's next step, which carry $\Delta t$, the scheme's
+    coefficients, or the noise and are functions of the state at no instant. One epoch per dynamical
+    factor: the Langevin rungs have one (the whole ensemble, empty tracers included, advances in one
+    step); the DNS rung will have fields and particles, as IT does. The solution objects `simulate`
+    returns become what a *recording* callback accumulates from the cache, so the post-processing of a
+    solver's `u` history disappears with the solvers. The cache is the exchange bus the propagator, the
+    generator and the run layer are built around, so it is designed and lands **in stage 2**, with the
+    first scheme. (§9, §10)
 
 ## 14. References
 
