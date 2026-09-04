@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         version:
-          - '1.10'
+          - '1.12'   # the package's minimum (compat floor, the fleet's)
           - '1'
     steps:
       - uses: actions/checkout@v4

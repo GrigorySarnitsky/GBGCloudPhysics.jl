@@ -24,7 +24,7 @@ verbs read the state through the `State` records and the mean supersaturations t
 module Generator
 
 using Statistics: mean, var
-using KernelDensity: kde, InterpKDE, pdf
+using GBGStreamingStatistics: Histogram1D, Histogram2D, observe!, observe_pairs!, density, conditional_mean, bandwidth
 
 using ..Thermodynamics: thermodynamic_parameters
 using ..Processes: DiffusionalGrowth, growth_rate
@@ -197,15 +197,44 @@ relaxation ``-s_\\text{w}'/\\tau_{s_\\text{w}}``, no conditional condensation-ra
 struct StationaryFluctuations end
 
 """
-    ConditionalRatesKDE()
+    ConditionalRatesKDE(; bins = 256, query_points = 64)
 
 The full closure of the nonstationary Langevin rung: the conditional condensation and deposition
 rates ``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle`` are estimated from the particle ensemble by
-kernel density estimation of the size-versus-fluctuation statistics (the formulas are given with
-[`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin)); the
-estimate at a stage state is a [`KDEConditionalRates`](@ref).
+kernel smoothing of the size-versus-fluctuation statistics (the formulas are given with
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin)), through
+GBGStreamingStatistics' binned summaries: at every stage state the fluctuations of the tracers, the
+droplets and the ice are folded into one `Histogram1D` each over a common box (the data's range,
+`bins` bins) and the (fluctuation, radius) pairs of the two condensed phases into one `Histogram2D`
+each; the marginal densities and the conditional mean radii are then read out post hoc at the
+normal-reference bandwidth of each summary (local-linear in the fluctuation), on a grid of
+`query_points` points spanning the box, and the rates are tabulated there for linear
+interpolation to the particles. The estimate at a
+stage state is a [`KDEConditionalRates`](@ref), which carries the summaries — so any further
+readout, a standard error included, is one GBGStreamingStatistics call away.
+
+# Arguments
+- `bins = 256` — the bins of each fluctuation summary; the bin width is about a fifth of the
+  normal-reference bandwidth at ``10^4`` particles, which keeps the summary approximately
+  sufficient.
+- `query_points = 64` — the grid the rates are tabulated on; the interpolation to a particle is
+  then ``O(1)`` per particle, and the readouts cost ``\\texttt{query\\_points} \\times \\texttt{bins}``
+  kernel evaluations per stage, independent of the ensemble size.
+
+!!! note "The readouts, not the ensemble, set the cost"
+    A GBGStreamingStatistics readout costs one pass over the bins *and an allocation* per query
+    point, so a stage's five readouts on the defaults take about 9 ms and 18 MiB whatever the
+    ensemble size (a step of the nonstationary rung about 22 ms at ``10^3`` particles) — more than the per-particle work below ``10^4`` particles. Raising `bins` or
+    `query_points` scales that linearly; a vectorized, preallocated fit in the statistics package
+    would remove it.
 """
-struct ConditionalRatesKDE end
+struct ConditionalRatesKDE
+  bins         :: Int
+  query_points :: Int
+end
+ConditionalRatesKDE(; bins::Integer = 256, query_points::Integer = 64) =
+  (bins ≥ 16 && query_points ≥ 8) ? ConditionalRatesKDE(Int(bins), Int(query_points)) :
+  throw(ArgumentError("`bins` must be at least 16 and `query_points` at least 8, got $bins and $query_points"))
 
 """
     ConditionalRatesLinear()
@@ -294,21 +323,38 @@ noise_amplitude(generator::LangevinGenerator, tracer_variance) =
 """
     KDEConditionalRates
 
-The kernel-density estimate of the conditional condensation and deposition rates at one stage
-state — what [`estimate_closure`](@ref) returns under [`ConditionalRatesKDE`](@ref). Call its
-fields on a fluctuation: `C_w(s)` and `C_i(s)` are ``\\langle C_\\text{w}' \\mid s_\\text{w}' = s \\rangle``
-and ``\\langle C_\\text{i}' \\mid s_\\text{w}' = s \\rangle``; `A_2_w`, `A_2_i` the sink coefficients
-that weight them in [`conditional_sink`](@ref).
+The kernel estimate of the conditional condensation and deposition rates at one stage state — what
+[`estimate_closure`](@ref) returns under [`ConditionalRatesKDE`](@ref). The rates
+``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle``, ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle`` are
+tabulated on the query `grid` in `C_w`, `C_i`; [`conditional_sink`](@ref) interpolates them linearly
+to a particle's fluctuation (zero outside the grid, where the ensemble has no data). The
+GBGStreamingStatistics summaries the tabulation was read from are carried too, with the bandwidths,
+so a further readout — e.g. `conditional_expectation_with_standard_error(closure.droplets_joint,
+identity, s; h = closure.h_w)` for the conditional mean radius with its standard error — is one
+call away.
 
 # Fields
-- `C_w`, `C_i` — the conditional rates as callables of the fluctuation.
-- `A_2_w`, `A_2_i` — the supersaturation-sink coefficients of the two phases.
+- `tracers`, `droplets`, `ice` — the `Histogram1D` summaries of each population's fluctuations,
+  over one common box.
+- `droplets_joint`, `ice_joint` — the `Histogram2D` summaries of the (fluctuation, radius) pairs.
+- `h_tracers`, `h_w`, `h_i` — the normal-reference bandwidths of the three fluctuation summaries.
+- `grid` — the query grid; `C_w`, `C_i` — the rates tabulated on it.
+- `A_2_w`, `A_2_i` — the supersaturation-sink coefficients that weight the rates in the sink.
 """
-struct KDEConditionalRates{FW, FI, T}
-  C_w   :: FW
-  C_i   :: FI
-  A_2_w :: T
-  A_2_i :: T
+struct KDEConditionalRates{H1, H2, T, G}
+  tracers        :: H1
+  droplets       :: H1
+  ice            :: H1
+  droplets_joint :: H2
+  ice_joint      :: H2
+  h_tracers      :: T
+  h_w            :: T
+  h_i            :: T
+  grid           :: G
+  C_w            :: Vector{T}
+  C_i            :: Vector{T}
+  A_2_w          :: T
+  A_2_i          :: T
 end
 
 """
@@ -347,9 +393,8 @@ estimate_closure(::LangevinGenerator{<:Any, StationaryFluctuations}, x::Ensemble
 
 function estimate_closure(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::EnsembleState, s_w, s_i)
   p = generator.conditions
-  C_w, C_i = conditional_condensation_rates(x.droplets.ln_r, x.ice.ln_r, x.droplets.fluct_s_w, x.ice.fluct_s_w,
-                                            x.tracers.fluct_s_w, s_w, s_i, p)
-  return KDEConditionalRates(C_w, C_i, promote(p.A_2_w, p.A_2_i)...)
+  return conditional_condensation_rates(generator.closure, x.droplets.ln_r, x.ice.ln_r, x.droplets.fluct_s_w,
+                                        x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p)
 end
 
 function estimate_closure(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::EnsembleState, s_w, s_i)
@@ -367,8 +412,19 @@ The sink the conditional-rate `closure` (a [`KDEConditionalRates`](@ref) or
 ``A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s \\rangle + A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s \\rangle``.
 The fluctuation's drift is minus this, plus its linear relaxation.
 """
-conditional_sink(c::KDEConditionalRates, s) = c.A_2_w * c.C_w(s) + c.A_2_i * c.C_i(s)
+conditional_sink(c::KDEConditionalRates, s) = c.A_2_w * _interpolate(c.grid, c.C_w, s) + c.A_2_i * _interpolate(c.grid, c.C_i, s)
 conditional_sink(c::LinearConditionalRates, s) = (c.A_2_w * c.slope_w + c.A_2_i * c.slope_i) * s
+
+# Linear interpolation of a table on the uniform query grid; zero outside the grid, where the
+# ensemble had no data to estimate from (the current code's f ≤ 1e-2 guard, reached geometrically).
+function _interpolate(grid::AbstractRange, table::AbstractVector, s)
+  u = (s - first(grid)) / step(grid)
+  n = length(grid)
+  (u < 0 || u > n - 1) && return zero(eltype(table))
+  k = min(floor(Int, u), n - 2)
+  θ = u - k
+  return (1 - θ) * table[k + 1] + θ * table[k + 2]
+end
 
 """
     fluctuation_sink!(dstate, generator, state, closure)
@@ -393,60 +449,98 @@ function fluctuation_sink!(d::EnsembleState, ::LangevinGenerator, x::EnsembleSta
 end
 
 
+# The radius of every particle of a population, zero at or below the cutoff (an evaporated
+# particle contributes no condensation), and the population's two moments the closure needs:
+# ⟨r⟩ and ⟨r s⟩ with s the total supersaturation the particle sees — one fused pass, no temporaries.
+function _radius_moments(ln_r, fluct, ln_r_min, mean_s, factor)
+  T = eltype(ln_r)
+  sum_r = zero(T); sum_rs = zero(T)
+  @inbounds for i in eachindex(ln_r, fluct)
+    r = ln_r[i] > ln_r_min ? exp(ln_r[i]) : zero(T)
+    sum_r += r
+    sum_rs += r * (mean_s + factor * fluct[i])
+  end
+  return sum_r / length(ln_r), sum_rs / length(ln_r)
+end
+
+# The common box of the three fluctuation populations, padded by 1 % of its width (a degenerate
+# box — all fluctuations equal — is widened to a unit interval so the summaries stay well-formed).
+function _fluctuation_box(a, b, c)
+  lo = min(minimum(a), minimum(b), minimum(c)); hi = max(maximum(a), maximum(b), maximum(c))
+  width = hi - lo
+  width > 0 || (lo -= one(lo) / 2; hi += one(hi) / 2; width = hi - lo)
+  return lo - width / 100, hi + width / 100
+end
+
 # Conditional condensation/deposition rates ⟨C' | s_w'⟩ estimated from the ensemble by kernel
-# density estimation (the full nSLM closure). Returned as callables of the fluctuation s.
-function conditional_condensation_rates(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p)
-  r_w = ifelse.(ln_r_w .> p.ln_r_min, exp.(ln_r_w), 0.0)
-  r_i = ifelse.(ln_r_i .> p.ln_r_min, exp.(ln_r_i), 0.0)
+# smoothing of GBGStreamingStatistics summaries (the full nSLM closure), tabulated on a query grid.
+# For phase φ, ⟨C_φ' | s⟩ = 4π (ρ_φ/ρ_0) A_3,φ n_φ · [ f_φ(s) ⟨r_φ | s⟩ / f(s) · (⟨s_φ⟩ + s_φ) − ⟨r_φ s_φ⟩ ],
+# with f the tracers' fluctuation density, f_φ the phase's, ⟨r_φ | s⟩ the conditional mean radius
+# of the phase given its fluctuation, and s_φ the fluctuation over the phase's own surface (A_4 s
+# for ice). Where the tracers' density is below 1e-2 — the tails — the rate is zero.
+function conditional_condensation_rates(closure::ConditionalRatesKDE, ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,
+                                        mean_s_w, mean_s_i, p)
+  T = promote_type(eltype(fluct_s_w), typeof(mean_s_w))
+  nbins, nquery = closure.bins, closure.query_points
+  lo, hi = _fluctuation_box(fluct_s_w, fluct_s_w_w, fluct_s_w_i)
+  # The three fluctuation summaries over the common box, and the two joint summaries with the radii
+  # (the radius axis needs few cells: the conditional mean is exact in the cell power sums).
+  tracers  = Histogram1D(lo, hi, nbins); observe!(tracers, fluct_s_w)
+  droplets = Histogram1D(lo, hi, nbins); observe!(droplets, fluct_s_w_w)
+  ice      = Histogram1D(lo, hi, nbins); observe!(ice, fluct_s_w_i)
+  r_w_max = maximum(ln_r -> ln_r > p.ln_r_min ? exp(ln_r) : zero(T), ln_r_w)
+  r_i_max = maximum(ln_r -> ln_r > p.ln_r_min ? exp(ln_r) : zero(T), ln_r_i)
+  droplets_joint = Histogram2D(lo, hi, nbins, zero(T), max(r_w_max, eps(T)) * (1 + T(1e-3)), 8)
+  ice_joint      = Histogram2D(lo, hi, nbins, zero(T), max(r_i_max, eps(T)) * (1 + T(1e-3)), 8)
+  observe_pairs!(droplets_joint, fluct_s_w_w, map(ln_r -> ln_r > p.ln_r_min ? exp(ln_r) : zero(T), ln_r_w))
+  observe_pairs!(ice_joint,      fluct_s_w_i, map(ln_r -> ln_r > p.ln_r_min ? exp(ln_r) : zero(T), ln_r_i))
+  h_t = T(bandwidth(tracers)); h_w = T(bandwidth(droplets)); h_i = T(bandwidth(ice))
 
-  var"f(s_w')"                = InterpKDE(kde(fluct_s_w))
-  var"f_w(s_w') ⟨r_w | s_w'⟩" = InterpKDE(kde(fluct_s_w_w, weights = r_w))
-  var"f_i(s_w') ⟨r_i | s_w'⟩" = InterpKDE(kde(fluct_s_w_i, weights = r_i))
-
-  var"⟨r_w⟩" = mean(r_w)
-  var"⟨r_i⟩" = mean(r_i)
-
-  var"⟨r_w s_w⟩" = mean(r_w .* (mean_s_w .+ fluct_s_w_w))
-  var"⟨r_i s_i⟩" = mean(r_i .* (mean_s_i .+ p.A_4 * fluct_s_w_i))
-
+  var"⟨r_w⟩", var"⟨r_w s_w⟩" = _radius_moments(ln_r_w, fluct_s_w_w, p.ln_r_min, mean_s_w, one(T))
+  var"⟨r_i⟩", var"⟨r_i s_i⟩" = _radius_moments(ln_r_i, fluct_s_w_i, p.ln_r_min, mean_s_i, T(p.A_4))
   prefactor_C_w = 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w
   prefactor_C_i = 4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i
 
-  var"⟨C_w' | s_w'⟩"(s) = begin
-    f = pdf(var"f(s_w')", s)
-    if f ≤ 1e-2 || iszero(var"⟨r_w⟩")
-      return 0.0
-    end
-    return prefactor_C_w * (var"⟨r_w⟩" * pdf(var"f_w(s_w') ⟨r_w | s_w'⟩", s) / f * (mean_s_w + s) - var"⟨r_w s_w⟩")
+  # The post-hoc readouts on the query grid, and the rates tabulated there.
+  grid = range(lo, hi, length = nquery)
+  f   = density(tracers, grid; h = h_t)
+  f_w = density(droplets, grid; h = h_w); m_w = conditional_mean(droplets_joint, grid; h = h_w)
+  f_i = density(ice, grid; h = h_i);      m_i = conditional_mean(ice_joint, grid; h = h_i)
+  C_w = Vector{T}(undef, nquery); C_i = Vector{T}(undef, nquery)
+  @inbounds for k in 1:nquery
+    s = grid[k]
+    tail = !(f[k] > 1e-2)                                    # the tails, and any undefined readout
+    C_w[k] = (tail || iszero(var"⟨r_w⟩") || !isfinite(m_w[k]) || !isfinite(f_w[k])) ? zero(T) :
+      T(prefactor_C_w * (m_w[k] * f_w[k] / f[k] * (mean_s_w + s) - var"⟨r_w s_w⟩"))
+    C_i[k] = (tail || iszero(var"⟨r_i⟩") || !isfinite(m_i[k]) || !isfinite(f_i[k])) ? zero(T) :
+      T(prefactor_C_i * (m_i[k] * f_i[k] / f[k] * (mean_s_i + p.A_4 * s) - var"⟨r_i s_i⟩"))
   end
-
-  var"⟨C_i' | s_w'⟩"(s) = begin
-    f = pdf(var"f(s_w')", s)
-    if f ≤ 1e-2 || iszero(var"⟨r_i⟩")
-      return 0.0
-    end
-    return prefactor_C_i * (var"⟨r_i⟩" * pdf(var"f_i(s_w') ⟨r_i | s_w'⟩", s) / f * (mean_s_i + p.A_4 * s) - var"⟨r_i s_i⟩")
-  end
-
-  return var"⟨C_w' | s_w'⟩", var"⟨C_i' | s_w'⟩"
+  return KDEConditionalRates(tracers, droplets, ice, droplets_joint, ice_joint, h_t, h_w, h_i, grid, C_w, C_i,
+                             T(p.A_2_w), T(p.A_2_i))
 end
 
+
+# The regression slope ⟨C' s'⟩ / ⟨s'²⟩ of a phase's condensation rate C = pref · r · (⟨s⟩ + factor·s')
+# on its fluctuation, with ⟨s'²⟩ the tracers' variance — one fused pass over the phase, no temporaries.
+function _condensation_slope(ln_r, fluct, ln_r_min, mean_s, factor, pref, variance)
+  T = eltype(ln_r)
+  sum_C = zero(T); sum_Cs = zero(T); sum_s = zero(T)
+  @inbounds for i in eachindex(ln_r, fluct)
+    r = ln_r[i] > ln_r_min ? exp(ln_r[i]) : zero(T)
+    C = pref * r * (mean_s + factor * fluct[i])
+    sum_C += C; sum_Cs += C * fluct[i]; sum_s += fluct[i]
+  end
+  N = length(ln_r)
+  return (sum_Cs / N - sum_C / N * sum_s / N) / variance
+end
 
 # Linear (Gaussian-closure) approximation of the conditional rates: the regression slopes
 # ⟨C' s_w'⟩ / ⟨s_w'²⟩ used by the fast condensation model.
 function linear_conditional_condensation_rate_factors(ln_r_w, ln_r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p)
-  r_w = ifelse.(ln_r_w .> p.ln_r_min, exp.(ln_r_w), 0.0)
-  r_i = ifelse.(ln_r_i .> p.ln_r_min, exp.(ln_r_i), 0.0)
-
-  C_w = 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w * r_w .* (mean_s_w .+ fluct_s_w_w)
-  C_i = 4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i * r_i .* (mean_s_i .+ p.A_4 * fluct_s_w_i)
-
   var"⟨s_w'²⟩" = var(fluct_s_w)
-
-  var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩" = (mean(C_w .* fluct_s_w_w) - mean(C_w) * mean(fluct_s_w_w)) / var"⟨s_w'²⟩"
-  var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩" = (mean(C_i .* fluct_s_w_i) - mean(C_i) * mean(fluct_s_w_i)) / var"⟨s_w'²⟩"
-
-  return var"⟨C_w' s_w'⟩ / ⟨s_w'²⟩", var"⟨C_i' s_w'⟩ / ⟨s_w'²⟩"
+  slope_w = _condensation_slope(ln_r_w, fluct_s_w_w, p.ln_r_min, mean_s_w, one(mean_s_w), 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w, var"⟨s_w'²⟩")
+  slope_i = _condensation_slope(ln_r_i, fluct_s_w_i, p.ln_r_min, mean_s_i, p.A_4,            4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i, var"⟨s_w'²⟩")
+  return slope_w, slope_i
 end
 
 end # module Generator

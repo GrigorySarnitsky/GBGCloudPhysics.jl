@@ -11,7 +11,7 @@ the terse operational summary; this file carries the reasoning and an append-onl
 > propagator are separate roles (the carving of the sibling package GBGIsotropicTurbulence, decisions
 > 15–19), the schemes are the package's own (`ExponentialHeun` / `ExponentialEuler` for the Langevin
 > rungs, `RosenbrockW34` under step control for the parcel), and the only dependencies are
-> `KernelDensity`, `Random` and `Statistics`. **DNS** and **LES** remain to be built (§12). Sections
+> `GBGStreamingStatistics`, `Random` and `Statistics`. **DNS** and **LES** remain to be built (§12). Sections
 > 1–12 describe the present state; §13 is the append-only record of *why* it is so. Read this file
 > before any structural or design change, and do not re-litigate a recorded decision without the
 > user.
@@ -539,18 +539,6 @@ scheme in the *Parcel Theory* interpolation appendix is exactly the scheme GBGPe
 In rough order; each is added when the physics demands it, behind interfaces designed (§7) but not yet
 implemented:
 
-0. The nonstationary rung's conditional-rate estimator — the kernel-density conditional mean
-   $\langle r \mid s_\mathrm{w}'\rangle$, today a `KernelDensity` fit at its default bandwidth with
-   no error control. Two separate items, neither about hardware: **the statistical models stay on
-   the CPU** (owner-ruled 2026-09-04) — a full nSLM run is seconds to minutes on one core at the
-   ensembles used, a sweep is embarrassingly parallel, and GBGStreamingStatistics' CPU path is
-   used as such; the GPU story belongs to the DNS rung. Near term, the estimator functions build temporaries before reducing
-   — some 14 MiB per step at $10^5$ particles under *either* closure — which fused reductions
-   remove in place. Longer term, raise the estimator to GBGStreamingStatistics, where a
-   conditional-mean estimator with bias and variance control belongs (the "raise, don't
-   reimplement" rule of the sibling packages): the closure is the research question, and the
-   cross-model check of §10 will estimate the same conditional mean from DNS particle samples,
-   which is where one vetted estimator shared across the packages earns its place.
 1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
    droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
    this package's `State` / `Generator` / `Cache` carving.
@@ -815,6 +803,41 @@ them.*
     moved the parcel goldens at roundoff only — the two spellings had been kept apart for the bitwise
     stage, whose reason ended with the scheme change. The `README` and the docs' front page gain the
     run layer's example. Decision 15 is complete. (§1–§12)
+
+21. **The nonstationary closure is estimated by GBGStreamingStatistics; the statistical models stay
+    on the CPU.** The conditional condensation rates $\langle C_\phi' \mid s_\mathrm{w}'\rangle$ — the
+    nSLM's research question — were a `KernelDensity` fit at a default bandwidth with no error
+    control. They are now read from the sibling package's binned summaries: at every stage state
+    the three fluctuation populations are folded into one `Histogram1D` each over a common box and
+    the (fluctuation, radius) pairs of the two condensed phases into one `Histogram2D` each; the
+    marginal densities and the conditional mean radii are read out post hoc at each summary's
+    normal-reference bandwidth (local-linear) on a query grid, and the rates are tabulated there
+    for $O(1)$ linear interpolation to the particles. The estimate object carries the summaries, so
+    a standard error or any other SS readout is one call away: the closure has become an
+    *inspectable* estimate. Owner-ruled with it: **the statistical models stay on the CPU** — SS's
+    CPU path is used as such, no array-type genericity enters the Langevin rungs, and the GPU story
+    belongs to the DNS rung. Both closures' estimators now reduce in one fused pass with no
+    temporaries (the linear closure is bitwise unchanged and allocation-free). The package's floor
+    rises to **Julia 1.12** — the fleet's (GBGPeriodicFields and GBGIsotropicTurbulence are at 1.12,
+    SS at 1.11) — and SS, unregistered, is declared through the `[sources]` section of
+    `Project.toml`, the Manifest staying out of git (IT commits its Manifest instead; the docs
+    workflow adds SS by URL). Measured: the SS closure reproduces the `KernelDensity` one to
+    $0.08\,\%$ on the golden run (re-baselined) and stays within $|z| \le 0.3$ of the retired `SRIW1`
+    reference; with no particles the two closures still coincide bitwise. **The cost is recorded
+    honestly, and it is a request on SS:** a readout there costs one pass over the bins *and an
+    allocation per query point* (`local_fit` builds its weights and design matrix afresh each time
+    — about 0.2 ms and 450 KiB per query at 1024 bins), so the closure's cost is set by the readouts,
+    not the ensemble: on the defaults (256 bins, 64 query points, chosen so the bin width stays a
+    fifth of the bandwidth at $10^4$ particles) a step costs about 22 ms and 37 MiB at $10^3$ particles and 27 ms at $10^4$, against 1.5 ms
+    and 7 ms with `KernelDensity` at those sizes with `KernelDensity` (which evaluates
+    its FFT-binned estimate on a grid once); the first defaults, 1024 bins and 256 points, cost
+    257 ms. A vectorized, preallocated fit over a query grid in SS — one pass over the bins per
+    query with no allocation — would bring the readouts to well under a millisecond, and belongs
+    there (the "raise, don't reimplement" rule), not as a reimplementation here. Until it lands, a
+    long nonstationary run is minutes rather than a minute, which is accepted for the closure's
+    inspectability; `bins` and `query_points` are keywords of `ConditionalRatesKDE` for a run that
+    wants a different trade. `KernelDensity` leaves the dependencies: the package depends on
+    `GBGStreamingStatistics`, `Random` and `Statistics`. Roadmap item 0 is closed. (§4, §9, §12)
 
 ## 14. References
 

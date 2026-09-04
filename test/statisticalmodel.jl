@@ -50,7 +50,7 @@ using Statistics
     @test size(a.fluct_s_w) == (1000, 3)                             # empty-tracer ensemble
     @test all(a.r_w .> 0) && all(a.r_i .> 0)
     @test run_nslm(7).r_w == a.r_w                                   # seed reproducibility
-    @test mean(a.r_w[:, end]) ≈ 4.5478033590904071e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined)
+    @test mean(a.r_w[:, end]) ≈ 4.5439713345388125e-06 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined on GBGStreamingStatistics)
     af = run_nslm(7; fast = true)
     @test mean(af.r_w[:, end]) ≈ 4.5272625810283743e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure (re-baselined)
   end

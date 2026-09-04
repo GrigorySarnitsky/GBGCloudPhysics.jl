@@ -12,14 +12,18 @@ The package grew from our code used in
 This is an unregistered package, so it is not listed in the `General Julia` registry. To install it, run:
 
 ```julia
+]add https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl
 ]add https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl
 ```
+
+(the sibling statistics package first — both are unregistered — and Julia ≥ 1.12)
 
 or
 
 ```julia
 using Pkg
 
+Pkg.add(url="https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl")
 Pkg.add(url="https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl")
 ```
 
