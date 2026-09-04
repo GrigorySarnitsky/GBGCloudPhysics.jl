@@ -539,11 +539,17 @@ scheme in the *Parcel Theory* interpolation appendix is exactly the scheme GBGPe
 In rough order; each is added when the physics demands it, behind interfaces designed (§7) but not yet
 implemented:
 
-0. Raise the nonstationary rung's conditional-rate estimator — the kernel-density conditional mean
-   $\langle r \mid s_\mathrm{w}'\rangle$, today `KernelDensity` and the one allocating, CPU-only
-   piece of a step — to GBGStreamingStatistics, where a conditional-mean estimator belongs (the
-   "raise, don't reimplement" rule of the sibling packages); it is what stands between the Langevin
-   rungs and a GPU backend.
+0. The nonstationary rung's conditional-rate estimator — the kernel-density conditional mean
+   $\langle r \mid s_\mathrm{w}'\rangle$, today a `KernelDensity` fit at its default bandwidth with
+   no error control. Two separate items, neither about hardware (the 0-D rungs need no GPU: a
+   full nSLM run is seconds to minutes on one core at the ensembles used, and a sweep is
+   embarrassingly parallel). Near term, the estimator functions build temporaries before reducing
+   — some 14 MiB per step at $10^5$ particles under *either* closure — which fused reductions
+   remove in place. Longer term, raise the estimator to GBGStreamingStatistics, where a
+   conditional-mean estimator with bias and variance control belongs (the "raise, don't
+   reimplement" rule of the sibling packages): the closure is the research question, and the
+   cross-model check of §10 will estimate the same conditional mean from DNS particle samples,
+   which is where one vetted estimator shared across the packages earns its place.
 1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
    droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
    this package's `State` / `Generator` / `Cache` carving.
