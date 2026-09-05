@@ -134,28 +134,26 @@ Deposition(edge::Pair{Symbol, Symbol}; law = DiffusionalGrowth(), rate_scale = 1
 
 """
     CloudSystem(; reference_state, air = GasPhase(), droplets, ice,
-                processes = (Condensation(:air => :droplets), Deposition(:air => :ice)),
-                r_min = 1e-8)
+                processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
 
 The physical scenario realized by every model: a `reference_state` ([`ReferenceState`](@ref)) and a
 small graph of phases joined by mass-exchange processes. The phases are the continuous carrier `air`
 ([`GasPhase`](@ref)) and the `droplets` and `ice` [`CondensedPhase`](@ref)s; the `processes` are the
 [`Condensation`](@ref) and [`Deposition`](@ref) edges (defaulting to the bare vapor→droplet and
-vapor→ice exchanges). `r_min` [m] is the numerical evaporation cutoff. The same `CloudSystem` is
-representation-independent — any model rung can realize it. See `docs/ARCHITECTURE.md` §12.
+vapor→ice exchanges). The same `CloudSystem` is representation-independent — any model rung can
+realize it. A condensed particle that evaporates completely reaches radius zero and stays there;
+there is no cutoff radius and no length scale of the numerics in the scenario.
 """
 struct CloudSystem{T, P, R}
   reference_state :: ReferenceState{T}
   phases          :: P
   processes       :: R
-  r_min           :: T
 end
 
 function CloudSystem(; reference_state, air = GasPhase(), droplets, ice,
-                     processes = (Condensation(:air => :droplets), Deposition(:air => :ice)),
-                     r_min = oftype(reference_state.p_0, 1e-8))
+                     processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
   phases = (air = air, droplets = droplets, ice = ice)
-  CloudSystem(reference_state, phases, processes, r_min)
+  CloudSystem(reference_state, phases, processes)
 end
 
 # The process whose `target` is the phase keyed `target` in `system.phases` — the edge that grows that

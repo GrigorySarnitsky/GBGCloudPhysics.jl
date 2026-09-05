@@ -11,13 +11,13 @@ using Test
   p = ps.parameters
 
   @testset "glaciation regression (golden master, env-pinned)" begin
-    @test ps.t[end]   ≈ 137.7050961739914    rtol = 1e-4 skip = SKIP_GOLDEN
-    @test ps.r_i[end] ≈ 3.596557526973163e-5 rtol = 1e-4 skip = SKIP_GOLDEN
+    @test ps.t[end]   ≈ 137.70532408654208   rtol = 1e-4 skip = SKIP_GOLDEN   # to zero, not to 1e-8 m (decision 23)
+    @test ps.r_i[end] ≈ 3.5965602907816864e-5 rtol = 1e-4 skip = SKIP_GOLDEN
     @test ps.s_w[end] ≈ -0.006691735315485338 rtol = 1e-3 skip = SKIP_GOLDEN
   end
 
   @testset "physical sanity" begin
-    @test ps.r_w[end] ≤ 1.1 * p.r_min     # droplet has evaporated to the cutoff at glaciation
+    @test ps.r_w[end] == 0                # the droplet has evaporated completely at glaciation
     @test ps.r_i[end] > ps.r_i[1]         # ice has grown
     @test all(ps.r_i .> 0)
     @test issorted(ps.t)
@@ -36,13 +36,14 @@ using Test
   # The parcel is run by the million: a glaciation run must stay allocation-light. The old SciML
   # path allocated 1.5 MiB and took 2.4 ms; the log-radius state with its own scheme 0.26 MiB and
   # 0.41 ms; the radius state stepping in r² 35.9 KiB and 0.067 ms over 343 accepted steps rather
-  # than 1838 (measured 2026-09-04, decision 22). A boxed capture in the loop once cost 19 MiB and
-  # 28 ms — this guards that too.
+  # than 1838 (decision 22); without the cutoff radius and with the trial stages continued through
+  # zero, 35.2 KiB and 0.050 ms over 297 steps (measured 2026-09-05, decision 23). A boxed capture in
+  # the loop once cost 19 MiB and 28 ms — this guards that too.
   @testset "a glaciation run stays allocation-light" begin
     simulate(ParcelModel(), system; stop_condition = :glaciation)          # warm up
     bytes = @allocated simulate(ParcelModel(), system; stop_condition = :glaciation)
     @test bytes < 64 * 1024
-    @test length(ps.t) < 600                                               # step count, not just bytes
+    @test length(ps.t) < 400                                               # step count, not just bytes
   end
 
   @testset "interpolating solution is callable" begin

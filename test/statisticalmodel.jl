@@ -25,10 +25,10 @@ using Statistics
 
     a = run_slm(42)
     @test size(a.r_w) == (1000, 6)
-    @test all(a.r_w .> 0) && all(a.r_i .> 0)
+    @test all(a.r_w .≥ 0) && all(a.r_i .> 0)                          # a droplet may have evaporated to exactly zero
     @test a.mean_s_w[1] ≈ 0.0 atol = 1e-8
     @test run_slm(42).r_w == a.r_w                                    # seed reproducibility
-    @test mean(a.r_w[:, end]) ≈ 3.5616585256368256e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden (ExponentialHeun on r², re-baselined)
+    @test mean(a.r_w[:, end]) ≈ 3.5572085276158456e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden (ExponentialHeun on r², no cutoff; re-baselined)
 
     # The interpolant is checked by value, not by shape: at a stored instant it must return the
     # stored columns and the stored mean supersaturation exactly; between instants the mean must be
@@ -41,7 +41,7 @@ using Statistics
       @test at.mean_s_w ≈ a.mean_s_w[k] rtol = 1e-12
       @test at.mean_s_i ≈ a.mean_s_i[k] rtol = 1e-12
       mid = a(a.t[end] / 2)
-      @test length(mid.r_w) == 1000 && all(mid.r_w .> 0)
+      @test length(mid.r_w) == 1000 && all(mid.r_w .≥ 0)
       @test abs(mid.mean_s_w) < 1                                     # a supersaturation, not (ln r)³
       p = a.parameters
       s_w_expected = GBGCloudPhysics.Observables.mean_s_w_from_cubed_radii(
@@ -61,11 +61,11 @@ using Statistics
     a = run_nslm(7)
     @test size(a.r_w) == (500, 3)
     @test size(a.fluct_s_w) == (1000, 3)                             # empty-tracer ensemble
-    @test all(a.r_w .> 0) && all(a.r_i .> 0)
+    @test all(a.r_w .≥ 0) && all(a.r_i .> 0)
     @test run_nslm(7).r_w == a.r_w                                   # seed reproducibility
-    @test mean(a.r_w[:, end]) ≈ 4.544594583894294e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined on r²)
+    @test mean(a.r_w[:, end]) ≈ 4.543894584049953e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined, no cutoff)
     af = run_nslm(7; fast = true)
-    @test mean(af.r_w[:, end]) ≈ 4.527826234226512e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure (re-baselined on r²)
+    @test mean(af.r_w[:, end]) ≈ 4.527126234403865e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure (re-baselined, no cutoff)
     at = a(a.t[2])                                                     # the nSLM interpolant, by value
     @test at.r_w == a.r_w[:, 2] && at.fluct_s_w == a.fluct_s_w[:, 2]
     @test at.mean_s_w ≈ a.mean_s_w[2] rtol = 1e-12

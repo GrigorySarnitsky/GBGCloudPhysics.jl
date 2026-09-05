@@ -20,9 +20,9 @@ export ParcelState, PhaseSamples, TracerSamples, EnsembleState
 The parcel-model state: the parcel-mean droplet and ice radii ``r_\\text{w}``, ``r_\\text{i}`` [m].
 The radius itself is the state — the physical quantity every observable and every constitutive law
 already speaks — and a scheme integrates it through whatever function of it its own arithmetic
-wants (`Propagator` works in ``r^2``, in which diffusional growth is non-stiff). Positivity is not
-a property of the coordinate here but of the evaporation cutoff ``r_\\text{min}``, which every
-growth kernel and every scheme enforces. See `docs/ARCHITECTURE.md` §8.
+wants (`Propagator` works in ``r^2``, in which diffusional growth is non-stiff). A radius reaches
+zero when its particle evaporates completely and stays there; positivity is not a property of the
+coordinate but of the arithmetic every scheme lands with. See `docs/ARCHITECTURE.md` §8.
 """
 struct ParcelState{T}
   r_w :: T

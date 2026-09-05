@@ -43,13 +43,13 @@ const system = CloudSystem(
 
   @testset "GlaciationCriterion stops every rung on its own state" begin
     parcel = run!(GlaciationCriterion(), Simulation(ParcelModel(), system))
-    @test parcel.state.r_w ≤ parcel.generator.conditions.r_min
+    @test parcel.state.r_w == 0                                    # evaporated completely, exactly
     @test 100 < current_time(parcel) < 200
     # A deterministic ensemble (σ = 0) glaciates together, at the parcel's time; a stochastic one
     # keeps droplets that see positive fluctuations alive far longer, which is the physics.
     ensemble = Simulation(StationaryLangevin(N_w = 50, N_i = 50, σ_s_w = 0.0, τ_s_w = 60.0), system; dt = 0.05)
     run!(GlaciationCriterion(; t_max = 400.0), ensemble)
-    @test all(≤(ensemble.generator.conditions.r_min), ensemble.state.droplets.r)
+    @test all(==(0), ensemble.state.droplets.r)
     @test current_time(ensemble) ≈ current_time(parcel) atol = 0.1
     budget = run!(GlaciationCriterion(; t_max = 1.0), Simulation(ParcelModel(), system))
     @test current_time(budget) ≥ 1.0                               # gave up at t_max

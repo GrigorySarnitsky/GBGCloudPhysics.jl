@@ -27,7 +27,7 @@ using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, C
 using ..Cache: ParcelCache, EnsembleCache, deposit!, check_deposits, advance_epoch!, growth_rates
 using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, step,
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!
-using ..ParcelModels: ParcelModel, ParcelSolution, _crosses, _land_on_cutoff
+using ..ParcelModels: ParcelModel, ParcelSolution, _crosses, _land_on_crossing
 using ..StatisticalModels: StationaryLangevin, NonstationaryLangevin,
                            StationaryLangevinSolution, NonstationaryLangevinSolution
 import ..Systems: simulate
@@ -165,7 +165,7 @@ current_step(sim::Simulation) = sim.clock.step
 Advance `sim` by one iteration in place and return it. On a Langevin run the iteration is one
 step of `dt` (the run's fixed step unless given), the closing deposit, and its completeness check.
 On the parcel it is the step control's next accepted step: the controller's proposal is tried,
-rejected and shortened until its embedded error passes the tolerances, a cutoff crossing is
+rejected and shortened until its embedded error passes the tolerances, a phase's evaporation is
 located by bisection and landed on, the closing deposit is made, and the next proposal recorded —
 so one iteration may cost several attempts. Pass `dt` to take that step regardless of the error
 estimate (a convergence study; no control then), and `t_stop` to clip the step so the run never
@@ -189,10 +189,10 @@ function advance!(sim::Simulation{<:ParcelModel}; dt = nothing, t_stop = Inf)
     err = error_norm(error, x, proposal, controller.abstol, controller.reltol)
     q = step_factor!(controller, err)
     if err ≤ 1 || dt !== nothing
-      crossing = _crosses(x, proposal, p.r_min)
+      crossing = _crosses(x, proposal)
       taken = Δt
       if crossing
-        taken, proposal = _land_on_cutoff(sim.scheme, x, generator, sim.buffers, cache, t, Δt, p.r_min)
+        taken, proposal = _land_on_crossing(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
       end
       sim.state = proposal
       sim.clock.time = t + taken
@@ -269,7 +269,7 @@ end
     GlaciationCriterion(; t_max = 1e6)
 
 The packaged observation that stops a run at **glaciation** — when the liquid is gone: on the
-parcel, when the mean droplet radius has reached the evaporation cutoff ``r_\\text{min}``; on a
+parcel, when the mean droplet radius has reached zero; on a
 Langevin rung, when every sampled droplet has. It is the same criterion on every rung, read off
 each rung's own state, and it gives up at `t_max` [s]. Pass it as the callback of [`run!`](@ref):
 `run!(GlaciationCriterion(), sim)`.
@@ -282,9 +282,10 @@ GlaciationCriterion(; t_max = 1e6) = GlaciationCriterion(Float64(t_max))
 (criterion::GlaciationCriterion)(sim::Simulation) =
   !(glaciated(sim) || current_time(sim) ≥ criterion.t_max)
 
-# Glaciation on each rung's own state: the mean droplet, or every sampled droplet, at the cutoff.
-glaciated(sim::Simulation{<:ParcelModel}) = sim.state.r_w ≤ sim.generator.conditions.r_min
-glaciated(sim::Simulation{<:LangevinModel}) = all(≤(sim.generator.conditions.r_min), sim.state.droplets.r)
+# Glaciation on each rung's own state: the mean droplet, or every sampled droplet, evaporated
+# completely — at radius zero.
+glaciated(sim::Simulation{<:ParcelModel}) = sim.state.r_w ≤ 0
+glaciated(sim::Simulation{<:LangevinModel}) = all(≤(0), sim.state.droplets.r)
 
 
 #####################################################
@@ -295,18 +296,18 @@ glaciated(sim::Simulation{<:LangevinModel}) = all(≤(sim.generator.conditions.r
 # (the solution's interpolation derivatives). A plain function of the run, not a closure over
 # loop locals — the loop is `run!`'s, and a boxed capture once cost the parcel 12× (decision 18).
 struct ParcelRecorder
-  t    :: Vector{Float64}
-  r_w  :: Vector{Float64}
-  r_i  :: Vector{Float64}
-  dr_w :: Vector{Float64}
-  dr_i :: Vector{Float64}
+  t     :: Vector{Float64}
+  r_w   :: Vector{Float64}
+  r_i   :: Vector{Float64}
+  dr²_w :: Vector{Float64}
+  dr²_i :: Vector{Float64}
 end
 ParcelRecorder() = ParcelRecorder(Float64[], Float64[], Float64[], Float64[], Float64[])
 
 function (record::ParcelRecorder)(sim::Simulation{<:ParcelModel})
   rates = growth_rates(sim.cache)
   push!(record.t, current_time(sim)); push!(record.r_w, sim.state.r_w); push!(record.r_i, sim.state.r_i)
-  push!(record.dr_w, rates.droplets); push!(record.dr_i, rates.ice)
+  push!(record.dr²_w, rates.droplets); push!(record.dr²_i, rates.ice)
   return record
 end
 
@@ -316,8 +317,8 @@ end
 
 Solve the parcel model for `system` — [`Simulation`](@ref) assembled with these keywords and run by
 [`run!`](@ref) under a recording observation. `stop_condition` is `:glaciation` (the default:
-[`GlaciationCriterion`](@ref)`(; t_max)`, the run landing on the droplets' cutoff crossing exactly)
-or `:t_max` (run to `t_max` [s], landing on it exactly, any cutoff crossing on the way located
+[`GlaciationCriterion`](@ref)`(; t_max)`, the run landing on the droplets' complete evaporation exactly)
+or `:t_max` (run to `t_max` [s], landing on it exactly, any evaporation on the way located
 and the phase frozen there). Every accepted step is recorded. Returns a
 [`ParcelSolution`](@ref GBGCloudPhysics.ParcelModels.ParcelSolution).
 """
@@ -336,7 +337,7 @@ function simulate(model::ParcelModel, system::CloudSystem; stop_condition = :gla
   p = sim.generator.conditions
   s_w = [mean_s_w(ParcelState(record.r_w[k], record.r_i[k]), record.t[k], p) for k in eachindex(record.t)]
   s_i = mean_s_i.(s_w, Ref(p))
-  return ParcelSolution(record.t, s_w, s_i, record.r_w, record.r_i, p, record.dr_w, record.dr_i)
+  return ParcelSolution(record.t, s_w, s_i, record.r_w, record.r_i, p, record.dr²_w, record.dr²_i)
 end
 
 

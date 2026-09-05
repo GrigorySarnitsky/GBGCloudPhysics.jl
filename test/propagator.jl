@@ -1,7 +1,7 @@
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
-                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, squared_growth_rates
+                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian
 using GBGCloudPhysics.Cache: EnsembleCache, ParcelCache, deposit!, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance, state_modified!
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
@@ -79,18 +79,20 @@ struct NoSuchScheme <: AbstractIntegrator end
     end
   end
 
-  # A step that would carry a droplet past the evaporation cutoff must land ON it, not overshoot:
+  # A step that would carry a droplet past complete evaporation must land ON zero, not overshoot:
   # in r² the crossing is transversal and the arithmetic says so in one comparison. Under the
   # retired log-radius formulation this same run left droplets at r ~ 1e-49 m even at dt = 0.01,
-  # and produced NaN at dt = 1 (decision 22).
-  @testset "an evaporating droplet lands on the cutoff at any step" begin
+  # and produced NaN at dt = 1 (decision 22); the cutoff radius that guarded that formulation is
+  # gone with it (decision 23) — an evaporated droplet is at exactly zero, and stays there.
+  @testset "an evaporating droplet lands on zero at any step" begin
     for dt in (0.01, 0.1, 1.0, 5.0)
       Random.seed!(4)
       a = simulate(StationaryLangevin(N_w = 200, N_i = 20, σ_s_w = 0.02, τ_s_w = 60.0), system;
                    t_max = 350.0, dt_save = 350.0, dt)
       @test all(isfinite, a.r_w[:, end])
-      @test minimum(a.r_w[:, end]) ≥ a.parameters.r_min      # never below the cutoff
-      @test any(==(a.parameters.r_min), a.r_w[:, end])       # and droplets do reach it
+      @test minimum(a.r_w[:, end]) ≥ 0                        # never negative
+      @test any(==(0), a.r_w[:, end])                         # and droplets do reach zero exactly
+      @test all(isfinite, a.mean_s_w) && all(isfinite, a.r_i[:, end])   # the run stays regular through it
     end
   end
 
@@ -174,11 +176,11 @@ struct NoSuchScheme <: AbstractIntegrator end
     u1, u2, u4 = integrate(0.05), integrate(0.025), integrate(0.0125)
     @test 5.0 < sqrt(sum(abs2, u1 - u2)) / sqrt(sum(abs2, u2 - u4)) < 12.0   # third order ⇒ ≈ 8
     # The Jacobian is taken with respect to the scheme's working variable r², so the finite
-    # difference is of `squared_growth_rates` in r² — perturbed relatively, r² being ~1e-11 m².
+    # difference is of `growth_rates` (d(r²)/dt) in r² — perturbed relatively, r² being ~1e-11 m².
     x = ParcelState(4e-6, 3e-6); t = 7.0
     p = generator.conditions
     f(y_w, y_i) = (u = ParcelState(sqrt(y_w), sqrt(y_i)); s_w = mean_s_w(u, t, p);
-                   squared_growth_rates(generator, u, s_w, mean_s_i(s_w, p)))
+                   GBGCloudPhysics.Generator.growth_rates(generator, u, s_w, mean_s_i(s_w, p)))
     J = growth_jacobian(generator, x, mean_s_w(x, t, p), mean_s_i(mean_s_w(x, t, p), p))
     y_w, y_i = x.r_w^2, x.r_i^2
     h_w, h_i = 1e-6 * y_w, 1e-6 * y_i

@@ -109,13 +109,14 @@ them. Change one only deliberately, with the user.
 - **Supersaturation is reconstructed, not integrated.** Each rung's `compile` precomputes a conserved
   invariant; the mean supersaturation is recovered from it analytically, so $s_\mathrm{w}$ is *not* a
   state variable (§9). Preserve this elimination when reworking a right-hand side.
-- **The radius is the state; the working variable belongs to the scheme.** State holds $r$ — the
-  quantity every observable and every constitutive law already speaks — and a scheme integrates it
-  through whatever function of it its own arithmetic wants; `Propagator` works in $r^2$, in which
-  diffusional growth is linear and carries no stiffness. Positivity is not a property of the
-  coordinate but of the evaporation cutoff $r_\mathrm{min}$: growth is forced to zero at or below it
-  and a step that would cross it lands on it (the particle is then treated as evaporated /
-  sublimated) (§9; decision 22).
+- **The radius is the state; the working variable belongs to the scheme; there is no cutoff
+  radius.** State holds $r$ — the quantity every observable and every constitutive law already
+  speaks — and a scheme integrates it through whatever function of it its own arithmetic wants;
+  `Propagator` works in $r^2$, in which diffusional growth is linear and carries no stiffness. A
+  particle that evaporates completely reaches $r = 0$ exactly and stays there: a step that would
+  carry $r^2$ below zero lands on zero, and the one guard, $r > 0$, is a modelling statement (nothing
+  is left to grow on), not a length. No length scale of the numerics enters the scenario (§9;
+  decisions 22, 23).
 - **Default knobs reproduce the validated models.** With `rate_scale = sink_scale = 1` the growth
   arithmetic is identical to the unscaled law to the last bit, and the schemes reproduce the solutions
   the models were validated with to their tolerance — the parcel's glaciation to $10^{-10}$, the
@@ -445,9 +446,10 @@ proceeds in three stages, and the three are three modules' business, not one fun
      under the embedded-error `StepController` (the Hairer–Nørsett–Wanner norm over the two radii,
      a PI controller, the Hairer initial step). Both families advance the growth in $r^2$; the
      parcel keeps a linearly-implicit scheme for the Kelvin stiffness of a corrected law, and the
-     Langevin rungs an exponential one for the exactly-integrable relaxation of the fluctuations. A
-     cutoff crossing is an **event**: the run bisects the crossing step and lands on it, so
-     glaciation is located, not step-resolved, and a phase's growth is frozen at a step boundary.
+     Langevin rungs an exponential one for the exactly-integrable relaxation of the fluctuations.
+     Complete evaporation is an **event**: the run bisects the crossing step and lands on
+     $r = 0$ — its trial stages taking the law continued through zero, so the step has no kink — and
+     glaciation is located, not step-resolved; the vanished phase stays at zero.
      Every accepted step is recorded; the solution interpolates by the cubic Hermite polynomial
      through the recorded squared radii and their rates — the scheme's own variable, so for the bare
      law at constant supersaturation the interpolant is exact rather than merely fourth-order.
@@ -557,9 +559,9 @@ implemented:
    droplet in the ensemble set it; nothing pins it there now, and a convergence study against
    $\tau_{s_\mathrm{w}}$ and $\tau_\mathrm{phase}$ should set a new default — worth doing before
    the nonstationary closure's cost is optimised, since it multiplies every step. And the parcel's
-   cutoff crossing is still located by bisecting the step (64 trial steps, once per run); in $r^2$
-   the crossing is transversal and, for the bare law, available in closed form as
-   $\Delta t^{*} = (r_\mathrm{min}^2 - r_n^2) / (2 A_3 s)$.
+   evaporation crossing is still located by bisecting the step (64 trial steps, once per run); in
+   $r^2$ the crossing of zero is transversal and, for the bare law, available in closed form as
+   $\Delta t^{*} = -r_n^2 / (2 A_3 s)$.
 1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
    droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
    this package's `State` / `Generator` / `Cache` carving.
@@ -890,7 +892,8 @@ them.*
     **The change.** `ParcelState` holds `r_w`, `r_i` and `PhaseSamples` holds `r`; the growth kernel
     is `∂ₜr²(law, rate_scale, A_3, s, r, r_min)` — the constitutive law itself, with no division —
     and `∂ₜr` beside it for the derivative of the state, which the cache deposits and a solution
-    interpolates with. Every scheme squares on entry and takes the root on exit: `ExponentialHeun`
+    interpolates with *(decision 23 removed `r_min` from the kernel and retired `∂ₜr`: the cache
+    now deposits $\mathrm{d}r^2/\mathrm{d}t$)*. Every scheme squares on entry and takes the root on exit: `ExponentialHeun`
     and `ExponentialEuler` advance $r^2$ by their stage combination while the fluctuations keep
     their exact Ornstein–Uhlenbeck flow map, and `RosenbrockW34` runs its four stages on
     $(r_\mathrm{w}^2, r_\mathrm{i}^2)$ with `growth_jacobian` taken in that variable, carrying its
@@ -931,6 +934,57 @@ them.*
     (through its interpolant), and by both Langevin schemes at every step size including
     $\Delta t = 50\,\mathrm{s}$. It is exact, environment-robust and unit-free, a sharper regression
     net than the values it replaces. (§2, §8, §9, §10)
+
+23. **The cutoff radius $r_\mathrm{min}$ is removed; a particle evaporates to exactly zero.**
+    $r_\mathrm{min} = 10^{-8}\,\mathrm{m}$ entered as a numerical artefact of the log-radius state —
+    $\ln 0$ is undefined — and decision 22 removed the coordinate but kept the guard. In $r^2$
+    nothing is singular at $r = 0$: the bare law's rate $2 A_3 s$ does not depend on the radius, the
+    reconstruction sees $r^3 = 0$, and complete evaporation is a *transversal* crossing of zero —
+    more exactly locatable than a crossing of $10^{-8}$. Of the four jobs the constant was quietly
+    doing, two dissolve (the closure estimators' "an evaporated particle contributes nothing" guards
+    — at $r = 0$, $C \propto r$ is zero by itself — and the landing floor), one survives
+    parameter-free (the glaciation event is $r_\mathrm{w}$ reaching zero), and one survives as the
+    modelling statement it always was: a vanished particle does not grow again, `r > 0 ? rate : 0`,
+    with no length in it. `CloudSystem` loses the field; no length scale of the numerics enters the
+    scenario.
+
+    **Two things had to change with it.** The cache deposited $\mathrm{d}r/\mathrm{d}t = (\mathrm{d}r^2/\mathrm{d}t)/(2r)$,
+    which the cutoff was bounding and which is genuinely infinite as $r \to 0$, while
+    $\mathrm{d}r^2/\mathrm{d}t$ is finite and, for the bare law, constant through the crossing. The
+    deposited growth is now $\mathrm{d}r^2/\mathrm{d}t$ — the variable every scheme consumes (the
+    audit of 2026-09-04 asked for exactly this) — so there is one growth verb where there were two,
+    the division is gone, and the parcel's Hermite interpolant takes the deposited value directly.
+    And the parcel's trial stages must **continue the law through zero**: a stage that overshoots
+    $r^2 < 0$ read as a vanished particle gave a rate of zero — a kink inside the step — and the
+    controller, seeing it in the embedded error, rejected and shortened its way toward zero
+    geometrically instead of landing on it: measured, 42 of 362 accepted steps below
+    $10\,\mathrm{nm}$, 26 of them in the last nanometre at $\Delta t \approx 10^{-8}\,\mathrm{s}$. The
+    cutoff had hidden the same kink at $10^{-8}\,\mathrm{m}$. `stage_growth_rates(generator, stage,
+    start, s_w, s_i)` is the generator verb for a trial stage: a phase present at the start of the
+    step keeps its law through the stage (the linear continuation of $r^2(t)$ the event location
+    needs), a phase already at zero stays frozen. The Langevin schemes, at a fixed step with no
+    controller, are unchanged.
+
+    **Measured.** The parcel glaciation run: **297 accepted steps, 0.050 ms, 35.2 KiB** against
+    343 steps, 0.067 ms and 35.9 KiB before — $13\,\%$ fewer steps, $25\,\%$ faster — with no
+    accepted step below $100\,\mathrm{nm}$ at all: the droplet goes from there to zero in the one
+    located step. The glaciation time moves by $+2.3 \times 10^{-4}\,\mathrm{s}$ on $137.7\,\mathrm{s}$,
+    exactly the time the last $10^{-16}\,\mathrm{m}^2$ of $r^2$ take at the glaciation
+    supersaturation: the crossing now reaches zero rather than stopping short of it. The Langevin
+    golden means move by $0.1\,\%$ for a real reason: the old landing froze any droplet whose $r^2$
+    dipped below $10^{-16}\,\mathrm{m}^2$ although it had not evaporated, and such a droplet now lives
+    and can regrow — the cutoff was killing droplets. Every analytic oracle passes untouched (the
+    $r^2$ law, the warm-cloud closed form, the $\Delta r^2$ invariant, the $\sigma \to 0$ reduction,
+    the retired solvers' statistics); the goldens are re-baselined.
+
+    **What this does not decide.** Whether a completely evaporated droplet may re-form when the
+    supersaturation turns positive again — the model carries a fixed $n_\mathrm{w}$, which reads as
+    a persistent nucleus population — is a physics question the guard `r > 0` answers *no* to, as the
+    cutoff always did. It is now visible as one line and should get its own decision when a warm
+    oscillating case needs it. And when Köhler / kinetic corrections are composed in, the Kelvin
+    term's $a/r$ singularity is physics, regularized by physics — the kinetic factor $r/(r + \ell)$
+    and the dry core — never by a numerical length: $r_\mathrm{min}$ must not come back under a new
+    name. (§2, §5, §9, §12)
 
 ## 14. References
 

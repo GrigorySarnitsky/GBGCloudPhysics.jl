@@ -34,7 +34,7 @@ using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 export ParcelGenerator, LangevinGenerator,
        StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
-       growth_rates, squared_growth_rates, growth_rhs!, growth_rhs_radius!, growth_jacobian, relaxation_rate, noise_amplitude,
+       growth_rates, stage_growth_rates, growth_rhs!, growth_jacobian, relaxation_rate, noise_amplitude,
        estimate_closure, fluctuation_sink!, conditional_sink
 
 
@@ -45,7 +45,7 @@ export ParcelGenerator, LangevinGenerator,
 # The rung-independent part of the compiled conditions: the thermodynamic coefficients at the
 # reference state, the supersaturation-sink Damköhler knobs folded into A_2, the concentrations,
 # the growth laws and rate knobs read off the condensation / deposition edges of the phase graph,
-# the updraft forcing, and the radius cutoff. The conserved invariant s_w_inv is added by each
+# and the updraft forcing. The conserved invariant s_w_inv is added by each
 # generator, since it depends on the rung's initial condition (the spec radius for the parcel, the
 # sampled ensemble for the Langevin rungs).
 function compile_conditions(system::CloudSystem)
@@ -56,7 +56,6 @@ function compile_conditions(system::CloudSystem)
   dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
   p = merge(p, (A_2_w = cond.sink_scale * p.A_2_w, A_2_i = dep.sink_scale * p.A_2_i))  # supersaturation-sink Damköhler knob
   return merge(p, (u_vert = air.u_vert, n_w = system.phases.droplets.n, n_i = system.phases.ice.n,
-    r_min = system.r_min,
     droplet_growth = cond.law, ice_growth = dep.law,
     rate_scale_w = cond.rate_scale, rate_scale_i = dep.rate_scale))
 end
@@ -99,46 +98,30 @@ end
 # supersaturation `s` already includes the local fluctuation. For the bare law this is 2 A_3 s —
 # independent of r, so r² is exactly linear in t at frozen s and the growth carries no stiffness at
 # all; the 1/r² blow-up of the retired log-radius formulation was an artefact of that coordinate
-# (docs/ARCHITECTURE.md decision 22). Growth stops at or below the cutoff radius.
-∂ₜr²(law, rate_scale, A_3, s, r, r_min) = r > r_min ? rate_scale * growth_rate(law, A_3, s, r) : zero(r)
-
-# The derivative of the state itself, ∂ₜ r = (∂ₜ r²)/(2 r) — what the cache deposits and a solution
-# interpolates with. Guarded independently of ∂ₜr² so a frozen particle never divides.
-∂ₜr(law, rate_scale, A_3, s, r, r_min) = r > r_min ? rate_scale * growth_rate(law, A_3, s, r) / (2 * r) : zero(r)
+# (decision 22), and so was the cutoff radius that guarded it (decision 23). A particle that has
+# evaporated completely sits at r = 0 and does not grow again: the one condition here is a modelling
+# statement (nothing is left to grow on), not a length.
+∂ₜr²(law, rate_scale, A_3, s, r) = r > 0 ? rate_scale * growth_rate(law, A_3, s, r) : zero(r)
 
 """
     growth_rates(generator, state, s_w, s_i)
 
-The parcel-mean growth ``\\mathrm{d}r / \\mathrm{d}t = (\\mathrm{d} r^2/\\mathrm{d}t) / (2 r)`` [m/s]
-of the droplet and ice radii held in `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)),
-at the parcel-mean supersaturations `s_w` and `s_i` over water and ice, for the
-[`ParcelGenerator`](@ref) `generator`. Each phase's rate is its edge's `rate_scale` times the
-constitutive [`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate) of its law, and is forced to
-zero once the radius has reached the cutoff ``r_\\text{min}`` (the phase is then evaporated or
-sublimated). Returns the named tuple `(; droplets, ice)` of the two rates.
+The parcel-mean growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] of the droplet and ice radii held in
+`state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), at the parcel-mean
+supersaturations `s_w` and `s_i` over water and ice, for the [`ParcelGenerator`](@ref) `generator`.
+Each phase's rate is its edge's `rate_scale` times the constitutive
+[`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate) of its law — the law itself, in the
+variable it is written in — and is zero for a phase that has evaporated or sublimated completely
+(``r = 0``). Returns the named tuple `(; droplets, ice)` of the two rates.
 
-This is the derivative of the state, which the cache deposits and the solution interpolates with; a
-scheme working in ``r^2`` reads [`squared_growth_rates`](@ref) instead.
+This is the variable every scheme advances the growth in and the derivative the parcel solution
+interpolates with; ``\\mathrm{d}r/\\mathrm{d}t = (\\mathrm{d}r^2/\\mathrm{d}t)/(2r)`` is never formed,
+being singular where a particle vanishes.
 """
 function growth_rates(generator::ParcelGenerator, state::ParcelState, s_w, s_i)
   p = generator.conditions
-  return (droplets = ∂ₜr(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w, p.r_min),
-          ice      = ∂ₜr(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i, p.r_min))
-end
-
-"""
-    squared_growth_rates(generator, state, s_w, s_i)
-
-The parcel-mean growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] of the two phases at `state` and the
-parcel-mean supersaturations `s_w`, `s_i` — [`growth_rates`](@ref) in the variable the parcel scheme
-integrates in, where each phase's rate is its edge's `rate_scale` times the constitutive
-[`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate) itself, with no division. Returns the
-named tuple `(; droplets, ice)`.
-"""
-function squared_growth_rates(generator::ParcelGenerator, state::ParcelState, s_w, s_i)
-  p = generator.conditions
-  return (droplets = ∂ₜr²(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w, p.r_min),
-          ice      = ∂ₜr²(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i, p.r_min))
+  return (droplets = ∂ₜr²(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w),
+          ice      = ∂ₜr²(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i))
 end
 
 # The growth law is linear in the supersaturation — g = 2 A_3 a_3(r) (s − s_K(r)) — so its
@@ -154,21 +137,41 @@ function ∂ᵣgrowth_rate(law::DiffusionalGrowth, A_3, s, r)
   return (growth_rate(law, A_3, s, r + h) - growth_rate(law, A_3, s, r - h)) / (2h)
 end
 
-# One phase's growth f = ∂ₜr² = k g(s, r) (k the edge's rate_scale) differentiated at a state above
-# the cutoff: ∂f/∂s and ∂f/∂r² at fixed s, the latter through ∂r/∂r² = 1/(2r). Below the cutoff
-# f ≡ 0 and so are both. For the bare law ∂f/∂r² vanishes identically — the growth contributes
-# nothing to the Jacobian, which is then the phase relaxation alone.
-function _growth_partials(law, k, A_3, s, r, r_min)
-  r > r_min || return (zero(r), zero(r))
+# One phase's growth f = ∂ₜr² = k g(s, r) (k the edge's rate_scale) differentiated at a state with
+# the phase present: ∂f/∂s and ∂f/∂r² at fixed s, the latter through ∂r/∂r² = 1/(2r). At r = 0 the
+# phase is gone, f ≡ 0 and so are both. For the bare law ∂f/∂r² vanishes identically — the growth
+# contributes nothing to the Jacobian, which is then the phase relaxation alone.
+function _growth_partials(law, k, A_3, s, r)
+  r > 0 || return (zero(r), zero(r))
   ∂s  = k * ∂ₛgrowth_rate(law, A_3, s, r)
   ∂r² = k * ∂ᵣgrowth_rate(law, A_3, s, r) / (2 * r)
   return ∂s, ∂r²
 end
 
 """
+    stage_growth_rates(generator, stage, start, s_w, s_i)
+
+The growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] at a **trial stage** of a step — `stage`, a
+[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) whose radii may have been clipped to zero
+from a negative ``r^2`` the stage proposed — for the step that began at `start`, at the parcel-mean
+supersaturations `s_w`, `s_i`, for the [`ParcelGenerator`](@ref) `generator`. A phase that is
+present at the start of the step keeps its law through the stage even where the stage has
+overshot zero: this is the linear continuation of ``r^2(t)`` past the crossing that lets a scheme
+locate the evaporation as a transversal event, with no kink inside the step. A phase already
+vanished at the start (``r = 0`` in `start`) stays at zero. [`growth_rates`](@ref) is the same law
+on a state, where a vanished phase is frozen. Returns `(; droplets, ice)`.
+"""
+function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState, start::ParcelState, s_w, s_i)
+  p = generator.conditions
+  continued(law, k, A_3, s, r, alive) = alive ? k * growth_rate(law, A_3, s, r) : zero(r)
+  return (droplets = continued(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, stage.r_w, start.r_w > 0),
+          ice      = continued(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, stage.r_i, start.r_i > 0))
+end
+
+"""
     growth_jacobian(generator, state, s_w, s_i)
 
-The Jacobian of the parcel's growth ([`squared_growth_rates`](@ref)) with respect to the scheme's
+The Jacobian of the parcel's growth ([`growth_rates`](@ref)) with respect to the scheme's
 working variable ``(r_\\text{w}^2, r_\\text{i}^2)``, and its explicit time derivative, at `state` (a
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) and the parcel-mean supersaturations `s_w`,
 `s_i`, for the [`ParcelGenerator`](@ref) `generator` — what a linearly-implicit scheme consumes.
@@ -190,8 +193,8 @@ both cubed radii and of ``t`` (the updraft forcing),
 ```
 
 the ``s``-derivative of the law being exact (the law is linear in ``s``) and its ``r``-derivative
-at fixed ``s`` exactly zero for the bare law and a central difference under corrections. A phase at
-or below the cutoff has a zero row.
+at fixed ``s`` exactly zero for the bare law and a central difference under corrections. A phase that
+has vanished (``r = 0``) has a zero row.
 
 In this variable the bare law's diagonal entry is exactly minus the phase relaxation rate,
 ``\\partial f_\\text{w} / \\partial r_\\text{w}^2 = -4\\pi (\\rho_\\text{w}/\\rho_0) A_{2,\\text{w}} A_{3,\\text{w}} n_\\text{w} r_\\text{w} = -1/\\tau_\\text{phase}``,
@@ -203,8 +206,8 @@ activation.
 """
 function growth_jacobian(generator::ParcelGenerator, state::ParcelState, s_w, s_i)
   p = generator.conditions
-  ∂s_w, ∂r²_w = _growth_partials(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w, p.r_min)
-  ∂s_i, ∂r²_i = _growth_partials(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i, p.r_min)
+  ∂s_w, ∂r²_w = _growth_partials(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w)
+  ∂s_i, ∂r²_i = _growth_partials(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i)
   σ_w = -2 * π * p.A_2_w * p.ρ_w / p.ρ_0 * p.n_w * state.r_w      # ∂⟨s_w⟩/∂r_w²
   σ_i = -2 * π * p.A_2_i * p.ρ_i / p.ρ_0 * p.n_i * state.r_i      # ∂⟨s_w⟩/∂r_i²
   forcing = p.A_1 * p.g * p.u_vert                                 # ∂⟨s_w⟩/∂t
@@ -308,32 +311,17 @@ Write into the radius slots of `dstate` the per-particle growth ``\\mathrm{d}r^2
 each at the supersaturation it sees — the parcel means `s_w`, `s_i` plus its own fluctuation
 (``s_\\text{i}' = A_4 s_\\text{w}'`` for ice) — for the [`LangevinGenerator`](@ref) `generator`.
 The shared constitutive law of `Processes` is broadcast over each population, scaled by its edge's
-`rate_scale`, and forced to zero at or below the cutoff ``r_\\text{min}``. `dstate` may be `state`
-itself: the rates are formed elementwise over the radii they read. Returns `dstate`.
+`rate_scale`, and is zero for a particle that has evaporated or sublimated completely (``r = 0``).
+`dstate` may be `state` itself: the rates are formed elementwise over the radii they read. Returns
+`dstate`.
 
 The rate is written in ``r^2``, the variable the Langevin schemes advance the growth in and the one
-the law is linear in; the cache deposits ``\\mathrm{d}r/\\mathrm{d}t`` instead (see
-[`growth_rhs_radius!`](@ref)), the derivative of the state.
+the law is linear in; it is what the cache deposits as `growth_rates(cache)`.
 """
 function growth_rhs!(d::EnsembleState, generator::LangevinGenerator, x::EnsembleState, s_w, s_i)
   p = generator.conditions
-  d.droplets.r .= ∂ₜr².(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r, p.r_min)
-  d.ice.r      .= ∂ₜr².(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r,      p.r_min)
-  return d
-end
-
-"""
-    growth_rhs_radius!(dstate, generator, state, s_w, s_i)
-
-Write into the radius slots of `dstate` the per-particle growth ``\\mathrm{d}r / \\mathrm{d}t`` [m/s]
-— [`growth_rhs!`](@ref) in the state's own variable, ``(\\mathrm{d}r^2/\\mathrm{d}t)/(2r)``. This is
-what a closing deposit stores, so that `growth_rates(cache)` reads as the derivative of the state
-the run advances. Returns `dstate`.
-"""
-function growth_rhs_radius!(d::EnsembleState, generator::LangevinGenerator, x::EnsembleState, s_w, s_i)
-  p = generator.conditions
-  d.droplets.r .= ∂ₜr.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r, p.r_min)
-  d.ice.r      .= ∂ₜr.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r,      p.r_min)
+  d.droplets.r .= ∂ₜr².(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r)
+  d.ice.r      .= ∂ₜr².(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r)
   return d
 end
 
@@ -499,14 +487,14 @@ function fluctuation_sink!(d::EnsembleState, ::LangevinGenerator, x::EnsembleSta
 end
 
 
-# The radius of every particle of a population, zero at or below the cutoff (an evaporated
-# particle contributes no condensation), and the population's two moments the closure needs:
-# ⟨r⟩ and ⟨r s⟩ with s the total supersaturation the particle sees — one fused pass, no temporaries.
-function _radius_moments(radii, fluct, r_min, mean_s, factor)
+# The population's two moments the closure needs: ⟨r⟩ and ⟨r s⟩ with s the total supersaturation
+# the particle sees — one fused pass, no temporaries. An evaporated particle has r = 0 and
+# contributes nothing, by the arithmetic.
+function _radius_moments(radii, fluct, mean_s, factor)
   T = eltype(radii)
   sum_r = zero(T); sum_rs = zero(T)
   @inbounds for i in eachindex(radii, fluct)
-    r = radii[i] > r_min ? radii[i] : zero(T)
+    r = radii[i]
     sum_r += r
     sum_rs += r * (mean_s + factor * fluct[i])
   end
@@ -538,16 +526,16 @@ function conditional_condensation_rates(closure::ConditionalRatesKDE, r_w, r_i, 
   tracers  = Histogram1D(lo, hi, nbins); observe!(tracers, fluct_s_w)
   droplets = Histogram1D(lo, hi, nbins); observe!(droplets, fluct_s_w_w)
   ice      = Histogram1D(lo, hi, nbins); observe!(ice, fluct_s_w_i)
-  r_w_max = maximum(r -> r > p.r_min ? r : zero(T), r_w)
-  r_i_max = maximum(r -> r > p.r_min ? r : zero(T), r_i)
+  r_w_max = T(maximum(r_w))
+  r_i_max = T(maximum(r_i))
   droplets_joint = Histogram2D(lo, hi, nbins, zero(T), max(r_w_max, eps(T)) * (1 + T(1e-3)), 8)
   ice_joint      = Histogram2D(lo, hi, nbins, zero(T), max(r_i_max, eps(T)) * (1 + T(1e-3)), 8)
-  observe_pairs!(droplets_joint, fluct_s_w_w, map(r -> r > p.r_min ? r : zero(T), r_w))
-  observe_pairs!(ice_joint,      fluct_s_w_i, map(r -> r > p.r_min ? r : zero(T), r_i))
+  observe_pairs!(droplets_joint, fluct_s_w_w, r_w)
+  observe_pairs!(ice_joint,      fluct_s_w_i, r_i)
   h_t = T(bandwidth(tracers)); h_w = T(bandwidth(droplets)); h_i = T(bandwidth(ice))
 
-  var"⟨r_w⟩", var"⟨r_w s_w⟩" = _radius_moments(r_w, fluct_s_w_w, p.r_min, mean_s_w, one(T))
-  var"⟨r_i⟩", var"⟨r_i s_i⟩" = _radius_moments(r_i, fluct_s_w_i, p.r_min, mean_s_i, T(p.A_4))
+  var"⟨r_w⟩", var"⟨r_w s_w⟩" = _radius_moments(r_w, fluct_s_w_w, mean_s_w, one(T))
+  var"⟨r_i⟩", var"⟨r_i s_i⟩" = _radius_moments(r_i, fluct_s_w_i, mean_s_i, T(p.A_4))
   prefactor_C_w = 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w
   prefactor_C_i = 4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i
 
@@ -572,12 +560,11 @@ end
 
 # The regression slope ⟨C' s'⟩ / ⟨s'²⟩ of a phase's condensation rate C = pref · r · (⟨s⟩ + factor·s')
 # on its fluctuation, with ⟨s'²⟩ the tracers' variance — one fused pass over the phase, no temporaries.
-function _condensation_slope(radii, fluct, r_min, mean_s, factor, pref, variance)
+function _condensation_slope(radii, fluct, mean_s, factor, pref, variance)
   T = eltype(radii)
   sum_C = zero(T); sum_Cs = zero(T); sum_s = zero(T)
   @inbounds for i in eachindex(radii, fluct)
-    r = radii[i] > r_min ? radii[i] : zero(T)
-    C = pref * r * (mean_s + factor * fluct[i])
+    C = pref * radii[i] * (mean_s + factor * fluct[i])
     sum_C += C; sum_Cs += C * fluct[i]; sum_s += fluct[i]
   end
   N = length(radii)
@@ -588,8 +575,8 @@ end
 # ⟨C' s_w'⟩ / ⟨s_w'²⟩ used by the fast condensation model.
 function linear_conditional_condensation_rate_factors(r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p)
   var"⟨s_w'²⟩" = var(fluct_s_w)
-  slope_w = _condensation_slope(r_w, fluct_s_w_w, p.r_min, mean_s_w, one(mean_s_w), 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w, var"⟨s_w'²⟩")
-  slope_i = _condensation_slope(r_i, fluct_s_w_i, p.r_min, mean_s_i, p.A_4,            4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i, var"⟨s_w'²⟩")
+  slope_w = _condensation_slope(r_w, fluct_s_w_w, mean_s_w, one(mean_s_w), 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w, var"⟨s_w'²⟩")
+  slope_i = _condensation_slope(r_i, fluct_s_w_i, mean_s_i, p.A_4,            4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i, var"⟨s_w'²⟩")
   return slope_w, slope_i
 end
 
