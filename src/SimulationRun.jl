@@ -319,7 +319,7 @@ Solve the parcel model for `system` — [`Simulation`](@ref) assembled with thes
 [`run!`](@ref) under a recording observation. `stop_condition` is `:glaciation` (the default:
 [`GlaciationCriterion`](@ref)`(; t_max)`, the run landing on the droplets' complete evaporation exactly)
 or `:t_max` (run to `t_max` [s], landing on it exactly, any evaporation on the way located
-and the phase frozen there). Every accepted step is recorded. Returns a
+and that phase left at zero). Every accepted step is recorded. Returns a
 [`ParcelSolution`](@ref GBGCloudPhysics.ParcelModels.ParcelSolution).
 """
 function simulate(model::ParcelModel, system::CloudSystem; stop_condition = :glaciation, t_max = 1e6,

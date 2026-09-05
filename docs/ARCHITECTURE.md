@@ -471,7 +471,7 @@ proceeds in three stages, and the three are three modules' business, not one fun
    decision on observables, never a run option** — a time budget compares `current_time` against
    a target (and `t_stop` lands the run on it exactly), a step budget compares `current_step`,
    glaciation is the packaged `GlaciationCriterion`, the *same* criterion on every rung, read off
-   each rung's own state (the parcel's mean droplet, or every sampled droplet, at the cutoff). The
+   each rung's own state (the parcel's mean droplet, or every sampled droplet, at zero). The
    0-D rungs' `simulate` methods are this loop under a recording observation, returning the
    callable, interpolating `Solution` objects. The *same* observation — mean radius, the
    **glaciation time** $\tau_\mathrm{gl}$ (when the parcel finishes freezing), and later the
