@@ -25,10 +25,18 @@ jobs:
           - '1.12'   # the package's minimum (compat floor, the fleet's)
           - '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v6
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
+      # GBGStreamingStatistics is a PRIVATE dependency in a separate repo, which the default
+      # GITHUB_TOKEN cannot read. Provide a (fine-grained) PAT with read access to
+      # GBGStreamingStatistics.jl as the repo secret GBG_DEPS_TOKEN; this rewrites the clone URL to
+      # authenticate with it. The same pattern as GBGIsotropicTurbulence's workflows.
+      - name: Authenticate the private dependency
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.GBG_DEPS_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1

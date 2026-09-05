@@ -23,13 +23,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: julia-actions/setup-julia@v2
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
 
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
+
+      # GBGStreamingStatistics is a PRIVATE dependency in a separate repo, which the default
+      # GITHUB_TOKEN cannot read. Provide a (fine-grained) PAT with read access to
+      # GBGStreamingStatistics.jl as the repo secret GBG_DEPS_TOKEN; this rewrites the clone URL to
+      # authenticate with it. The same pattern as GBGIsotropicTurbulence's docs workflow.
+      - name: Authenticate the private dependency
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.GBG_DEPS_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
       - name: Install doc environment
         run: |
