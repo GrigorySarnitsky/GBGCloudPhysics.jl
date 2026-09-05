@@ -39,14 +39,10 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${{ secrets.GBG_DEPS_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
+      # docs/Project.toml declares the package (by path) and GBGStreamingStatistics (by URL) under
+      # [sources], so a plain instantiate resolves both.
       - name: Install doc environment
-        run: |
-          julia --color=yes --project=docs -e '
-            using Pkg;
-            Pkg.add(url="https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl");
-            Pkg.develop(PackageSpec(path=pwd()));
-            Pkg.instantiate();
-          '
+        run: julia --color=yes --project=docs -e 'using Pkg; Pkg.instantiate()'
 
       - name: Build and deploy docs
         env:

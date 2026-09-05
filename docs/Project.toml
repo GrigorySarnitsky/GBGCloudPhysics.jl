@@ -1,3 +1,11 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 GBGCloudPhysics = "0b9f5974-e29c-4e73-a6be-bb200b0662d8"
+GBGStreamingStatistics = "f7630e6d-3fe9-47a8-b85f-33b009215466"
+
+# The docs environment resolves the package itself from the parent directory and the unregistered
+# GBGStreamingStatistics from its repository, so `Pkg.instantiate()` alone builds it — locally and
+# in the docs workflow — with no develop/add step to make and revert.
+[sources]
+GBGCloudPhysics = {path = ".."}
+GBGStreamingStatistics = {url = "https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl"}
