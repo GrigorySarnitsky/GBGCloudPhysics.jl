@@ -18,19 +18,42 @@ derived from the scheme's schedule, so they follow the solver options. See `docs
   [`tracer_variance`](@ref), [`growth_jacobian`](@ref) — the checked reads of the deposited
   per-particle rates, the closure estimate, the tracer variance, and the parcel's Jacobian.
 - [`state_modified!`](@ref) — announce a mutation of the state made outside the iteration.
+
+The cache never computes: it is dated storage below the generator. A constructor allocates every
+slot at "never deposited"; the producers fill the slots through this module's stampers, and the
+verb that closes an iteration — `deposit!`, which evaluates the generator at the new state — lives
+with the producer, in `Generator`, as IT homes it with the scheme. The run seeds a fresh cache with
+that deposit at construction.
 """
 module Cache
 
-using Statistics: var
-
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius
-using ..Observables: mean_s_w_from_cubed_radii
-import ..Generator: growth_rates, growth_jacobian
-using ..Generator: ParcelGenerator, LangevinGenerator, growth_rhs!, estimate_closure, fluctuation_sink!
 
 export EnsembleCache, ParcelCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
        growth_jacobian, state_modified!
+
+# The two generics shared with the generator, homed here in the lower module (the one-generic
+# rule: the same name reads the deposited value off a cache and evaluates it on a state through a
+# generator; `Generator` extends them). The cache never computes either.
+"""
+    growth_rates(cache)
+    growth_rates(generator, state, s_w, s_i)
+
+The growth ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s]: read off a cache at the current epoch (the checked
+read below), or evaluated on a state by a generator (see `GBGCloudPhysics.Generator`). One generic,
+two homes, the same quantity.
+"""
+function growth_rates end
+
+"""
+    growth_jacobian(cache)
+    growth_jacobian(generator, state, s_w, s_i)
+
+The parcel growth's Jacobian and explicit time derivative: read off a [`ParcelCache`](@ref) at the
+current epoch, or evaluated on a state by a `ParcelGenerator` (see `GBGCloudPhysics.Generator`).
+"""
+function growth_jacobian end
 
 
 # Epoch sentinels: a slot's epoch is the counter value it was deposited at; the sentinels mark the
@@ -40,13 +63,15 @@ const SCRATCH = -1
 
 
 """
-    EnsembleCache(state, generator, t)
+    EnsembleCache(state; closure = nothing)
 
-The observables cache of a Langevin rung, built on the initial `state` (an
-[`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState)) and its
-[`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator) at time `t` [s] — the
-construction *is* the seeding deposit, so the first iteration finds the initial instant's
-observables and every slot's type is fixed by what the generator produces.
+The observables cache of a Langevin rung, allocated for the `state` (an
+[`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState)): every slot sized from the state and
+marked never deposited. `closure` is the **prototype** of the closure slot — a value of the type the
+generator's closure estimate has (`closure_slot(generator, state)` in `Generator` builds an empty
+one), or `nothing` on the stationary rung — it fixes the slot's type and is never read. The run
+seeds the cache with `deposit!(cache, state, generator, t)` (in `Generator`) right after
+construction; a read before that throws "never deposited".
 
 The contents are derived from the schedule, not declared. An observable is cached exactly when it is
 a function of the state at one instant, some component of the iteration computes it anyway, it is
@@ -104,23 +129,14 @@ mutable struct EnsembleCache{T, W, I, C, D}
   epoch         :: Int
 end
 
-function EnsembleCache(state::EnsembleState, generator::LangevinGenerator, t)
+function EnsembleCache(state::EnsembleState; closure = nothing)
   T = eltype(state.droplets.r)
   growth_w, growth_i = similar(state.droplets.r), similar(state.ice.r)
   drift = state.tracers === nothing ? nothing :
     (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
      tracers = similar(state.tracers.fluct_s_w))
-  # The seeding deposit runs the producers once here, so the closure slot's type is the type the
-  # generator actually produces and the first iteration finds every slot current.
-  r_w_cubed, r_i_cubed = mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r)
-  s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, generator.conditions)
-  s_i = mean_s_i(s_w, generator.conditions)
-  closure = estimate_closure(generator, state, s_w, s_i)
-  cache = EnsembleCache(T(s_w), T(s_i), T(r_w_cubed), T(r_i_cubed), T(NaN),
-                        growth_w, growth_i, closure, drift,
-                        NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
-  deposit!(cache, state, generator, t)
-  return cache
+  return EnsembleCache(T(NaN), T(NaN), T(NaN), T(NaN), T(NaN), growth_w, growth_i, closure, drift,
+                       NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
 end
 
 
@@ -215,55 +231,28 @@ end
 # ————————————————————————————————————————————————————————————————————————————————————————————
 # The producers' side.
 
-# Take the closure slot as the scheme's mid-iteration scratch (its epoch goes to SCRATCH).
+# A producer takes a slot's registers to write into (its epoch goes to SCRATCH: reads throw until
+# the matching stamper dates it), then stamps it at the current epoch. The cache does none of the
+# computing; `deposit!` in `Generator` is the one orchestration of these, at an iteration's close,
+# and the scheme takes the closure and drift slots as its mid-iteration scratch.
+take_growth!(cache::EnsembleCache)  = (cache.growth_epoch = SCRATCH; (droplets = cache.growth_rate_w, ice = cache.growth_rate_i))
 take_closure!(cache::EnsembleCache) = (cache.closure_epoch = SCRATCH; cache.closure)
-# Take the drift slots as scratch for the scheme's corrector.
-take_drift!(cache::EnsembleCache) = (cache.drift_epoch = SCRATCH; cache.fluctuation_drift)
+take_drift!(cache::EnsembleCache)   = (cache.drift_epoch = SCRATCH; cache.fluctuation_drift)
+
+deposit_growth!(cache::EnsembleCache) = (cache.growth_epoch = cache.epoch; cache)
+deposit_closure!(cache::EnsembleCache, closure) = (cache.closure = closure; cache.closure_epoch = cache.epoch; cache)
+deposit_drift!(cache::EnsembleCache) = (cache.drift_epoch = cache.epoch; cache)
+function deposit_numbers!(cache::EnsembleCache{T}, mean_s_w, mean_s_i, mean_r_w_cubed, mean_r_i_cubed, tracer_variance) where {T}
+  cache.mean_s_w, cache.mean_s_i = T(mean_s_w), T(mean_s_i)
+  cache.mean_r_w_cubed, cache.mean_r_i_cubed = T(mean_r_w_cubed), T(mean_r_i_cubed)
+  cache.tracer_variance = T(tracer_variance)
+  cache.numbers_epoch = cache.epoch
+  return cache
+end
 
 # The run's own advance: the step completed, so every slot is stale until the closing deposit.
 advance_epoch!(cache::EnsembleCache) = (cache.epoch += 1; cache)
 
-# Views that let the generator's verbs write straight into the cache's registers.
-_growth_view(cache::EnsembleCache) =
-  EnsembleState(PhaseSamples(cache.growth_rate_w, nothing), PhaseSamples(cache.growth_rate_i, nothing), nothing)
-_drift_view(drift) =
-  EnsembleState(PhaseSamples(nothing, drift.droplets), PhaseSamples(nothing, drift.ice), TracerSamples(drift.tracers))
-
-"""
-    deposit!(cache, state, generator, t)
-
-Close an iteration: compute every observable the schedule leaves at its end from the `state` the
-step has just produced — the mean cubed radii and supersaturations at time `t`, the per-particle
-growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the
-per-particle drift — write them into the [`EnsembleCache`](@ref) `cache`'s slots, and record each at
-the current epoch. Every recovery is work the next step's first stage would have done anyway, so
-closing the iteration costs nothing beyond the last one of a run.
-
-The `Simulation` of a run makes the seeding deposit at construction and the closing deposit after
-every step; a hand-run loop calls this after each `step!`, and after any out-of-band mutation it
-announced with [`state_modified!`](@ref).
-
-Returns `cache`.
-"""
-function deposit!(cache::EnsembleCache{T}, state::EnsembleState, generator::LangevinGenerator, t) where {T}
-  p = generator.conditions
-  r_w_cubed, r_i_cubed = mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r)
-  s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p)
-  s_i = mean_s_i(s_w, p)
-  cache.mean_r_w_cubed, cache.mean_r_i_cubed = T(r_w_cubed), T(r_i_cubed)
-  cache.mean_s_w, cache.mean_s_i = T(s_w), T(s_i)
-  cache.tracer_variance = state.tracers === nothing ? T(NaN) : T(var(state.tracers.fluct_s_w))
-  cache.numbers_epoch = cache.epoch
-  growth_rhs!(_growth_view(cache), generator, state, s_w, s_i)
-  cache.growth_epoch = cache.epoch
-  cache.closure = estimate_closure(generator, state, s_w, s_i)
-  cache.closure_epoch = cache.epoch
-  if cache.fluctuation_drift !== nothing
-    fluctuation_sink!(_drift_view(cache.fluctuation_drift), generator, state, cache.closure)
-    cache.drift_epoch = cache.epoch
-  end
-  return cache
-end
 
 # The deposit-completeness check: every slot the configuration carries must sit at the current
 # epoch when an iteration closes — a throw here names a scheduling bug at its source.
@@ -284,12 +273,11 @@ end
 #####################################################
 
 """
-    ParcelCache(state, generator, t)
+    ParcelCache(state)
 
-The observables cache of the parcel rung, built on the initial `state` (a
-[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) and its
-[`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator) at time `t` [s] — the
-construction is the seeding deposit. Its slots, on [`EnsembleCache`](@ref)'s terms (deposited at the
+The observables cache of the parcel rung, allocated for the `state` (a
+[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) with every slot never deposited; the run
+seeds it with `deposit!(cache, state, generator, t)` (in `Generator`) at construction. Its slots, on [`EnsembleCache`](@ref)'s terms (deposited at the
 iteration's close, read or thrown, never recomputed): the parcel-mean supersaturations
 ``\\langle s_\\text{w} \\rangle``, ``\\langle s_\\text{i} \\rangle``; the growth rates
 ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the two phases (the right-hand side at the stored instant — the
@@ -301,7 +289,7 @@ with the explicit time derivative, which a linearly-implicit scheme forms at its
 # Fields
 - `mean_s_w`, `mean_s_i` — the deposited means, dated by `numbers_epoch`.
 - `growth_rate_w`, `growth_rate_i` — the deposited rates, dated by `growth_epoch`.
-- `jacobian` — the named tuple `growth_jacobian` returns, dated by `jacobian_epoch`.
+- `jacobian` — the named tuple `growth_jacobian` returns (zeros until the seeding deposit), dated by `jacobian_epoch`.
 - `epoch` — the counter, advanced by every completed step and by [`state_modified!`](@ref).
 """
 mutable struct ParcelCache{T, J}
@@ -316,13 +304,10 @@ mutable struct ParcelCache{T, J}
   epoch          :: Int
 end
 
-function ParcelCache(state::ParcelState{T}, generator::ParcelGenerator, t) where {T}
-  s_w = mean_s_w(state, t, generator.conditions)
-  s_i = mean_s_i(s_w, generator.conditions)
-  cache = ParcelCache(T(s_w), T(s_i), zero(T), zero(T), growth_jacobian(generator, state, s_w, s_i),
-                      NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
-  deposit!(cache, state, generator, t)
-  return cache
+function ParcelCache(state::ParcelState{T}) where {T}
+  z = zero(T)
+  jacobian = (ww = z, wi = z, iw = z, ii = z, dt_w = z, dt_i = z)
+  return ParcelCache(T(NaN), T(NaN), z, z, jacobian, NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
 end
 
 mean_s_w(cache::ParcelCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_w)
@@ -339,7 +324,7 @@ end
 
 The Jacobian and explicit time derivative of the parcel's growth at the current epoch — the named
 tuple `(; ww, wi, iw, ii, dt_w, dt_i)` of
-[`growth_jacobian`](@ref GBGCloudPhysics.Generator.growth_jacobian) — the checked read of the
+[`growth_jacobian`](@ref GBGCloudPhysics.Cache.growth_jacobian) — the checked read of the
 [`ParcelCache`](@ref) `cache`'s Jacobian slot, deposited at the iteration's close for the next step's
 first stage.
 """
@@ -350,18 +335,18 @@ end
 
 advance_epoch!(cache::ParcelCache) = (cache.epoch += 1; cache)
 
-function deposit!(cache::ParcelCache{T}, state::ParcelState, generator::ParcelGenerator, t) where {T}
-  s_w = mean_s_w(state, t, generator.conditions)
-  s_i = mean_s_i(s_w, generator.conditions)
-  cache.mean_s_w, cache.mean_s_i = T(s_w), T(s_i)
+# The parcel cache's stampers: value slots, each dated as it is written.
+function deposit_numbers!(cache::ParcelCache{T}, mean_s_w, mean_s_i) where {T}
+  cache.mean_s_w, cache.mean_s_i = T(mean_s_w), T(mean_s_i)
   cache.numbers_epoch = cache.epoch
-  rates = growth_rates(generator, state, s_w, s_i)
-  cache.growth_rate_w, cache.growth_rate_i = T(rates.droplets), T(rates.ice)
-  cache.growth_epoch = cache.epoch
-  cache.jacobian = growth_jacobian(generator, state, s_w, s_i)
-  cache.jacobian_epoch = cache.epoch
   return cache
 end
+function deposit_growth!(cache::ParcelCache{T}, rates) where {T}
+  cache.growth_rate_w, cache.growth_rate_i = T(rates.droplets), T(rates.ice)
+  cache.growth_epoch = cache.epoch
+  return cache
+end
+deposit_jacobian!(cache::ParcelCache, jacobian) = (cache.jacobian = jacobian; cache.jacobian_epoch = cache.epoch; cache)
 
 function check_deposits(cache::ParcelCache)
   cache.numbers_epoch == cache.epoch ||
@@ -382,7 +367,7 @@ state_modified!(cache::ParcelCache) = advance_epoch!(cache)
 Announce that the state was changed outside the iteration (a re-seeded ensemble, any direct write
 to the state's arrays). Advances the epoch of `cache` (an [`EnsembleCache`](@ref) or a
 [`ParcelCache`](@ref)), so every cached
-observable is stale and reads throw until the next [`deposit!`](@ref) — the interval belongs to
+observable is stale and reads throw until the next `deposit!` (in `Generator`) — the interval belongs to
 whoever made the change. The run's own `step!` advances the epoch itself. Returns `cache`.
 """
 state_modified!(cache::EnsembleCache) = advance_epoch!(cache)

@@ -28,7 +28,7 @@ activation when one is composed in.
 - [`step!`](@ref), [`step`](@ref) — advance the state one timestep.
 - [`StepController`](@ref), [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
   control of the parcel: the tolerance-weighted error norm, the PI controller, and the first step.
-- [`deposit!`](@ref GBGCloudPhysics.Cache.deposit!) — close the iteration (in `Cache`).
+- [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — close the iteration (in `Cache`).
 """
 module Propagator
 
@@ -201,7 +201,7 @@ supersaturations, the growth rates, the sink, the tracer variance — from `cach
 previous iteration's closing deposit; nothing is recomputed), evaluates any later stage through the
 generator protocol, and advances the cache's epoch when it completes. A step alone leaves the cache
 mid-iteration: the caller closes the iteration with
-[`deposit!`](@ref GBGCloudPhysics.Cache.deposit!) — a hand-run loop is `step!` then `deposit!`.
+[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — a hand-run loop is `step!` then `deposit!`.
 
 Returns `state`.
 """
@@ -299,9 +299,9 @@ The Rosenbrock-W method ROS34PW1a of Rang & Angermann (2005,
 [*New Rosenbrock W-methods of order 3 for partial differential algebraic equations of index 1*](https://doi.org/10.1007/s10543-005-0035-y),
 *BIT Numer. Math.* **45**, 761–787) — four stages, order 3, with an embedded order-2 estimate for
 step control — the parcel rung's scheme. It is linearly implicit: with ``\\boldsymbol{f}`` the
-growth ([`growth_rates`](@ref GBGCloudPhysics.Generator.growth_rates)), ``\\boldsymbol{J}`` its
+growth ([`growth_rates`](@ref GBGCloudPhysics.Cache.growth_rates)), ``\\boldsymbol{J}`` its
 Jacobian and ``\\partial_t \\boldsymbol{f}`` its explicit time derivative at the start of the step
-(both from [`growth_jacobian`](@ref GBGCloudPhysics.Generator.growth_jacobian), read from the
+(both from [`growth_jacobian`](@ref GBGCloudPhysics.Cache.growth_jacobian), read from the
 cache), each stage ``i = 1, \\dots, 4`` solves the ``2\\times2`` system
 
 ```math
@@ -375,7 +375,7 @@ reconstruct the mean supersaturations and evaluate the growth through the genera
 
 The record is immutable, so this is a pure step: the caller replaces its state and, on acceptance,
 advances the cache's epoch and closes the iteration with
-[`deposit!`](@ref GBGCloudPhysics.Cache.deposit!) — a rejected step leaves the cache current at
+[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — a rejected step leaves the cache current at
 ``t_n``, as it should.
 """
 function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,

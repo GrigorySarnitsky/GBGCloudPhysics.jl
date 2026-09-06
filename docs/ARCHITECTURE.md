@@ -174,8 +174,8 @@ The package is four layers; each depends only on those above it in this table.
 | **`Systems`** | The declarative physical scenario: the phases and the processes that exchange water between them, the reference state, the environment. Representation-independent — what the user specifies. |
 | **`State`** | The evolving state a rung advances, as a bare record with every operation external: `ParcelState` (the parcel means) and `EnsembleState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). |
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). |
-| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol: the growth of the radii, the drift of the fluctuations, their linear relaxation rate, the noise amplitude. A scheme does stage arithmetic over these verbs and never assembles the physics itself (§9). |
-| **`Cache`** | The observables cache of a run (`EnsembleCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. A slot is its producer's register; a read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
+| **`Cache`** | The observables cache of a run (`EnsembleCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
+| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol: the growth of the radii, the drift of the fluctuations, their linear relaxation rate, the noise amplitude. A scheme does stage arithmetic over these verbs and never assembles the physics itself (§9). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable record: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
 | **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES` — the rung types and their solution types (with the interpolation a solution offers; the parcel's event location at the cutoff). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
 | **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; the rungs' `simulate` methods are sugar — a recording observation over the cache (§9). |
@@ -426,9 +426,9 @@ proceeds in three stages, and the three are three modules' business, not one fun
    parcel, `growth_jacobian`; `relaxation_rate`; on the nonstationary rung `estimate_closure` and
    `fluctuation_sink!`; `noise_amplitude`. The user never writes either. The generator is reified so
    that a scheme can only *consume* the physics through the protocol, evaluating every right-hand side
-   at one stage state; it can never assemble one from a mismatched intermediate. The construction
-   ends with the **seeding deposit** into the `Cache`, so the first observation finds the initial
-   instant's observables.
+   at one stage state; it can never assemble one from a mismatched intermediate. The run's
+   construction ends with the **seeding deposit** — `deposit!`, the generator's closing verb, into
+   a freshly allocated `Cache` — so the first observation finds the initial instant's observables.
 2. **Integrate.** Time-stepping, by rung:
    - **The Langevin rungs** advance with a `Propagator` scheme of the **exponential family**
      (decision 17): the fluctuations' linear relaxation at rate $\lambda < 0$ — an Ornstein–Uhlenbeck
@@ -985,6 +985,47 @@ them.*
     term's $a/r$ singularity is physics, regularized by physics — the kinetic factor $r/(r + \ell)$
     and the dry core — never by a numerical length: $r_\mathrm{min}$ must not come back under a new
     name. (§2, §5, §9, §12)
+
+24. **The cache moves below the generator; `deposit!` moves to the producer.** IT's `Cache` is
+    dated storage that imports nothing above `Observables`; the verb that fills it, `deposit!`,
+    lives with the producer (`Propagator`, since it needs the scheme's scratch); the constructor
+    allocates slots at "never deposited" and `Simulation` seeds. CP's `Cache` had `using`ed
+    `Generator`, evaluated the right-hand side and the closure inside its own `deposit!`, and
+    deposited from its constructors — the cache was a producer sitting *above* the generator, the
+    include order inverted against IT's, and the study's claim "include order mirrors IT's" false
+    (the fidelity audit of 2026-09-04, theme T3: findings H1, R-C, P7, C3, C15).
+
+    **The change.** `Cache` is included before `Generator` and names nothing of it — the include
+    order itself now makes a cache that computes unwritable, and a test pins it. `ParcelCache(state)`
+    and `EnsembleCache(state; closure)` allocate every slot at "never deposited"; `closure` is a
+    prototype value that types the closure slot (`closure_slot(generator, state)` builds an empty
+    estimate of exactly the type `estimate_closure` returns — unit boxes, zero tables, computed from
+    nothing). Producers fill slots through unexported stampers — `take_growth!` / `deposit_growth!`,
+    `deposit_numbers!`, `deposit_closure!`, `take_drift!` / `deposit_drift!`, `deposit_jacobian!` —
+    each dating its slot at the current epoch, on IT's `take_*!` / `deposit_*!` pattern. `deposit!`
+    — the one orchestration of those, at an iteration's close — lives in `Generator`: the producer
+    of everything deposited (the means through `Observables`, the rates, the Jacobian, the closure,
+    the sink). It needs no scheme scratch here, so it sits one module below IT's home for it, with
+    the same rationale: with the producer, never in the store. `Simulation` makes the seeding
+    deposit (`deposit!(EnsembleCache(state; closure = closure_slot(…)), state, generator, 0.0)`); a
+    read before it throws "never deposited", which is now a state a cache can actually be in. The
+    shared generics `growth_rates` / `growth_jacobian` — one name reading the deposited value off a
+    cache or evaluating it on a state through a generator — are homed in `Cache`, the lower module,
+    and extended by `Generator`: IT's one-generic rule (its decision 46) with the generic where IT
+    puts it. The double evaluation `ParcelCache`'s constructor did (means and Jacobian computed, then
+    the deposit computing them again) is gone with the constructor's work.
+
+    **Measured.** No cost: the parcel glaciation run is 297 accepted steps, 0.050 ms, 35.2 KiB — the
+    figures of decision 23 to the digit — and every golden and oracle passes unchanged; the change is
+    a boundary, not an algorithm. Include order: `Thermodynamics → Processes → Systems → State →
+    Observables → Cache → Generator → Propagator → ParcelModels → StatisticalModels → SimulationRun`.
+
+    **What it does not do.** The closure estimate is still allocated afresh at every stage
+    (`estimate_closure` returns a new object), so the closure slot is a value the deposit replaces
+    rather than a register the producer computes into — the audit's H8, waiting on resettable
+    summaries in GBGStreamingStatistics. And the scheme still reconstructs the mean supersaturations
+    itself at its later stages (audit theme T2), which the whole-RHS protocol will absorb next.
+    (§4, §9)
 
 ## 14. References
 

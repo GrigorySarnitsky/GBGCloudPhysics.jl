@@ -27,8 +27,8 @@ using .Systems: ReferenceState, Phase, GasPhase, CondensedPhase,
 
 include("State.jl")
 include("Observables.jl")
-include("Generator.jl")
 include("Cache.jl")
+include("Generator.jl")
 include("Propagator.jl")
 using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34
 

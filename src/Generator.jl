@@ -15,7 +15,11 @@ parameters) behind a small verb protocol a scheme consumes:
 - [`estimate_closure`](@ref), [`fluctuation_sink!`](@ref), [`conditional_sink`](@ref) — on the
   nonstationary rung, the conditional condensation-rate closure estimated from the ensemble at a
   stage state, and the sink it puts on every particle's fluctuation;
-- [`noise_amplitude`](@ref) — the diffusion coefficient of the fluctuation channel.
+- [`noise_amplitude`](@ref) — the diffusion coefficient of the fluctuation channel;
+- [`deposit!`](@ref) — close an iteration: evaluate the generator at the new state and stamp the
+  cache's slots. The cache (`Cache`, below this module) is dated storage that never computes; the
+  verb that fills it lives here, with the producer, and the run seeds a fresh cache with it.
+  [`closure_slot`](@ref) builds the empty prototype that types a fresh cache's closure slot.
 
 A scheme does only stage arithmetic over these verbs and never assembles the physics itself; the
 verbs read the state through the `State` records and the mean supersaturations through
@@ -30,12 +34,16 @@ using ..Thermodynamics: thermodynamic_parameters
 using ..Processes: DiffusionalGrowth, growth_rate
 using ..Systems: CloudSystem, process_onto
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
+using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii
+import ..Cache: growth_rates, growth_jacobian
+using ..Cache: EnsembleCache, ParcelCache, take_growth!, take_drift!, deposit_growth!, deposit_closure!, deposit_drift!,
+               deposit_numbers!, deposit_jacobian!
 
 export ParcelGenerator, LangevinGenerator,
        StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_rhs!, growth_jacobian, relaxation_rate, noise_amplitude,
-       estimate_closure, fluctuation_sink!, conditional_sink
+       estimate_closure, fluctuation_sink!, conditional_sink, deposit!, closure_slot
 
 
 #####################################################
@@ -352,6 +360,89 @@ noise_amplitude(generator::LangevinGenerator{<:Any, StationaryFluctuations}, tra
   √(2 * generator.conditions.σ_s_w^2 / generator.conditions.τ_s_w)
 noise_amplitude(generator::LangevinGenerator, tracer_variance) =
   √(2 * tracer_variance / generator.conditions.τ_s_w)
+
+
+
+#####################################################
+#      Closing an iteration: the deposit           #
+#####################################################
+
+"""
+    deposit!(cache, state, generator, t)
+
+Close an iteration: compute every observable the schedule leaves at its end from the `state` the
+step has just produced — the mean cubed radii and supersaturations at time `t`, the per-particle
+growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the
+per-particle drift — write them into the [`EnsembleCache`](@ref) `cache`'s slots, and record each at
+the current epoch. Every recovery is work the next step's first stage would have done anyway, so
+closing the iteration costs nothing beyond the last one of a run.
+
+The `Simulation` of a run makes the seeding deposit at construction and the closing deposit after
+every step; a hand-run loop calls this after each `step!`, and after any out-of-band mutation it
+announced with [`state_modified!`](@ref GBGCloudPhysics.Cache.state_modified!).
+
+Returns `cache`.
+"""
+function deposit!(cache::EnsembleCache, state::EnsembleState, generator::LangevinGenerator, t)
+  p = generator.conditions
+  r_w_cubed, r_i_cubed = mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r)
+  s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p)
+  s_i = mean_s_i(s_w, p)
+  deposit_numbers!(cache, s_w, s_i, r_w_cubed, r_i_cubed, state.tracers === nothing ? NaN : var(state.tracers.fluct_s_w))
+  g = take_growth!(cache)
+  growth_rhs!(EnsembleState(PhaseSamples(g.droplets, nothing), PhaseSamples(g.ice, nothing), nothing), generator, state, s_w, s_i)
+  deposit_growth!(cache)
+  closure = estimate_closure(generator, state, s_w, s_i)
+  deposit_closure!(cache, closure)
+  if state.tracers !== nothing
+    d = take_drift!(cache)
+    fluctuation_sink!(EnsembleState(PhaseSamples(nothing, d.droplets), PhaseSamples(nothing, d.ice), TracerSamples(d.tracers)),
+                      generator, state, closure)
+    deposit_drift!(cache)
+  end
+  return cache
+end
+
+function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGenerator, t)
+  p = generator.conditions
+  s_w = mean_s_w(state, t, p)
+  s_i = mean_s_i(s_w, p)
+  deposit_numbers!(cache, s_w, s_i)
+  deposit_growth!(cache, growth_rates(generator, state, s_w, s_i))
+  deposit_jacobian!(cache, growth_jacobian(generator, state, s_w, s_i))
+  return cache
+end
+
+"""
+    closure_slot(generator, state)
+
+An **empty prototype** of the closure estimate the [`LangevinGenerator`](@ref) `generator` produces
+for ensembles shaped like `state` — a value of exactly the type [`estimate_closure`](@ref) returns,
+with unit boxes and zero tables, computed from nothing — for typing the closure slot of a fresh
+[`EnsembleCache`](@ref GBGCloudPhysics.Cache.EnsembleCache) (`EnsembleCache(state; closure = closure_slot(generator, state))`).
+The slot is never read before the seeding [`deposit!`](@ref) replaces it. `nothing` under
+[`StationaryFluctuations`](@ref), which carries no closure.
+"""
+function closure_slot end
+
+closure_slot(::LangevinGenerator{<:Any, StationaryFluctuations}, ::EnsembleState) = nothing
+
+function closure_slot(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::EnsembleState)
+  p, c = generator.conditions, generator.closure
+  T = promote_type(eltype(x.tracers.fluct_s_w), typeof(p.A_2_w))
+  lo, hi = -one(T), one(T)
+  fluctuations() = Histogram1D(lo, hi, c.bins)
+  joint() = Histogram2D(lo, hi, c.bins, zero(T), one(T), 8)
+  grid = range(lo, hi, length = c.query_points)
+  return KDEConditionalRates(fluctuations(), fluctuations(), fluctuations(), joint(), joint(), one(T), one(T), one(T),
+                             grid, zeros(T, c.query_points), zeros(T, c.query_points), T(p.A_2_w), T(p.A_2_i))
+end
+
+function closure_slot(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::EnsembleState)
+  p = generator.conditions
+  return LinearConditionalRates(promote(zero(eltype(x.droplets.r)), zero(eltype(x.tracers.fluct_s_w)), p.A_2_w, p.A_2_i)...)
+end
+
 
 
 #####################################################

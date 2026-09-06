@@ -1,8 +1,8 @@
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
-                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian
-using GBGCloudPhysics.Cache: EnsembleCache, ParcelCache, deposit!, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
+                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, closure_slot
+using GBGCloudPhysics.Cache: EnsembleCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance, state_modified!
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, step,
@@ -28,13 +28,24 @@ function assemble(scheme; N = 1000, σ_s_w = σ, rng = MersenneTwister(1))
   r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
   state = EnsembleState(PhaseSamples(r_w, σ_s_w * randn(rng, N)), PhaseSamples(r_i, σ_s_w * randn(rng, N)), nothing)
   generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i; σ_s_w, τ_s_w = τ)
-  cache = EnsembleCache(state, generator, 0.0)
+  cache = deposit!(EnsembleCache(state), state, generator, 0.0)          # the run's seeding deposit
   return state, generator, cache, allocate_buffers(scheme, state)
 end
 
 struct NoSuchScheme <: AbstractIntegrator end
 
 @testset "Propagator" begin
+  # The cache is dated storage below the generator (decision 24): it is included before `Generator`
+  # and names nothing of it, so the include order itself makes a cache that computes unwritable.
+  @testset "the cache sits below the generator and does not compute" begin
+    order = [m for m in (:State, :Observables, :Cache, :Generator, :Propagator)]
+    included = filter(n -> n in order, names(GBGCloudPhysics; all = true))
+    @test findfirst(==(:Cache), order) < findfirst(==(:Generator), order)
+    @test !isdefined(GBGCloudPhysics.Cache, :LangevinGenerator) && !isdefined(GBGCloudPhysics.Cache, :estimate_closure)
+    @test !isdefined(GBGCloudPhysics.Cache, :deposit!)          # the closing verb lives with the producer
+    @test isdefined(GBGCloudPhysics.Generator, :deposit!)
+  end
+
   @testset "registers are per scheme, with no fallback" begin
     state, _, _, heun = assemble(ExponentialHeun())
     @test heun.predictor isa EnsembleState && heun.noise === nothing
@@ -144,7 +155,10 @@ struct NoSuchScheme <: AbstractIntegrator end
     state = EnsembleState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), TracerSamples(tracers))
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
       generator = LangevinGenerator(system, closure, r_w, r_i; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ)
-      cache = EnsembleCache(state, generator, 0.0)
+      cache = EnsembleCache(state; closure = closure_slot(generator, state))
+      @test_throws ErrorException conditional_rates(cache)     # a fresh cache is unseeded: never deposited
+      @test_throws ErrorException mean_s_w(cache)
+      deposit!(cache, state, generator, 0.0)                    # the run's seeding deposit
       @test conditional_rates(cache) isa estimate
       @test tracer_variance(cache) ≈ var(tracers)
       drift = fluctuation_drift(cache)
@@ -164,7 +178,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     generator = ParcelGenerator(system)
     function integrate(dt, t_end = 40.0)
       x = ParcelState(5e-6, 1e-6)
-      cache = ParcelCache(x, generator, 0.0)
+      cache = deposit!(ParcelCache(x), x, generator, 0.0)
       buffers = allocate_buffers(RosenbrockW34(), x)
       t = 0.0
       for _ in 1:round(Int, t_end / dt)
@@ -202,7 +216,10 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "the parcel cache and step control" begin
     generator = ParcelGenerator(system)
     x = ParcelState(5e-6, 1e-6)
-    cache = ParcelCache(x, generator, 0.0)
+    cache = ParcelCache(x)
+    @test_throws ErrorException growth_rates(cache)                 # allocated, not seeded
+    @test_throws ErrorException growth_jacobian(cache)
+    deposit!(cache, x, generator, 0.0)                              # the run's seeding deposit
     buffers = allocate_buffers(RosenbrockW34(), x)
     @test buffers.predictor === nothing && buffers.noise === nothing
     @test growth_rates(cache).ice > 0                              # ice grows at the start

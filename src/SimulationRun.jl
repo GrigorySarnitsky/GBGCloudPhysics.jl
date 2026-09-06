@@ -23,8 +23,9 @@ using Statistics: mean
 using ..Systems: CloudSystem
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using ..Observables: mean_s_w, mean_s_i
-using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear
-using ..Cache: ParcelCache, EnsembleCache, deposit!, check_deposits, advance_epoch!, growth_rates
+using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
+                   deposit!, closure_slot
+using ..Cache: ParcelCache, EnsembleCache, check_deposits, advance_epoch!, growth_rates
 using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, step,
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!
 using ..ParcelModels: ParcelModel, ParcelSolution, _crosses, _land_on_crossing
@@ -101,7 +102,7 @@ function Simulation(model::ParcelModel, system::CloudSystem;
   generator = ParcelGenerator(system)
   p = generator.conditions
   state = ParcelState(p.r_w_initial, p.r_i_initial)
-  cache = ParcelCache(state, generator, 0.0)                      # the seeding deposit
+  cache = deposit!(ParcelCache(state), state, generator, 0.0)     # the seeding deposit
   controller = StepController(; reltol, abstol, order = 3)
   dt = initial_step(generator, state, cache, 0.0; abstol, reltol, order = 3)
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, controller,
@@ -117,7 +118,7 @@ function Simulation(model::StationaryLangevin, system::CloudSystem;
                         PhaseSamples(r_i, model.σ_s_w * randn(rng, model.N_i)), nothing)
   generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w)
-  cache = EnsembleCache(state, generator, 0.0)                    # the seeding deposit
+  cache = deposit!(EnsembleCache(state), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end
@@ -137,7 +138,7 @@ function Simulation(model::NonstationaryLangevin, system::CloudSystem;
   closure = fast_condensation_model ? ConditionalRatesLinear() : ConditionalRatesKDE()
   generator = LangevinGenerator(system, closure, r_w, r_i;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w, τ_ε_s_w = model.τ_ε_s_w)
-  cache = EnsembleCache(state, generator, 0.0)                    # the seeding deposit
+  cache = deposit!(EnsembleCache(state; closure = closure_slot(generator, state)), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end

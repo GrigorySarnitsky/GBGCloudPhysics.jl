@@ -39,3 +39,10 @@ GBGCloudPhysics.Generator.fluctuation_sink!
 GBGCloudPhysics.Generator.conditional_sink
 GBGCloudPhysics.Generator.noise_amplitude
 ```
+
+## Closing an iteration
+
+```@docs
+GBGCloudPhysics.Generator.deposit!
+GBGCloudPhysics.Generator.closure_slot
+```
