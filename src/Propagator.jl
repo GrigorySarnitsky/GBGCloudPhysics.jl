@@ -393,7 +393,8 @@ end
 # and a loop that rebinds a tuple of stages inside generator expressions would box it and cost
 # an allocation per stage — measured as a 12× slowdown of the parcel run before this was unrolled.
 """
-    propose(scheme, state, generator, buffers, cache, t, dt) -> (state, error, squared_radii)
+    propose(scheme, state, generator, buffers, cache, t, dt)
+        -> (state, error, squared_radii)
 
 Advance the parcel `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) from time
 `t` by one timestep `dt` [s] under the concrete `scheme` (see [`RosenbrockW34`](@ref)), and return
@@ -483,7 +484,8 @@ crosses(start::ParcelState, squared_radii) =
   (start.r_w > 0 && squared_radii.droplets ≤ 0) || (start.r_i > 0 && squared_radii.ice ≤ 0)
 
 """
-    land_on_crossing(scheme, state, generator, buffers, cache, t, dt, proposal, squared_radii)
+    land_on_crossing(scheme, state, generator, buffers, cache, t, dt,
+                     proposal, squared_radii)
 
 Locate the complete evaporation a step of length `dt` from `state` at time `t` crossed (`proposal`
 and `squared_radii` being what [`propose`](@ref) returned for it), and return `(taken, landed)`: the

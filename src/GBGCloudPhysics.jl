@@ -4,6 +4,12 @@
 Simulations of mixed-phase cloud microphysics: water droplets and ice particles coexisting in a
 parcel of moist air, growing and evaporating as they compete for the same water vapor.
 
+**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
+number concentrations in m⁻³, velocities in m/s, times in seconds, mixing ratios in kg/kg; the
+supersaturations and the scaling factors are dimensionless fractions, so `s_w = 0` is saturation
+and `σ_s_w = 0.02` is 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is −15 °C,
+`n = 20e6` is 20 cm⁻³ and `r = 5e-6` is a droplet of 5 μm radius.
+
 A study is set up in two parts. The physical scenario is a `CloudSystem`: the reference pressure,
 temperature and supersaturation, the air with its updraft velocity, the droplet and ice populations
 with their number concentrations and initial radii, and the condensation and deposition processes

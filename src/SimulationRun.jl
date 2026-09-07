@@ -322,15 +322,20 @@ any other criterion; a step budget compares [`current_step`](@ref); glaciation i
 # Examples
 ```julia
 sim = Simulation(ParcelModel(), system)
-run!(GlaciationCriterion(), sim)                     # to glaciation
+run!(GlaciationCriterion(), sim)                  # to glaciation
 
+model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
+sim = Simulation(model, system; dt = 0.05)
 radii = Float64[]
-sim = Simulation(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
-run!(sim; t_stop = 50.0) do s
-  push!(radii, mean_cubed_radius(s.cache, :droplets)^(1/3))        # ⟨r_w³⟩^{1/3} at every instant
-  current_time(s) < 50.0
+
+run!(sim) do sim
+  push!(radii, mean_cubed_radius(sim.cache, :droplets)^(1/3))
+  current_step(sim) < 1000                        # a 1000-step budget
 end
 ```
+
+The second run records ``\\langle r_\\text{w}^3 \\rangle^{1/3}`` [m], the cube root of the droplets'
+mean cubed radius, at every instant, and stops itself after 1000 steps — 50 s at `dt = 0.05`.
 
 Returns `sim`.
 """
@@ -423,12 +428,14 @@ The arguments are:
 ```julia
 sim = Simulation(ParcelModel(), system)
 record = ParcelRecorder(sim)
-run!(sim) do s
-  record(s)
-  GlaciationCriterion()(s)
+
+run!(sim) do sim
+  record(sim)
+  GlaciationCriterion()(sim)
 end
-record.t[end]                        # the glaciation time
-record(record.t[end] / 2).r_w        # the mean droplet radius halfway
+
+record.t[end]                                     # the glaciation time [s]
+record(record.t[end] / 2).r_w                     # the mean droplet radius halfway [m]
 ```
 """
 struct ParcelRecorder{T, G}
@@ -519,11 +526,13 @@ The arguments are:
 
 # Examples
 ```julia
-sim = Simulation(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
+model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
+sim = Simulation(model, system; dt = 0.05)
 record = EnsembleRecorder(sim; t_stop = 100.0, dt_save = 10.0)
 run!(record, sim)
-record.r_w[:, end]                   # every droplet's radius at t = 100 s
-record(45.0).mean_s_w                # the mean supersaturation, interpolated
+
+record.r_w[:, end]                                # every droplet's radius at 100 s
+record(45.0).mean_s_w                             # the mean supersaturation there
 ```
 """
 struct EnsembleRecorder{T, G, S}
@@ -584,7 +593,8 @@ end
 
 
 """
-    simulate(::ParcelModel, system; stop = GlaciationCriterion(), t_stop = Inf, kwargs...)
+    simulate(::ParcelModel, system; stop = GlaciationCriterion(),
+             t_stop = Inf, kwargs...)
     simulate(::StationaryLangevin, system; t_stop, dt, dt_save = dt, kwargs...)
     simulate(::NonstationaryLangevin, system; t_stop, dt, dt_save = dt, kwargs...)
 
@@ -608,11 +618,12 @@ The arguments are:
 
 # Examples
 ```julia
-parcel = simulate(ParcelModel(), system)                            # to glaciation
-parcel.t[end]
-ensemble = simulate(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0),
-                    system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
-ensemble(45.0).mean_s_w
+parcel = simulate(ParcelModel(), system)          # to glaciation
+parcel.t[end]                                     # the glaciation time [s]
+
+model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
+ensemble = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+ensemble(45.0).mean_s_w                           # the mean supersaturation there
 ```
 """
 function simulate(model::ParcelModel, system::CloudSystem; stop = GlaciationCriterion(), t_stop = Inf, kwargs...)

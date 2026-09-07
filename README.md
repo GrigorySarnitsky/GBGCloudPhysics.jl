@@ -3,6 +3,11 @@
 Julia package for simulating mixed-phase cloud microphysics — coexisting water droplets and ice
 particles — developed in Gothenburg.
 
+**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
+number concentrations in m⁻³, velocities in m/s, times in seconds, mixing ratios in kg/kg; the
+supersaturations and the scaling factors are dimensionless fractions, so `s_w = 0` is saturation
+and `σ_s_w = 0.02` is 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is −15 °C,
+`n = 20e6` is 20 cm⁻³ and `r = 5e-6` is a droplet of 5 μm radius.
 
 ## Installation
 
@@ -36,40 +41,59 @@ Have fun!
 
 A `CloudSystem` states the physical scenario — the reference state, the phases present and the
 mass exchange between them. The same scenario can then be simulated at any level of description:
-as a well-mixed parcel, or with turbulent supersaturation fluctuations along particle paths.
+as a well-mixed parcel, or with turbulent supersaturation fluctuations along particle paths. The
+scenario below is saturated over water, so the ice grows at the droplets' expense, and
+`simulate(ParcelModel(), system)` runs it to glaciation — the instant the mean droplet radius
+reaches zero, which the run locates and stops on.
 
 ```julia
 using GBGCloudPhysics
 
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
+reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+
 system = CloudSystem(
-  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(s_w = 0.0),                     # saturated over water, no updraft
-  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),     # 20 cm⁻³ droplets of 5 μm
-  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))     # 0.1 cm⁻³ ice of 1 μm
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0),                 # initial value; no updraft
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
-parcel = simulate(ParcelModel(), system)                     # runs to glaciation
-parcel.t[end]                                                # the glaciation time [s]
-
-ensemble = simulate(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0),
-                    system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+parcel = simulate(ParcelModel(), system)
+parcel.t[end]                                     # the glaciation time [s]
+parcel.r_i[end]                                   # the ice radius there [m]
 ```
 
-For control over the time stepping, build a `Simulation` and drive it yourself. The function you
+The same `system` also drives a statistical model, which follows an ensemble of droplets and ice
+particles through turbulent supersaturation fluctuations. There the time budget `t_stop`, the step
+`dt` and the interval `dt_save` between recorded instants are given explicitly, and the cadence has
+to divide the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a whole multiple
+of `dt_save`. Either model returns a recorder — a `ParcelRecorder` above, an `EnsembleRecorder`
+here — which holds the run's time series and is callable at any time within the run.
+
+```julia
+model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
+ensemble = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+ensemble(45.0).mean_s_w                           # the mean supersaturation there
+ensemble.r_w[:, end]                              # every droplet's radius [m]
+```
+
+For control over the time stepping, build a `Simulation` and drive it yourself: the function you
 pass to `run!` is called once at the initial instant and again after every step — a run of `n` steps
 therefore makes `n + 1` calls. It reads the state (`sim.state`) and the observables computed at that
 state (`sim.cache`), records whatever it needs, and returns `true` to continue or `false` to stop.
+`GlaciationCriterion()` is one such function ready made: it stops the run when the droplets are
+gone.
 
 ```julia
-using GBGCloudPhysics.Observables: mean_s_w
-
-sim = Simulation(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
+sim = Simulation(model, system; dt = 0.05)
 supersaturation = Float64[]
-run!(sim; t_stop = 100.0) do s
-  push!(supersaturation, mean_s_w(s.cache))
-  current_time(s) < 100.0
+
+run!(sim; t_stop = 100.0) do sim
+  push!(supersaturation, mean_s_w(sim.cache))
+  true                                            # false would stop the run
 end
 
-run!(GlaciationCriterion(), Simulation(ParcelModel(), system))   # the parcel, to glaciation
+run!(GlaciationCriterion(), Simulation(ParcelModel(), system))
 ```
 
 ## Documentation

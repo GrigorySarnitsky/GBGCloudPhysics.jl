@@ -148,7 +148,8 @@ all the processes, total water is conserved by construction. The concrete proces
 abstract type Process end
 
 """
-    Condensation(source => target; law = DiffusionalGrowth(), rate_scale = 1, sink_scale = 1)
+    Condensation(source => target; law = DiffusionalGrowth(),
+                 rate_scale = 1, sink_scale = 1)
 
 Condensation and evaporation: the exchange of water between the vapor phase `source` and a
 liquid-droplet [`CondensedPhase`](@ref) `target`, both named by their keys in the
@@ -180,7 +181,8 @@ Condensation(edge::Pair{Symbol, Symbol}; law = DiffusionalGrowth(), rate_scale =
   Condensation(edge.first, edge.second, law, promote(rate_scale, sink_scale)...)
 
 """
-    Deposition(source => target; law = DiffusionalGrowth(), rate_scale = 1, sink_scale = 1)
+    Deposition(source => target; law = DiffusionalGrowth(),
+               rate_scale = 1, sink_scale = 1)
 
 Deposition and sublimation: the exchange of water between the vapor phase `source` and an ice
 [`CondensedPhase`](@ref) `target`, both named by their keys in the [`CloudSystem`](@ref)'s phases
@@ -238,21 +240,22 @@ The arguments are:
 - `processes`: the tuple of [`Condensation`](@ref) and [`Deposition`](@ref) processes joining them.
 
 # Examples
-A mixed-phase parcel at 700 hPa and −15 °C, saturated over water — so the ice grows at the
-droplets' expense — simulated as a well-mixed parcel until the droplets are gone:
+The ice grows at the droplets' expense, and the parcel model runs the scenario until the droplets
+are gone:
 
 ```julia
-using GBGCloudPhysics
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
+reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(s_w = 0.0),                     # saturated over water, no updraft
-  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),     # 20 cm⁻³ droplets of 5 μm
-  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))     # 0.1 cm⁻³ ice of 1 μm
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0),                 # initial value; no updraft
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
 parcel = simulate(ParcelModel(), system)
-parcel.t[end]                                                # the glaciation time [s]
-parcel.r_i[end]                                              # the ice radius there [m]
+parcel.t[end]                                     # the glaciation time [s]
+parcel.r_i[end]                                   # the ice radius there [m]
 ```
 """
 struct CloudSystem{T, P, R}

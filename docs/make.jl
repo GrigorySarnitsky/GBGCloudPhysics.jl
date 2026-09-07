@@ -66,6 +66,86 @@ function lint_in_house_vocabulary(modules)
 end
 lint_in_house_vocabulary(MODULES)
 
+# Rendered code boxes scroll, they do not wrap: Documenter's `.content pre` sets `overflow-x: auto`
+# with `white-space: pre`, so a line longer than the box is simply off-screen behind a scrollbar —
+# present, but unread. The readable width follows from the theme: an article of 52rem less its
+# padding, the docstring section's padding and the `pre code` padding leaves about 744px, which at
+# 14px monospace is ~88 characters. Every line of code the site draws in a box stays within it —
+# inside a ```julia fence, and in the four-space-indented signature block that opens a docstring.
+const EXAMPLE_WIDTH = 88
+
+# The fenced Julia blocks, plus the signature block that opens a docstring — four-space indented,
+# and rendered in the same kind of box. Only the *leading* indented run counts: further in, a
+# four-space indent is an admonition body or a list continuation, which render as ordinary prose.
+fenced_julia_lines(text) = [line for block in eachmatch(r"```julia[^\n]*\n(.*?)```"s, text)
+                                 for line in split(block.captures[1], "\n")]
+
+function signature_lines(docstring)
+  lines = String[]
+  for line in split(lstrip(docstring, '\n'), "\n")
+    startswith(line, "    ") && !isempty(strip(line)) || break
+    push!(lines, line)
+  end
+  return lines
+end
+
+function lint_example_width(modules, pages)
+  offenders = String[]
+  for m in modules, (binding, multidoc) in Docs.meta(m), (sig, doc) in multidoc.docs
+    text = string(doc.text...)
+    for line in vcat(fenced_julia_lines(text), signature_lines(text))
+      length(line) > EXAMPLE_WIDTH && push!(offenders, "$(binding): $(length(line)) chars, \"$(first(line, 46))…\"")
+    end
+  end
+  for page in pages, line in fenced_julia_lines(read(page, String))
+    length(line) > EXAMPLE_WIDTH && push!(offenders, "$(basename(page)): $(length(line)) chars, \"$(first(line, 46))…\"")
+  end
+  isempty(offenders) || error("code wider than $EXAMPLE_WIDTH characters (it scrolls off the rendered box):\n  " * join(offenders, "\n  "))
+end
+lint_example_width(MODULES, [joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md"),
+                             joinpath(@__DIR__, "ARCHITECTURE.md")])   # rendered as a site page too
+
+# One scenario, one spelling. The same mixed-phase cloud opens the front page, the README and
+# several docstrings; a reader who meets it repeatedly must recognize it instantly, and copies
+# maintained by hand drift (they already had, one carrying `u_vert = 0.0` where the others relied
+# on the default). Every copy is compared byte for byte, and a surface that has lost its copy is an
+# offender rather than an absence — a check that passes when the thing it checks is gone is a wish.
+# The call is delimited by balancing parentheses, so reordering the phases cannot truncate it.
+function scenario_stanzas(text)
+  stanzas = String[]
+  for m in eachmatch(r"system = CloudSystem\(", text)
+    depth, stop = 0, nothing
+    for i in eachindex(text)
+      i < m.offset && continue
+      text[i] == '(' && (depth += 1)
+      if text[i] == ')'
+        depth -= 1
+        if depth == 0
+          stop = i
+          break
+        end
+      end
+    end
+    push!(stanzas, stop === nothing ? "" : text[m.offset:stop])   # "" marks an unterminated call
+  end
+  return stanzas
+end
+
+function lint_one_scenario(sources, required)
+  found = [(source, stanza) for source in sources for stanza in scenario_stanzas(read(source, String))]
+  missing_from = [basename(r) for r in required if !any(source == r for (source, _) in found)]
+  isempty(missing_from) || error("the scenario example has vanished from: " * join(missing_from, ", "))
+  _, reference = first(found)
+  offenders = ["$(basename(source)) differs:\n--- expected\n$reference\n--- found\n$stanza"
+               for (source, stanza) in found if stanza != reference]
+  isempty(offenders) || error("the scenario example is spelled differently on different surfaces:\n" * join(offenders, "\n"))
+end
+
+const SCENARIO_SOURCES = vcat([joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md")],
+                              filter(f -> endswith(f, ".jl"), readdir(joinpath(@__DIR__, "..", "src"); join = true)))
+lint_one_scenario(SCENARIO_SOURCES, [joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md"),
+                                     joinpath(@__DIR__, "..", "src", "Systems.jl")])
+
 makedocs(
   sitename  = "GBGCloudPhysics.jl",
   modules   = MODULES,

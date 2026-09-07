@@ -61,39 +61,37 @@ element type of the [`CloudSystem`](@ref) it simulates.
 # Examples
 
 ```julia
-using GBGCloudPhysics
-using Plots
-using LaTeXStrings
-using Statistics
-pgfplotsx()
+using GBGCloudPhysics, Statistics
 
-for command in ["\\\\usepackage{amsmath}"]
-  if command ∉ PGFPlotsX.CUSTOM_PREAMBLE
-    push!(PGFPlotsX.CUSTOM_PREAMBLE, command)
-  end
-end
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
+reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(s_w = 0.0, u_vert = 0.0),
-  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0),                 # initial value; no updraft
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
-sms = @time simulate(
-  StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0),
-  system;
-  t_stop = 350,
-  dt_save = 1.0,
-  dt = 0.01,
-)
+model = StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0)
+ensemble = simulate(model, system; t_stop = 350.0, dt = 0.01, dt_save = 1.0)
 
-plot(sms.t, [vec(mean(sms.r_w, dims = 1)), vec(mean(sms.r_i, dims = 1))] / 1e-6, xlabel = L"\$t\$, [s]", size = (640, 480),
-  label = [L"\$\\langle r_\\text{w} \\rangle\$, [\$\\mu\$m]" L"\$\\langle r_\\text{i} \\rangle\$, [\$\\mu\$m]"],
-  xlims = (0, 350), ylims = (0, 60),
-  legend = :topleft,
-)
+r_w = vec(mean(ensemble.r_w, dims = 1)) / 1e-6    # ⟨r_w⟩ [μm] at every snapshot
+r_i = vec(mean(ensemble.r_i, dims = 1)) / 1e-6    # ⟨r_i⟩ [μm] at every snapshot
+```
 
-display(plot!())
+`ensemble.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
+means above are the droplet and the ice radii in micrometres at each of them. Drawing them takes
+`Plots`, `LaTeXStrings` and the `PGFPlotsX` backend, none of them dependencies of this package:
+
+```julia
+using Plots, LaTeXStrings
+pgfplotsx()
+
+label_w = L"\$\\langle r_\\mathrm{w} \\rangle\$, [\$\\mu\$m]"
+label_i = L"\$\\langle r_\\mathrm{i} \\rangle\$, [\$\\mu\$m]"
+
+plot(ensemble.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
+  xlabel = L"\$t\$, [s]", xlims = (0, 350), ylims = (0, 60), size = (640, 480))
 
 savefig("stationary_langevin_solution.svg")
 ```
@@ -188,7 +186,8 @@ end
 ########################################################
 
 """
-    NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w, closure = ConditionalRatesKDE())
+    NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w,
+                          closure = ConditionalRatesKDE())
 
 The Nonstationary Langevin Model (nSLM). Like [`StationaryLangevin`](@ref), but the
 supersaturation variance evolves dynamically — depleted by the phase change and by dissipation —
@@ -235,39 +234,40 @@ the element type of the [`CloudSystem`](@ref) it simulates.
 # Examples
 
 ```julia
-using GBGCloudPhysics
-using Plots
-using LaTeXStrings
-using Statistics
-pgfplotsx()
+using GBGCloudPhysics, Statistics
 
-for command in ["\\\\usepackage{amsmath}"]
-  if command ∉ PGFPlotsX.CUSTOM_PREAMBLE
-    push!(PGFPlotsX.CUSTOM_PREAMBLE, command)
-  end
-end
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
+reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(s_w = 0.0, u_vert = 0.0),
-  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0),                 # initial value; no updraft
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
-sms = @time simulate(
-  NonstationaryLangevin(N_w = 10^3, N_i = 10^3, N = 10^4, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),
-  system;
-  t_stop = 350,
-  dt_save = 1.0,
-  dt = 0.01,
-)
+model = NonstationaryLangevin(N_w = 10^3, N_i = 10^3, N = 10^4,
+                              σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0)
+ensemble = simulate(model, system; t_stop = 350.0, dt = 0.01, dt_save = 1.0)
 
-plot(sms.t, [vec(mean(sms.r_w, dims = 1)), vec(mean(sms.r_i, dims = 1))] / 1e-6, xlabel = L"\$t\$, [s]", size = (640, 480),
-  label = [L"\$\\langle r_\\text{w} \\rangle\$, [\$\\mu\$m]" L"\$\\langle r_\\text{i} \\rangle\$, [\$\\mu\$m]"],
-  xlims = (0, 350), ylims = (0, 60),
-  legend = :topleft,
-)
+r_w = vec(mean(ensemble.r_w, dims = 1)) / 1e-6    # ⟨r_w⟩ [μm] at every snapshot
+r_i = vec(mean(ensemble.r_i, dims = 1)) / 1e-6    # ⟨r_i⟩ [μm] at every snapshot
+```
 
-display(plot!())
+`ensemble.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
+means above are the droplet and the ice radii in micrometres at each of them. That run takes
+minutes: the default kernel-density closure costs about 20 ms a step at these sizes, and
+`closure = ConditionalRatesLinear()` is far cheaper. Drawing the radii takes `Plots`,
+`LaTeXStrings` and the `PGFPlotsX` backend, none of them dependencies of this package:
+
+```julia
+using Plots, LaTeXStrings
+pgfplotsx()
+
+label_w = L"\$\\langle r_\\mathrm{w} \\rangle\$, [\$\\mu\$m]"
+label_i = L"\$\\langle r_\\mathrm{i} \\rangle\$, [\$\\mu\$m]"
+
+plot(ensemble.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
+  xlabel = L"\$t\$, [s]", xlims = (0, 350), ylims = (0, 60), size = (640, 480))
 
 savefig("nonstationary_langevin_solution.svg")
 ```

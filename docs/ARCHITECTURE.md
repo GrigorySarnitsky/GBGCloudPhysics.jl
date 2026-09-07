@@ -175,6 +175,14 @@ adopted in decision 30; the build checks what it can):
 - **no dead references on the user-facing surface**: no `§n`, no "decision n", no repo path — a
   docstring is read at the REPL, where those point at nothing; pointers into this document belong
   in `#` comments. `docs/make.jl` refuses a docstring that carries one;
+- **an example is code the site draws in a box, and the box scrolls rather than wraps** — a line
+  past the readable width is present but unread. The width follows from the theme (an article of
+  52rem, less its padding and the docstring section's, at 14px monospace) and is 88 characters;
+  design to 84. Align within a group of comparable names and never pad a group to an outlier;
+  bind a long constructor to a local rather than wrapping it; keep a trailing comment only where
+  it *translates* a value (`20e6` → `20 cm⁻³`) or labels an output, never as a second column of
+  restated code. One scenario has one spelling wherever it appears. `docs/make.jl` checks the
+  width and the spelling;
 - **the reader is a cloud physicist, not a contributor** — someone who knows thermodynamics,
   turbulence and ODE/SDE integration, has never opened this document, and wants to call the
   function. So a docstring speaks physics and numerical analysis and nothing else. The words this
@@ -295,10 +303,10 @@ the type `Nothing`, so the compiler specializes the common (no-correction) path 
 simple case stays clean.
 
 ```julia
-equilibrium_supersaturation(::Nothing, r, args...) = zero(r)        # no curvature/solute
-kinetic_factor(::Nothing, r, args...)              = one(r)         # continuum limit, a₃ = 1
+equilibrium_supersaturation(::Nothing, r, args...) = zero(r)   # no curvature/solute
+kinetic_factor(::Nothing, r, args...)              = one(r)    # the continuum limit
 
-struct KöhlerKelvin end                                            # marker: this term is active
+struct KöhlerKelvin end                                        # this term is active
 equilibrium_supersaturation(::KöhlerKelvin, r, κ, r_dry, r_σ) =
   (r^3 - r_dry^3) / (r^3 - r_dry^3 * (1 - κ)) * exp(r_σ / r) - 1
 
@@ -1518,6 +1526,42 @@ the fixed phases become first-class (§5).
     $\sigma^2 e^{-2t/\tau_\varepsilon}$ oracle of decision 29 at its infinite-time limit. Front-door
     validation (decision 28) is unchanged in principle — a door still refuses what it cannot run;
     this door was refusing something it could. (§7, §10)
+
+37. **The examples are laid out for the box they are drawn in, and the units are stated first.** *(2026-09)*
+    Decision 35 fixed the *words* of the documentation and left its *shape* alone; the
+    `ReferenceThermodynamicState` rename of decision 35 then pushed the front page's example to 109
+    characters. Documenter's code boxes scroll rather than wrap — `.content pre` is `overflow-x:
+    auto` with `white-space: pre` — so the tail of every line sat off-screen behind a scrollbar:
+    `s_w_0` cut mid-token and every trailing comment truncated. The readable width follows from the
+    theme and is about 88 characters.
+
+    **The layout.** Three designers worked the problem independently and converged on the same
+    lever: a 29-character keyword inline is 99 characters before any indent or alignment, so the
+    reference state must be *bound to a local*, and the model with it — which is also the package's
+    own idiom, one reference state or one model serving several runs. From there: align `air`,
+    `droplets` and `ice` to each other and never to the outlier; keep the trailing comments, but
+    only as translations (`20e6` → `20 cm⁻³`) at a column the code leaves room for; put the
+    scenario's physical description on a comment line above the numbers it describes rather than
+    beside a variable name; and give the two `0.0`s their distinguishing glosses, since
+    `s_w_0` on the reference state and `s_w` on the air are the front page's most confusable pair.
+    The widest surface, the two plotting examples, split into a runnable core and a figure recipe —
+    which also fixed a block that could not run at all, calling `PGFPlotsX.CUSTOM_PREAMBLE` after
+    `using Plots` alone.
+
+    **The units.** Every quantity in the package is SI, and nothing said so before the reader met
+    `p_0 = 700e2`. The statement now opens the front page, the README and the package docstring,
+    with the four translations that decode the first example, and says the supersaturations are
+    dimensionless *fractions*, so `σ_s_w = 0.02` is 2 %.
+
+    **The checks.** `docs/make.jl` gained `lint_example_width` (fenced blocks and the signature
+    block that opens a docstring, over every module and every rendered page including this one) and
+    `lint_one_scenario`, which compares every copy of the `CloudSystem` call byte for byte,
+    delimiting it by balancing parentheses and treating a surface that has *lost* its copy as an
+    offender — a check that passes when the thing it checks is gone is a wish. Both were written
+    wrong first and corrected by review: the width lint initially measured prose (admonition bodies
+    and list continuations are four-space indented too) and carried a false claim that Documenter
+    clips; the scenario lint compared only the first copy per file and passed silently on a deleted
+    or malformed one, which a mutation test now pins. (§3)
 
 ## 14. References
 
