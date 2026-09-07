@@ -625,7 +625,46 @@ implemented:
    every step. (The other loose end — the crossing located by bisection — closed with decision 26.)
 1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
    droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
-   this package's `State` / `Generator` / `Cache` carving.
+   this package's `State` / `Generator` / `Cache` carving. It brings the one structural object the
+   0-D rungs have no use for — a **`Domain`**: the discretized periodic box, carrying the grid, the
+   real–Fourier layout, the transform plans, the spectral multipliers, the dealias kernel and the
+   storage family, reusable and read-only, as `SimulationDomain` is in GBGIsotropicTurbulence.
+   Three things about it are settled in advance, because each is cheaper to decide now than during.
+
+   **It belongs to the Model axis, not the System.** Two DNS runs of one scenario at different
+   resolutions are the same physics at different fidelity, so a domain is a numerical parameter of
+   the run — `Simulation(DNS(; domain), system)` — exactly as $\Delta t$ is for the Langevin rungs
+   and the tolerances for the parcel. A `CloudSystem` carries no notion of fidelity (§5), and a grid
+   is nothing else. It has no place on the 0-D rungs at all: a model with no space has nothing for a
+   domain to describe, and giving it one would be imitation of GBGIsotropicTurbulence rather than
+   fidelity to it — that package can make the domain universal because it has exactly one level of
+   description.
+
+   **Element type from the system; storage family from the domain.** GBGIsotropicTurbulence lets
+   both enter through the domain ("precision and backend enter here and flow everywhere from here").
+   Here the element type is the reference thermodynamic state's (decision 27) and must stay there: it
+   is a property of the scenario, and pointing the parcel and a DNS at the *same* system to compare
+   them requires both to run in the same type. A domain therefore takes its element type from the
+   system it is run against, or is refused for disagreeing — two sources of truth for one invariant
+   is how the invariant dies. The backend is the mirror image: which array family the fields live in
+   is a discretization concern with no meaning for a 0-D rung, and it belongs to the domain alone.
+
+   **The box is a cuboid of cubic cells.** GBGIsotropicTurbulence's `FixedDomain` collapses to
+   $(N,N,N)$ and $(L,L,L)$, which is right for isotropic turbulence in a cube; ours takes the grid
+   points per axis and *one* cell size, $L_i = N_i \Delta$, so the uniform cell is structural rather
+   than validated. GBGPeriodicFields already carries this: `Grid3D` holds per-axis `grid_size`,
+   `domain_size` and `grid_spacing` (and checks that the three agree), and its spectral shell binning
+   already takes the shell width from $2\pi/\max_i L_i$. Keeping a single $\Delta$ is what preserves
+   the two things that would otherwise fragment: the Nyquist wavenumber $\pi/\Delta$ is then the same
+   on every axis, so the **isotropic radial dealias kernel and the single advective-CFL ceiling both
+   survive unchanged** — which they would not under anisotropic spacing, where each axis has its own
+   band edge and the CFL follows the smallest cell. What does become anisotropic is the *spectral
+   lattice*, the fundamental $2\pi/L_i$ differing per axis, and its consequences are the observables'
+   business rather than the domain's: shells below $2\pi/\min_i L_i$ are only partially populated, so
+   spectra are biased at the lowest wavenumbers; every two-point statistic — spectra, structure
+   functions, the radial distribution function — is bounded by $\min_i L_i / 2$; and the turbulence
+   is isotropic only below $\min_i L_i$, which is the price of a cuboid and should be the reason for
+   choosing one.
 2. The two-field air representation — vapor mixing ratio $q_\mathrm{v}$ and temperature $T$ — making
    latent-heat feedback explicit.
 3. Ice **habit** (crystal shape): capacitance-based growth and shape evolution.
