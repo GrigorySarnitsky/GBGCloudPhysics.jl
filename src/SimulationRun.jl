@@ -308,6 +308,12 @@ state and the observables, records whatever it wants, and returns `true` for the
 [`advance!`](@ref) taken, with the keywords forwarded. A run of ``n`` steps therefore makes
 ``n + 1`` calls, the last of them after the final step.
 
+The two signatures are one call. A `do` block written after `run!` **is** the `callback`, handed
+over as the first argument: the name after `do` is its own argument, and the value the run reads is
+the one its last line returns. Writing that `return` out costs nothing and says which function it
+belongs to: it leaves the block and hands the value to `run!`, never the function the block was
+written inside.
+
 The arguments are:
 - `callback` — called as `callback(sim)` once at the initial instant and after every step, returning `true` to continue.
 - `sim` — the [`Simulation`](@ref).
@@ -317,7 +323,7 @@ A run stops when the callback says so, not on a preset schedule: a time budget c
 [`current_time`](@ref) against a target — or is passed as `t_stop`, in which case the run lands on
 that time exactly and stops there whatever the callback would say next, so a budget combines with
 any other criterion; a step budget compares [`current_step`](@ref); glaciation is the ready-made
-[`GlaciationCriterion`](@ref).
+[`GlaciationCriterion`](@ref), passed as the first argument with no `do` block at all.
 
 # Examples
 ```julia
@@ -330,7 +336,7 @@ radii = Float64[]
 
 run!(sim) do sim
   push!(radii, mean_cubed_radius(sim.cache, :droplets)^(1/3))
-  current_step(sim) < 1000                        # a 1000-step budget
+  return current_step(sim) < 1000                 # its value: a 1000-step budget
 end
 ```
 
@@ -431,7 +437,7 @@ record = ParcelRecorder(sim)
 
 run!(sim) do sim
   record(sim)
-  GlaciationCriterion()(sim)
+  return GlaciationCriterion()(sim)
 end
 
 record.t[end]                                     # the glaciation time [s]

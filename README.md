@@ -79,23 +79,31 @@ particle_ensemble(45.0).mean_s_w  # the mean supersaturation there
 particle_ensemble.r_w[:, end]     # every droplet's radius [m]
 ```
 
-For control over the time stepping, build a `Simulation` and drive it yourself: the function you
-pass to `run!` is called once at the initial instant and again after every step — a run of `n` steps
-therefore makes `n + 1` calls. It reads the state (`sim.state`) and the observables computed at that
-state (`sim.cache`), records whatever it needs, and returns `true` to continue or `false` to stop.
-`GlaciationCriterion()` is one such function ready made: it stops the run when the droplets are
-gone.
+`simulate` stores the whole ensemble at a chosen cadence and hands it back. Driving the run
+yourself decides what is computed and kept instead: one number reduced from the state at each step,
+rather than a matrix to reduce afterwards; or a quantity the cache holds and no recorder keeps, such
+as the per-particle growth rates. Build a `Simulation` and give `run!` a function as its first
+argument: it is called at the initial instant and after every step, so `n` steps make `n + 1` calls,
+and it reads the state (`sim.state`) and the observables computed there (`sim.cache`).
+
+A `do` block is that function written inline: the name after `do` is its argument, and the `return`
+— here on its last line — hands back the value the run reads, `true` to continue or `false` to
+stop. The loop below keeps one integer per step, the count of droplets that have evaporated
+completely, where the recorder would hand back the whole radius matrix. Passing
+`GlaciationCriterion()` in place of a `do` block is that same first argument, ready made; `?run!`
+covers the rest.
 
 ```julia
 sim = Simulation(model, system; dt = 0.05)
-supersaturation = Float64[]
+evaporated = Int[]                                # one integer per step
 
-run!(sim; t_stop = 100.0) do sim
-  push!(supersaturation, mean_s_w(sim.cache))
-  true                                            # false would stop the run
+run!(sim; t_stop = 100.0) do sim                  # the block is that function
+  push!(evaporated, count(iszero, sim.state.droplets.r))
+  return true                                     # its value: false would stop
 end
 
-run!(GlaciationCriterion(), Simulation(ParcelModel(), system))
+evaporated[end]                                   # droplets gone by t = 100 s
+run!(GlaciationCriterion(), sim)                  # resume it, to glaciation
 ```
 
 ## Documentation
