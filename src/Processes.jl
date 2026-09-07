@@ -1,7 +1,10 @@
 """
     Processes
 
-Composable constitutive models for diffusional particle growth.
+The constitutive rate laws a `Process` edge of a `CloudSystem` carries — today the composable law of
+diffusional particle growth; collection kernels when a collision edge arrives. The edges themselves
+(which phases exchange what, `Condensation`, `Deposition`) live in `Systems`; this module holds
+what they compute with.
 
 A growth law is assembled from a base diffusional-growth term and optional corrections — the
 curvature-and-solute (Köhler/Kelvin) equilibrium and a kinetic/accommodation factor — each its own

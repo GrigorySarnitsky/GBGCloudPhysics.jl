@@ -592,12 +592,12 @@ scheme in the *Parcel Theory* interpolation appendix is exactly the scheme GBGPe
 In rough order; each is added when the physics demands it, behind interfaces designed (§7) but not yet
 implemented:
 
-0. Two loose ends left by decision 22, both small and both measurable. The Langevin rungs' default
-   $\Delta t = 10^{-2}\,\mathrm{s}$ was chosen under the log-radius formulation, where the smallest
-   droplet in the ensemble set it; nothing pins it there now, and a convergence study against
-   $\tau_{s_\mathrm{w}}$ and $\tau_\mathrm{phase}$ should set a new default — worth doing before
-   the nonstationary closure's cost is optimised, since it multiplies every step. (The second loose
-   end — the crossing located by bisection — closed with decision 26.)
+0. One loose end left by decision 22. The Langevin rungs' default $\Delta t = 10^{-2}\,\mathrm{s}$
+   was chosen under the log-radius formulation, where the smallest droplet in the ensemble set it;
+   nothing pins it there now. Decision 29 removed the one first-order term in the transition, so a
+   convergence study against $\tau_{s_\mathrm{w}}$ and $\tau_\mathrm{phase}$ can now set a new
+   default — worth doing before the nonstationary closure's cost is optimised, since it multiplies
+   every step. (The other loose end — the crossing located by bisection — closed with decision 26.)
 1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
    droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
    this package's `State` / `Generator` / `Cache` carving.
@@ -1296,6 +1296,52 @@ the fixed phases become first-class (§5).
     build if a docstring grows) and its notation-variant lint — the paragraph cap and the
     dead-reference lint are the two checks that would have caught this package's actual defects,
     and the rest can follow when a defect they would catch appears. (§3)
+
+31. **Four decisions the audit found undocumented, now recorded.** *(2026-09)* The fidelity
+    audit's T11 and the questions decisions 23 and 30 surfaced. None changes code.
+
+    *The solution types are a deliberate divergence from IT.* IT returns no solution object — a
+    run's output is what an observation recorded, and its fields are too large to keep. This
+    package's `ParcelSolution`, `StationaryLangevinSolution` and `NonstationaryLangevinSolution`
+    are kept on purpose: a 0-D rung's whole output *is* a trajectory of a few numbers per instant,
+    the callable interpolant is what the analytic oracles, the cross-model reduction and the papers'
+    figures consume, and the parcel's Hermite interpolant in $r^2$ is exact for the bare law — a
+    property no observer could offer. They are built by the observation-first loop (a recording
+    callback), so the run layer is IT's; the divergence is in what `simulate` hands back. The DNS
+    rung will follow IT: observers, no solution object.
+
+    *The turbulence parameters live on the Model, not the System.* $\sigma_{s_\mathrm{w}}$,
+    $\tau_{s_\mathrm{w}}$ and $\tau_{\varepsilon_{s_\mathrm{w}}}$ describe turbulence a Langevin
+    rung *does not resolve* and must assume; they are the closure's parameters, and the DNS rung will
+    *compute* them from the resolved flow rather than take them as inputs. The `System` carries what
+    every rung shares — the reference state, the phases, the exchange processes — and these are not
+    shared across the ladder, so §2's "the System carries the environment" is read as "the
+    environment every rung sees". A scenario that *prescribes* turbulence statistics as physics
+    (a chamber with measured $\sigma$, $\tau$) would argue the other way; if one arrives, a
+    `Turbulence` component on the `GasPhase` is the shape, and the Langevin rungs would read it
+    instead of their own fields.
+
+    *A completely evaporated droplet does not re-form.* The guard `r > 0 ? rate : 0` in the growth
+    kernel — all that is left of $r_\mathrm{min}$ — says that a phase at zero has nothing to grow
+    on. The model's fixed $n_\mathrm{w}$ reads as a persistent nucleus population, which would argue
+    that a vanished droplet should re-activate when the supersaturation turns positive. For the
+    glaciation problem the two agree (the supersaturation never turns positive again); for a warm
+    oscillating parcel they do not. Recorded as irreversible, the behaviour the validated models
+    always had, until Köhler physics gives a droplet a dry core to sit on — at which point the
+    question dissolves: the particle never reaches zero.
+
+    *`Processes` holds the laws, `Systems.Process` the processes.* The module was named before
+    decision 13 made the phase-graph edge first-class and took the word "process" for it; the module
+    holds the constitutive rate laws those edges carry (diffusional growth today; collection kernels
+    later), and its docstring now says so in its first line. The name stays — the two meanings are
+    one sentence apart and every reference site reads correctly — and would become
+    `ConstitutiveLaws` if a third kind of law made the overload confusing. Sedimentation, a
+    transport law rather than an exchange, belongs to the position-carrying rungs' particle motion,
+    not to this module; chemistry stays a consumer sub-package (§12).
+
+    With this entry every theme of the fidelity audit of 2026-09-04 is closed — decisions 23 to 31
+    — except the audit's H8 (the closure estimate as a register the producer computes into), which
+    waits on resettable summaries in GBGStreamingStatistics. (§2, §5, §6, §9)
 
 ## 14. References
 
