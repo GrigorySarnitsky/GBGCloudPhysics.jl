@@ -150,6 +150,33 @@ using Statistics
     big = run_empty(true; dt = 0.5)
     @test var(big.fluct_s_w[:, end]) / σ^2 ≈ exp(-2 * 60.0 / τ_ε) rtol = 0.1
   end
+
+  # τ_ε_s_w = Inf is the same equations with the dissipation term switched off: a forced field,
+  # whose variance turbulence never drains. Without particles nothing else drains it either, so the
+  # variance is conserved — the σ² e^{-2t/τ_ε} oracle above at its τ_ε → ∞ limit. It is *not* the
+  # stationary model: there the variance is held fixed by construction, here it is free to move and
+  # simply has nothing moving it.
+  @testset "nSLM at τ_ε_s_w = Inf: a forced field conserves the tracer variance (analytic oracle)" begin
+    σ = 0.02
+    empty = CloudSystem(
+      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      air                           = GasPhase(s_w = 0.0),
+      droplets                      = CondensedPhase(n = 0.0, r = 5e-6),
+      ice                           = CondensedPhase(n = 0.0, r = 1e-6))
+    forced = NonstationaryLangevin(N_w = 10, N_i = 10, N = 4000, σ_s_w = σ, τ_s_w = 60.0, τ_ε_s_w = Inf,
+                                   closure = ConditionalRatesLinear())
+    @test forced.τ_ε_s_w == Inf                                     # the constructor accepts it
+    Random.seed!(13)
+    c = simulate(forced, empty; t_stop = 60.0, dt_save = 30.0, dt = 0.05)
+    for k in eachindex(c.t)
+      @test var(c.fluct_s_w[:, k]) / σ^2 ≈ 1 rtol = 0.1             # conserved, not decaying
+    end
+    @test all(isfinite, c.fluct_s_w)
+    # The fluctuations still decorrelate along trajectories at τ_s_w: only the *variance* is undrained.
+    sim = Simulation(forced, empty; dt = 0.05)
+    @test relaxation_rate(sim.generator) ≈ -1 / 60.0                # 1/τ_s_w + 1/∞
+    @test all(isfinite, values(fluctuation_transition(sim.generator, σ^2, 0.05)))
+  end
 end
 
 end # module TestStatisticalmodel

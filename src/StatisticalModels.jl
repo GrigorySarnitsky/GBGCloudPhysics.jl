@@ -206,8 +206,9 @@ The arguments are:
 - `τ_s_w`: timescale ``\\tau_{s_\\text{w}}`` [s] of fluctuation decorrelation along trajectories. It
   must be positive and finite.
 - `τ_ε_s_w`: dissipation timescale ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] of the fluctuation
-  variance. It must be positive and finite; a long dissipation time is how a weakly dissipating
-  field is modelled.
+  variance; it must be positive. Pass `Inf` for a forced field, whose variance turbulence does not
+  dissipate — the particles then deplete it and nothing else does, which is not the stationary
+  model, where the variance is held fixed altogether.
 - `closure`: how the conditional condensation and deposition rates that appear in the fluctuation
   equation below — the mean rates among the particles that currently see a given fluctuation
   ``s_\\text{w}'`` — are estimated from the ensemble.
@@ -334,7 +335,7 @@ Here ``W(t)`` is a Wiener process with independent realizations for each particl
 	= -2 A_{2,\\text{w}} \\langle C_\\text{w}' s_\\text{w}' \\rangle - 2 A_{2,\\text{i}} \\langle C_\\text{i}' s_\\text{w}' \\rangle - \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{\\varepsilon_{s_\\text{w}}}}.
 ```
 
-The last term is the dissipation of the variance; the longer ``\\tau_{\\varepsilon_{s_\\text{w}}}``, the weaker it is. In the limit ``\\tau_{\\varepsilon_{s_\\text{w}}} \\to \\infty`` the term vanishes and the equations describe a forced supersaturation field, in which dissipation is perfectly countered by the forcing — a limit the model approaches for a dissipation time long compared with the run, but which cannot be passed to the constructor, since `τ_ε_s_w` must be finite.
+The last term is the dissipation of the variance; the longer ``\\tau_{\\varepsilon_{s_\\text{w}}}``, the weaker it is. In the limit ``\\tau_{\\varepsilon_{s_\\text{w}}} \\to \\infty`` the term vanishes and the equations describe a forced supersaturation field, in which dissipation is perfectly countered by the forcing — reached by passing `τ_ε_s_w = Inf`. The variance is then still depleted by the growing particles through the term before it, so this is not the stationary model, in which the variance never changes at all.
 
 The fluctuating conditional condensation and deposition rates are
 
@@ -362,7 +363,7 @@ function NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w, closure
   N_w ≥ 1 && N_i ≥ 1 && N ≥ 2 || throw(ArgumentError("`N_w` and `N_i` must be at least 1 and `N` at least 2 (a variance needs two tracers), got N_w = $N_w, N_i = $N_i, N = $N"))
   isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
   isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
-  isfinite(τ_ε_s_w) && τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive, finite time [s], got $τ_ε_s_w"))
+  τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive time [s] (`Inf` for a forced field, whose variance turbulence does not dissipate), got $τ_ε_s_w"))
   closure isa Union{ConditionalRatesKDE, ConditionalRatesLinear} ||
     throw(ArgumentError("`closure` must be a `ConditionalRatesKDE` or a `ConditionalRatesLinear`, got $(typeof(closure))"))
   return NonstationaryLangevin(N_w, N_i, N, promote(σ_s_w, τ_s_w, τ_ε_s_w)..., closure)

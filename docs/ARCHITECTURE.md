@@ -1495,6 +1495,30 @@ the fixed phases become first-class (§5).
     the package, `CloudSystem`, had no example at all, and every downstream example opened with an
     undefined `system`; it now carries a runnable one. (§3)
 
+36. **A forced fluctuation field is admissible: `NonstationaryLangevin` accepts `τ_ε_s_w = Inf`.** *(2026-09)*
+    The nonstationary rung's constructor demanded a *finite* dissipation time, while `Conditions`
+    demanded only a positive one and explicitly allowed `Inf` — and the internals depend on that
+    allowance, since `LangevinGenerator` encodes the stationary model's absent dissipation as
+    $\tau_\varepsilon = \infty$ so that one relaxation formula, $\lambda = -(1/\tau + 1/\tau_\varepsilon)$,
+    serves both. The two doors disagreed, and the documentation followed the permissive one: three
+    docstrings advertised `Inf` for a forced field, and the constructor threw. Decision 35's reading
+    pass found it.
+
+    **The resolution is to relax the constructor, not the documentation.** $\tau_\varepsilon = \infty$
+    is a physically meaningful configuration the machinery already computes correctly — the
+    relaxation rate collapses to $-1/\tau_{s_\mathrm{w}}$ and the variance transition's carried
+    factor $e^{-2\Delta t/\tau_\varepsilon}$ to one, both finite and both distinct from the
+    finite-$\tau_\varepsilon$ case. It is **not** the stationary model: there the variance is held
+    fixed by construction, whereas here it is free to move and only the turbulent drain is switched
+    off, so the growing particles still deplete it through the conditional sink. That isolates
+    particle-driven depletion from turbulent decay, which no other configuration does.
+
+    The guard is now `τ_ε_s_w > 0`, matching `Conditions`, and a new oracle pins the limit: without
+    particles the tracer variance is *conserved* at $\tau_\varepsilon = \infty$, the
+    $\sigma^2 e^{-2t/\tau_\varepsilon}$ oracle of decision 29 at its infinite-time limit. Front-door
+    validation (decision 28) is unchanged in principle — a door still refuses what it cannot run;
+    this door was refusing something it could. (§7, §10)
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).
