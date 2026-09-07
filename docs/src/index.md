@@ -77,9 +77,9 @@ here — which holds the run's time series and is callable at any time within th
 
 ```julia
 model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
-ensemble = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
-ensemble(45.0).mean_s_w                           # the mean supersaturation there
-ensemble.r_w[:, end]                              # every droplet's radius [m]
+particle_ensemble = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+particle_ensemble(45.0).mean_s_w  # the mean supersaturation there
+particle_ensemble.r_w[:, end]     # every droplet's radius [m]
 ```
 
 For control over the time stepping, build a `Simulation` and drive it yourself: the function you

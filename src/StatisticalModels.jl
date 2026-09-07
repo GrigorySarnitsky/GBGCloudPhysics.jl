@@ -73,13 +73,13 @@ system = CloudSystem(
   ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
 model = StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0)
-ensemble = simulate(model, system; t_stop = 350.0, dt = 0.01, dt_save = 1.0)
+particle_ensemble = simulate(model, system; t_stop = 350.0, dt = 0.01, dt_save = 1.0)
 
-r_w = vec(mean(ensemble.r_w, dims = 1)) / 1e-6    # ⟨r_w⟩ [μm] at every snapshot
-r_i = vec(mean(ensemble.r_i, dims = 1)) / 1e-6    # ⟨r_i⟩ [μm] at every snapshot
+r_w = vec(mean(particle_ensemble.r_w, dims = 1)) / 1e-6 # ⟨r_w⟩ [μm] per snapshot
+r_i = vec(mean(particle_ensemble.r_i, dims = 1)) / 1e-6 # ⟨r_i⟩ [μm] per snapshot
 ```
 
-`ensemble.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
+`particle_ensemble.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
 means above are the droplet and the ice radii in micrometres at each of them. Drawing them takes
 `Plots`, `LaTeXStrings` and the `PGFPlotsX` backend, none of them dependencies of this package:
 
@@ -90,7 +90,7 @@ pgfplotsx()
 label_w = L"\$\\langle r_\\mathrm{w} \\rangle\$, [\$\\mu\$m]"
 label_i = L"\$\\langle r_\\mathrm{i} \\rangle\$, [\$\\mu\$m]"
 
-plot(ensemble.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
+plot(particle_ensemble.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
   xlabel = L"\$t\$, [s]", xlims = (0, 350), ylims = (0, 60), size = (640, 480))
 
 savefig("stationary_langevin_solution.svg")
@@ -210,7 +210,7 @@ The arguments are:
   model, where the variance is held fixed altogether.
 - `closure`: how the conditional condensation and deposition rates that appear in the fluctuation
   equation below — the mean rates among the particles that currently see a given fluctuation
-  ``s_\\text{w}'`` — are estimated from the ensemble.
+  ``s_\\text{w}'`` — are estimated from the particle_ensemble.
   [`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE) (the default)
   estimates them by kernel density estimation, so the fluctuation distributions of droplets, ice
   particles and tracers may take any shape;
@@ -247,13 +247,13 @@ system = CloudSystem(
 
 model = NonstationaryLangevin(N_w = 10^3, N_i = 10^3, N = 10^4,
                               σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0)
-ensemble = simulate(model, system; t_stop = 350.0, dt = 0.01, dt_save = 1.0)
+particle_ensemble = simulate(model, system; t_stop = 350.0, dt = 0.01, dt_save = 1.0)
 
-r_w = vec(mean(ensemble.r_w, dims = 1)) / 1e-6    # ⟨r_w⟩ [μm] at every snapshot
-r_i = vec(mean(ensemble.r_i, dims = 1)) / 1e-6    # ⟨r_i⟩ [μm] at every snapshot
+r_w = vec(mean(particle_ensemble.r_w, dims = 1)) / 1e-6 # ⟨r_w⟩ [μm] per snapshot
+r_i = vec(mean(particle_ensemble.r_i, dims = 1)) / 1e-6 # ⟨r_i⟩ [μm] per snapshot
 ```
 
-`ensemble.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
+`particle_ensemble.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
 means above are the droplet and the ice radii in micrometres at each of them. That run takes
 minutes: the default kernel-density closure costs about 20 ms a step at these sizes, and
 `closure = ConditionalRatesLinear()` is far cheaper. Drawing the radii takes `Plots`,
@@ -266,7 +266,7 @@ pgfplotsx()
 label_w = L"\$\\langle r_\\mathrm{w} \\rangle\$, [\$\\mu\$m]"
 label_i = L"\$\\langle r_\\mathrm{i} \\rangle\$, [\$\\mu\$m]"
 
-plot(ensemble.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
+plot(particle_ensemble.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
   xlabel = L"\$t\$, [s]", xlims = (0, 350), ylims = (0, 60), size = (640, 480))
 
 savefig("nonstationary_langevin_solution.svg")
@@ -348,7 +348,7 @@ The fluctuating conditional condensation and deposition rates are
 \\end{aligned}
 ```
 
-Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the ensemble. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
+Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the particle_ensemble. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
 """
 struct NonstationaryLangevin{T, C}
   N_w     :: Int

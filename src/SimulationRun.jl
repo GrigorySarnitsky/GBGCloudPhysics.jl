@@ -622,8 +622,8 @@ parcel = simulate(ParcelModel(), system)          # to glaciation
 parcel.t[end]                                     # the glaciation time [s]
 
 model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
-ensemble = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
-ensemble(45.0).mean_s_w                           # the mean supersaturation there
+particle_ensemble = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+particle_ensemble(45.0).mean_s_w  # the mean supersaturation there
 ```
 """
 function simulate(model::ParcelModel, system::CloudSystem; stop = GlaciationCriterion(), t_stop = Inf, kwargs...)
