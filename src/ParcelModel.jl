@@ -2,16 +2,15 @@
 The parcel-model rung: realize a `CloudSystem` as a 0-D ODE for the parcel-mean state. Well-mixed
 and monodisperse; the parcel-mean supersaturation is reconstructed from the conserved invariant
 ``s_{\\text{w},\\text{inv}}`` rather than integrated, and the state is the radii themselves, the
-scheme advancing them through ``r^2``. This module holds the rung's model and solution types and the event location where a
-phase evaporates completely; the run itself — a linearly-implicit scheme under embedded-error step
-control — is the run layer's (`SimulationRun`), reached through `simulate(ParcelModel(), system)`
-or a `Simulation`. See `docs/ARCHITECTURE.md` §9.
+scheme advancing them through ``r^2``. This module holds the rung's model and solution types; the
+run itself — a linearly-implicit scheme under embedded-error step control, with the evaporation
+crossing located by `Propagator` — is the run layer's (`SimulationRun`), reached through
+`simulate(ParcelModel(), system)` or a `Simulation`. See `docs/ARCHITECTURE.md` §9.
 """
 module ParcelModels
 
 using ..State: ParcelState
 using ..Observables: mean_s_w, mean_s_i
-using ..Propagator: step
 
 export ParcelModel, ParcelSolution
 
@@ -71,30 +70,6 @@ function (ps::ParcelSolution)(t)
 end
 
 
-# Has a phase evaporated completely between the two states — its radius crossed zero? A crossing is
-# from above: a vanished phase (at zero, rate zero) never re-crosses.
-_crosses(x::ParcelState, y::ParcelState) = (x.r_w > 0 ≥ y.r_w) || (x.r_i > 0 ≥ y.r_i)
-
-# Land the step on the crossing: bisect the step length between the last length that does not
-# cross and the first that does, re-stepping from the same start (the cache is current there), and
-# return the shortest crossing step with its state — the phase is then at zero, where its rate is
-# zero. Each trial is one scheme step, so the location costs a few dozen 2×2 solves once per
-# crossing.
-function _land_on_crossing(scheme, x, generator, buffers, cache, t, dt)
-  lo, hi = zero(dt), dt
-  y_hi, _ = step(scheme, x, generator, buffers, cache, t, hi)
-  for _ in 1:64
-    hi - lo ≤ 1e-12 * hi && break
-    mid = (lo + hi) / 2
-    y_mid, _ = step(scheme, x, generator, buffers, cache, t, mid)
-    if _crosses(x, y_mid)
-      hi, y_hi = mid, y_mid
-    else
-      lo = mid
-    end
-  end
-  return hi, y_hi
-end
 
 
 end # module ParcelModels

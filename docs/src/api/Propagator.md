@@ -22,6 +22,13 @@ GBGCloudPhysics.Propagator.step!
 GBGCloudPhysics.Propagator.step
 ```
 
+## Event location
+
+```@docs
+GBGCloudPhysics.Propagator.crosses
+GBGCloudPhysics.Propagator.land_on_crossing
+```
+
 ## Step control
 
 ```@docs

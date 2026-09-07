@@ -450,9 +450,13 @@ proceeds in three stages, and the three are three modules' business, not one fun
      a PI controller, the Hairer initial step). Both families advance the growth in $r^2$; the
      parcel keeps a linearly-implicit scheme for the Kelvin stiffness of a corrected law, and the
      Langevin rungs an exponential one for the exactly-integrable relaxation of the fluctuations.
-     Complete evaporation is an **event**: the run bisects the crossing step and lands on
-     $r = 0$ — its trial stages taking the law continued through zero, so the step has no kink — and
-     glaciation is located, not step-resolved; the vanished phase stays at zero.
+     Complete evaporation is an **event**: a step reports its working variable $r^2$ before landing,
+     so a crossing carries a sign, and `Propagator`'s `land_on_crossing` finds the step length at
+     which $r^2 = 0$ by a bracketed secant whose first chord is the closed form
+     $\tau^{*} = -r_n^2/(\mathrm{d}r^2/\mathrm{d}t)_n$ — exact for the bare law at frozen
+     supersaturation, six evaluations on the coupled glaciation crossing (decision 26); the trial
+     stages take the law continued through zero, so the step has no kink. Glaciation is located,
+     not step-resolved; the vanished phase stays at zero.
      Every accepted step is recorded; the solution interpolates by the cubic Hermite polynomial
      through the recorded squared radii and their rates — the scheme's own variable, so for the bare
      law at constant supersaturation the interpolant is exact rather than merely fourth-order.
@@ -561,10 +565,8 @@ implemented:
    $\Delta t = 10^{-2}\,\mathrm{s}$ was chosen under the log-radius formulation, where the smallest
    droplet in the ensemble set it; nothing pins it there now, and a convergence study against
    $\tau_{s_\mathrm{w}}$ and $\tau_\mathrm{phase}$ should set a new default — worth doing before
-   the nonstationary closure's cost is optimised, since it multiplies every step. And the parcel's
-   evaporation crossing is still located by bisecting the step (64 trial steps, once per run); in
-   $r^2$ the crossing of zero is transversal and, for the bare law, available in closed form as
-   $\Delta t^{*} = -r_n^2 / (2 A_3 s)$.
+   the nonstationary closure's cost is optimised, since it multiplies every step. (The second loose
+   end — the crossing located by bisection — closed with decision 26.)
 1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
    droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
    this package's `State` / `Generator` / `Cache` carving.
@@ -1070,6 +1072,42 @@ them.*
     **What remains of T2.** Nothing in the scheme. What the audit called the mismatched-intermediate
     class is now unrepresentable in the same sense as IT's: a stage's `t` and its state enter one
     verb together. (§4, §9)
+
+26. **The event location moves beside the step and lands on the closed-form crossing.** The
+    parcel's crossing of complete evaporation was found by bisecting the step length — up to sixty-four
+    Rosenbrock steps per crossing, about forty in practice — from `_crosses` / `_land_on_crossing`
+    homed in `ParcelModels`, a module whose docstring said "types", which had to import
+    `Propagator.step` to do it, and which the run layer reached through underscore-private names (the
+    fidelity audit's H7, R-J, L12: a mechanism wearing a types module, against IT's "a mechanism
+    wears its job"). It bisected because `step` returned only the landed, clamped radius: the sign
+    that locates the crossing was discarded inside the scheme.
+
+    **The change.** `step` returns a third value, the scheme's working variable $r^2$ at the end of
+    the step *before* landing — negative where a phase was carried past zero. `crosses(start,
+    squared_radii)` and `land_on_crossing(scheme, state, generator, buffers, cache, t, dt, proposal,
+    squared_radii)` live in `Propagator`, beside the step they drive, exported and documented;
+    `ParcelModels` holds types only and imports nothing from the numerics. The landing is the Illinois
+    iteration — a bracketed secant on $r^2(\tau)$ over the step length, the bracket $(0, r_n^2)$ and
+    $(\Delta t, r^2(\Delta t) \le 0)$, to a bracket width of $10^{-12}\,\Delta t$, the bisection's
+    tolerance. Its first chord is the closed-form crossing of the bare law at frozen supersaturation,
+
+    ```math
+    \tau^{*} = -\frac{r_n^2}{(\mathrm{d}r^2/\mathrm{d}t)_n},
+    ```
+
+    exact there because $r^2$ is linear in $t$ and the scheme integrates a constant right-hand side
+    exactly — roadmap item 0's second loose end. With the supersaturation varying over the step the
+    secant adds evaluations superlinearly. The returned step is always a crossing one, so the landed
+    phase is at exactly zero.
+
+    **Measured.** On the coupled glaciation crossing of the reference run, **six** scheme
+    evaluations inside the landing (a counting wrapper scheme, from the state at $t = 137.70\,\mathrm{s}$
+    with a $0.5\,\mathrm{s}$ step) against about forty for the bisection; on the frozen-supersaturation
+    oracle, one. The glaciation time of the reference run is decision 23's golden to the last digit,
+    $137.70532408654208\,\mathrm{s}$; the run is 297 accepted steps, $0.050\,\mathrm{ms}$. Two new exact
+    oracles: with $n_\mathrm{w} = n_\mathrm{i} = 0$ and $s_\mathrm{w} < 0$ a droplet vanishes at
+    $t^{*} = r_0^2 / (2 A_3 \lvert s \rvert)$, and both `land_on_crossing` on one step and the
+    glaciation run reproduce it to $10^{-12}$. (§4, §9, §12)
 
 ## 14. References
 

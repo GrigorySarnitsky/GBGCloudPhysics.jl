@@ -111,6 +111,18 @@ using Test
     @test length(fs.t) < 20                            # a straight line in r² costs a handful of steps
   end
 
+  # Glaciation as an exact event: with no sink and no forcing a droplet vanishes at t* = r₀²/(2A_3|s|)
+  # exactly, and the run must stop there — the crossing located, not step-resolved (decision 26).
+  @testset "glaciation time is the closed-form evaporation time (exact oracle)" begin
+    free = CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+                       air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
+    gs = simulate(ParcelModel(), free; stop_condition = :glaciation)
+    q = gs.parameters
+    @test gs.t[end] ≈ (2e-6)^2 / (2 * q.A_3_w * abs(q.s_w_inv)) rtol = 1e-12
+    @test gs.r_w[end] == 0 && gs.r_i[end] > gs.r_i[1]
+    @test length(gs.t) < 12                                        # a straight line in r², and one located crossing
+  end
+
   # The Damköhler knobs live on the process edges and reach the compiled coefficients: a process's
   # sink_scale scales the supersaturation sink (A_2 side); rate_scale scales the per-particle growth.
   @testset "Damköhler knobs (rate_scale, sink_scale)" begin

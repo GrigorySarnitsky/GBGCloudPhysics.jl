@@ -26,6 +26,8 @@ activation when one is composed in.
   Angermann, order 3 with an embedded order-2 error estimate.
 - [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated per-step registers.
 - [`step!`](@ref), [`step`](@ref) — advance the state one timestep.
+- [`crosses`](@ref), [`land_on_crossing`](@ref) — the parcel's event location: did a step carry a
+  phase through complete evaporation, and the step that lands exactly on it.
 - [`StepController`](@ref), [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
   control of the parcel: the tolerance-weighted error norm, the PI controller, and the first step.
 - [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — close the iteration (in `Cache`).
@@ -40,7 +42,7 @@ using ..Cache: EnsembleCache, ParcelCache, growth_rates, growth_jacobian, fluctu
                tracer_variance, take_closure!, take_drift!, advance_epoch!
 
 export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
-       IntegratorBuffers, allocate_buffers, step!, step,
+       IntegratorBuffers, allocate_buffers, step!, step, crosses, land_on_crossing,
        StepController, error_norm, initial_step
 
 
@@ -363,8 +365,11 @@ end
 
 Advance the parcel `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) from time
 `t` by one timestep `dt` [s] under the concrete `scheme` (see [`RosenbrockW34`](@ref)), and return
-the advanced record together with the scheme's embedded error estimate — a tuple of the two
-components, in the state's own units of metres, for [`error_norm`](@ref) to weigh.
+`(state, error, squared_radii)`: the advanced record; the scheme's embedded error estimate — a tuple
+of the two components, in the state's own units of metres, for [`error_norm`](@ref) to weigh; and
+the named tuple `(; droplets, ice)` of the scheme's working variable ``r^2`` at the end of the step
+**before** landing, negative where the step carried a phase past complete evaporation — the sign
+[`crosses`](@ref) and [`land_on_crossing`](@ref) locate the event by.
 
 The arguments are those of [`step!`](@ref) without the random stream: `generator` the
 [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator), `buffers` the scheme's
@@ -418,7 +423,73 @@ function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::
   # controller weighs it in the units the tolerances are stated in. A phase already at zero has no
   # error to carry: its rate is identically zero.
   return (ParcelState(u_w > 0 ? sqrt(u_w) : zero(u_w), u_i > 0 ? sqrt(u_i) : zero(u_i)),
-          (x.r_w > 0 ? e_w / (2 * x.r_w) : zero(e_w), x.r_i > 0 ? e_i / (2 * x.r_i) : zero(e_i)))
+          (x.r_w > 0 ? e_w / (2 * x.r_w) : zero(e_w), x.r_i > 0 ? e_i / (2 * x.r_i) : zero(e_i)),
+          (droplets = u_w, ice = u_i))
+end
+
+
+#####################################################
+#        Event location: complete evaporation       #
+#####################################################
+
+"""
+    crosses(start, squared_radii)
+
+Did a parcel step from `start` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) carry a
+phase through complete evaporation? `squared_radii` is the working-variable tuple [`step`](@ref)
+returns; a phase crosses when it was present at the start (``r > 0``) and its ``r^2`` came out at or
+below zero. A phase already at zero never re-crosses.
+"""
+crosses(start::ParcelState, squared_radii) =
+  (start.r_w > 0 && squared_radii.droplets ≤ 0) || (start.r_i > 0 && squared_radii.ice ≤ 0)
+
+"""
+    land_on_crossing(scheme, state, generator, buffers, cache, t, dt, proposal, squared_radii)
+
+Locate the complete evaporation a step of length `dt` from `state` at time `t` crossed (`proposal`
+and `squared_radii` being what [`step`](@ref) returned for it), and return `(taken, landed)`: the
+step length at which the first phase to vanish reaches ``r^2 = 0`` and the state of that step —
+the phase exactly at zero, the run then continuing with it frozen there. Every trial is one
+[`step`](@ref) of the scheme from the same start (the cache is current there).
+
+The root of ``r^2(\\tau)`` in the step length ``\\tau`` is found by the Illinois iteration — a
+bracketed secant, the bracket being ``(0, r_n^2)`` and ``(\\Delta t, r^2(\\Delta t) \\le 0)`` — to a
+bracket width of ``10^{-12}\\,\\Delta t``. Its first chord is the closed-form crossing of the bare
+law at frozen supersaturation,
+
+```math
+\\tau^{*} = -\\frac{r_n^2}{(\\mathrm{d}r^2/\\mathrm{d}t)_n},
+```
+
+exact there because ``r^2`` is linear in ``t`` and the scheme integrates a constant right-hand side
+exactly; with the supersaturation varying over the step the iteration adds one or two evaluations.
+A bisection of the same step took about forty.
+"""
+function land_on_crossing(scheme, x::ParcelState, generator, buffers, cache, t, dt, proposal::ParcelState, squared_radii)
+  y0 = (droplets = x.r_w * x.r_w, ice = x.r_i * x.r_i)
+  chord(a, b) = dt * a / (a - b)                       # where the line from (0, a) to (dt, b) reaches zero
+  τ_w = x.r_w > 0 && squared_radii.droplets ≤ 0 ? chord(y0.droplets, squared_radii.droplets) : typeof(dt)(Inf)
+  τ_i = x.r_i > 0 && squared_radii.ice      ≤ 0 ? chord(y0.ice,      squared_radii.ice)      : typeof(dt)(Inf)
+  droplets = τ_w ≤ τ_i                                 # the phase that vanishes first
+  pick(y) = droplets ? y.droplets : y.ice
+  lo, f_lo = zero(dt), pick(y0)                        # r² > 0 at τ = 0
+  hi, f_hi, landed = dt, pick(squared_radii), proposal # r² ≤ 0 at τ = dt
+  side = 0
+  for _ in 1:64
+    hi - lo ≤ 1e-12 * dt && break
+    τ = (f_hi * lo - f_lo * hi) / (f_hi - f_lo)         # the chord's zero (regula falsi)
+    s, _, y = step(scheme, x, generator, buffers, cache, t, τ)
+    f = pick(y)
+    if f ≤ 0
+      hi, f_hi, landed = τ, f, s
+      side == -1 && (f_lo /= 2); side = -1               # Illinois: the same side twice halves the other
+      f == 0 && break
+    else
+      lo, f_lo = τ, f
+      side == 1 && (f_hi /= 2); side = 1
+    end
+  end
+  return hi, landed
 end
 
 

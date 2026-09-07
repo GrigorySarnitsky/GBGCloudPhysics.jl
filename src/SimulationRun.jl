@@ -26,9 +26,9 @@ using ..Observables: mean_s_w, mean_s_i
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
                    deposit!, closure_slot
 using ..Cache: ParcelCache, EnsembleCache, check_deposits, advance_epoch!, growth_rates
-using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, step,
+using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, step, crosses, land_on_crossing,
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!
-using ..ParcelModels: ParcelModel, ParcelSolution, _crosses, _land_on_crossing
+using ..ParcelModels: ParcelModel, ParcelSolution
 using ..StatisticalModels: StationaryLangevin, NonstationaryLangevin,
                            StationaryLangevinSolution, NonstationaryLangevinSolution
 import ..Systems: simulate
@@ -167,7 +167,7 @@ Advance `sim` by one iteration in place and return it. On a Langevin run the ite
 step of `dt` (the run's fixed step unless given), the closing deposit, and its completeness check.
 On the parcel it is the step control's next accepted step: the controller's proposal is tried,
 rejected and shortened until its embedded error passes the tolerances, a phase's evaporation is
-located by bisection and landed on, the closing deposit is made, and the next proposal recorded —
+located and landed on, the closing deposit is made, and the next proposal recorded —
 so one iteration may cost several attempts. Pass `dt` to take that step regardless of the error
 estimate (a convergence study; no control then), and `t_stop` to clip the step so the run never
 advances past that time — the way a caller lands exactly on a time budget.
@@ -186,14 +186,13 @@ function advance!(sim::Simulation{<:ParcelModel}; dt = nothing, t_stop = Inf)
                                 (dt === nothing ? " (the run stands at t_stop = $t_stop?)" : "")))
   attempts = 0
   while true
-    proposal, error = step(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
+    proposal, error, squared_radii = step(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
     err = error_norm(error, x, proposal, controller.abstol, controller.reltol)
     q = step_factor!(controller, err)
     if err ≤ 1 || dt !== nothing
-      crossing = _crosses(x, proposal)
       taken = Δt
-      if crossing
-        taken, proposal = _land_on_crossing(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
+      if crosses(x, squared_radii)
+        taken, proposal = land_on_crossing(sim.scheme, x, generator, sim.buffers, cache, t, Δt, proposal, squared_radii)
       end
       sim.state = proposal
       sim.clock.time = t + taken
