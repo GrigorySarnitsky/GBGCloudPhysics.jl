@@ -34,7 +34,7 @@ export thermodynamic_parameters,
        # step control — everything a hand-written loop needs, as IT exports it
        ParcelState, PhaseSamples, TracerSamples, EnsembleState,
        mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii,
-       ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
+       Conditions, ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
@@ -65,7 +65,7 @@ using .Cache: EnsembleCache, ParcelCache, growth_rates, growth_jacobian, fluctua
               tracer_variance, state_modified!
 
 include("Generator.jl")
-using .Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
+using .Generator: Conditions, ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
                   KDEConditionalRates, LinearConditionalRates,
                   stage_growth_rates, rhs!, fluctuation_transition, growth_rhs!, relaxation_rate, noise_amplitude,
                   estimate_closure, fluctuation_sink!, conditional_sink, deposit!, closure_slot

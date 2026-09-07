@@ -106,8 +106,7 @@ function Simulation(model::ParcelModel, system::CloudSystem;
   isfinite(reltol) && reltol > 0 || throw(ArgumentError("`reltol` must be a positive, finite tolerance, got $reltol"))
   isfinite(abstol) && abstol > 0 || throw(ArgumentError("`abstol` must be a positive, finite tolerance [m], got $abstol"))
   generator = ParcelGenerator(system)
-  p = generator.conditions
-  state = ParcelState(p.r_w_initial, p.r_i_initial)
+  state = ParcelState(generator.r_w_initial, generator.r_i_initial)
   cache = deposit!(ParcelCache(state), state, generator, 0.0)     # the seeding deposit
   controller = StepController(; reltol, abstol, order = order(scheme))   # the scheme declares its order
   dt = initial_step(generator, state, cache, 0.0; abstol, reltol, order = order(scheme))
@@ -426,9 +425,9 @@ function simulate(model::ParcelModel, system::CloudSystem; stop_condition = :gla
     stop(s)
   end
   p = sim.generator.conditions
-  s_w = [mean_s_w(ParcelState(record.r_w[k], record.r_i[k]), record.t[k], p) for k in eachindex(record.t)]
+  s_w = [mean_s_w(ParcelState(record.r_w[k], record.r_i[k]), record.t[k], p, sim.generator.s_w_inv) for k in eachindex(record.t)]
   s_i = mean_s_i.(s_w, Ref(p))
-  return ParcelSolution(record.t, s_w, s_i, record.r_w, record.r_i, p, record.dr²_w, record.dr²_i)
+  return ParcelSolution(record.t, s_w, s_i, record.r_w, record.r_i, p, sim.generator.s_w_inv, record.dr²_w, record.dr²_i)
 end
 
 
@@ -498,7 +497,7 @@ function simulate(model::StationaryLangevin, system::CloudSystem;
   record = EnsembleRecorder(save_every, save_every * n_saves, Float64(dt_save), zeros(N_t), zeros(T, N_t), zeros(T, N_t), series)
   run!(record, sim)
   return StationaryLangevinSolution(record.t, record.s_w, record.s_i, series.r_w, series.r_i, series.fluct_w, series.fluct_i,
-                                    sim.generator.conditions)
+                                    sim.generator.conditions, sim.generator.s_w_inv)
 end
 
 """
@@ -530,7 +529,7 @@ function simulate(model::NonstationaryLangevin, system::CloudSystem;
   record = EnsembleRecorder(save_every, save_every * n_saves, Float64(dt_save), zeros(N_t), zeros(T, N_t), zeros(T, N_t), series)
   run!(record, sim)
   return NonstationaryLangevinSolution(record.t, record.s_w, record.s_i, series.r_w, series.r_i, series.fluct_w, series.fluct_i,
-                                       series.tracers, sim.generator.conditions)
+                                       series.tracers, sim.generator.conditions, sim.generator.s_w_inv)
 end
 
 end # module SimulationRun

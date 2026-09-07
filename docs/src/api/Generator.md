@@ -4,9 +4,10 @@
 GBGCloudPhysics.Generator
 ```
 
-## The generators
+## The conditions and the generators
 
 ```@docs
+GBGCloudPhysics.Generator.Conditions
 GBGCloudPhysics.Generator.ParcelGenerator
 GBGCloudPhysics.Generator.LangevinGenerator
 ```

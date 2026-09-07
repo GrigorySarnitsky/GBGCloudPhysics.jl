@@ -44,7 +44,7 @@ merely fourth-order accurate.
 - `t`, `s_w`, `s_i`, `r_w`, `r_i` — the recorded series (`t` in `Float64`, the run's clock; the rest
   in the run's element type `T`); `r_w`, `r_i` are also the interpolation nodes, the state being the
   radius itself.
-- `parameters` — the compiled conditions of the run's generator.
+- `parameters` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) record; `s_w_inv` — the conserved invariant the run fixed from its initial state.
 - `dr²_w`, `dr²_i` — the growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] at every recorded
   instant, the interpolant's derivatives.
 """
@@ -55,6 +55,7 @@ struct ParcelSolution{T, P}
   r_w        :: Vector{T}
   r_i        :: Vector{T}
   parameters :: P
+  s_w_inv    :: T
   dr²_w      :: Vector{T}
   dr²_i      :: Vector{T}
 end
@@ -71,7 +72,7 @@ function (ps::ParcelSolution{T})(t) where {T}
   hermite(r, d) = h00 * r[k]^2 + h10 * h * d[k] + h01 * r[k + 1]^2 + h11 * h * d[k + 1]
   root(y) = y > 0 ? sqrt(y) : zero(y)
   state = ParcelState(root(hermite(ps.r_w, ps.dr²_w)), root(hermite(ps.r_i, ps.dr²_i)))
-  s_w = mean_s_w(state, t, ps.parameters)
+  s_w = mean_s_w(state, t, ps.parameters, ps.s_w_inv)
   return (s_w = s_w, s_i = mean_s_i(s_w, ps.parameters), r_w = state.r_w, r_i = state.r_i)
 end
 

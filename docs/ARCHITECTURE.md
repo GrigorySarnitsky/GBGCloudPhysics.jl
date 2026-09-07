@@ -452,8 +452,9 @@ proceeds in three stages, and the three are three modules' business, not one fun
 1. **Compile.** `Simulation` lowers `(System, Model)` to a `State` record — the concrete SoA
    containers of the rung's initial condition, sampled from the monodisperse populations with the
    run's random stream — and a **generator** (`Generator`): the `System` compiled into the rung's
-   `conditions` (the precomputed coefficients, the conserved invariant, the growth laws and knobs read
-   off the process edges) behind the verb protocol of §4 — on the Langevin rungs `rhs!(d, generator,
+   `conditions` — one typed, validated `Conditions` record: the precomputed coefficients, the growth
+   laws and knobs read off the process edges, the turbulence parameters — with the conserved
+   invariant the run fixes from its initial state as the generator's own field behind the verb protocol of §4 — on the Langevin rungs `rhs!(d, generator,
    state, t)`, the whole right-hand side at a stage, and `fluctuation_transition`; on the parcel
    `growth_rates`, `stage_growth_rates` and `growth_jacobian`, each of `(generator, state, t)`. The
    user never writes either. The generator is reified so that a scheme can only *consume* the
@@ -1342,6 +1343,35 @@ the fixed phases become first-class (§5).
     With this entry every theme of the fidelity audit of 2026-09-04 is closed — decisions 23 to 31
     — except the audit's H8 (the closure estimate as a register the producer computes into), which
     waits on resettable summaries in GBGStreamingStatistics. (§2, §5, §6, §9)
+
+32. **The conditions are one typed record; a run's facts are the generator's own fields.** *(2026-09)*
+    Asked what this package's analogue of IT's `FlowConditions` was, the honest answer was
+    "`generator.conditions`, a `NamedTuple`, and it is the least IT-shaped object in the package":
+    untyped and unnamed, validated only upstream, and mixing three kinds of numbers — the conditions
+    proper, the scenario's phase data, and facts derived from the initial state ($s_{\mathrm{w},\mathrm{inv}}$,
+    the initial radii) that made the generator "baked to the sample". At the bottom of it was the
+    oldest preserved thing in the package: `thermodynamic_parameters` returning the flat tuple the
+    pre-refactor `simulate_*` functions took, carried up through `compile_conditions` unchanged.
+
+    **The change.** `Conditions{T, LW, LI}` is a struct — the thermodynamic coefficients in the
+    run's element type, the phases' numbers, the edges' laws and knobs with the sink knobs folded
+    into $A_2$, and the turbulence parameters ($\sigma$, $\tau$, $\tau_\varepsilon$; `NaN` where a
+    rung has none, $\tau_\varepsilon = \infty$ on the stationary rung, which lets one relaxation
+    formula serve both) — with an inner constructor that refuses a non-finite or negative number,
+    naming the field and the value, so a hand-built generator is guarded at its own boundary, not
+    only at the front door. `Conditions(system; …)` is the compiler; `compile_conditions` and the
+    tuple merges are gone. The generators keep the record as a field, as `ResolvedGenerator` keeps
+    `FlowConditions`, and carry the facts a run fixes from its initial state as **named fields of
+    their own** — `s_w_inv` on both, `r_w_initial` / `r_i_initial` on the parcel's. The observables
+    take the invariant as an explicit argument, `mean_s_w(state, t, conditions, s_w_inv)`: nothing
+    state-derived hides in a condition any more, and the generator's state-dependence is written
+    where it can be seen — which is what an injection door would have to rebuild. Every verb still
+    reads `p.A_3_w` as before: the field names are the tuple's, so the change is a type and a
+    boundary, not a vocabulary. `thermodynamic_parameters` stays as the record's thermodynamic half
+    and the oracle for the constitutive numbers.
+
+    The solutions carry `parameters::Conditions` and an `s_w_inv` of their own for now; both go with
+    the solutions in decision 33. (§4, §9)
 
 ## 14. References
 

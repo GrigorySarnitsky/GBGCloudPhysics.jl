@@ -50,7 +50,7 @@ using Statistics
       @test abs(mid.mean_s_w) < 1                                     # a supersaturation, not (ln r)³
       p = a.parameters
       s_w_expected = GBGCloudPhysics.Observables.mean_s_w_from_cubed_radii(
-        sum(mid.r_w .^ 3) / length(mid.r_w), sum(mid.r_i .^ 3) / length(mid.r_i), a.t[end] / 2, p)
+        sum(mid.r_w .^ 3) / length(mid.r_w), sum(mid.r_i .^ 3) / length(mid.r_i), a.t[end] / 2, p, a.s_w_inv)
       @test mid.mean_s_w ≈ s_w_expected rtol = 1e-12
     end
   end

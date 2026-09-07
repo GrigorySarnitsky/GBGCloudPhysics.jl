@@ -200,7 +200,7 @@ Time series of size ``(N_\\text{w}, N_t)`` and ``(N_\\text{i}, N_t)`` (`Matrix{T
   ice particle positions.
 
 Additional:
-- `parameters`: the compiled conditions (the generator's parameter named tuple).
+- `parameters`: the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) record; `s_w_inv`: the conserved invariant the run fixed from its initial ensemble.
 
 # Interpolation
 
@@ -218,6 +218,7 @@ struct StationaryLangevinSolution{T, P}
   fluct_s_w_w :: Matrix{T}
   fluct_s_w_i :: Matrix{T}
   parameters  :: P
+  s_w_inv     :: T
 end
 
 function (sms::StationaryLangevinSolution{T})(t) where {T}
@@ -227,7 +228,7 @@ function (sms::StationaryLangevinSolution{T})(t) where {T}
   r_w, r_i = lerp(sms.r_w), lerp(sms.r_i)
   fluct_s_w_w, fluct_s_w_i = lerp(sms.fluct_s_w_w), lerp(sms.fluct_s_w_i)
   s_w = mean_s_w(EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i), nothing),
-                 t, sms.parameters)
+                 t, sms.parameters, sms.s_w_inv)
   return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, sms.parameters), r_w = r_w, r_i = r_i,
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i)
 end
@@ -416,6 +417,7 @@ struct NonstationaryLangevinSolution{T, P}
   fluct_s_w_i :: Matrix{T}
   fluct_s_w   :: Matrix{T}
   parameters  :: P
+  s_w_inv     :: T
 end
 
 function (sms::NonstationaryLangevinSolution{T})(t) where {T}
@@ -425,7 +427,7 @@ function (sms::NonstationaryLangevinSolution{T})(t) where {T}
   r_w, r_i = lerp(sms.r_w), lerp(sms.r_i)
   fluct_s_w_w, fluct_s_w_i, fluct_s_w = lerp(sms.fluct_s_w_w), lerp(sms.fluct_s_w_i), lerp(sms.fluct_s_w)
   s_w = mean_s_w(EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
-                               TracerSamples(fluct_s_w)), t, sms.parameters)
+                               TracerSamples(fluct_s_w)), t, sms.parameters, sms.s_w_inv)
   return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, sms.parameters), r_w = r_w, r_i = r_i,
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
 end

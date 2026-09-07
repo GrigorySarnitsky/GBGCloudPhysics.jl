@@ -63,10 +63,29 @@ struct NoSuchScheme <: AbstractIntegrator end
     state, generator, cache, _ = assemble(ExponentialHeun(); N = 50)
     d = EnsembleState(PhaseSamples(similar(state.droplets.r), nothing), PhaseSamples(similar(state.ice.r), nothing), nothing)
     r = GBGCloudPhysics.Generator.rhs!(d, generator, state, 0.0)
-    @test r.mean_s_w == mean_s_w(state, 0.0, generator.conditions) && r.closure === nothing
+    @test r.mean_s_w == mean_s_w(state, 0.0, generator.conditions, generator.s_w_inv) && r.closure === nothing
     @test d.droplets.r == growth_rates(cache).droplets && d.ice.r == growth_rates(cache).ice
     τ = GBGCloudPhysics.Generator.fluctuation_transition(generator, nothing, 0.5)
     @test τ.decay ≈ exp(-0.5 / 60.0) && τ.noise ≈ 0.02 * sqrt(1 - τ.decay^2)   # the exact OU transition, σ = 0.02, τ = 60
+  end
+
+  # The conditions are one typed, validated record — the analogue of IT's FlowConditions — and the
+  # facts a run fixes from its initial state (the invariant, the initial radii) are the generator's
+  # own named fields, not conditions (decision 32).
+  @testset "the conditions are a typed record; the invariant is the generator's" begin
+    C = GBGCloudPhysics.Generator.Conditions
+    p = C(system)
+    @test p isa C{Float64} && isnan(p.σ_s_w) && isnan(p.τ_ε_s_w)                 # the parcel assumes no turbulence
+    q = C(system; σ_s_w = 0.02, τ_s_w = 60.0)
+    @test q.σ_s_w == 0.02 && q.τ_s_w == 60.0 && isnan(q.τ_ε_s_w)                 # the record takes what it is given
+    @test_throws ArgumentError C(system; σ_s_w = -0.02, τ_s_w = 60.0)
+    @test_throws ArgumentError C(system; σ_s_w = 0.02, τ_s_w = 0.0)
+    @test_throws ArgumentError C(system; σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = -1.0)
+    @test !hasproperty(p, :s_w_inv)                                              # not a condition
+    g = ParcelGenerator(system)
+    @test g.conditions isa C && g.s_w_inv isa Float64 && g.r_w_initial == 5e-6
+    lg = LangevinGenerator(system, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4); σ_s_w = 0.02, τ_s_w = 60.0)
+    @test lg.conditions.τ_ε_s_w == Inf && GBGCloudPhysics.Generator.relaxation_rate(lg) == -1 / 60.0
   end
 
   @testset "registers are per scheme, with no fallback" begin
@@ -107,7 +126,7 @@ struct NoSuchScheme <: AbstractIntegrator end
       a = simulate(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.0, τ_s_w = 60.0), free;
                    t_max = 100.0, dt_save = 100.0, dt, scheme)
       q = a.parameters
-      s_w = q.s_w_inv; s_i = q.A_4 * (s_w + 1) - 1
+      s_w = a.s_w_inv; s_i = q.A_4 * (s_w + 1) - 1
       @test all(≈(sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * 100.0); rtol = 1e-13), a.r_w[:, end])
       @test all(≈(sqrt((1e-6)^2 + 2 * q.A_3_i * s_i * 100.0); rtol = 1e-13), a.r_i[:, end])
     end
@@ -175,7 +194,7 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "the cache refuses stale, taken, and never-deposited reads" begin
     state, generator, cache, buffers = assemble(ExponentialHeun(); N = 50)
-    @test mean_s_w(cache) ≈ mean_s_w(state, 0.0, generator.conditions)
+    @test mean_s_w(cache) ≈ mean_s_w(state, 0.0, generator.conditions, generator.s_w_inv)
     @test mean_cubed_radius(cache, :droplets) ≈ mean_cubed_radius(state.droplets.r)
     @test growth_rates(cache).droplets isa AbstractVector
     @test_throws ArgumentError tracer_variance(cache)          # the stationary rung has none
@@ -187,12 +206,12 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test_throws ErrorException check_deposits(cache)
     deposit!(cache, state, generator, 0.05)
     @test check_deposits(cache) === cache
-    @test mean_s_w(cache) ≈ mean_s_w(state, 0.05, generator.conditions)
+    @test mean_s_w(cache) ≈ mean_s_w(state, 0.05, generator.conditions, generator.s_w_inv)
     state.droplets.r .+= 1e-7                                  # an out-of-band mutation …
     state_modified!(cache)                                     # … announced
     @test_throws ErrorException mean_s_w(cache)
     deposit!(cache, state, generator, 0.05)
-    @test mean_s_w(cache) ≈ mean_s_w(state, 0.05, generator.conditions)
+    @test mean_s_w(cache) ≈ mean_s_w(state, 0.05, generator.conditions, generator.s_w_inv)
   end
 
   @testset "the nonstationary cache carries the closure and the sink" begin
@@ -269,7 +288,7 @@ struct NoSuchScheme <: AbstractIntegrator end
                        air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
     generator = ParcelGenerator(free)
     p = generator.conditions
-    t_star = (2e-6)^2 / (2 * p.A_3_w * abs(p.s_w_inv))
+    t_star = (2e-6)^2 / (2 * p.A_3_w * abs(generator.s_w_inv))
     x = ParcelState(2e-6, 1e-6)
     cache = deposit!(ParcelCache(x), x, generator, 0.0)
     buffers = allocate_buffers(RosenbrockW34(), x)

@@ -103,7 +103,7 @@ const system = CloudSystem(
     stale = growth_rates(sim.cache).droplets                         # it still serves the old deposit
     state_modified!(sim)
     @test growth_rates(sim.cache).droplets != stale                  # re-deposited at the current time, from the new state
-    @test mean_s_w(sim.cache) == mean_s_w(sim.state, current_time(sim), sim.generator.conditions)
+    @test mean_s_w(sim.cache) == mean_s_w(sim.state, current_time(sim), sim.generator.conditions, sim.generator.s_w_inv)
     @test sim.dt != dt_before                                        # and a fresh first step proposed
     run!(sim; t_stop = 20.0) do s; current_time(s) < 20.0; end
     @test current_time(sim) == 20.0

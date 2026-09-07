@@ -40,7 +40,7 @@ import ..Cache: growth_rates, growth_jacobian
 using ..Cache: EnsembleCache, ParcelCache, take_growth!, take_drift!, deposit_growth!, deposit_closure!, deposit_drift!,
                deposit_numbers!, deposit_jacobian!
 
-export ParcelGenerator, LangevinGenerator,
+export Conditions, ParcelGenerator, LangevinGenerator,
        StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
@@ -52,23 +52,92 @@ export ParcelGenerator, LangevinGenerator,
 #         Compiling a CloudSystem: conditions       #
 #####################################################
 
-# The rung-independent part of the compiled conditions: the thermodynamic coefficients at the
-# reference state, the supersaturation-sink Damköhler knobs folded into A_2, the concentrations,
-# the growth laws and rate knobs read off the condensation / deposition edges of the phase graph,
-# and the updraft forcing. The conserved invariant s_w_inv is added by each
-# generator, since it depends on the rung's initial condition (the spec radius for the parcel, the
-# sampled ensemble for the Langevin rungs).
-function compile_conditions(system::CloudSystem)
+"""
+    Conditions(system; σ_s_w = NaN, τ_s_w = NaN, τ_ε_s_w = NaN)
+
+The physical conditions a rung's generator computes with, compiled from a `system` (a
+[`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) into one typed, validated record — the
+analogue of GBGIsotropicTurbulence's `FlowConditions`: the thermodynamic coefficients at the
+reference state (`thermodynamic_parameters`, in the run's element type), the phases' numbers, the
+growth laws and Damköhler knobs read off the process edges (the `sink_scale`s already folded into
+``A_{2}``), and the turbulence a Langevin rung assumes — `σ_s_w`, `τ_s_w`, `τ_ε_s_w`, which the
+parcel does not read (`NaN`) and the stationary rung reads with `τ_ε_s_w = Inf` (no dissipation).
+Every verb reads its numbers here (`p.A_3_w`, `p.n_w`, …); nothing in it depends on a state — the
+conserved invariant a run fixes from its initial state is the generator's own field, not a condition.
+
+The arguments are:
+- `system` — the scenario; its reference state's element type is the record's.
+- `σ_s_w`, `τ_s_w`, `τ_ε_s_w` — the turbulence parameters, for a Langevin rung.
+
+The inner constructor refuses a non-finite or negative concentration, forcing, knob or turbulence
+parameter, naming the field and the value.
+
+# Fields
+- `p_0`, `T_0`, `s_w_0`, `q_v_0`, `ρ_0`, `ρ_w`, `ρ_i`, `A_1`, `A_2_w`, `A_2_i`, `A_3_w`, `A_3_i`,
+  `A_4`, `ν`, `ϰ`, `R_a`, `R_v`, `g` — the thermodynamics (see `Thermodynamics`).
+- `u_vert`, `n_w`, `n_i` — the updraft [m/s] and the number concentrations [m⁻³].
+- `droplet_growth`, `ice_growth` — the growth laws of the two edges.
+- `rate_scale_w`, `rate_scale_i` — the growth-side Damköhler knobs.
+- `σ_s_w`, `τ_s_w`, `τ_ε_s_w` — the fluctuations' standard deviation, correlation time and
+  dissipation time [s].
+"""
+struct Conditions{T, LW, LI}
+  p_0   :: T
+  T_0   :: T
+  s_w_0 :: T
+  q_v_0 :: T
+  ρ_0   :: T
+  ρ_w   :: T
+  ρ_i   :: T
+  A_1   :: T
+  A_2_w :: T
+  A_2_i :: T
+  A_3_w :: T
+  A_3_i :: T
+  A_4   :: T
+  ν     :: T
+  ϰ     :: T
+  R_a   :: T
+  R_v   :: T
+  g     :: T
+  u_vert :: T
+  n_w    :: T
+  n_i    :: T
+  droplet_growth :: LW
+  ice_growth     :: LI
+  rate_scale_w :: T
+  rate_scale_i :: T
+  σ_s_w   :: T
+  τ_s_w   :: T
+  τ_ε_s_w :: T
+  function Conditions(p_0::T, T_0::T, s_w_0::T, q_v_0::T, ρ_0::T, ρ_w::T, ρ_i::T, A_1::T, A_2_w::T, A_2_i::T, A_3_w::T, A_3_i::T, A_4::T,
+                      ν::T, ϰ::T, R_a::T, R_v::T, g::T, u_vert::T, n_w::T, n_i::T, droplet_growth::LW, ice_growth::LI,
+                      rate_scale_w::T, rate_scale_i::T, σ_s_w::T, τ_s_w::T, τ_ε_s_w::T) where {T, LW, LI}
+    isfinite(u_vert) || throw(ArgumentError("`u_vert` must be finite, got $u_vert"))
+    isfinite(n_w) && n_w ≥ 0 || throw(ArgumentError("`n_w` must be a non-negative, finite concentration, got $n_w"))
+    isfinite(n_i) && n_i ≥ 0 || throw(ArgumentError("`n_i` must be a non-negative, finite concentration, got $n_i"))
+    isfinite(rate_scale_w) && rate_scale_w ≥ 0 || throw(ArgumentError("`rate_scale_w` must be a non-negative, finite knob, got $rate_scale_w"))
+    isfinite(rate_scale_i) && rate_scale_i ≥ 0 || throw(ArgumentError("`rate_scale_i` must be a non-negative, finite knob, got $rate_scale_i"))
+    isnan(σ_s_w) || σ_s_w ≥ 0 && isfinite(σ_s_w) || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
+    isnan(τ_s_w) || τ_s_w > 0 && isfinite(τ_s_w) || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
+    isnan(τ_ε_s_w) || τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive time [s] (`Inf` for no dissipation), got $τ_ε_s_w"))
+    new{T, LW, LI}(p_0, T_0, s_w_0, q_v_0, ρ_0, ρ_w, ρ_i, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4, ν, ϰ, R_a, R_v, g,
+                   u_vert, n_w, n_i, droplet_growth, ice_growth, rate_scale_w, rate_scale_i, σ_s_w, τ_s_w, τ_ε_s_w)
+  end
+end
+
+function Conditions(system::CloudSystem; σ_s_w = NaN, τ_s_w = NaN, τ_ε_s_w = NaN)
   ref = system.reference_state
   p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
+  T = typeof(p.A_3_w)                       # the run's element type: the reference state's
   air  = system.phases.air
   cond = process_onto(system, :droplets)   # the condensation edge (vapor → droplets)
   dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
-  T = typeof(p.A_3_w)                       # the run's element type: the reference state's
-  p = merge(p, (A_2_w = T(cond.sink_scale * p.A_2_w), A_2_i = T(dep.sink_scale * p.A_2_i)))  # supersaturation-sink Damköhler knob
-  return merge(p, (u_vert = T(air.u_vert), n_w = T(system.phases.droplets.n), n_i = T(system.phases.ice.n),
-    droplet_growth = cond.law, ice_growth = dep.law,
-    rate_scale_w = T(cond.rate_scale), rate_scale_i = T(dep.rate_scale)))
+  return Conditions(p.p_0, p.T_0, p.s_w_0, p.q_v_0, p.ρ_0, p.ρ_w, p.ρ_i, p.A_1,
+                    T(cond.sink_scale * p.A_2_w), T(dep.sink_scale * p.A_2_i),   # the supersaturation-sink Damköhler knobs, folded in
+                    p.A_3_w, p.A_3_i, p.A_4, p.ν, p.ϰ, p.R_a, p.R_v, p.g,
+                    T(air.u_vert), T(system.phases.droplets.n), T(system.phases.ice.n), cond.law, dep.law,
+                    T(cond.rate_scale), T(dep.rate_scale), T(σ_s_w), T(τ_s_w), T(τ_ε_s_w))
 end
 
 # The conserved supersaturation invariant s_w_inv = s_w(0) + Σ_phase A_2 (4/3)π (ρ/ρ_0) n ⟨r³⟩(0):
@@ -88,21 +157,25 @@ supersaturation_invariant(p, s_w_0, r_w_cubed, r_i_cubed) = s_w_0 +
     ParcelGenerator(system)
 
 The parcel rung's generator: `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem))
-compiled under the well-mixed, monodisperse closures. Its `conditions` hold the compiled parameter
-set, including the conserved invariant ``s_{\\text{w},\\text{inv}}`` evaluated at the phases'
-initial radii, which the parcel solution exposes as its `parameters`.
+compiled under the well-mixed, monodisperse closures. Its `conditions` are the [`Conditions`](@ref)
+record; its own fields are the facts the run fixes from the initial state — the conserved invariant
+`s_w_inv` ``= s_{\\text{w},\\text{inv}}`` evaluated at the phases' initial radii, and those radii
+`r_w_initial`, `r_i_initial`.
 """
-struct ParcelGenerator{P}
-  conditions :: P
+struct ParcelGenerator{C, T}
+  conditions  :: C
+  s_w_inv     :: T
+  r_w_initial :: T
+  r_i_initial :: T
 end
 
 function ParcelGenerator(system::CloudSystem)
-  p = compile_conditions(system)
+  p = Conditions(system)
   T = typeof(p.A_3_w)
   r_w = T(system.phases.droplets.r)
   r_i = T(system.phases.ice.r)
   s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), r_w^3, r_i^3)
-  return ParcelGenerator(merge(p, (s_w_inv = s_w_inv, r_w_initial = r_w, r_i_initial = r_i)))
+  return ParcelGenerator(p, s_w_inv, r_w, r_i)
 end
 
 # The one growth kernel of every rung, in the variable diffusional growth is linear in: the
@@ -118,7 +191,7 @@ dr²dt(law, rate_scale, A_3, s, r) = r > 0 ? rate_scale * growth_rate(law, A_3, 
 # The parcel-mean supersaturations over water and ice at a state and time — the reconstruction of
 # `Observables`, made once per verb so every verb takes (state, t) and none takes the means.
 function _parcel_means(generator::ParcelGenerator, state::ParcelState, t)
-  s_w = mean_s_w(state, t, generator.conditions)
+  s_w = mean_s_w(state, t, generator.conditions, generator.s_w_inv)
   return s_w, mean_s_i(s_w, generator.conditions)
 end
 
@@ -334,22 +407,21 @@ compiled for a sampled ensemble whose initial droplet and ice radii are the vect
 [m] — they fix the conserved invariant ``s_{\\text{w},\\text{inv}}`` — under the fluctuation
 `closure` ([`StationaryFluctuations`](@ref), [`ConditionalRatesKDE`](@ref) or
 [`ConditionalRatesLinear`](@ref)). The turbulence parameters — the keywords `σ_s_w`, `τ_s_w` and, for the nonstationary rung,
-`τ_ε_s_w` — are converted to the run's element type and merged into the compiled `conditions`, which the Langevin solutions expose as their `parameters`.
+`τ_ε_s_w` (`Inf` on the stationary rung: no dissipation) — go into the compiled [`Conditions`](@ref) record; the invariant is the generator's own field `s_w_inv`.
 """
-struct LangevinGenerator{P, C}
-  conditions :: P
-  closure    :: C
+struct LangevinGenerator{C, K, T}
+  conditions :: C
+  closure    :: K
+  s_w_inv    :: T
 end
 
 function LangevinGenerator(system::CloudSystem, closure, r_w, r_i; σ_s_w, τ_s_w, τ_ε_s_w = nothing)
   # The turbulence parameters are named, not splatted: a misspelt keyword is refused here, by the
   # language, rather than accepted into the conditions and missed later as an absent field.
-  p = compile_conditions(system)
+  p = Conditions(system; σ_s_w, τ_s_w, τ_ε_s_w = τ_ε_s_w === nothing ? Inf : τ_ε_s_w)   # Inf: the stationary rung dissipates nothing
   T = typeof(p.A_3_w)
   s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), T(mean(r_w .^ 3)), T(mean(r_i .^ 3)))
-  turbulence = τ_ε_s_w === nothing ? (σ_s_w = T(σ_s_w), τ_s_w = T(τ_s_w)) :
-                                     (σ_s_w = T(σ_s_w), τ_s_w = T(τ_s_w), τ_ε_s_w = T(τ_ε_s_w))
-  return LangevinGenerator(merge(p, (s_w_inv = s_w_inv,), turbulence), closure)
+  return LangevinGenerator(p, closure, s_w_inv)
 end
 
 """
@@ -437,7 +509,7 @@ reconstruction the deposit stores as the instant's numbers, and the closure esti
 function rhs!(d::EnsembleState, generator::LangevinGenerator, x::EnsembleState, t)
   p = generator.conditions
   r_w_cubed, r_i_cubed = mean_cubed_radius(x.droplets.r), mean_cubed_radius(x.ice.r)
-  s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p)
+  s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p, generator.s_w_inv)
   s_i = mean_s_i(s_w, p)
   growth_rhs!(d, generator, x, s_w, s_i)
   closure = estimate_closure(generator, x, s_w, s_i)

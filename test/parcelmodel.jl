@@ -74,13 +74,13 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
     wms = simulate(ParcelModel(), warm; stop_condition = :t_max, t_max = 3000.0)
     q = wms.parameters
     C = (4/3) * π * q.ρ_w / q.ρ_0 * q.n_w
-    R = (q.s_w_inv / (q.A_2_w * C))^(1/3)          # equilibrium radius
+    R = (wms.s_w_inv / (q.A_2_w * C))^(1/3)        # equilibrium radius
 
     @test wms.s_w[end] ≈ 0.0 atol = 1e-8
     @test wms.r_w[end] ≈ R   rtol = 1e-6
 
     # t − t0 = ζ(⟨r_w⟩) − ζ(⟨r_w⟩(0))
-    ζ(r) = R^2 / (6 * q.A_3_w * q.s_w_inv) *
+    ζ(r) = R^2 / (6 * q.A_3_w * wms.s_w_inv) *
       (log((r^2 + R * r + R^2) / (R - r)^2) - 2 * sqrt(3) * atan((2r + R) / (sqrt(3) * R)))
     ζ0 = ζ(wms.r_w[1])
     for T in (5.0, 20.0, 50.0, 80.0)               # transient, before equilibrium
@@ -102,7 +102,7 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
       ice             = CondensedPhase(n = 0.0, r = 1e-6))
     fs = simulate(ParcelModel(), free; stop_condition = :t_max, t_max = 100.0)
     q = fs.parameters
-    s_w = q.s_w_inv                                    # no sink, no forcing ⇒ ⟨s_w⟩ ≡ s_w_inv
+    s_w = fs.s_w_inv                                   # no sink, no forcing ⇒ ⟨s_w⟩ ≡ s_w_inv
     s_i = q.A_4 * (s_w + 1) - 1
     @test all(==(s_w), fs.s_w)                         # constant to the last bit
     exact_w(t) = sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * t)
@@ -123,7 +123,7 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
                        air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
     gs = simulate(ParcelModel(), free; stop_condition = :glaciation)
     q = gs.parameters
-    @test gs.t[end] ≈ (2e-6)^2 / (2 * q.A_3_w * abs(q.s_w_inv)) rtol = 1e-12
+    @test gs.t[end] ≈ (2e-6)^2 / (2 * q.A_3_w * abs(gs.s_w_inv)) rtol = 1e-12
     @test gs.r_w[end] == 0 && gs.r_i[end] > gs.r_i[1]
     @test length(gs.t) < 12                                        # a straight line in r², and one located crossing
   end

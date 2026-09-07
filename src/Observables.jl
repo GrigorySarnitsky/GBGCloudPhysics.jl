@@ -29,15 +29,16 @@ mean_cubed_radius(r::Real) = r^3
 mean_cubed_radius(r::AbstractVector) = mapreduce(x -> x^3, +, r) / length(r)
 
 """
-    mean_s_w(state, t, conditions)
+    mean_s_w(state, t, conditions, s_w_inv)
 
 The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` at time `t` [s],
-reconstructed from the conserved invariant ``s_{\\text{w},\\text{inv}}`` in `conditions`:
+reconstructed from the conserved invariant `s_w_inv` ``= s_{\\text{w},\\text{inv}}`` and the `conditions`:
 
 The arguments are:
 - `state` — a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState).
 - `t` — the time [s]; the run's clock, cast to the conditions' element type here.
-- `conditions` — the rung's compiled parameter set, carrying the invariant.
+- `conditions` — the rung's compiled [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) record.
+- `s_w_inv` — the conserved invariant ``s_{\\text{w},\\text{inv}}`` the run fixed from its initial state (the generator's `s_w_inv`).
 
 ```math
 \\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g u_\\text{vert} t
@@ -52,13 +53,13 @@ condensed water and ice, ``\\langle r^3 \\rangle`` being [`mean_cubed_radius`](@
 [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState); `conditions` the rung's compiled
 parameter set.
 """
-mean_s_w(state::ParcelState, t, p) =
-  mean_s_w_from_cubed_radii(mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i), t, p)
-mean_s_w(state::EnsembleState, t, p) =
-  mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r), t, p)
+mean_s_w(state::ParcelState, t, p, s_w_inv) =
+  mean_s_w_from_cubed_radii(mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i), t, p, s_w_inv)
+mean_s_w(state::EnsembleState, t, p, s_w_inv) =
+  mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r), t, p, s_w_inv)
 
 """
-    mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, conditions)
+    mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, conditions, s_w_inv)
 
 The reconstruction of [`mean_s_w`](@ref) from the already-reduced mean cubed radii
 ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle`` — the form a closing deposit
@@ -70,8 +71,9 @@ meets a state quantity — so a `Float32` run stays `Float32`.
 The arguments are:
 - `r_w_cubed`, `r_i_cubed` — the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle`` [m³].
 - `t` — the time [s].
-- `conditions` — the rung's compiled parameter set."""
-mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * oftype(p.A_1, t)
+- `conditions` — the rung's compiled [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) record.
+- `s_w_inv` — the conserved invariant the run fixed from its initial state."""
+mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p, s_w_inv) = (s_w_inv + p.A_1 * p.g * p.u_vert * oftype(p.A_1, t)
   - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * r_w_cubed
   - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * r_i_cubed)
 
