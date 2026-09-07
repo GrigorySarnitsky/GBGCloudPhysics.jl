@@ -1,5 +1,4 @@
-# StatisticalModel.jl
-
+# StatisticalModels
 ## Modules
 
 ```@autodocs

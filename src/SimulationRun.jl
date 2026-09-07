@@ -29,7 +29,7 @@ using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, C
 using ..Cache: ParcelCache, EnsembleCache, check_deposits, advance_epoch!, growth_rates
 import ..Cache: state_modified!
 import ..Generator: deposit!
-using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, step, crosses, land_on_crossing,
+using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, propose, crosses, land_on_crossing,
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!, order, restart!
 using ..ParcelModels: ParcelModel, ParcelSolution
 using ..StatisticalModels: StationaryLangevin, NonstationaryLangevin,
@@ -228,12 +228,12 @@ function advance!(sim::Simulation{<:ParcelModel}; dt = nothing, t_stop = Inf)
   Δt > 0 || throw(ArgumentError("the timestep must be positive, got $Δt" *
                                 (dt === nothing ? " (the run stands at t_stop = $t_stop?)" : "")))
   if dt !== nothing                                                # a hand-fixed step: taken as given, no control touched
-    proposal, _, squared_radii = step(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
+    proposal, _, squared_radii = propose(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
     return _commit!(sim, x, proposal, squared_radii, t, Δt)
   end
   attempts = 0
   while true
-    proposal, error, squared_radii = step(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
+    proposal, error, squared_radii = propose(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
     err = error_norm(error, x, proposal, controller.abstol, controller.reltol)
     q = step_factor!(controller, err)
     if err ≤ 1

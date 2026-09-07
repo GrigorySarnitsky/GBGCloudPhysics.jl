@@ -113,7 +113,7 @@ end
 # (decision 22), and so was the cutoff radius that guarded it (decision 23). A particle that has
 # evaporated completely sits at r = 0 and does not grow again: the one condition here is a modelling
 # statement (nothing is left to grow on), not a length.
-∂ₜr²(law, rate_scale, A_3, s, r) = r > 0 ? rate_scale * growth_rate(law, A_3, s, r) : zero(r)
+dr²dt(law, rate_scale, A_3, s, r) = r > 0 ? rate_scale * growth_rate(law, A_3, s, r) : zero(r)
 
 # The parcel-mean supersaturations over water and ice at a state and time — the reconstruction of
 # `Observables`, made once per verb so every verb takes (state, t) and none takes the means.
@@ -141,31 +141,31 @@ being singular where a particle vanishes.
 function growth_rates(generator::ParcelGenerator, state::ParcelState, t)
   p = generator.conditions
   s_w, s_i = _parcel_means(generator, state, t)
-  return (droplets = ∂ₜr²(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w),
-          ice      = ∂ₜr²(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i))
+  return (droplets = dr²dt(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w),
+          ice      = dr²dt(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i))
 end
 
 # The growth law is linear in the supersaturation — g = 2 A_3 a_3(r) (s − s_K(r)) — so its
 # s-derivative is exactly the difference of two evaluations one unit apart, whatever the corrections.
-∂ₛgrowth_rate(law, A_3, s, r) = growth_rate(law, A_3, s + one(s), r) - growth_rate(law, A_3, s, r)
+∂s_growth_rate(law, A_3, s, r) = growth_rate(law, A_3, s + one(s), r) - growth_rate(law, A_3, s, r)
 
 # The r-derivative at fixed s: identically zero for the bare law (no r-dependence at all), and a
 # central difference for a law carrying corrections — a W-method keeps its order with an inexact
 # Jacobian, so the approximation costs stability margin at most, never accuracy.
-∂ᵣgrowth_rate(::DiffusionalGrowth{Nothing, Nothing}, A_3, s, r) = zero(r)
-function ∂ᵣgrowth_rate(law::DiffusionalGrowth, A_3, s, r)
+∂r_growth_rate(::DiffusionalGrowth{Nothing, Nothing}, A_3, s, r) = zero(r)
+function ∂r_growth_rate(law::DiffusionalGrowth, A_3, s, r)
   h = sqrt(eps(one(r))) * r
   return (growth_rate(law, A_3, s, r + h) - growth_rate(law, A_3, s, r - h)) / (2h)
 end
 
-# One phase's growth f = ∂ₜr² = k g(s, r) (k the edge's rate_scale) differentiated at a state with
+# One phase's growth f = dr²dt = k g(s, r) (k the edge's rate_scale) differentiated at a state with
 # the phase present: ∂f/∂s and ∂f/∂r² at fixed s, the latter through ∂r/∂r² = 1/(2r). At r = 0 the
 # phase is gone, f ≡ 0 and so are both. For the bare law ∂f/∂r² vanishes identically — the growth
 # contributes nothing to the Jacobian, which is then the phase relaxation alone.
 function _growth_partials(law, k, A_3, s, r)
   r > 0 || return (zero(r), zero(r))
-  ∂s  = k * ∂ₛgrowth_rate(law, A_3, s, r)
-  ∂r² = k * ∂ᵣgrowth_rate(law, A_3, s, r) / (2 * r)
+  ∂s  = k * ∂s_growth_rate(law, A_3, s, r)
+  ∂r² = k * ∂r_growth_rate(law, A_3, s, r) / (2 * r)
   return ∂s, ∂r²
 end
 
@@ -351,8 +351,8 @@ through [`rhs!`](@ref), which reconstructs them itself.
 """
 function growth_rhs!(d::EnsembleState, generator::LangevinGenerator, x::EnsembleState, s_w, s_i)
   p = generator.conditions
-  d.droplets.r .= ∂ₜr².(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r)
-  d.ice.r      .= ∂ₜr².(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r)
+  d.droplets.r .= dr²dt.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r)
+  d.ice.r      .= dr²dt.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r)
   return d
 end
 

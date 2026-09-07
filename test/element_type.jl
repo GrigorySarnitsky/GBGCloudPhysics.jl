@@ -1,3 +1,6 @@
+# Standalone: `julia --project=. -e 'include("test/element_type.jl")'` runs this file alone; the suite includes it.
+module TestElementType
+
 using GBGCloudPhysics
 using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_s_w, mean_s_i
 using GBGCloudPhysics.Generator: fluctuation_transition
@@ -68,3 +71,5 @@ system_of(T) = CloudSystem(
   # the whole coupled run, within 1e-5 (measured 1.5e-7).
   @test results[Float32] ≈ results[Float64] rtol = 1e-5
 end
+
+end # module TestElementType

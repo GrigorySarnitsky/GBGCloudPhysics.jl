@@ -6,7 +6,7 @@ module Thermodynamics
 export R_a, R_v, c_p, g, ρ_w, ρ_i,
        ρ_a, p_v_w, p_v_i, L_w, L_i, ν, ϰ_T, ϰ_q_v, ϰ, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4,
        s_w, s_i, q_v,
-       thermodynamic_parameters #, unified_thermodynamic_parameters
+       thermodynamic_parameters 
 
 """
     R_a
@@ -221,8 +221,8 @@ Thermodynamic coefficient ``A_{3, \\text{w}}`` [m²/s] of droplet growth as a fu
 Calculated using [`R_a`](@ref), [`R_v`](@ref), [`ρ_w`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`p_v_w`](@ref), [`ϰ_T`](@ref), [`ϰ_q_v`](@ref):
 ```math
   A_{3, \\text{w}}(p, T) = \\biggl(
-  	\\frac{R_\\text{a}}{R_\\text{v}} \\frac{\\rho_\\text{w} L_\\text{w}^2(T)}{\\varkappa_T(p, T) c_p p T} + \\frac{\\rho_\\text{w} R_\\text{v} T}{\\varkappa_{q_\\text{v}}(p, T) p_{\\text{v}, \\text{w}}(T)}
-	\\biggr)^{\\!-1}.
+    \\frac{R_\\text{a}}{R_\\text{v}} \\frac{\\rho_\\text{w} L_\\text{w}^2(T)}{\\varkappa_T(p, T) c_p p T} + \\frac{\\rho_\\text{w} R_\\text{v} T}{\\varkappa_{q_\\text{v}}(p, T) p_{\\text{v}, \\text{w}}(T)}
+  \\biggr)^{\\!-1}.
 ```
 """
 A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * p * T) + ρ_w * R_v * T / (ϰ_q_v(p, T) * p_v_w(T)) )
@@ -236,8 +236,8 @@ Calculated using [`R_a`](@ref), [`R_v`](@ref), [`ρ_i`](@ref), [`c_p`](@ref), [`
 
 ```math
   A_{3, \\text{i}}(p, T) = \\biggl(
-  	\\frac{R_\\text{a}}{R_\\text{v}} \\frac{\\rho_\\text{i} L_\\text{i}^2(T)}{\\varkappa_T(p, T) c_p p T} + \\frac{\\rho_\\text{i} R_\\text{v} T}{\\varkappa_{q_\\text{v}}(p, T) p_{\\text{v}, \\text{i}}(T)}
-	\\biggr)^{\\!-1}.
+    \\frac{R_\\text{a}}{R_\\text{v}} \\frac{\\rho_\\text{i} L_\\text{i}^2(T)}{\\varkappa_T(p, T) c_p p T} + \\frac{\\rho_\\text{i} R_\\text{v} T}{\\varkappa_{q_\\text{v}}(p, T) p_{\\text{v}, \\text{i}}(T)}
+  \\biggr)^{\\!-1}.
 ```
 """
 A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * p * T) + ρ_i * R_v * T / (ϰ_q_v(p, T) * p_v_i(T)) )
@@ -345,4 +345,4 @@ function thermodynamic_parameters(p_0, T_0, s_w_0)
 end
 
 
-end #Thermodynamics
+end # module Thermodynamics

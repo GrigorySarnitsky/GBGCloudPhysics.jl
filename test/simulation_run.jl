@@ -1,3 +1,6 @@
+# Standalone: `julia --project=. -e 'include("test/simulation_run.jl")'` runs this file alone; the suite includes it.
+module TestSimulationRun
+
 using GBGCloudPhysics
 using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_cubed_radius
 using GBGCloudPhysics.Propagator: order, allocate_buffers, step!, ExponentialEuler
@@ -152,3 +155,5 @@ const system = CloudSystem(
     @test hand.state.droplets.r == a.r_w[:, end] && hand.state.tracers.fluct_s_w == a.fluct_s_w[:, end]   # bitwise
   end
 end
+
+end # module TestSimulationRun

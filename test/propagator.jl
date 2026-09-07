@@ -1,3 +1,6 @@
+# Standalone: `julia --project=. -e 'include("test/propagator.jl")'` runs this file alone; the suite includes it.
+module TestPropagator
+
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
@@ -5,7 +8,7 @@ using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryF
 using GBGCloudPhysics.Cache: EnsembleCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance, state_modified!
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
-using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, step,
+using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, propose,
                                   StepController, error_norm, initial_step, crosses, land_on_crossing
 using Random
 using Statistics
@@ -227,7 +230,7 @@ struct NoSuchScheme <: AbstractIntegrator end
       buffers = allocate_buffers(RosenbrockW34(), x)
       t = 0.0
       for _ in 1:round(Int, t_end / dt)
-        x, _, _ = step(RosenbrockW34(), x, generator, buffers, cache, t, dt)
+        x, _, _ = propose(RosenbrockW34(), x, generator, buffers, cache, t, dt)
         t += dt; advance_epoch!(cache); deposit!(cache, x, generator, t)
       end
       return [x.r_w, x.r_i]
@@ -271,7 +274,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     cache = deposit!(ParcelCache(x), x, generator, 0.0)
     buffers = allocate_buffers(RosenbrockW34(), x)
     dt = 2 * t_star
-    proposal, _, y = step(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
+    proposal, _, y = propose(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
     @test y.droplets < 0 && proposal.r_w == 0 && crosses(x, y)     # the raw r² carries the sign; the state landed on zero
     @test !crosses(proposal, y)                                     # a vanished phase never re-crosses
     taken, landed = land_on_crossing(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt, proposal, y)
@@ -295,15 +298,15 @@ struct NoSuchScheme <: AbstractIntegrator end
     # In r² the Hairer estimate is now good enough to be accepted on the first attempt — under the
     # retired log-radius formulation it landed at err ≈ 33 and had to be shrunk several times.
     controller = StepController(; reltol = 1e-6, abstol = 1e-12, order = 3)
-    y₀, e₀, _ = step(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
-    @test error_norm(e₀, x, y₀, 1e-12, 1e-6) ≤ 1
+    y0, e0, _ = propose(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
+    @test error_norm(e0, x, y0, 1e-12, 1e-6) ≤ 1
 
     # The rejection path, driven from a deliberately oversized step: the controller shrinks it until
     # the embedded error passes, and the cache stays current at t₀ through every rejection.
     y, taken, attempts = x, 10.0, 0
     dt = 10.0
     while true
-      y, error, _ = step(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
+      y, error, _ = propose(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
       err = error_norm(error, x, y, 1e-12, 1e-6)
       q = GBGCloudPhysics.Propagator.step_factor!(controller, err)
       @test growth_rates(cache).ice > 0                            # a rejection leaves the cache readable
@@ -335,3 +338,5 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test bytes < 4000 * sizeof(Float64)                       # less than one ensemble array
   end
 end
+
+end # module TestPropagator

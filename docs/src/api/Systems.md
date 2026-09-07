@@ -1,5 +1,4 @@
-# Systems.jl
-
+# Systems
 ## Modules
 
 ```@autodocs

@@ -1,3 +1,6 @@
+# Standalone: `julia --project=. -e 'include("test/aqua.jl")'` runs this file alone; the suite includes it.
+module TestAqua
+
 using GBGCloudPhysics
 using Test
 using Aqua
@@ -8,3 +11,5 @@ using Aqua
   # background tasks, and the probe is left off so the suite's cost does not depend on it.
   Aqua.test_all(GBGCloudPhysics; persistent_tasks = false)
 end
+
+end # module TestAqua

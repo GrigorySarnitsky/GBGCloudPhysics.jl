@@ -1,6 +1,6 @@
 """
 The interchangeable time-stepping schemes, concrete `AbstractIntegrator` subtypes dispatched by
-[`step!`](@ref) (the Langevin rungs, in place) and [`step`](@ref) (the parcel, whose two-number
+[`step!`](@ref) (the Langevin rungs, in place) and [`propose`](@ref) (the parcel, whose two-number
 state is an immutable record).
 
 Every scheme here advances the growth in ``r^2`` — the variable diffusional growth is linear in,
@@ -25,7 +25,7 @@ activation when one is composed in.
 - [`RosenbrockW34`](@ref) — the parcel scheme: the Rosenbrock-W method ROS34PW1a of Rang &
   Angermann, order 3 with an embedded order-2 error estimate.
 - [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated per-step registers.
-- [`step!`](@ref), [`step`](@ref) — advance the state one timestep; [`order`](@ref) — the order a
+- [`step!`](@ref), [`propose`](@ref) — advance the state one timestep; [`order`](@ref) — the order a
   scheme declares for its step control.
 - [`crosses`](@ref), [`land_on_crossing`](@ref) — the parcel's event location: did a step carry a
   phase through complete evaporation, and the step that lands exactly on it.
@@ -43,7 +43,7 @@ using ..Cache: EnsembleCache, ParcelCache, growth_rates, growth_jacobian, fluctu
                tracer_variance, take_closure!, take_drift!, advance_epoch!
 
 export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
-       IntegratorBuffers, allocate_buffers, step!, step, order, crosses, land_on_crossing,
+       IntegratorBuffers, allocate_buffers, step!, propose, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step
 
 
@@ -53,7 +53,7 @@ export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
 Supertype of the time-stepping schemes. A Langevin scheme implements
 [`step!`](@ref)`(scheme, state, generator, buffers, cache, t, dt; rng)`, advancing the ensemble
 `state` by one timestep in place; a parcel scheme implements
-[`step`](@ref)`(scheme, state, generator, buffers, cache, t, dt)`, returning the advanced record and
+[`propose`](@ref)`(scheme, state, generator, buffers, cache, t, dt)`, returning the advanced record and
 its error estimate. Every scheme implements [`allocate_buffers`](@ref)`(scheme, state)`, building
 exactly the registers it writes.
 """
@@ -381,7 +381,7 @@ end
 # and a loop that rebinds a tuple of stages inside generator expressions would box it and cost
 # an allocation per stage — measured as a 12× slowdown of the parcel run before this was unrolled.
 """
-    step(scheme, state, generator, buffers, cache, t, dt) -> (state, error)
+    propose(scheme, state, generator, buffers, cache, t, dt) -> (state, error)
 
 Advance the parcel `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) from time
 `t` by one timestep `dt` [s] under the concrete `scheme` (see [`RosenbrockW34`](@ref)), and return
@@ -402,14 +402,14 @@ advances the cache's epoch and closes the iteration with
 [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — a rejected step leaves the cache current at
 ``t_n``, as it should.
 """
-function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,
+function propose(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,
               cache::ParcelCache, t, dt) where {T}
   Δt = T(dt)
   # The scheme's working variable is r², in which the growth law is linear and non-stiff; the state
   # is the radius, so the step squares on entry and takes the root on exit. The deposited rate is
   # d(r²)/dt, the law itself.
   y_w, y_i = x.r_w * x.r_w, x.r_i * x.r_i
-  f₁ = growth_rates(cache)
+  f1 = growth_rates(cache)
   J = growth_jacobian(cache)
   tableau = _tableau(T)
   invγΔt = inv(tableau.γ * Δt)
@@ -418,22 +418,22 @@ function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::
   A, C, c, d = tableau.A, tableau.C, tableau.c, tableau.d
   dT_w, dT_i = Δt * J.dt_w, Δt * J.dt_i
   # stage 1 — at the deposited start-of-step growth
-  k1_w, k1_i = _solve2(m11, m12, m21, m22, det, f₁.droplets + d[1] * dT_w, f₁.ice + d[1] * dT_i)
+  k1_w, k1_i = _solve2(m11, m12, m21, m22, det, f1.droplets + d[1] * dT_w, f1.ice + d[1] * dT_i)
   # stage 2
-  f₂ = _stage_growth(generator, y_w + A[2][1] * k1_w, y_i + A[2][1] * k1_i, t + c[2] * Δt, x)
+  f2 = _stage_growth(generator, y_w + A[2][1] * k1_w, y_i + A[2][1] * k1_i, t + c[2] * Δt, x)
   k2_w, k2_i = _solve2(m11, m12, m21, m22, det,
-                       f₂.droplets + d[2] * dT_w + C[2][1] / Δt * k1_w,
-                       f₂.ice      + d[2] * dT_i + C[2][1] / Δt * k1_i)
+                       f2.droplets + d[2] * dT_w + C[2][1] / Δt * k1_w,
+                       f2.ice      + d[2] * dT_i + C[2][1] / Δt * k1_i)
   # stage 3 — sits at the step's start (c₃ = 0, a₃ⱼ = 0): the deposited growth again
   k3_w, k3_i = _solve2(m11, m12, m21, m22, det,
-                       f₁.droplets + d[3] * dT_w + (C[3][1] * k1_w + C[3][2] * k2_w) / Δt,
-                       f₁.ice      + d[3] * dT_i + (C[3][1] * k1_i + C[3][2] * k2_i) / Δt)
+                       f1.droplets + d[3] * dT_w + (C[3][1] * k1_w + C[3][2] * k2_w) / Δt,
+                       f1.ice      + d[3] * dT_i + (C[3][1] * k1_i + C[3][2] * k2_i) / Δt)
   # stage 4
-  f₄ = _stage_growth(generator, y_w + A[4][1] * k1_w + A[4][2] * k2_w + A[4][3] * k3_w,
+  f4 = _stage_growth(generator, y_w + A[4][1] * k1_w + A[4][2] * k2_w + A[4][3] * k3_w,
                                 y_i + A[4][1] * k1_i + A[4][2] * k2_i + A[4][3] * k3_i, t + c[4] * Δt, x)
   k4_w, k4_i = _solve2(m11, m12, m21, m22, det,
-                       f₄.droplets + d[4] * dT_w + (C[4][1] * k1_w + C[4][2] * k2_w + C[4][3] * k3_w) / Δt,
-                       f₄.ice      + d[4] * dT_i + (C[4][1] * k1_i + C[4][2] * k2_i + C[4][3] * k3_i) / Δt)
+                       f4.droplets + d[4] * dT_w + (C[4][1] * k1_w + C[4][2] * k2_w + C[4][3] * k3_w) / Δt,
+                       f4.ice      + d[4] * dT_i + (C[4][1] * k1_i + C[4][2] * k2_i + C[4][3] * k3_i) / Δt)
   b, b̃ = tableau.b, tableau.b̃
   u_w = y_w + b[1] * k1_w + b[2] * k2_w + b[3] * k3_w + b[4] * k4_w
   u_i = y_i + b[1] * k1_i + b[2] * k2_i + b[3] * k3_i + b[4] * k4_i
@@ -457,7 +457,7 @@ end
     crosses(start, squared_radii)
 
 Did a parcel step from `start` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) carry a
-phase through complete evaporation? `squared_radii` is the working-variable tuple [`step`](@ref)
+phase through complete evaporation? `squared_radii` is the working-variable tuple [`propose`](@ref)
 returns; a phase crosses when it was present at the start (``r > 0``) and its ``r^2`` came out at or
 below zero. A phase already at zero never re-crosses.
 """
@@ -468,10 +468,10 @@ crosses(start::ParcelState, squared_radii) =
     land_on_crossing(scheme, state, generator, buffers, cache, t, dt, proposal, squared_radii)
 
 Locate the complete evaporation a step of length `dt` from `state` at time `t` crossed (`proposal`
-and `squared_radii` being what [`step`](@ref) returned for it), and return `(taken, landed)`: the
+and `squared_radii` being what [`propose`](@ref) returned for it), and return `(taken, landed)`: the
 step length at which the first phase to vanish reaches ``r^2 = 0`` and the state of that step —
 the phase exactly at zero, the run then continuing with it frozen there. Every trial is one
-[`step`](@ref) of the scheme from the same start (the cache is current there).
+[`propose`](@ref) of the scheme from the same start (the cache is current there).
 
 The root of ``r^2(\\tau)`` in the step length ``\\tau`` is found by the Illinois iteration — a
 bracketed secant, the bracket being ``(0, r_n^2)`` and ``(\\Delta t, r^2(\\Delta t) \\le 0)`` — to a
@@ -499,7 +499,7 @@ function land_on_crossing(scheme, x::ParcelState, generator, buffers, cache, t, 
   for _ in 1:64
     hi - lo ≤ 1e-12 * dt && break
     τ = (f_hi * lo - f_lo * hi) / (f_hi - f_lo)         # the chord's zero (regula falsi)
-    s, _, y = step(scheme, x, generator, buffers, cache, t, τ)
+    s, _, y = propose(scheme, x, generator, buffers, cache, t, τ)
     f = pick(y)
     if f ≤ 0
       hi, f_hi, landed = τ, f, s
@@ -521,7 +521,7 @@ end
 """
     error_norm(error, state, state_new, abstol, reltol)
 
-The tolerance-weighted norm of a scheme's embedded `error` estimate (the tuple [`step`](@ref)
+The tolerance-weighted norm of a scheme's embedded `error` estimate (the tuple [`propose`](@ref)
 returns) between the parcel states `state` and `state_new`,
 
 ```math
@@ -628,23 +628,23 @@ function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::Parc
   # The deposited rate is d(r²)/dt; the estimate is formed on the state's own derivative dr/dt =
   # (d(r²)/dt)/(2r), zero for a phase that has vanished, and the Euler probe is taken in r².
   radial(f, r) = r > 0 ? f / (2 * r) : zero(f)
-  g₀ = growth_rates(cache)
-  f₀ = (droplets = radial(g₀.droplets, x.r_w), ice = radial(g₀.ice, x.r_i))
+  g0 = growth_rates(cache)
+  f0 = (droplets = radial(g0.droplets, x.r_w), ice = radial(g0.ice, x.r_i))
   sk_w = abstol + abs(x.r_w) * reltol
   sk_i = abstol + abs(x.r_i) * reltol
   rms(a, b) = sqrt((a^2 + b^2) / 2)
-  d₀ = rms(x.r_w / sk_w, x.r_i / sk_i)
-  d₁ = rms(f₀.droplets / sk_w, f₀.ice / sk_i)
+  d0 = rms(x.r_w / sk_w, x.r_i / sk_i)
+  d1 = rms(f0.droplets / sk_w, f0.ice / sk_i)
   small = T(1 // 10^6)
-  dt₀ = (d₀ < 1e-5 || d₁ < 1e-5) ? small : T(d₀ / d₁ / 100)
-  dt₀ = min(dt₀, T(dt_max))
+  dt0 = (d0 < 1e-5 || d1 < 1e-5) ? small : T(d0 / d1 / 100)
+  dt0 = min(dt0, T(dt_max))
   root(y) = y > 0 ? sqrt(y) : zero(y)
-  u₁ = ParcelState(root(x.r_w^2 + dt₀ * g₀.droplets), root(x.r_i^2 + dt₀ * g₀.ice))
-  g₁ = growth_rates(generator, u₁, t + dt₀)
-  f₁ = (droplets = radial(g₁.droplets, u₁.r_w), ice = radial(g₁.ice, u₁.r_i))
-  d₂ = rms((f₁.droplets - f₀.droplets) / sk_w, (f₁.ice - f₀.ice) / sk_i) / dt₀
-  dt₁ = max(d₁, d₂) ≤ 1e-15 ? max(small, dt₀ * T(1 // 10^3)) : T((1 // 100 / max(d₁, d₂))^(1 / (order + 1)))
-  return min(100 * dt₀, dt₁, T(dt_max))
+  u1 = ParcelState(root(x.r_w^2 + dt0 * g0.droplets), root(x.r_i^2 + dt0 * g0.ice))
+  g1 = growth_rates(generator, u1, t + dt0)
+  f1 = (droplets = radial(g1.droplets, u1.r_w), ice = radial(g1.ice, u1.r_i))
+  d2 = rms((f1.droplets - f0.droplets) / sk_w, (f1.ice - f0.ice) / sk_i) / dt0
+  dt1 = max(d1, d2) ≤ 1e-15 ? max(small, dt0 * T(1 // 10^3)) : T((1 // 100 / max(d1, d2))^(1 / (order + 1)))
+  return min(100 * dt0, dt1, T(dt_max))
 end
 
 end # module Propagator

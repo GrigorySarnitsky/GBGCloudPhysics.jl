@@ -1,5 +1,4 @@
-# GBGCloudPhysics.jl
-
+# GBGCloudPhysics
 ## Modules
 
 ```@autodocs

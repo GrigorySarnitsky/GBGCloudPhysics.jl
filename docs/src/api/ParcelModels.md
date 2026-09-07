@@ -1,5 +1,4 @@
-# ParcelModel.jl
-
+# ParcelModels
 ## Modules
 
 ```@autodocs

@@ -1,5 +1,10 @@
+# Standalone: `julia --project=. -e 'include("test/parcelmodel.jl")'` runs this file alone; the suite includes it.
+module TestParcelmodel
+
 using GBGCloudPhysics
 using Test
+
+const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: skipped where the environment is re-resolved
 
 @testset "ParcelModel" begin
   system = CloudSystem(
@@ -150,3 +155,5 @@ using Test
     @test grow(2.0)(0.05).r_w > grow(1.0)(0.05).r_w
   end
 end
+
+end # module TestParcelmodel

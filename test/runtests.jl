@@ -10,7 +10,8 @@ using Test
 # skipped in CI (where the environment is re-resolved); CI still checks every
 # environment-robust oracle — exact warm-cloud equilibrium, the Δr² conservation invariant,
 # shapes, positivity, seed reproducibility, and Aqua.
-const SKIP_GOLDEN = haskey(ENV, "CI")
+# Each test file is a module of its own and standalone-runnable; the ones with golden values
+# define SKIP_GOLDEN themselves from the same `CI` variable.
 
 @testset "GBGCloudPhysics" begin
   include("parcelmodel.jl")

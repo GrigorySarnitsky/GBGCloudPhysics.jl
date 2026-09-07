@@ -1,5 +1,10 @@
+# Standalone: `julia --project=. -e 'include("test/statisticalmodel.jl")'` runs this file alone; the suite includes it.
+module TestStatisticalmodel
+
 using GBGCloudPhysics
 using Test
+
+const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: skipped where the environment is re-resolved
 using Random
 using Statistics
 
@@ -166,3 +171,5 @@ using Statistics
     @test var(big.fluct_s_w[:, end]) / σ^2 ≈ exp(-2 * 60.0 / τ_ε) rtol = 0.1
   end
 end
+
+end # module TestStatisticalmodel

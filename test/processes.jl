@@ -1,3 +1,6 @@
+# Standalone: `julia --project=. -e 'include("test/processes.jl")'` runs this file alone; the suite includes it.
+module TestProcesses
+
 using GBGCloudPhysics
 using Test
 
@@ -64,3 +67,5 @@ using Test
     @test length(out) == 4
   end
 end
+
+end # module TestProcesses
