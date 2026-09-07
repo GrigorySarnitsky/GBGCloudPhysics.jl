@@ -6,8 +6,9 @@ over one physical scenario: a `CloudSystem` (the reference state, the phases, th
 processes between them) realized by a model rung — the well-mixed `ParcelModel`, the stochastic
 `StationaryLangevin` and `NonstationaryLangevin` (turbulent supersaturation fluctuations along
 particle paths), and, to come, DNS and LES on GBGPeriodicFields — through one shared constitutive
-core. `simulate(model, system)` runs a rung; `Simulation`, `advance!` and `run!` are the run layer a
-hand-written loop drives. The modules, bottom up:
+core. `Simulation`, `advance!` and `run!` are the run layer a hand-written loop drives, the recorders
+`ParcelRecorder` / `EnsembleRecorder` its packaged observations; `simulate(model, system)` is the
+one-line sugar that runs a rung and hands the recorder back. The modules, bottom up:
 
 - `Thermodynamics` — constants and relations at a reference state;
 - `Processes` — the constitutive growth laws a process edge carries;
@@ -24,11 +25,10 @@ export thermodynamic_parameters,
        growth_rate, equilibrium_supersaturation, kinetic_factor,
        ReferenceState, Phase, GasPhase, CondensedPhase, element_type,
        Process, Condensation, Deposition, CloudSystem,
-       ParcelModel, simulate, ParcelSolution,
+       ParcelModel, simulate,
        StationaryLangevin, NonstationaryLangevin,
-       StationaryLangevinSolution, NonstationaryLangevinSolution,
        ExponentialHeun, ExponentialEuler, RosenbrockW34,
-       Simulation, advance!, run!, GlaciationCriterion, current_time, current_step,
+       Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecorder, EnsembleRecorder,
        # the hand-run protocol: the state records, the observables, the generators and their verbs,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as IT exports it
@@ -75,14 +75,13 @@ using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractInt
                    allocate_buffers, step!, propose, order, crosses, land_on_crossing, StepController, error_norm, initial_step
 
 include("ParcelModels.jl")
-using .ParcelModels: ParcelModel, ParcelSolution
+using .ParcelModels: ParcelModel
 
 include("StatisticalModels.jl")
-using .StatisticalModels: StationaryLangevin, NonstationaryLangevin,
-                          StationaryLangevinSolution, NonstationaryLangevinSolution
+using .StatisticalModels: StationaryLangevin, NonstationaryLangevin
 
 include("SimulationRun.jl")
-using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step
+using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecorder, EnsembleRecorder
 
 
 end # module GBGCloudPhysics

@@ -222,8 +222,9 @@ process_onto(system::CloudSystem, target::Symbol) =
     simulate(model, system::CloudSystem; kwargs...)
 
 Realize a [`CloudSystem`](@ref) at the level of description given by `model` (e.g. a
-`ParcelModel`) and return its solution object. Each model rung adds its own method; pointing
-several models at the same `system` is the package's headline capability.
+`ParcelModel`) and hand back the run's recording. Each model rung adds its own method — sugar over
+the run layer's `Simulation` and `run!` under the rung's recorder; pointing several models at the
+same `system` is the package's headline capability.
 """
 function simulate end
 

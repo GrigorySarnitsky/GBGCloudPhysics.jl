@@ -12,13 +12,13 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
     air             = GasPhase(s_w = 0.0),
     droplets        = CondensedPhase(n = 20e6, r = 5e-6),
     ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
-  ps = simulate(ParcelModel(), system; stop_condition = :glaciation)
-  p = ps.parameters
+  ps = simulate(ParcelModel(), system)
+  p = ps.generator.conditions
 
   @testset "glaciation regression (golden master, env-pinned)" begin
     @test ps.t[end]   ≈ 137.70532408654208   rtol = 1e-4 skip = SKIP_GOLDEN   # to zero, not to 1e-8 m (decision 23)
     @test ps.r_i[end] ≈ 3.5965602907816864e-5 rtol = 1e-4 skip = SKIP_GOLDEN
-    @test ps.s_w[end] ≈ -0.006691735315485338 rtol = 1e-3 skip = SKIP_GOLDEN
+    @test ps.mean_s_w[end] ≈ -0.006691735315485338 rtol = 1e-3 skip = SKIP_GOLDEN
   end
 
   @testset "physical sanity" begin
@@ -45,8 +45,8 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
   # zero, 35.2 KiB and 0.050 ms over 297 steps (measured 2026-09-05, decision 23). A boxed capture in
   # the loop once cost 19 MiB and 28 ms — this guards that too.
   @testset "a glaciation run stays allocation-light" begin
-    simulate(ParcelModel(), system; stop_condition = :glaciation)          # warm up
-    bytes = @allocated simulate(ParcelModel(), system; stop_condition = :glaciation)
+    simulate(ParcelModel(), system)                                        # warm up
+    bytes = @allocated simulate(ParcelModel(), system)
     @test bytes < 64 * 1024
     @test length(ps.t) < 400                                               # step count, not just bytes
   end
@@ -54,7 +54,7 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
   @testset "interpolating solution is callable" begin
     mid = ps(ps.t[end] / 2)
     @test mid.r_w > 0 && mid.r_i > 0
-    @test haskey(mid, :s_w) && haskey(mid, :s_i)
+    @test haskey(mid, :mean_s_w) && haskey(mid, :mean_s_i)
   end
 
   # Warm (no-ice) parcel: exact analytic oracles, no updraft.
@@ -71,16 +71,16 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
       air             = GasPhase(s_w = 0.01),
       droplets        = CondensedPhase(n = 20e6, r = 5e-6),
       ice             = CondensedPhase(n = 0.0,  r = 1e-6))
-    wms = simulate(ParcelModel(), warm; stop_condition = :t_max, t_max = 3000.0)
-    q = wms.parameters
+    wms = simulate(ParcelModel(), warm; stop = nothing, t_stop = 3000.0)
+    q = wms.generator.conditions
     C = (4/3) * π * q.ρ_w / q.ρ_0 * q.n_w
-    R = (wms.s_w_inv / (q.A_2_w * C))^(1/3)        # equilibrium radius
+    R = (wms.generator.s_w_inv / (q.A_2_w * C))^(1/3)        # equilibrium radius
 
-    @test wms.s_w[end] ≈ 0.0 atol = 1e-8
+    @test wms.mean_s_w[end] ≈ 0.0 atol = 1e-8
     @test wms.r_w[end] ≈ R   rtol = 1e-6
 
     # t − t0 = ζ(⟨r_w⟩) − ζ(⟨r_w⟩(0))
-    ζ(r) = R^2 / (6 * q.A_3_w * wms.s_w_inv) *
+    ζ(r) = R^2 / (6 * q.A_3_w * wms.generator.s_w_inv) *
       (log((r^2 + R * r + R^2) / (R - r)^2) - 2 * sqrt(3) * atan((2r + R) / (sqrt(3) * R)))
     ζ0 = ζ(wms.r_w[1])
     for T in (5.0, 20.0, 50.0, 80.0)               # transient, before equilibrium
@@ -100,11 +100,11 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
       air             = GasPhase(s_w = 0.01),
       droplets        = CondensedPhase(n = 0.0, r = 5e-6),
       ice             = CondensedPhase(n = 0.0, r = 1e-6))
-    fs = simulate(ParcelModel(), free; stop_condition = :t_max, t_max = 100.0)
-    q = fs.parameters
-    s_w = fs.s_w_inv                                   # no sink, no forcing ⇒ ⟨s_w⟩ ≡ s_w_inv
+    fs = simulate(ParcelModel(), free; stop = nothing, t_stop = 100.0)
+    q = fs.generator.conditions
+    s_w = fs.generator.s_w_inv                                   # no sink, no forcing ⇒ ⟨s_w⟩ ≡ s_w_inv
     s_i = q.A_4 * (s_w + 1) - 1
-    @test all(==(s_w), fs.s_w)                         # constant to the last bit
+    @test all(==(s_w), fs.mean_s_w)                        # constant to the last bit
     exact_w(t) = sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * t)
     exact_i(t) = sqrt((1e-6)^2 + 2 * q.A_3_i * s_i * t)
     for t in (10.0, 50.0, 100.0)                       # through the interpolant
@@ -121,9 +121,9 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
   @testset "glaciation time is the closed-form evaporation time (exact oracle)" begin
     free = CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                        air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
-    gs = simulate(ParcelModel(), free; stop_condition = :glaciation)
-    q = gs.parameters
-    @test gs.t[end] ≈ (2e-6)^2 / (2 * q.A_3_w * abs(gs.s_w_inv)) rtol = 1e-12
+    gs = simulate(ParcelModel(), free)
+    q = gs.generator.conditions
+    @test gs.t[end] ≈ (2e-6)^2 / (2 * q.A_3_w * abs(gs.generator.s_w_inv)) rtol = 1e-12
     @test gs.r_w[end] == 0 && gs.r_i[end] > gs.r_i[1]
     @test length(gs.t) < 12                                        # a straight line in r², and one located crossing
   end
@@ -131,7 +131,7 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
   # The Damköhler knobs live on the process edges and reach the compiled coefficients: a process's
   # sink_scale scales the supersaturation sink (A_2 side); rate_scale scales the per-particle growth.
   @testset "Damköhler knobs (rate_scale, sink_scale)" begin
-    base = simulate(ParcelModel(), system; stop_condition = :t_max, t_max = 1.0).parameters
+    base = simulate(ParcelModel(), system; stop = nothing, t_stop = 1.0).generator.conditions
     scaled = simulate(ParcelModel(),
       CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                   air      = GasPhase(),
@@ -139,7 +139,7 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
                   ice      = CondensedPhase(n = 0.1e6, r = 1e-6),
                   processes = (Condensation(:air => :droplets, sink_scale = 2.0),
                                Deposition(:air => :ice, sink_scale = 3.0)));
-      stop_condition = :t_max, t_max = 1.0).parameters
+      stop = nothing, t_stop = 1.0).generator.conditions
     @test scaled.A_2_w ≈ 2.0 * base.A_2_w          # Condensation sink_scale scales the A_2_w sink
     @test scaled.A_2_i ≈ 3.0 * base.A_2_i          # Deposition   sink_scale scales the A_2_i sink
 
@@ -151,7 +151,7 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
                   ice      = CondensedPhase(n = 0.0,  r = 1e-6),
                   processes = (Condensation(:air => :droplets; rate_scale),
                                Deposition(:air => :ice)));
-      stop_condition = :t_max, t_max = 0.5)
+      stop = nothing, t_stop = 0.5)
     @test grow(2.0)(0.05).r_w > grow(1.0)(0.05).r_w
   end
 end

@@ -48,7 +48,7 @@ parcel = simulate(ParcelModel(), system)                     # runs to glaciatio
 parcel.t[end]                                                # the glaciation time [s]
 
 ensemble = simulate(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0),
-                    system; t_max = 100.0, dt = 0.05, dt_save = 10.0)
+                    system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
 ```
 
 For control over the run, assemble a `Simulation` and drive it yourself — the callback observes the

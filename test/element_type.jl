@@ -37,9 +37,9 @@ system_of(T) = CloudSystem(
       @test typeof(sim.cache.jacobian.ww) === T
       @test typeof(current_time(sim)) === Float64                           # the clock is Float64 on every rung
       ps = simulate(ParcelModel(), system)
-      @test eltype(ps.r_w) === T && eltype(ps.s_w) === T && eltype(ps.dr²_w) === T && eltype(ps.t) === Float64
+      @test eltype(ps.r_w) === T && eltype(ps.mean_s_w) === T && eltype(ps.dr²_w) === T && eltype(ps.t) === Float64
       mid = ps(ps.t[end] / 2)
-      @test typeof(mid.r_w) === T && typeof(mid.s_w) === T                  # the interpolant too
+      @test typeof(mid.r_w) === T && typeof(mid.mean_s_w) === T                  # the interpolant too
       @test sim.state.r_w > 0 && ps.r_w[end] == 0
       results[T] = ps.t[end]
     end
@@ -47,20 +47,21 @@ system_of(T) = CloudSystem(
     @testset "$T: the Langevin rungs" begin
       Random.seed!(1)
       a = simulate(StationaryLangevin(N_w = 300, N_i = 30, σ_s_w = 0.02, τ_s_w = 60.0), system;
-                   t_max = 20.0, dt_save = 10.0, dt = 0.05)
+                   t_stop = 20.0, dt_save = 10.0, dt = 0.05)
       @test eltype(a.r_w) === T && eltype(a.fluct_s_w_w) === T && eltype(a.mean_s_w) === T && eltype(a.t) === Float64
       @test typeof(a(10.0).mean_s_w) === T && eltype(a(10.0).r_w) === T
-      @test typeof(a.parameters.σ_s_w) === T && typeof(a.parameters.τ_s_w) === T   # the model's parameters converted in
+      @test typeof(a.generator.conditions.σ_s_w) === T && typeof(a.generator.conditions.τ_s_w) === T   # the model's parameters converted in
       sim = Simulation(StationaryLangevin(N_w = 10, N_i = 10, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
       τ = fluctuation_transition(sim.generator, nothing, T(0.05))
       @test typeof(τ.decay) === T && typeof(τ.noise) === T
       for fast in (true, false)
         Random.seed!(2)
-        b = simulate(NonstationaryLangevin(N_w = 100, N_i = 100, N = 200, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),
-                     system; t_max = 5.0, dt_save = 5.0, dt = 0.05, fast_condensation_model = fast)
+        closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()
+        b = simulate(NonstationaryLangevin(N_w = 100, N_i = 100, N = 200, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = closure),
+                     system; t_stop = 5.0, dt_save = 5.0, dt = 0.05)
         @test eltype(b.r_w) === T && eltype(b.fluct_s_w) === T && eltype(b.mean_s_w) === T
-        nsim = Simulation(NonstationaryLangevin(N_w = 20, N_i = 20, N = 40, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),
-                          system; dt = 0.05, fast_condensation_model = fast)
+        nsim = Simulation(NonstationaryLangevin(N_w = 20, N_i = 20, N = 40, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = closure),
+                          system; dt = 0.05)
         closure = conditional_rates(nsim.cache)
         @test typeof(closure.A_2_w) === T                                    # the closure estimate's numbers
         fast || @test eltype(closure.C_w) === T                              # and the KDE tables

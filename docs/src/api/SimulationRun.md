@@ -16,3 +16,11 @@ GBGCloudPhysics.SimulationRun.current_step
 GBGCloudPhysics.SimulationRun.deposit!(::GBGCloudPhysics.SimulationRun.Simulation)
 GBGCloudPhysics.SimulationRun.state_modified!(::GBGCloudPhysics.SimulationRun.Simulation)
 ```
+
+## The recorders, and `simulate`
+
+```@docs
+GBGCloudPhysics.SimulationRun.ParcelRecorder
+GBGCloudPhysics.SimulationRun.EnsembleRecorder
+GBGCloudPhysics.SimulationRun.simulate
+```

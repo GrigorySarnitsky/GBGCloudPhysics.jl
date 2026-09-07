@@ -124,9 +124,9 @@ struct NoSuchScheme <: AbstractIntegrator end
     for scheme in (ExponentialHeun(), ExponentialEuler()), dt in (0.05, 5.0, 50.0)
       Random.seed!(3)
       a = simulate(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.0, τ_s_w = 60.0), free;
-                   t_max = 100.0, dt_save = 100.0, dt, scheme)
-      q = a.parameters
-      s_w = a.s_w_inv; s_i = q.A_4 * (s_w + 1) - 1
+                   t_stop = 100.0, dt_save = 100.0, dt, scheme)
+      q = a.generator.conditions
+      s_w = a.generator.s_w_inv; s_i = q.A_4 * (s_w + 1) - 1
       @test all(≈(sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * 100.0); rtol = 1e-13), a.r_w[:, end])
       @test all(≈(sqrt((1e-6)^2 + 2 * q.A_3_i * s_i * 100.0); rtol = 1e-13), a.r_i[:, end])
     end
@@ -141,7 +141,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     for dt in (0.01, 0.1, 1.0, 5.0)
       Random.seed!(4)
       a = simulate(StationaryLangevin(N_w = 200, N_i = 20, σ_s_w = 0.02, τ_s_w = 60.0), system;
-                   t_max = 350.0, dt_save = 350.0, dt)
+                   t_stop = 350.0, dt_save = 350.0, dt)
       @test all(isfinite, a.r_w[:, end])
       @test minimum(a.r_w[:, end]) ≥ 0                        # never negative
       @test any(==(0), a.r_w[:, end])                         # and droplets do reach zero exactly
@@ -157,8 +157,8 @@ struct NoSuchScheme <: AbstractIntegrator end
     σ, τ, τε, T = 0.02, 60.0, 60.0, 60.0
     empty = CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                         air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 0.0, r = 5e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
-    gen = Simulation(NonstationaryLangevin(N_w = 2, N_i = 2, N = 4, σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τε), empty;
-                     dt = 0.05, fast_condensation_model = true).generator
+    gen = Simulation(NonstationaryLangevin(N_w = 2, N_i = 2, N = 4, σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τε, closure = ConditionalRatesLinear()), empty;
+                     dt = 0.05).generator
     for dt in (0.8, 0.05)
       v = σ^2
       for _ in 1:round(Int, T / dt)
@@ -177,7 +177,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "temporal order of the explicit part (σ = 0, Cauchy ratios)" begin
     function integrate(scheme, dt)
       sol = simulate(StationaryLangevin(N_w = 2, N_i = 2, σ_s_w = 0.0, τ_s_w = τ), system;
-                     t_max = 40.0, dt_save = 40.0, dt, scheme)
+                     t_stop = 40.0, dt_save = 40.0, dt, scheme)
       return vcat(sol.r_w[:, end], sol.r_i[:, end])
     end
     # dt = 0.02/0.01/0.005 is inside the asymptotic regime (the initial ice growth rate is ~7 s⁻¹,

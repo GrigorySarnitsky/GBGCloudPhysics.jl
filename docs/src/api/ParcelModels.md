@@ -8,5 +8,4 @@ GBGCloudPhysics.ParcelModels
 
 ```@docs
 GBGCloudPhysics.ParcelModels.ParcelModel
-GBGCloudPhysics.ParcelModels.ParcelSolution
 ```

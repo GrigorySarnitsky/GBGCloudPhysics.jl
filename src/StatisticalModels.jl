@@ -10,26 +10,13 @@ reached through `simulate(model, system)` or a `Simulation`.
 
 - [`StationaryLangevin`](@ref) — the SLM rung.
 - [`NonstationaryLangevin`](@ref) — the nSLM rung.
-- [`StationaryLangevinSolution`](@ref) — the SLM's recorded, callable solution.
-- [`NonstationaryLangevinSolution`](@ref) — the nSLM's.
 """
 module StatisticalModels
 
 using ..Systems: CloudSystem, simulate           # referenced by the docstrings
-using ..State: PhaseSamples, TracerSamples, EnsembleState
-using ..Observables: mean_s_w, mean_s_i
+using ..Generator: ConditionalRatesKDE, ConditionalRatesLinear
 
-export StationaryLangevin, NonstationaryLangevin,
-       StationaryLangevinSolution, NonstationaryLangevinSolution
-
-
-# The bracket [t_k, t_{k+1}] of a stored time series containing `t`, and the interpolation weight.
-function _bracket(ts, t)
-  ts[1] ≤ t ≤ ts[end] ||
-    throw(ArgumentError("t = $t lies outside the stored interval [$(ts[1]), $(ts[end])]"))
-  k = min(searchsortedlast(ts, t), length(ts) - 1)
-  return k, (t - ts[k]) / (ts[k + 1] - ts[k])
-end
+export StationaryLangevin, NonstationaryLangevin
 
 
 #####################################################
@@ -80,7 +67,7 @@ system = CloudSystem(
 sms = @time simulate(
   StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0),
   system;
-  t_max = 350,
+  t_stop = 350,
   dt_save = 1.0,
   dt = 0.01,
 )
@@ -181,65 +168,12 @@ function StationaryLangevin(; N_w, N_i, σ_s_w, τ_s_w)
 end
 
 
-"""
-    StationaryLangevinSolution
-
-Solution returned by `simulate(::StationaryLangevin, system)`, holding the evolution of
-``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles across ``N_t`` stored timesteps.
-
-# Fields
-
-Time series of size ``N_t`` (`t` a `Vector{Float64}`, the run's clock; the rest `Vector{T}`, the run's element type):
-- `t`: time points ``t`` [s] at which the solution was stored.
-- `mean_s_w`, `mean_s_i`: parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle``,
-  ``\\langle s_\\text{i} \\rangle`` over water and ice.
-
-Time series of size ``(N_\\text{w}, N_t)`` and ``(N_\\text{i}, N_t)`` (`Matrix{T}`):
-- `r_w`, `r_i`: droplet and ice particle radii [m].
-- `fluct_s_w_w`, `fluct_s_w_i`: supersaturation fluctuation ``s_\\text{w}'`` at the droplet and
-  ice particle positions.
-
-Additional:
-- `parameters`: the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) record; `s_w_inv`: the conserved invariant the run fixed from its initial ensemble.
-
-# Interpolation
-
-Call the solution object `sol` at a time `t`, i.e. `sol(t)`, for the state **linearly
-interpolated** between the two stored instants bracketing `t` (the run has no state between them);
-returns a named tuple with fields `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `fluct_s_w_w`,
-`fluct_s_w_i`, the mean supersaturations reconstructed from the interpolated radii.
-"""
-struct StationaryLangevinSolution{T, P}
-  t           :: Vector{Float64}
-  mean_s_w    :: Vector{T}
-  mean_s_i    :: Vector{T}
-  r_w         :: Matrix{T}
-  r_i         :: Matrix{T}
-  fluct_s_w_w :: Matrix{T}
-  fluct_s_w_i :: Matrix{T}
-  parameters  :: P
-  s_w_inv     :: T
-end
-
-function (sms::StationaryLangevinSolution{T})(t) where {T}
-  k, θ = _bracket(sms.t, t)
-  θ = T(θ)                                                       # the interpolant in the run's element type
-  lerp(A) = @views (1 - θ) .* A[:, k] .+ θ .* A[:, k + 1]
-  r_w, r_i = lerp(sms.r_w), lerp(sms.r_i)
-  fluct_s_w_w, fluct_s_w_i = lerp(sms.fluct_s_w_w), lerp(sms.fluct_s_w_i)
-  s_w = mean_s_w(EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i), nothing),
-                 t, sms.parameters, sms.s_w_inv)
-  return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, sms.parameters), r_w = r_w, r_i = r_i,
-          fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i)
-end
-
-
 ########################################################
 #             Nonstationary Langevin Model             #
 ########################################################
 
 """
-    NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w)
+    NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w, closure = ConditionalRatesKDE())
 
 The Nonstationary Langevin Model (nSLM) rung. Like [`StationaryLangevin`](@ref) but the
 supersaturation variance evolves dynamically and is sampled by `N` *empty tracers* — Lagrangian
@@ -255,6 +189,9 @@ particles without a condensed phase that track the parcel's supersaturation fiel
 - `τ_s_w`: timescale ``\\tau_{s_\\text{w}}`` [s] of fluctuation decorrelation along trajectories.
 - `τ_ε_s_w`: dissipation timescale ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] of the fluctuation
   variance (use `Inf` for a forced, non-decaying field).
+- `closure`: the closure of the conditional growth rates — [`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE)
+  (the default: kernel-density estimates of the conditional means) or [`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear)
+  (their Gaussian-closure slopes; the former `fast_condensation_model`).
 
 As for the SLM, ``N_\\text{w}``, ``N_\\text{i}`` and ``N`` only control sampling quality, not the
 physical particle numbers, which enter through the concentrations ``n_\\text{w}``, ``n_\\text{i}``.
@@ -283,7 +220,7 @@ system = CloudSystem(
 sms = @time simulate(
   NonstationaryLangevin(N_w = 10^3, N_i = 10^3, N = 10^4, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),
   system;
-  t_max = 350,
+  t_stop = 350,
   dt_save = 1.0,
   dt = 0.01,
 )
@@ -375,62 +312,25 @@ The fluctuating conditional condensation and deposition rates are
 \\end{aligned}
 ```
 
-Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the ensemble. Setting `fast_condensation_model = true` in [`simulate`](@ref) replaces these by their linear (Gaussian-closure) approximation.
+Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the ensemble. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
 """
-struct NonstationaryLangevin{T}
+struct NonstationaryLangevin{T, C}
   N_w     :: Int
   N_i     :: Int
   N       :: Int
   σ_s_w   :: T
   τ_s_w   :: T
   τ_ε_s_w :: T
+  closure :: C
 end
-function NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w)
+function NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w, closure = ConditionalRatesKDE())
   N_w ≥ 1 && N_i ≥ 1 && N ≥ 2 || throw(ArgumentError("`N_w` and `N_i` must be at least 1 and `N` at least 2 (a variance needs two tracers), got N_w = $N_w, N_i = $N_i, N = $N"))
   isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
   isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
   isfinite(τ_ε_s_w) && τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive, finite time [s], got $τ_ε_s_w"))
-  return NonstationaryLangevin(N_w, N_i, N, promote(σ_s_w, τ_s_w, τ_ε_s_w)...)
+  closure isa Union{ConditionalRatesKDE, ConditionalRatesLinear} ||
+    throw(ArgumentError("`closure` must be a `ConditionalRatesKDE` or a `ConditionalRatesLinear`, got $(typeof(closure))"))
+  return NonstationaryLangevin(N_w, N_i, N, promote(σ_s_w, τ_s_w, τ_ε_s_w)..., closure)
 end
-
-
-"""
-    NonstationaryLangevinSolution
-
-Solution returned by `simulate(::NonstationaryLangevin, system)`. As
-[`StationaryLangevinSolution`](@ref), with an extra field `fluct_s_w` of size ``(N, N_t)`` holding
-the supersaturation fluctuation ``s_\\text{w}'`` at the ``N`` empty-tracer positions.
-
-# Interpolation
-
-Call the solution object at a time `t` for the state linearly interpolated between the two stored
-instants bracketing `t`; returns a named tuple with fields `mean_s_w`, `mean_s_i`, `r_w`, `r_i`,
-`fluct_s_w_w`, `fluct_s_w_i`, `fluct_s_w`.
-"""
-struct NonstationaryLangevinSolution{T, P}
-  t           :: Vector{Float64}
-  mean_s_w    :: Vector{T}
-  mean_s_i    :: Vector{T}
-  r_w         :: Matrix{T}
-  r_i         :: Matrix{T}
-  fluct_s_w_w :: Matrix{T}
-  fluct_s_w_i :: Matrix{T}
-  fluct_s_w   :: Matrix{T}
-  parameters  :: P
-  s_w_inv     :: T
-end
-
-function (sms::NonstationaryLangevinSolution{T})(t) where {T}
-  k, θ = _bracket(sms.t, t)
-  θ = T(θ)                                                       # the interpolant in the run's element type
-  lerp(A) = @views (1 - θ) .* A[:, k] .+ θ .* A[:, k + 1]
-  r_w, r_i = lerp(sms.r_w), lerp(sms.r_i)
-  fluct_s_w_w, fluct_s_w_i, fluct_s_w = lerp(sms.fluct_s_w_w), lerp(sms.fluct_s_w_i), lerp(sms.fluct_s_w)
-  s_w = mean_s_w(EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
-                               TracerSamples(fluct_s_w)), t, sms.parameters, sms.s_w_inv)
-  return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, sms.parameters), r_w = r_w, r_i = r_i,
-          fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
-end
-
 
 end # module StatisticalModels

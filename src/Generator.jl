@@ -393,7 +393,7 @@ ConditionalRatesKDE(; bins::Integer = 256, query_points::Integer = 64) =
 
 The linear (Gaussian) closure of the nonstationary Langevin rung: the conditional rates are
 replaced by their regression slopes ``\\langle C_\\phi' s_\\text{w}' \\rangle / \\langle s_\\text{w}'^2 \\rangle``
-times the fluctuation — the `fast_condensation_model` of
+times the fluctuation — the `closure = ConditionalRatesLinear()` of a
 [`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin); the
 estimate at a stage state is a [`LinearConditionalRates`](@ref).
 """

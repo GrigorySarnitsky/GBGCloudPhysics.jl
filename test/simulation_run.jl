@@ -63,8 +63,8 @@ const system = CloudSystem(
 
   @testset "a callback reads the cache between iterations" begin
     Random.seed!(1)
-    sim = Simulation(NonstationaryLangevin(N_w = 100, N_i = 100, N = 200, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),
-                     system; dt = 0.05, fast_condensation_model = true)
+    sim = Simulation(NonstationaryLangevin(N_w = 100, N_i = 100, N = 200, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = ConditionalRatesLinear()),
+                     system; dt = 0.05)
     s_w, r_w3 = Float64[], Float64[]
     run!(sim) do s
       push!(s_w, mean_s_w(s.cache)); push!(r_w3, mean_cubed_radius(s.cache, :droplets))
@@ -77,12 +77,12 @@ const system = CloudSystem(
   end
 
   @testset "simulate reproduces a hand-run loop" begin
-    ps = simulate(ParcelModel(), system; stop_condition = :glaciation)
+    ps = simulate(ParcelModel(), system)
     sim = run!(GlaciationCriterion(), Simulation(ParcelModel(), system))
     @test current_time(sim) == ps.t[end] && current_step(sim) + 1 == length(ps.t)
     @test sim.state.r_i == ps.r_i[end]
     Random.seed!(42)
-    a = simulate(StationaryLangevin(N_w = 100, N_i = 100, σ_s_w = 0.02, τ_s_w = 60.0), system; t_max = 1.0, dt_save = 0.5, dt = 0.05)
+    a = simulate(StationaryLangevin(N_w = 100, N_i = 100, σ_s_w = 0.02, τ_s_w = 60.0), system; t_stop = 1.0, dt_save = 0.5, dt = 0.05)
     Random.seed!(42)
     hand = Simulation(StationaryLangevin(N_w = 100, N_i = 100, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
     run!(hand) do s; current_step(s) < 20; end
@@ -140,17 +140,16 @@ const system = CloudSystem(
     @test order(RosenbrockW34()) == 3                                # the scheme declares its order
     ens = Simulation(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
     @test_throws ArgumentError step!(ExponentialHeun(), ens.state, ens.generator, allocate_buffers(ExponentialEuler(), ens.state), ens.cache, 0.0, 0.05)   # Euler's registers under Heun
-    nst = Simulation(NonstationaryLangevin(N_w = 4, N_i = 4, N = 8, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0), system; dt = 0.05, fast_condensation_model = true)
+    nst = Simulation(NonstationaryLangevin(N_w = 4, N_i = 4, N = 8, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = ConditionalRatesLinear()), system; dt = 0.05)
     @test_throws ArgumentError deposit!(ens.cache, nst.state, nst.generator, 0.0)   # a tracer state into a cache with no drift slots
   end
 
   @testset "simulate reproduces a hand-run loop on the nonstationary rung too" begin
     Random.seed!(43)
-    a = simulate(NonstationaryLangevin(N_w = 40, N_i = 40, N = 80, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0), system;
-                 t_max = 1.0, dt_save = 0.5, dt = 0.05, fast_condensation_model = true)
+    model = NonstationaryLangevin(N_w = 40, N_i = 40, N = 80, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = ConditionalRatesLinear())
+    a = simulate(model, system; t_stop = 1.0, dt_save = 0.5, dt = 0.05)
     Random.seed!(43)
-    hand = Simulation(NonstationaryLangevin(N_w = 40, N_i = 40, N = 80, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0), system;
-                      dt = 0.05, fast_condensation_model = true)
+    hand = Simulation(model, system; dt = 0.05)
     run!(hand) do s; current_step(s) < 20; end
     @test hand.state.droplets.r == a.r_w[:, end] && hand.state.tracers.fluct_s_w == a.fluct_s_w[:, end]   # bitwise
   end

@@ -25,7 +25,7 @@ using Statistics
     function run_slm(seed)
       Random.seed!(seed)
       simulate(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0),
-        system; t_max = 50.0, dt_save = 10.0, dt = 0.05)
+        system; t_stop = 50.0, dt_save = 10.0, dt = 0.05)
     end
 
     a = run_slm(42)
@@ -48,9 +48,9 @@ using Statistics
       mid = a(a.t[end] / 2)
       @test length(mid.r_w) == 1000 && all(mid.r_w .≥ 0)
       @test abs(mid.mean_s_w) < 1                                     # a supersaturation, not (ln r)³
-      p = a.parameters
+      p = a.generator.conditions
       s_w_expected = GBGCloudPhysics.Observables.mean_s_w_from_cubed_radii(
-        sum(mid.r_w .^ 3) / length(mid.r_w), sum(mid.r_i .^ 3) / length(mid.r_i), a.t[end] / 2, p, a.s_w_inv)
+        sum(mid.r_w .^ 3) / length(mid.r_w), sum(mid.r_i .^ 3) / length(mid.r_i), a.t[end] / 2, p, a.generator.s_w_inv)
       @test mid.mean_s_w ≈ s_w_expected rtol = 1e-12
     end
   end
@@ -58,9 +58,9 @@ using Statistics
   @testset "Nonstationary Langevin (nSLM)" begin
     function run_nslm(seed; fast = false)
       Random.seed!(seed)
-      simulate(NonstationaryLangevin(N_w = 500, N_i = 500, N = 1000, σ_s_w = 0.02,
-        τ_s_w = 60.0, τ_ε_s_w = 60.0), system;
-        t_max = 20.0, dt_save = 10.0, dt = 0.05, fast_condensation_model = fast)
+      simulate(NonstationaryLangevin(N_w = 500, N_i = 500, N = 1000, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0,
+        closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()), system;
+        t_stop = 20.0, dt_save = 10.0, dt = 0.05)
     end
 
     a = run_nslm(7)
@@ -88,7 +88,7 @@ using Statistics
     σ, τ, N = 0.02, 60.0, 2000
     Random.seed!(11)
     a = simulate(StationaryLangevin(N_w = N, N_i = 10, σ_s_w = σ, τ_s_w = τ), system;
-                 t_max = 240.0, dt_save = 10.0, dt = 0.05)
+                 t_stop = 240.0, dt_save = 10.0, dt = 0.05)
     v = [var(a.fluct_s_w_w[:, k]) for k in eachindex(a.t)]
     @test all(0.85 .< v ./ σ^2 .< 1.15)                     # every save: ⟨s'²⟩ = σ² to sampling noise
     @test mean(v[a.t .>= τ]) ≈ σ^2 rtol = 0.05               # pooled stationary variance
@@ -106,12 +106,12 @@ using Statistics
   @testset "σ → 0: the SLM reduces to the parcel model (cross-model oracle)" begin
     Random.seed!(12)
     b = simulate(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.0, τ_s_w = 60.0), system;
-                 t_max = 60.0, dt_save = 10.0, dt = 0.05)
-    ps = simulate(ParcelModel(), system; stop_condition = :t_max, t_max = 60.0)
+                 t_stop = 60.0, dt_save = 10.0, dt = 0.05)
+    ps = simulate(ParcelModel(), system; stop = nothing, t_stop = 60.0)
     for (k, t) in enumerate(b.t)
       @test mean(b.r_w[:, k]) ≈ ps(t).r_w rtol = 1e-3
       @test mean(b.r_i[:, k]) ≈ ps(t).r_i rtol = 1e-3
-      @test b.mean_s_w[k] ≈ ps(t).s_w atol = 1e-5
+      @test b.mean_s_w[k] ≈ ps(t).mean_s_w atol = 1e-5
     end
   end
 
@@ -125,7 +125,7 @@ using Statistics
     z(x, ref, se_ref) = abs(mean(x) - ref) / sqrt(se(x)^2 + se_ref^2)
     Random.seed!(201)
     a = simulate(StationaryLangevin(N_w = 20000, N_i = 20000, σ_s_w = 0.02, τ_s_w = 60.0), system;
-                 t_max = 50.0, dt_save = 10.0, dt = 0.05)
+                 t_stop = 50.0, dt_save = 10.0, dt = 0.05)
     reference = ((10.0, 4.7481625020e-06, 1.06e-08, 9.7992256230e-06, 4.87e-09),
                  (30.0, 4.0425308239e-06, 2.25e-08, 1.6785570617e-05, 8.12e-09),
                  (50.0, 3.6127582599e-06, 2.68e-08, 2.1462496266e-05, 1.01e-08))
@@ -137,8 +137,9 @@ using Statistics
     for (fast, r_w, se_w, r_i, se_i) in ((false, 4.5700318360e-06, 4.17e-08, 1.3815861559e-05, 1.33e-08),
                                          (true,  4.5944898934e-06, 4.19e-08, 1.3829449585e-05, 1.35e-08))
       Random.seed!(202)
-      b = simulate(NonstationaryLangevin(N_w = 2000, N_i = 2000, N = 4000, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),
-                   system; t_max = 20.0, dt_save = 10.0, dt = 0.05, fast_condensation_model = fast)
+      b = simulate(NonstationaryLangevin(N_w = 2000, N_i = 2000, N = 4000, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0,
+                                         closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),
+                   system; t_stop = 20.0, dt_save = 10.0, dt = 0.05)
       @test z(b.r_w[:, end], r_w, se_w) < 4
       @test z(b.r_i[:, end], r_i, se_i) < 4
     end
@@ -158,8 +159,9 @@ using Statistics
       droplets        = CondensedPhase(n = 0.0, r = 5e-6),
       ice             = CondensedPhase(n = 0.0, r = 1e-6))
     run_empty(fast; dt = 0.05) = (Random.seed!(13);
-      simulate(NonstationaryLangevin(N_w = 10, N_i = 10, N = 4000, σ_s_w = σ, τ_s_w = 60.0, τ_ε_s_w = τ_ε),
-               empty; t_max = 60.0, dt_save = 30.0, dt, fast_condensation_model = fast))
+      simulate(NonstationaryLangevin(N_w = 10, N_i = 10, N = 4000, σ_s_w = σ, τ_s_w = 60.0, τ_ε_s_w = τ_ε,
+                                     closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),
+               empty; t_stop = 60.0, dt_save = 30.0, dt))
     c = run_empty(true)
     for (k, t) in enumerate(c.t)
       @test var(c.fluct_s_w[:, k]) / σ^2 ≈ exp(-2t / τ_ε) rtol = 0.1
