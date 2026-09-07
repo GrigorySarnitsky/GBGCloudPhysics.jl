@@ -4,8 +4,6 @@ module TestParcelmodel
 using GBGCloudPhysics
 using Test
 
-const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: skipped where the environment is re-resolved
-
 @testset "ParcelModel" begin
   system = CloudSystem(
     reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
@@ -14,12 +12,6 @@ const SKIP_GOLDEN = haskey(ENV, "CI")   # golden-master values are env-pinned: s
     ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
   ps = simulate(ParcelModel(), system)
   p = ps.generator.conditions
-
-  @testset "glaciation regression (golden master, env-pinned)" begin
-    @test ps.t[end]   ≈ 137.70532408654208   rtol = 1e-4 skip = SKIP_GOLDEN   # to zero, not to 1e-8 m (decision 23)
-    @test ps.r_i[end] ≈ 3.5965602907816864e-5 rtol = 1e-4 skip = SKIP_GOLDEN
-    @test ps.mean_s_w[end] ≈ -0.006691735315485338 rtol = 1e-3 skip = SKIP_GOLDEN
-  end
 
   @testset "physical sanity" begin
     @test ps.r_w[end] == 0                # the droplet has evaporated completely at glaciation

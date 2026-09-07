@@ -1,17 +1,14 @@
 using GBGCloudPhysics
 using Test
 
-# Regression and oracle tests: the analytic oracles pin the physics, the golden masters the
-# values, the structural tests the architecture's boundaries. See docs/ARCHITECTURE.md §10 for the
-# oracle strategy.
-
-# Golden-master *values* are env-pinned: they depend on the resolved solver versions and,
-# for the SDE models, the RNG stream. They run locally as the refactor anchor but are
-# skipped in CI (where the environment is re-resolved); CI still checks every
-# environment-robust oracle — exact warm-cloud equilibrium, the Δr² conservation invariant,
-# shapes, positivity, seed reproducibility, and Aqua.
-# Each test file is a module of its own and standalone-runnable; the ones with golden values
-# define SKIP_GOLDEN themselves from the same `CI` variable.
+# Oracle, structural and regression tests: the analytic and cross-model oracles pin the physics
+# (exact where a closed form exists, statistical where the ensemble's sampling noise sets the
+# tolerance), the structural tests the architecture's boundaries, and test/regressions/ holds the
+# witnesses of confirmed defects — each the executable form of one bug, asserting the correct
+# behaviour it was observed to violate. There are no golden-master values: nothing in the suite
+# depends on the resolved environment or the RNG stream beyond seed reproducibility, so the whole
+# suite runs everywhere, CI included; bench/parcel.jl is the cost ledger. See docs/ARCHITECTURE.md
+# §10 for the strategy. Each test file is a module of its own and standalone-runnable.
 
 @testset "GBGCloudPhysics" begin
   include("parcelmodel.jl")
@@ -21,4 +18,8 @@ using Test
   include("processes.jl")
   include("element_type.jl")
   include("aqua.jl")
+  # The regression witnesses, in order of the defects' discovery; each file is its own module.
+  for witness in sort(filter(endswith(".jl"), readdir(joinpath(@__DIR__, "regressions"))))
+    include(joinpath("regressions", witness))
+  end
 end

@@ -100,7 +100,7 @@ same `system` is the package's headline capability.
 
 ### Invariants — do not break
 
-A few constraints are load-bearing: the package's correctness and its bitwise regression guards rest on
+A few constraints are load-bearing: the package's correctness and its oracles rest on
 them. Change one only deliberately, with the user.
 
 - **The per-particle growth law is identical on every rung** (the enabling fact above). A rung differs
@@ -121,8 +121,8 @@ them. Change one only deliberately, with the user.
   arithmetic is identical to the unscaled law to the last bit, and the schemes reproduce the solutions
   the models were validated with to their tolerance — the parcel's glaciation to $10^{-10}$, the
   Langevin ensembles within the sampling error of the retired solvers (decisions 17–18) — which the
-  golden-master guards (§10) pin. A change that shifts the goldens must be justified as physics or as
-  a recorded change of scheme, never tolerated as drift.
+  oracles (§10) pin. A change that moves an oracle's tolerance or a witness must be justified as
+  physics or as a recorded change of scheme, never tolerated as drift.
 - **Element type is preserved end to end** — a run is `Float32` or `Float64` throughout, never mixed:
   the element type of the system's reference state is the element type of every state, condition,
   cached observable, recorded series and interpolated value; only the clock is `Float64`, as IT
@@ -275,7 +275,7 @@ The step is incremental:
    realized: `GasPhase`/`CondensedPhase` are `Phase`s, `Condensation`/`Deposition` are `Process`es
    carrying the growth law and the `rate_scale`/`sink_scale` knobs, and each rung's `compile` reads them
    off the edges (`process_onto`) while staying specialized to the two known edges. Default knobs
-   reproduce the golden masters bitwise.
+   reproduce the unscaled law bitwise.
 2. Convert `compile` to the type-stable reduction over the process tuple only once a third process
    (freezing, riming) or a new rung makes the hardcoding a genuine constraint.
 
@@ -545,31 +545,36 @@ research program and the test strategy. Correctness rests on three kinds of chec
   $r^2(t) = r_0^2 + 2 A_3 s t$ holds exactly — reproduced to machine precision by the parcel
   (through its interpolant, in a handful of steps) and by both Langevin schemes at *any* step size,
   which is the property the move to an $r^2$ working variable bought (decision 22). It is exact,
-  environment-robust and unit-free. The glaciation time is pinned as a golden master; a published
-  analytic glaciation formula would be an independent oracle for it.
-- **Golden masters** — captured outputs of a trusted run (glaciation time, final radii, ensemble means)
-  pinned as regression guards; they catch any drift where no closed form exists. They are
-  solver/RNG/version-dependent, so they carry a tolerance and are **skipped on CI** (`SKIP_GOLDEN`),
-  while the analytic oracles always run. A golden proves only that the answer has not *changed* — its
-  trustworthiness comes from its provenance (captured from the physically-validated model) and from the
-  analytic oracles that anchor correctness.
+  environment-robust and unit-free. The glaciation time itself has no closed form yet — a published
+  analytic glaciation formula would be an independent oracle for it; until then it is pinned only
+  indirectly, by the $\Delta r^2$ invariant along the run and by `bench/parcel.jl`, which prints it
+  beside the cost figures as the ledger a change is compared against.
+- **Regression witnesses** — `test/regressions/`, one file per confirmed defect, as IT keeps them:
+  the executable form of a bug, asserting the correct behaviour it was observed to violate, named
+  by the date of its discovery and standalone-runnable. The first two are the Langevin interpolant
+  that cubed log-radii (the audit of 2026-09-04) and the parcel's step control creeping to zero at
+  a trial-stage kink (decision 23). A witness states its invariant without prescribing the
+  mechanism, so it survives a change of scheme. There are **no golden-master values** (decision 34):
+  a captured number proves only that the answer has not changed, depends on the resolved
+  environment and the random stream, and so had to be skipped on CI; everything above runs
+  everywhere.
 - **Cross-model** — a coarse rung should reduce to a finer one in the appropriate limit (the Langevin
   model to the parcel mean: with $\sigma = 0$ the SLM ensemble means reproduce the parcel trajectory at
   every stored instant, tested), and "run the statistical model for the conditions of a given DNS" is
   a regression test. An observer defined once (§9) runs on every rung, so the compared outputs are
   like-for-like.
 
-**Coverage contract.** A new rung ships a golden master plus, wherever a closed form exists, an
-independent analytic oracle; a new process ships a cross-model reduction check; a new **scheme** ships
+**Coverage contract.** A new rung ships, wherever a closed form exists, an independent analytic
+oracle, and a cross-model check against the rung below it; a new process ships a cross-model reduction check; a new **scheme** ships
 an order test (Cauchy self-convergence, with the step triple shown to lie in the asymptotic regime —
 decision 17's $0.4/0.2/0.1$ s triple measured the pre-asymptotic transient, not the order) and an
 allocation guard on its step, and a change to the parcel's loop or scheme is benchmarked against the
-previous commit (decision 18: the parcel is run by the million). Shape, positivity, and
-seed-reproducibility are version-robust and always run.
+previous commit (decision 18: the parcel is run by the million). A confirmed defect is promoted to
+`test/regressions/` as a witness. Shape, positivity, and seed-reproducibility always run.
 
 **Known gaps.** DNS/LES are unbuilt, so their cross-model checks against the 0-D rungs do not yet exist;
-the conditional-condensation closures of the nSLM are guarded by golden masters but lack an independent
-analytic oracle (the tracer-variance oracle above tests the variance equation with the sink switched
+the conditional-condensation closures of the nSLM are guarded by the retired solvers' ensemble
+statistics but lack an independent analytic oracle (the tracer-variance oracle above tests the variance equation with the sink switched
 off, not the closure that supplies the sink).
 
 ## 11. Relationship to GBGPeriodicFields
@@ -1409,6 +1414,28 @@ the fixed phases become first-class (§5).
     same observations the loop made before, with the copy into a second object removed. The parcel
     benchmark is unchanged. Decision 31's "solution objects as a deliberate divergence" is
     withdrawn: the divergence was inherited, not chosen. (§4, §9)
+
+34. **No golden-master values; regression witnesses instead.** *(2026-09)* The captured values
+    — the parcel's glaciation time and final radii, the Langevin ensembles' final mean radii —
+    were the refactor's anchor from decision 15 on, and they did their last job in decision 33,
+    witnessing bitwise that the recorders reproduce what the solutions used to hold. What they
+    could never do is say whether an answer is *right*: a golden proves the answer has not changed,
+    depends on the resolved environment and the random stream, and so was skipped on CI —
+    the one place a from-scratch resolve happens. IT keeps none.
+
+    **The change.** The goldens and `SKIP_GOLDEN` are gone; the whole suite runs everywhere. What
+    pins the package is what already pinned it more sharply: the $r^2$ law, the warm-cloud closed
+    form, the $\Delta r^2$ invariant, the equilibrium radius, the OU statistics, the $\sigma \to 0$
+    reduction to the parcel, the retired solvers' ensemble statistics, the tracer-variance decay,
+    and the element-type and structural tests. `bench/parcel.jl` is the cost ledger and prints the
+    glaciation time beside the cost figures. And `test/regressions/` is opened, as IT's: one
+    standalone file per confirmed defect, named by the date of its discovery, asserting the
+    invariant the defect violated without prescribing the mechanism — the Langevin interpolant
+    that cubed log-radii (the audit of 2026-09-04, promoted from `statisticalmodel.jl`) and the
+    parcel's step control creeping to zero at a trial-stage kink (decision 23: no accepted instant
+    below 10 nm, the last steps of the same order as those before). A confirmed defect is promoted
+    there as part of its fix. The definition of done loses "ships a golden master" and gains
+    "ships an oracle or a cross-model check". (§3, §5, §10)
 
 ## 14. References
 
