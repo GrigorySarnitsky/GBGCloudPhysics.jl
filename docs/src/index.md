@@ -42,10 +42,12 @@ using GBGCloudPhysics
 
 ## Running a simulation
 
-A `CloudSystem` states the physical scenario — the reference state, the phases present and the
-mass exchange between them. The same scenario can then be simulated at any level of description:
-as a well-mixed parcel, or with turbulent supersaturation fluctuations along particle paths. The
-scenario below is saturated over water, so the ice grows at the droplets' expense, and
+A `CloudSystem` is one physical scenario: the water phases present — vapor, liquid droplets and ice
+particles — the condensation and deposition processes that move water between them, and the
+reference pressure, temperature and supersaturation at which the thermodynamic coefficients are
+evaluated. The same scenario can then be simulated at any level of description: as a well-mixed
+parcel, or with turbulent supersaturation fluctuations along particle paths. In the one below the
+air starts saturated over water, so the ice grows at the droplets' expense, and
 `simulate(ParcelModel(), system)` runs it to glaciation — the instant the mean droplet radius
 reaches zero, which the run locates and stops on.
 

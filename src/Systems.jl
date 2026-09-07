@@ -219,11 +219,12 @@ Deposition(edge::Pair{Symbol, Symbol}; law = DiffusionalGrowth(), rate_scale = 1
     CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice,
                 processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
 
-The physical scenario every model simulates: a `reference_thermodynamic_state` ([`ReferenceThermodynamicState`](@ref)), the
-phases present — the air `air` ([`GasPhase`](@ref)) together with the `droplets` and `ice`
-[`CondensedPhase`](@ref)s — and the `processes` that move water between them
-([`Condensation`](@ref) and [`Deposition`](@ref), by default the uncorrected exchanges from vapor
-to droplets and from vapor to ice). A `CloudSystem` says nothing about how it is solved, so the
+The physical scenario every model simulates: the water phases present — the `air`
+([`GasPhase`](@ref)) that carries the vapor, together with the `droplets` and `ice`
+[`CondensedPhase`](@ref)s — the `processes` that move water between them ([`Condensation`](@ref)
+and [`Deposition`](@ref), by default the uncorrected exchanges from vapor to droplets and from
+vapor to ice), and a `reference_thermodynamic_state` ([`ReferenceThermodynamicState`](@ref)) giving
+the pressure, temperature and supersaturation at which the thermodynamic coefficients are evaluated. A `CloudSystem` says nothing about how it is solved, so the
 same one can be handed to the parcel model and to either Langevin model in turn and their
 predictions compared directly. A particle that evaporates completely reaches radius zero and stays
 there; no numerical length scale enters the scenario.
