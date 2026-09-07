@@ -665,6 +665,33 @@ implemented:
    functions, the radial distribution function — is bounded by $\min_i L_i / 2$; and the turbulence
    is isotropic only below $\min_i L_i$, which is the price of a cuboid and should be the reason for
    choosing one.
+
+   **Forcing needs one more constraint, and it is the literature's, not ours.** Chouippe & Uhlmann
+   (2015) force homogeneous turbulence in a vertically elongated box for our exact reason —
+   decorrelating Lagrangian signals along the elongated direction — and their recipe is: constrain
+   the sides to integer multiples of a reference, $L_y = n L_x$ and $L_z = m L_x$; then force on an
+   **isotropic sub-lattice**, $\kappa^{(\mathrm{iso})}_{\alpha,i} = 2\pi i / L_x$ in *all three*
+   directions, over the modes with $\lvert\boldsymbol{\kappa}\rvert \le \kappa_f$. The integer
+   constraint exists to make that legal: $2\pi i/L_x$ is a genuine mode along $y$ only if $L_y$ is an
+   integer multiple of $L_x$. Isotropy then comes from the mode *set* alone — they apply no
+   per-direction amplitude correction. With a cubic cell the constraint lands on the grid itself:
+   $L_j/L_i = N_j/N_i$, so **each $N_i$ must be an integer multiple of the smallest**, which powers
+   of two satisfy for free and a constructor can check in one line.
+
+   So the box has **two anchors, at opposite ends, and conflating them is the error to avoid**:
+   forcing on the coarse cubic sub-lattice $2\pi/L_{\mathrm{ref}}$ (the *shortest* side), and
+   spectra at the fine shell width $2\pi/\max_i L_i$ (the *longest*). The second is already what
+   GBGPeriodicFields bins with, and GHOST independently defaults to the same thing
+   (`Dkk = min(Dkx,Dky,Dkz)`) while exposing it as a user parameter of the box — worth copying,
+   since in a cuboid the natural default leaves many shells sparsely populated. Two further notes
+   from that code: a *forcing* may impose its own symmetry even when the *domain* does not (GHOST's
+   Taylor–Green forcing refuses a box with $L_x \neq L_y$), so that demand belongs on the forcing and
+   is checked where the forcing is built; and Chouippe & Uhlmann evaluate their Eswaran–Pope
+   stochastic forcing **in physical space** precisely because so few modes are forced (56–80),
+   which costs no transform and no communication — attractive here, where the forced set is small
+   and the field machinery is GBGPeriodicFields'. An additive stochastic forcing remains the one
+   that would genuinely inject into modes the dealias mask holds empty, so the existing
+   inert-band warning must be kept in front of it.
 2. The two-field air representation — vapor mixing ratio $q_\mathrm{v}$ and temperature $T$ — making
    latent-heat feedback explicit.
 3. Ice **habit** (crystal shape): capacitance-based growth and shape evolution.
@@ -1613,6 +1640,10 @@ The works this package implements or pins to (cited short in the text above; ful
 - M. D. Petters & S. M. Kreidenweis, [*A single parameter representation of hygroscopic growth and
   cloud condensation nucleus activity*](https://doi.org/10.5194/acp-7-1961-2007), *Atmos. Chem. Phys.*
   **7**, 1961–1971 (2007) — the $\kappa$-Köhler model of equilibrium supersaturation (§6).
+- A. Chouippe & M. Uhlmann, [*Forcing homogeneous turbulence in direct numerical simulation of
+  particulate flow with interface resolution and gravity*](https://doi.org/10.1063/1.4936274),
+  *Phys. Fluids* **27**, 123301 (2015) — forcing homogeneous turbulence in an elongated cuboidal
+  box on an isotropic wavenumber sub-lattice (§12).
 - M. Pinsky, A. Khain, A. Korolev & L. Magaritz-Ronen, [*Theoretical investigation of mixing in warm
   clouds – Part 2: Homogeneous mixing*](https://doi.org/10.5194/acp-16-9255-2016), *Atmos. Chem. Phys.*
   **16**, 9255–9272 (2016) — the homogeneous-mixing closed-form warm-cloud trajectory used as an
