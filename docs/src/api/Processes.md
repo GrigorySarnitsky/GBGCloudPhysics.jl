@@ -12,7 +12,7 @@ GBGCloudPhysics.Processes.KöhlerKelvin
 GBGCloudPhysics.Processes.KineticCorrection
 ```
 
-## The kernel
+## The growth rate
 
 ```@docs
 GBGCloudPhysics.Processes.growth_rate

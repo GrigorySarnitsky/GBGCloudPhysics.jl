@@ -4,8 +4,9 @@
 GBGCloudPhysics
 ```
 
-The umbrella re-exports the public names of every module below except `Thermodynamics`' constants
-and relations; the pages of the modules document them where they live. Every exported name:
+The top-level module re-exports the public names of every other module except the constants and
+relations of `Thermodynamics`, which are reached qualified; each name is documented on its module's
+page. Every exported name:
 
 ```@index
 Modules = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysics.Processes, GBGCloudPhysics.Systems,

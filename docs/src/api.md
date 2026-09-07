@@ -1,19 +1,19 @@
 # API overview
 
-This package is layered bottom-up into the following modules:
+The package is organised into the following modules:
 
-- [GBGCloudPhysics](api/GBGCloudPhysics.md): the umbrella module that includes the modules below and re-exports their public names — the model front doors and the whole hand-run protocol (state records, observables, generators and their verbs, caches and their checked reads, schemes, step control, the run layer) — except `Thermodynamics`' constants and relations, which are reached qualified (`Thermodynamics.p_v_w`) so that names like `g` and `ν` do not enter a user's namespace.
+- [GBGCloudPhysics](api/GBGCloudPhysics.md): the top-level module. It re-exports the public names of all the modules listed here — the models, the states, the observables, the right-hand sides, the caches, the schemes and the step control — except the constants and relations of `Thermodynamics`, which are reached qualified (`Thermodynamics.p_v_w`) so that names like `g` and `ν` do not enter your namespace.
 - [Thermodynamics](api/Thermodynamics.md): physical constants and thermodynamic relations; `thermodynamic_parameters` evaluates them at a reference state.
-- [Processes](api/Processes.md): the representation-independent constitutive core — composable per-particle growth laws (`growth_rate`, `DiffusionalGrowth`, and Köhler/Kelvin/kinetic corrections).
-- [Systems](api/Systems.md): the declarative layer — `ReferenceState`, `GasPhase`, `CondensedPhase`, `CloudSystem`, and the shared `simulate` verb each model rung extends.
-- [State](api/State.md): the evolving state a rung advances — the parcel means, or the SoA particle ensemble of the Langevin rungs.
-- [Observables](api/Observables.md): the measured functions of the state — the mean supersaturations reconstructed from the conserved invariant.
-- [Generator](api/Generator.md): a `CloudSystem` compiled for one rung into the right-hand side its time-stepping advances, behind a small verb protocol.
-- [Cache](api/Cache.md): the observables cache — the dated slots an iteration deposits its observables into, for the run's components and for a callback to read.
-- [Propagator](api/Propagator.md): the interchangeable time-stepping schemes — `ExponentialHeun` / `ExponentialEuler` for the Langevin rungs, `RosenbrockW34` with embedded-error step control for the parcel — and their per-scheme registers.
-- [ParcelModel](api/ParcelModels.md): the 0-D parcel-model rung (ODE).
-- [StatisticalModel](api/StatisticalModels.md): the Stationary and Nonstationary Langevin rungs (SDE).
-- [SimulationRun](api/SimulationRun.md): the run layer — `Simulation`, `advance!`, the observation-first `run!`, `GlaciationCriterion`, the recorders `ParcelRecorder` / `EnsembleRecorder`, and the `simulate` sugar of the rungs.
+- [Processes](api/Processes.md): the per-particle growth laws — `growth_rate`, `DiffusionalGrowth`, and the Köhler, Kelvin and kinetic corrections — shared by every model.
+- [Systems](api/Systems.md): the physical scenario — `ReferenceState`, `GasPhase`, `CondensedPhase`, `CloudSystem`, and the `simulate` function every model extends.
+- [State](api/State.md): what each model integrates in time — the parcel's mean radii, or the particle ensemble of the Langevin models.
+- [Observables](api/Observables.md): quantities computed from a state — in particular the mean supersaturations, reconstructed from a conserved combination of supersaturation and condensed water.
+- [Generator](api/Generator.md): the right-hand side of the equations for one model, together with the thermodynamic coefficients and turbulence parameters computed once from the scenario.
+- [Cache](api/Cache.md): the observables computed at the current state and stored there for the time stepping and for your callback to read; a stale read throws.
+- [Propagator](api/Propagator.md): the interchangeable time-stepping schemes — `ExponentialHeun` / `ExponentialEuler` for the Langevin models, `RosenbrockW34` with embedded-error step control for the parcel — and their workspaces.
+- [ParcelModel](api/ParcelModels.md): the 0-D parcel model (ODE).
+- [StatisticalModel](api/StatisticalModels.md): the stationary and nonstationary Langevin models (SDE), which add turbulent supersaturation fluctuations to the parcel.
+- [SimulationRun](api/SimulationRun.md): running a simulation — `Simulation`, `advance!`, `run!`, `GlaciationCriterion`, the recorders `ParcelRecorder` / `EnsembleRecorder`, and `simulate`.
 
 ```@contents
 Pages = [

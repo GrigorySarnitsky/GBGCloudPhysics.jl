@@ -1,16 +1,20 @@
 """
     ParcelModels
 
-The parcel-model rung: realize a `CloudSystem` as a 0-D ODE for the parcel-mean state. Well-mixed
-and monodisperse; the parcel-mean supersaturation is reconstructed from the conserved invariant
-``s_{\\text{w},\\text{inv}}`` rather than integrated, and the state is the radii themselves, the
-scheme advancing them through ``r^2``. This module holds the rung's model type; the
-run itself — a linearly-implicit scheme under embedded-error step control, with the evaporation
-crossing located by `Propagator` — is the run layer's (`SimulationRun`), reached through
-`simulate(ParcelModel(), system)` or a `Simulation`, whose `ParcelRecorder` is the recorded, callable
-result.
+The parcel model: a `CloudSystem` simulated as ordinary differential equations for the parcel-mean
+state. The air is well mixed and each population monodisperse, so one droplet radius and one ice
+radius grow in the parcel-mean supersaturations over water and over ice. Those supersaturations
+are not integrated: they are recovered at each instant from a conserved combination of
+supersaturation and condensed water, leaving the two radii as the only integrated variables, which
+the scheme advances as ``r^2``.
 
-- [`ParcelModel`](@ref) — the rung.
+This module defines the model type. A run is set up with `simulate(ParcelModel(), system)` or as a
+[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation), uses a linearly implicit scheme under
+embedded-error step-size control, and locates the instant a phase evaporates completely; the result
+is a [`ParcelRecorder`](@ref GBGCloudPhysics.SimulationRun.ParcelRecorder), callable at any time
+within the recorded interval.
+
+- [`ParcelModel`](@ref) — the model.
 """
 module ParcelModels
 
@@ -19,8 +23,34 @@ export ParcelModel
 """
     ParcelModel()
 
-The 0-D parcel-model rung. Realize a scenario with `simulate(ParcelModel(), system)`, or assemble a
-`Simulation(ParcelModel(), system)` and drive it yourself.
+The well-mixed parcel model: one mean droplet radius and one mean ice radius, growing in the
+parcel-mean supersaturations over water and over ice with no turbulent fluctuations. The model
+carries no settings of its own — the physics is the scenario's, and the numerics are chosen when a
+run is set up.
+
+`simulate(ParcelModel(), system)` simulates a
+[`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) and returns a
+[`ParcelRecorder`](@ref GBGCloudPhysics.SimulationRun.ParcelRecorder): the time series of every
+accepted step, readable as vectors and callable at a time within them for the interpolated state. By
+default the run stops at glaciation — the instant the mean droplet radius reaches zero, located to a
+tight bracket — so `record.t[end]` is the glaciation time [s]; pass `stop = nothing` and a `t_stop`
+[s] to run on a time budget instead.
+
+The remaining keywords are forwarded to
+[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation), which is also how to drive the run
+yourself. They are the integration scheme `scheme`, by default the linearly implicit
+[`RosenbrockW34`](@ref GBGCloudPhysics.Propagator.RosenbrockW34), and the tolerances
+`reltol = 1e-6` and `abstol = 1e-12` [m], relative and absolute, against which the step-size control
+judges the scheme's embedded error estimate.
+
+# Examples
+```julia
+record = simulate(ParcelModel(), system)          # to glaciation
+record.t[end]                                     # the glaciation time [s]
+record(record.t[end] / 2).r_w                     # the mean droplet radius halfway [m]
+
+record = simulate(ParcelModel(), system; reltol = 1e-8, abstol = 1e-14)
+```
 """
 struct ParcelModel end
 

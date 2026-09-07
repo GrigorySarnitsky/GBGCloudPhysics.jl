@@ -1,34 +1,31 @@
 """
     State
 
-The evolving state a rung advances — a bare, inert record with every operation external: the
-generator advances it and the observables read it, both as functions of the record. Two
-representations, one per family of rungs: [`ParcelState`](@ref), the parcel means, and
-[`EnsembleState`](@ref), the SoA particle ensemble of the Langevin rungs, assembled from one
-[`PhaseSamples`](@ref) per condensed phase and the optional [`TracerSamples`](@ref). The state holds
-only what is integrated, in the variable the physics is written in — the radius ``r`` [m], not a
-numerically convenient function of it; the choice of working variable belongs to the scheme
-(`Propagator`), not to the representation. The mean supersaturation is *not* state — it is
-reconstructed from the conserved invariant by the `Observables` module.
+The evolving state a model advances. There are two representations: [`ParcelState`](@ref), the
+parcel-mean radii, and [`EnsembleState`](@ref), the particle ensemble of the Langevin models,
+assembled from one [`PhaseSamples`](@ref) per condensed phase together with the optional
+[`TracerSamples`](@ref). A state holds only what is integrated, in the variable the physics is
+written in — the radius ``r`` [m] itself, not some numerically convenient function of it. The mean
+supersaturation is *not* part of the state: it is reconstructed at any instant from a conserved
+combination of supersaturation and condensed water (`mean_s_w`).
 
 - [`ParcelState`](@ref) — the parcel means, two radii.
-- [`EnsembleState`](@ref) — the SoA particle ensemble of a Langevin rung.
-- [`PhaseSamples`](@ref) — one condensed phase's samples: radii and fluctuations.
-- [`TracerSamples`](@ref) — the empty tracers' fluctuations (nonstationary rung).
+- [`EnsembleState`](@ref) — the particle ensemble of a Langevin model.
+- [`PhaseSamples`](@ref) — one condensed phase's samples: radii and supersaturation fluctuations.
+- [`TracerSamples`](@ref) — the empty tracers' fluctuations (nonstationary Langevin model).
 """
 module State
 
 export ParcelState, PhaseSamples, TracerSamples, EnsembleState
 
+# The state stores the radius; an integration scheme is free to advance whatever function of it its
+# own arithmetic prefers (`Propagator` works in r², in which diffusional growth is non-stiff).
 """
     ParcelState(r_w, r_i)
 
 The parcel-model state: the parcel-mean droplet and ice radii ``r_\\text{w}``, ``r_\\text{i}`` [m].
-The radius itself is the state — the physical quantity every observable and every constitutive law
-already speaks — and a scheme integrates it through whatever function of it its own arithmetic
-wants (`Propagator` works in ``r^2``, in which diffusional growth is non-stiff). A radius reaches
-zero when its particle evaporates completely and stays there; positivity is not a property of the
-coordinate but of the arithmetic every scheme lands with.
+The radius itself is what is stored — the quantity every observable and every growth law is already
+written in. A radius reaches exactly zero when its particles evaporate completely, and stays there.
 """
 struct ParcelState{T}
   r_w :: T
@@ -38,9 +35,9 @@ end
 """
     PhaseSamples(r, fluct_s_w)
 
-The sampled particles of one condensed phase, as Structure-of-Arrays: the per-particle radii `r`
-(``r``, [m]) and the supersaturation fluctuation `fluct_s_w` (``s_\\text{w}'``) each particle sees
-along its trajectory. Both arrays have the population's length.
+The sampled particles of one condensed phase, held as one array of per-particle radii `r` (``r``
+[m]) and one array of the supersaturation fluctuation `fluct_s_w` (``s_\\text{w}'``) each particle
+sees along its trajectory. Both arrays have the population's length.
 """
 struct PhaseSamples{L, S}
   r         :: L
@@ -50,8 +47,8 @@ end
 """
     TracerSamples(fluct_s_w)
 
-The empty tracers of the nonstationary Langevin rung — Lagrangian particles without a condensed
-phase that sample the parcel's Eulerian supersaturation-fluctuation distribution: their
+The empty tracers of the nonstationary Langevin model — Lagrangian particles without a condensed
+phase, which sample the parcel's Eulerian supersaturation-fluctuation distribution: their
 per-tracer fluctuation `fluct_s_w` (``s_\\text{w}'``).
 """
 struct TracerSamples{S}
@@ -61,10 +58,9 @@ end
 """
     EnsembleState(droplets, ice, tracers)
 
-The state of a Langevin rung: the [`PhaseSamples`](@ref) of the `droplets` and of the `ice`, and
-the [`TracerSamples`](@ref) `tracers` — or `nothing` for the stationary rung, which carries no
-tracers. An absent slot is the type `Nothing`, so the compiler specializes the tracer-free
-rung at no runtime cost.
+The state of a Langevin model: the [`PhaseSamples`](@ref) of the `droplets` and of the `ice`, and
+the [`TracerSamples`](@ref) `tracers` — or `nothing` for the stationary model, which carries no
+tracers. An absent field has type `Nothing`, so a tracer-free run costs nothing at runtime.
 """
 struct EnsembleState{W, I, T}
   droplets :: W

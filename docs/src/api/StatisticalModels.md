@@ -4,7 +4,7 @@
 GBGCloudPhysics.StatisticalModels
 ```
 
-## The Langevin rungs
+## The Langevin models
 
 ```@docs
 GBGCloudPhysics.StatisticalModels.StationaryLangevin

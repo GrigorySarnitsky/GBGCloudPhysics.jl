@@ -1,37 +1,40 @@
 """
-The interchangeable time-stepping schemes, concrete `AbstractIntegrator` subtypes dispatched by
-[`step!`](@ref) (the Langevin rungs, in place) and [`propose`](@ref) (the parcel, whose two-number
-state is an immutable record).
+    Propagator
 
-Every scheme here advances the growth in ``r^2`` — the variable diffusional growth is linear in,
-where the bare law's rate ``2 A_3 s`` does not depend on the radius at all and complete evaporation
-is a transversal crossing of zero rather than an approach at unbounded speed. The state is the
-radius (`State`); the working variable belongs to the scheme, which squares on entry and takes the
-root on exit.
+The interchangeable time-stepping schemes. A Langevin scheme advances a particle ensemble in place
+through [`step!`](@ref); the parcel scheme returns a new state through [`propose`](@ref), the
+parcel's two-number state being immutable.
+
+Every scheme advances the growth in ``r^2``, the variable diffusional growth is linear in: the
+uncorrected law's rate ``2 A_3 s`` does not depend on the radius at all, and complete evaporation is
+a transversal crossing of zero rather than an approach at unbounded speed. The state itself is the
+radius; a scheme squares it on entry and takes the root on exit.
 
 The Langevin schemes are of the **exponential** family: the linear relaxation of the
 supersaturation fluctuations — an Ornstein–Uhlenbeck process — is advanced *exactly*, through its
 flow map ``\\mathrm{e}^{\\lambda \\Delta t}`` and the matching exact Gaussian increment, with no
 stability restriction; the growth of the squared radii and the conditional-rate sink are advanced
 explicitly, by a Runge–Kutta stage combination. The parcel scheme is **linearly implicit**, each
-stage solving a ``2\\times2`` system with the generator's Jacobian — which in ``r^2`` is the phase
-relaxation alone for the bare law, and carries the genuine stiffness of the Kelvin term near
-activation when one is composed in.
+stage solving a ``2\\times2`` system with the Jacobian of the growth — which in ``r^2`` is the phase
+relaxation alone for the uncorrected law, and carries the genuine stiffness of the Kelvin term near
+activation once a curvature correction is composed in.
 
-- [`AbstractIntegrator`](@ref) — the scheme supertype a run's `scheme` is chosen from.
+- [`AbstractIntegrator`](@ref) — the supertype of the schemes.
 - [`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref) — the Langevin schemes: the two-stage Heun
   (the default, second order in the explicit part) and the one-stage Euler (first order, one
   evaluation per step; the comparison scheme).
 - [`RosenbrockW34`](@ref) — the parcel scheme: the Rosenbrock-W method ROS34PW1a of Rang &
   Angermann, order 3 with an embedded order-2 error estimate.
-- [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated per-step registers.
+- [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated workspace a step writes
+  into.
 - [`step!`](@ref), [`propose`](@ref) — advance the state one timestep; [`order`](@ref) — the order a
   scheme declares for its step control.
-- [`crosses`](@ref), [`land_on_crossing`](@ref) — the parcel's event location: did a step carry a
-  phase through complete evaporation, and the step that lands exactly on it.
+- [`crosses`](@ref), [`land_on_crossing`](@ref) — did a parcel step carry a phase through complete
+  evaporation, and the step length that lands exactly on it.
 - [`StepController`](@ref), [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
   control of the parcel: the tolerance-weighted error norm, the PI controller, and the first step.
-- [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — close the iteration (in `Cache`).
+- [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — store the observables at the new state,
+  which a step leaves for you to do.
 """
 module Propagator
 
@@ -53,9 +56,9 @@ export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
 Supertype of the time-stepping schemes. A Langevin scheme implements
 [`step!`](@ref)`(scheme, state, generator, buffers, cache, t, dt; rng)`, advancing the ensemble
 `state` by one timestep in place; a parcel scheme implements
-[`propose`](@ref)`(scheme, state, generator, buffers, cache, t, dt)`, returning the advanced record and
-its error estimate. Every scheme implements [`allocate_buffers`](@ref)`(scheme, state)`, building
-exactly the registers it writes.
+[`propose`](@ref)`(scheme, state, generator, buffers, cache, t, dt)`, returning the advanced state
+and its error estimate. Every scheme implements [`allocate_buffers`](@ref)`(scheme, state)`,
+building exactly the workspace arrays it writes into.
 """
 abstract type AbstractIntegrator end
 
@@ -67,7 +70,7 @@ relaxation rate ([`relaxation_rate`](@ref GBGCloudPhysics.Generator.relaxation_r
 ``\\alpha = \\mathrm{e}^{\\lambda \\Delta t}`` its exact flow map over the step, ``b`` the noise
 amplitude ([`noise_amplitude`](@ref GBGCloudPhysics.Generator.noise_amplitude)), ``F`` the growth
 rate ``\\mathrm{d}r^2/\\mathrm{d}t`` of a particle's squared radius and ``G`` the conditional-rate
-sink on its fluctuation (zero on the stationary rung), one step of a particle's
+sink on its fluctuation (zero in the stationary model), one step of a particle's
 ``(r^2, s_\\text{w}')`` is
 
 ```math
@@ -79,24 +82,30 @@ s_{n+1} &= s^{*} + \\tfrac{\\Delta t}{2}\\bigl(G^{*} - \\alpha G_n\\bigr),
 \\end{aligned}
 ```
 
-with ``F_n``, ``G_n`` evaluated at the start of the step (read from the cache), ``F^{*}``, ``G^{*}``
-at the predictor — the whole right-hand side there, from the generator at ``t + \\Delta t`` — and one
-Gaussian increment ``\\eta = b \\sqrt{(\\alpha^2 - 1)/(2\\lambda)}\\, \\xi``, ``\\xi \\sim \\mathcal{N}(0, 1)``,
-shared by the predictor and the corrector; ``\\alpha`` and the increment's scale are the
-generator's [`fluctuation_transition`](@ref GBGCloudPhysics.Generator.fluctuation_transition). A squared radius that
-would fall below zero lands on zero, where the particle has evaporated and its rate is zero.
+with ``F_n``, ``G_n`` evaluated at the start of the step (already computed and stored in the cache by
+the previous step), ``F^{*}``, ``G^{*}`` the whole right-hand side at the predictor, evaluated afresh
+at ``t + \\Delta t``, and one Gaussian increment ``\\eta = c\\, \\xi``,
+``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector.
+
+Both ``\\alpha`` and the increment's scale ``c`` come from
+[`fluctuation_transition`](@ref GBGCloudPhysics.Generator.fluctuation_transition): in the stationary
+model ``c = b \\sqrt{(\\alpha^2 - 1)/(2\\lambda)}``, the exact Ornstein–Uhlenbeck increment at the
+fluctuations' stationary variance; under a nonstationary closure, whose variance decays over the
+step, it is instead the scale that carries that decaying variance exactly across the step — holding
+``b`` fixed over the step would be only first order there. A squared radius that would fall below
+zero lands on zero, where the particle has evaporated and its rate is zero.
 
 Both channels are then exact in their own exactly-integrable part. The increment is the exact
-Ornstein–Uhlenbeck transition over ``\\Delta t``: on the stationary rung, where ``G \\equiv 0``, the
-fluctuation update is exact in distribution for *any* step. The growth is exact for the bare law
-at frozen supersaturation, where ``F`` is constant and ``r^2`` is linear in ``t``, for any step as
-well; what remains is the truncation error of the coupling — the variation of the supersaturation a
-particle sees within the step — which is what the corrector is second order in. The generator
-reconstructs the parcel-mean supersaturations at each stage's own state and time; the scheme never
+Ornstein–Uhlenbeck transition over ``\\Delta t``: in the stationary model, where ``G \\equiv 0``, the
+fluctuation update is exact in distribution for *any* step. The growth is exact for the uncorrected
+law at constant supersaturation, where ``F`` is constant and ``r^2`` is linear in ``t``, for any step
+as well; what remains is the truncation error of the coupling — the variation of the supersaturation
+a particle sees within the step — which is what the corrector is second order in. The parcel-mean
+supersaturations are reconstructed at each stage's own state and time; the scheme itself never
 handles them.
 
-Two evaluations of the growth law (and of the closure) per step; one predictor register per state
-array and one growth register per condensed phase.
+Two evaluations of the growth law (and of the closure) per step; the workspace is one predictor
+array per state array and one growth-rate array per condensed phase.
 """
 struct ExponentialHeun <: AbstractIntegrator end
 
@@ -106,9 +115,9 @@ struct ExponentialHeun <: AbstractIntegrator end
 The one-stage exponential Euler scheme: the predictor of [`ExponentialHeun`](@ref) taken as the
 update, ``r_{n+1}^2 = r_n^2 + \\Delta t F_n`` and ``s_{n+1} = \\alpha (s_n + \\Delta t G_n) + \\eta``
 — first order in the explicit part, exact in the fluctuations' relaxation and noise. One
-evaluation of the growth law per step and no predictor register (only the noise registers); the
-scheme to compare the default against, and adequate when the growth is slow on the scale of the
-step.
+evaluation of the growth law per step, and no predictor array in the workspace (only the arrays the
+Gaussian increments are drawn into); the scheme to compare the default against, and adequate when
+the growth is slow on the scale of the step.
 """
 struct ExponentialEuler <: AbstractIntegrator end
 
@@ -116,25 +125,25 @@ struct ExponentialEuler <: AbstractIntegrator end
 """
     IntegratorBuffers
 
-The preallocated per-step registers a scheme writes into, built per scheme by
+The preallocated workspace a scheme writes into, built per scheme by
 [`allocate_buffers`](@ref)`(scheme, state)` so that a step allocates nothing at the ensemble's
-scale — exactly that scheme's working set, an array another scheme would use left `nothing`.
+scale: exactly the arrays that scheme needs, with an array only another scheme would use left
+`nothing`.
 
-Each array is a **register**: storage the scheme computes one stage into and overwrites at the
-next, holding nothing a caller should read between steps. The first-stage growth rates and the
-sink are not here — they are the cache's slots, which the scheme reads at its first stage and the
-closing deposit refills.
+These are the arrays the scheme computes into: one stage is written into an array and the next stage
+overwrites it, so the workspace holds nothing you should read between steps.
 
 # Fields
 - `predictor` — the predictor state ``(r^{*}, s^{*})``, an
-  [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState) of registers shaped like the state;
+  [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState) of arrays shaped like the state;
   [`ExponentialHeun`](@ref) only, else `nothing`.
-- `noise` — the named tuple `(; droplets, ice, tracers)` of registers the Gaussian increments are
-  drawn into (`tracers` is `nothing` on the stationary rung); [`ExponentialEuler`](@ref) only, else
+- `noise` — the named tuple `(; droplets, ice, tracers)` of arrays the Gaussian increments are
+  drawn into (`tracers` is `nothing` in the stationary model); [`ExponentialEuler`](@ref) only, else
   `nothing` (Heun draws its increment straight into the predictor).
-- `rhs` — the named tuple `(; droplets, ice)` of growth registers the corrector's right-hand side
-  is written into (its sink part goes into the cache's drift slots, taken as scratch);
-  [`ExponentialHeun`](@ref) only, else `nothing`.
+- `rhs` — the named tuple `(; droplets, ice)` of arrays the corrector's growth rates are written
+  into (the sink part of the corrector's right-hand side is written into the cache's drift entries,
+  which the scheme overwrites part-way through the step); [`ExponentialHeun`](@ref) only, else
+  `nothing`.
 """
 struct IntegratorBuffers{P, N, R}
   predictor :: P
@@ -145,9 +154,12 @@ end
 """
     allocate_buffers(scheme, state) -> IntegratorBuffers
 
-Allocate the per-step registers `scheme` (an [`AbstractIntegrator`](@ref)) needs for the ensemble
-`state`, dispatching on the concrete scheme so it allocates **exactly** its working set. A scheme
-with no method here is a hard error; there is no over-allocating fallback.
+Allocate the workspace `scheme` (an [`AbstractIntegrator`](@ref)) needs for `state`. Each scheme
+builds **exactly** the arrays it writes into, and the two Langevin schemes need different ones:
+handing the workspace of [`ExponentialHeun`](@ref) to [`ExponentialEuler`](@ref), or the other way
+round, makes [`step!`](@ref) throw an `ArgumentError`. The parcel scheme [`RosenbrockW34`](@ref)
+writes into no arrays at all, so its workspace is empty and [`propose`](@ref) never reads it. Asking
+for the workspace of a scheme that has no method here is an error.
 """
 function allocate_buffers end
 
@@ -188,7 +200,7 @@ time `t` by one timestep `dt` [s] in place, under the concrete `scheme` (see
 [`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref)).
 
 The arguments are:
-- `scheme` — the stateless dispatch tag naming the scheme.
+- `scheme` — the scheme to step with, `ExponentialHeun()` or `ExponentialEuler()`.
 - `state` — the ensemble this call mutates.
 - `generator` — the [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator): the
   equations of motion, their conditions, and the closure.
@@ -197,12 +209,12 @@ The arguments are:
 - `t`, `dt` — the current time and the timestep.
 - `rng` — the random stream the Gaussian increments are drawn from.
 
-A scheme does only stage arithmetic: its first stage reads the deposited observables — the mean
-supersaturations, the growth rates, the sink, the tracer variance — from `cache` (deposited by the
-previous iteration's closing deposit; nothing is recomputed), evaluates any later stage through the
-generator protocol, and advances the cache's epoch when it completes. A step alone leaves the cache
-mid-iteration: the caller closes the iteration with
-[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — a hand-run loop is `step!` then `deposit!`.
+The first stage reads the observables `cache` holds at the start of the step — the mean
+supersaturations, the growth rates, the sink, the tracer variance — and recomputes none of them;
+later stages are evaluated afresh from `generator`. Once the step completes, the values in `cache`
+describe the state at `t`, not the one just produced, and reading them throws until you recompute
+them with [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!): a loop you write yourself is
+`step!` then `deposit!`.
 
 Returns `state`.
 """
@@ -268,7 +280,7 @@ end
 
 function step!(::ExponentialEuler, state::EnsembleState, generator::LangevinGenerator,
                buffers::IntegratorBuffers, cache::EnsembleCache, t, dt; rng::AbstractRNG = default_rng())
-  buffers.noise === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no noise registers: they were not built for `ExponentialEuler` (use `allocate_buffers(ExponentialEuler(), state)`)"))
+  buffers.noise === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no arrays for the Gaussian increments: they were not built for `ExponentialEuler` (use `allocate_buffers(ExponentialEuler(), state)`)"))
   x, ξ = state, buffers.noise
   T = eltype(x.droplets.r)
   Δt = T(dt)
@@ -303,11 +315,11 @@ end
 The Rosenbrock-W method ROS34PW1a of Rang & Angermann (2005,
 [*New Rosenbrock W-methods of order 3 for partial differential algebraic equations of index 1*](https://doi.org/10.1007/s10543-005-0035-y),
 *BIT Numer. Math.* **45**, 761–787) — four stages, order 3, with an embedded order-2 estimate for
-step control — the parcel rung's scheme. It is linearly implicit: with ``\\boldsymbol{f}`` the
+step control — the scheme of the parcel model. It is linearly implicit: with ``\\boldsymbol{f}`` the
 growth ([`growth_rates`](@ref GBGCloudPhysics.Cache.growth_rates)), ``\\boldsymbol{J}`` its
 Jacobian and ``\\partial_t \\boldsymbol{f}`` its explicit time derivative at the start of the step
-(both from [`growth_jacobian`](@ref GBGCloudPhysics.Cache.growth_jacobian), read from the
-cache), each stage ``i = 1, \\dots, 4`` solves the ``2\\times2`` system
+(both from [`growth_jacobian`](@ref GBGCloudPhysics.Cache.growth_jacobian), stored in the cache
+there), each stage ``i = 1, \\dots, 4`` solves the ``2\\times2`` system
 
 ```math
 \\Bigl(\\frac{\\boldsymbol{I}}{\\gamma\\Delta t} - \\boldsymbol{J}\\Bigr) \\boldsymbol{k}_i
@@ -322,14 +334,14 @@ with ``\\boldsymbol{u} = (r_\\text{w}^2, r_\\text{i}^2)`` the scheme's working v
 ``e_r = e_{r^2}/(2r)``. Being a W-method it keeps its order with an inexact Jacobian, which is what
 licenses the finite-difference ``r``-derivative of a corrected growth law.
 
-In ``r^2`` the bare law contributes nothing to ``\\boldsymbol{J}``, which is then the phase
+In ``r^2`` the uncorrected law contributes nothing to ``\\boldsymbol{J}``, which is then the phase
 relaxation alone (``\\sim 10^{-2}\\,\\text{s}^{-1}``): the implicit treatment costs a ``2\\times2``
 solve it does not presently need, and is kept for the stiffness the Kelvin term brings near
 activation, which is physical and survives any change of variable. The coefficients are those of
 OrdinaryDiffEq.jl's `ROS34PW1a`.
 
-Two evaluations of the growth law per step beyond the deposited first one (stage 3 re-uses it, its
-abscissa being zero), no registers.
+Two evaluations of the growth law per step beyond the one already stored at the start of the step
+(stage 3 re-uses it, its abscissa being zero); no workspace arrays.
 """
 struct RosenbrockW34 <: AbstractIntegrator end
 
@@ -337,9 +349,9 @@ struct RosenbrockW34 <: AbstractIntegrator end
     order(scheme)
 
 The order of accuracy a parcel scheme declares, which its embedded-error step control
-([`StepController`](@ref), [`initial_step`](@ref)) is tuned by. Declared per concrete scheme with
-**no fallback**: a scheme that does not state its order cannot be run under control, rather than
-being controlled with another scheme's exponents.
+([`StepController`](@ref), [`initial_step`](@ref)) is tuned by. Every scheme states its own: one
+that does not cannot be run under step control at all, rather than being controlled with another
+scheme's exponents.
 """
 function order end
 order(::RosenbrockW34) = 3
@@ -381,34 +393,32 @@ end
 # and a loop that rebinds a tuple of stages inside generator expressions would box it and cost
 # an allocation per stage — measured as a 12× slowdown of the parcel run before this was unrolled.
 """
-    propose(scheme, state, generator, buffers, cache, t, dt) -> (state, error)
+    propose(scheme, state, generator, buffers, cache, t, dt) -> (state, error, squared_radii)
 
 Advance the parcel `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) from time
 `t` by one timestep `dt` [s] under the concrete `scheme` (see [`RosenbrockW34`](@ref)), and return
-`(state, error, squared_radii)`: the advanced record; the scheme's embedded error estimate — a tuple
+`(state, error, squared_radii)`: the advanced state; the scheme's embedded error estimate — a tuple
 of the two components, in the state's own units of metres, for [`error_norm`](@ref) to weigh; and
 the named tuple `(; droplets, ice)` of the scheme's working variable ``r^2`` at the end of the step
 **before** landing, negative where the step carried a phase past complete evaporation — the sign
 [`crosses`](@ref) and [`land_on_crossing`](@ref) locate the event by.
 
 The arguments are:
-- `scheme` — the stateless tag, [`RosenbrockW34`](@ref).
+- `scheme` — the scheme to step with, [`RosenbrockW34`](@ref).
 - `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) at ``t``.
-- `generator` — the [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator).
+- `generator` — the [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator): the
+  equations of motion and their conditions.
 - `buffers` — the scheme's [`IntegratorBuffers`](@ref).
 - `cache` — the run's [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache), current at ``t``.
 - `t`, `dt` — the current time and the trial step [s].
 
-The arguments are those of [`step!`](@ref) without the random stream: `generator` the
-[`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator), `buffers` the scheme's
-[`IntegratorBuffers`](@ref), `cache` the run's [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache).
-The first stage reads the deposited growth rates and Jacobian from `cache`; the later stages
-reconstruct the mean supersaturations and evaluate the growth through the generator.
+The first stage reads the growth rates and the Jacobian `cache` holds at ``t``; the later stages
+reconstruct the mean supersaturations at their own state and time and evaluate the growth law there.
 
-The record is immutable, so this is a pure step: the caller replaces its state and, on acceptance,
-advances the cache's epoch and closes the iteration with
-[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — a rejected step leaves the cache current at
-``t_n``, as it should.
+The parcel state is immutable, so this is a pure step: nothing is mutated, and you adopt the
+returned state. On acceptance, store the observables at that state yourself with
+[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!); a rejected step leaves `cache` current at
+``t_n``, which is where the next trial needs it.
 """
 function propose(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,
               cache::ParcelCache, t, dt) where {T}
@@ -478,8 +488,9 @@ crosses(start::ParcelState, squared_radii) =
 Locate the complete evaporation a step of length `dt` from `state` at time `t` crossed (`proposal`
 and `squared_radii` being what [`propose`](@ref) returned for it), and return `(taken, landed)`: the
 step length at which the first phase to vanish reaches ``r^2 = 0`` and the state of that step —
-the phase exactly at zero, the run then continuing with it frozen there. Every trial is one
-[`propose`](@ref) of the scheme from the same start (the cache is current there).
+the phase exactly at zero, the run then continuing with it there. Every trial is one
+[`propose`](@ref) of the scheme from the same start, so the values `cache` holds there stay valid
+throughout.
 
 The arguments are:
 - `scheme`, `state`, `generator`, `buffers`, `cache`, `t` — as for [`propose`](@ref).
@@ -488,8 +499,8 @@ The arguments are:
 
 The root of ``r^2(\\tau)`` in the step length ``\\tau`` is found by the Illinois iteration — a
 bracketed secant, the bracket being ``(0, r_n^2)`` and ``(\\Delta t, r^2(\\Delta t) \\le 0)`` — to a
-bracket width of ``10^{-12}\\,\\Delta t``. Its first chord is the closed-form crossing of the bare
-law at frozen supersaturation,
+bracket width of ``10^{-12}\\,\\Delta t``. Its first chord is the closed-form crossing of the
+uncorrected law at constant supersaturation,
 
 ```math
 \\tau^{*} = -\\frac{r_n^2}{(\\mathrm{d}r^2/\\mathrm{d}t)_n},
@@ -497,7 +508,6 @@ law at frozen supersaturation,
 
 exact there because ``r^2`` is linear in ``t`` and the scheme integrates a constant right-hand side
 exactly; with the supersaturation varying over the step the iteration adds one or two evaluations.
-A bisection of the same step took about forty.
 """
 function land_on_crossing(scheme, x::ParcelState, generator, buffers, cache, t, dt, proposal::ParcelState, squared_radii)
   y0 = (droplets = x.r_w * x.r_w, ice = x.r_i * x.r_i)
@@ -531,33 +541,32 @@ end
 #           Embedded-error step control              #
 #####################################################
 
+# Weighting `reltol` by the radius, rather than by |ln r| as the retired log-radius state did, is
+# what makes the criterion unit-independent: |ln r| is the logarithm of a dimensional quantity —
+# measured in metres that scale is ≈ 12 and in microns ≈ 1.6, so the same physical run was accepted
+# on different criteria, and against abstol = 1e-6 the relative term never governed at all.
 """
     error_norm(error, state, state_new, abstol, reltol)
 
 The tolerance-weighted norm of a scheme's embedded `error` estimate (the tuple [`propose`](@ref)
 returns) between the parcel states `state` and `state_new`,
 
-The arguments are:
-- `error` — the embedded error estimate [`propose`](@ref) returned, in metres.
-- `state`, `state_new` — the states at the step's start and end, whose radii scale the relative tolerance.
-- `abstol`, `reltol` — the tolerances: absolute [m] and relative.
-
 ```math
 \\mathrm{err} = \\sqrt{\\frac{1}{2} \\sum_{\\phi} \\Bigl(\\frac{e_\\phi}{\\texttt{abstol} + \\max(\\lvert u_\\phi\\rvert, \\lvert u_\\phi^{\\mathrm{new}}\\rvert)\\, \\texttt{reltol}}\\Bigr)^2},
 ```
 
 the Hairer–Nørsett–Wanner norm over the two radii [m]: a step is accepted when it is at most 1.
+
+The arguments are:
+- `error` — the embedded error estimate [`propose`](@ref) returned, in metres.
+- `state`, `state_new` — the states at the step's start and end, whose radii scale the relative tolerance.
+- `abstol`, `reltol` — the tolerances: absolute [m] and relative.
+
 With the defaults (`reltol = 1e-6`, `abstol = 1e-12` m) the relative tolerance governs a droplet of
 a few microns — one part in ``10^6`` of its radius — while the absolute floor takes over below
 ``10^{-6}`` m, so a droplet on its way to evaporating is not resolved to a precision
-nothing downstream can use.
-
-The scale multiplying `reltol` is the radius itself, which is what makes the criterion independent
-of the unit the radius is measured in. (The retired log-radius state weighted `reltol` by
-``\\lvert \\ln r \\rvert``, the logarithm of a dimensional quantity: measured in metres that scale is
-``\\approx 12`` and in microns ``\\approx 1.6``, so the same physical run was accepted on different
-criteria — and against `abstol = 1e-6` the relative term never governed at all. See
-the design record.)
+nothing downstream can use. The scale multiplying `reltol` is the radius itself, which is what makes
+the criterion independent of the unit the radius is measured in.
 """
 function error_norm(error, x::ParcelState, y::ParcelState, abstol, reltol)
   w = error[1] / (abstol + max(abs(x.r_w), abs(y.r_w)) * reltol)
@@ -574,9 +583,8 @@ The proportional–integral step controller of the parcel run: from a step's err
 with ``\\beta_1 = 7/(10\\,p)``, ``\\beta_2 = 2/(5\\,p)`` for a scheme of order ``p``, the safety factor
 ``\\gamma = 0.9``, and the growth bounds ``q_{\\min} = 0.2``, ``q_{\\max} = 10``; a proposed factor
 within ``[1, 1.2]`` keeps the step. A rejected step is shortened by ``\\min(1/q_{\\min}, \\mathrm{err}^{\\beta_1}/\\gamma)``.
-These are the conventions of OrdinaryDiffEq.jl, the integrator the parcel was validated with, so a
-run under the defaults reproduces its step sequence to within the differences of the two
-implementations.
+These are the conventions of OrdinaryDiffEq.jl, so a run under the defaults reproduces its step
+sequence to within the differences of the two implementations.
 
 The arguments are:
 - `reltol`, `abstol` — the tolerances [`error_norm`](@ref) weighs by.
@@ -642,9 +650,9 @@ The first step of a parcel run, by the estimate of Hairer, Nørsett & Wanner (19
 Differential Equations I*, §II.4): a trial step ``\\Delta t_0 = 0.01\\, d_0 / d_1`` from the
 tolerance-weighted norms ``d_0`` of the state and ``d_1`` of its growth rate, an explicit Euler probe
 to estimate the second derivative ``d_2``, and ``\\Delta t = \\min\\bigl(100\\,\\Delta t_0,\\ (0.01/\\max(d_1, d_2))^{1/(p+1)},\\ \\texttt{dt\\_max}\\bigr)``
-for a scheme of order ``p``. The growth rate at `state` is read from `cache` (a
-[`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache)); the probe evaluates the generator once.
-
+for a scheme of order ``p``. The growth rate at `state` is taken from `cache` (a
+[`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache)), which holds it already; the probe
+evaluates the growth law once more.
 
 The arguments are:
 - `generator`, `state`, `cache` — the parcel's generator, its state, and the cache current at `t`.

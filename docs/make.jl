@@ -45,6 +45,27 @@ function lint_dead_references(modules)
 end
 lint_dead_references(MODULES)
 
+# No in-house vocabulary on the user-facing surface: a docstring is read by a cloud physicist who
+# has never seen this repository's design documents, so the words this package coined for its own
+# architecture ("rung", "knob", "edge", "the run layer") and the metaphors borrowed from software
+# and startups ("front door", "sugar", "ledger", "witness") are unreadable there. They are correct
+# in ARCHITECTURE.md and in `#` comments, which is where they belong. The list is deliberately
+# narrow — terms with a legitimate use are left to review ("bin edges" is carved out here;
+# `deposit!`, `advance_epoch!` and `closure_slot` are names, not prose).
+const IN_HOUSE_VOCABULARY = r"\brungs?\b|\bknobs?\b|front[- ]door|\bsugar\b|\bstampers?\b|\brun layer\b|\bhand-run\b|\bobservation-first\b|\breified\b|\bbitwise\b|\bledgers?\b|\bwitness(es)?\b|\bregisters?\b|\bladder\b|GBGIsotropicTurbulence|\bSoA\b|\bFSAL\b|(?<!bin )\bedges?\b|\bslots?\b|\bscratch\b|\bstamps?\b|\bfooting\b|frozen supersaturation|observation callback"i
+
+function lint_in_house_vocabulary(modules)
+  offenders = String[]
+  for m in modules, (binding, multidoc) in Docs.meta(m)
+    for (sig, doc) in multidoc.docs
+      match_found = match(IN_HOUSE_VOCABULARY, string(doc.text...))
+      match_found === nothing || push!(offenders, "$(binding) $(sig): \"$(match_found.match)\"")
+    end
+  end
+  isempty(offenders) || error("in-house vocabulary on the user-facing surface (architecture words, borrowed metaphors) in: " * join(offenders, ", "))
+end
+lint_in_house_vocabulary(MODULES)
+
 makedocs(
   sitename  = "GBGCloudPhysics.jl",
   modules   = MODULES,

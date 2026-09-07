@@ -1,9 +1,25 @@
 """
     Thermodynamics
 
-Thermodynamic parameters for modeling mixed-phase clouds.
+The thermodynamics of moist air on which the mixed-phase cloud models are built: the physical
+constants, the saturation vapor pressures and latent heats over liquid water and over ice, the
+transport coefficients of air, the coefficients ``A_1`` to ``A_4`` in which the supersaturation and
+particle-growth equations are written, and the conversions between the water vapor mixing ratio and
+the supersaturations.
 
-- [`thermodynamic_parameters`](@ref) — every coefficient below evaluated at a reference state, as one named tuple in its element type.
+Everything here is a small function of pressure `p` [Pa], temperature `T` [K] and, where it enters,
+the supersaturation `s_w` over liquid water; nothing carries a state. A model evaluates them once at
+its reference pressure, temperature and supersaturation, through
+[`thermodynamic_parameters`](@ref), and thereafter works with the numbers that returns.
+
+- [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`g`](@ref), [`ρ_w`](@ref), [`ρ_i`](@ref) — the constants: the specific gas constants of dry air and of water vapor, the heat capacity of dry air at constant pressure, the gravitational acceleration, and the densities of liquid water and of ice.
+- [`ρ_a`](@ref) — the density of dry air at a given pressure and temperature.
+- [`p_v_w`](@ref), [`p_v_i`](@ref), [`L_w`](@ref), [`L_i`](@ref) — the saturation water vapor pressures over liquid water and over ice, and the latent heats of evaporation and of sublimation.
+- [`ν`](@ref), [`ϰ_T`](@ref), [`ϰ_q_v`](@ref), [`ϰ`](@ref) — the kinematic viscosity of air and the thermal, water vapor and supersaturation diffusivities.
+- [`A_1`](@ref), [`A_2_w`](@ref), [`A_2_i`](@ref) — the coefficients of the supersaturation equation: the production by the updraft, and the depletion by condensation onto droplets and deposition onto ice.
+- [`A_3_w`](@ref), [`A_3_i`](@ref), [`A_4`](@ref) — the coefficients of droplet and ice particle growth, and the ratio of the two saturation vapor pressures, which converts the supersaturation over water into the one over ice.
+- [`s_w`](@ref), [`s_i`](@ref), [`q_v`](@ref) — the conversions between the water vapor mixing ratio and the supersaturations over liquid water and over ice.
+- [`thermodynamic_parameters`](@ref) — every constant and coefficient of this module evaluated at a reference state, as one named tuple in its element type.
 """
 module Thermodynamics
 
@@ -323,8 +339,8 @@ The returned tuple has the fields
 This function is a convenience constructor for passing a self-consistent set of thermodynamic parameters to cloud models.
 
 Every number is returned in the floating-point element type of the arguments — `Float32` in,
-`Float32` out, the constants included — so a run compiled from a `Float32` reference state carries
-one element type throughout.
+`Float32` out, the constants included — so a model set up from a `Float32` reference state stays in
+`Float32` throughout.
 """
 function thermodynamic_parameters(p_0, T_0, s_w_0)
   parameters = (

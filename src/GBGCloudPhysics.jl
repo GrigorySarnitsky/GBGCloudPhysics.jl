@@ -1,22 +1,36 @@
 """
     GBGCloudPhysics
 
-Mixed-phase cloud microphysics — coexisting water droplets and ice particles — as a ladder of models
-over one physical scenario: a `CloudSystem` (the reference state, the phases, the mass-exchange
-processes between them) realized by a model rung — the well-mixed `ParcelModel`, the stochastic
-`StationaryLangevin` and `NonstationaryLangevin` (turbulent supersaturation fluctuations along
-particle paths), and, to come, DNS and LES on GBGPeriodicFields — through one shared constitutive
-core. `Simulation`, `advance!` and `run!` are the run layer a hand-written loop drives, the recorders
-`ParcelRecorder` / `EnsembleRecorder` its packaged observations; `simulate(model, system)` is the
-one-line sugar that runs a rung and hands the recorder back. The modules, bottom up:
+Simulations of mixed-phase cloud microphysics: water droplets and ice particles coexisting in a
+parcel of moist air, growing and evaporating as they compete for the same water vapor.
 
-- `Thermodynamics` — constants and relations at a reference state;
-- `Processes` — the constitutive growth laws a process edge carries;
-- `Systems` — the declarative scenario, `CloudSystem`;
-- `State`, `Observables`, `Cache`, `Generator`, `Propagator` — the numerical roles a rung is built
-  from: the record, the pure measurements, the dated storage, the right-hand side, the schemes;
-- `ParcelModels`, `StatisticalModels` — the rung and solution types;
-- `SimulationRun` — the observation-first run layer.
+A study is set up in two parts. The physical scenario is a `CloudSystem`: the reference pressure,
+temperature and supersaturation, the air with its updraft velocity, the droplet and ice populations
+with their number concentrations and initial radii, and the condensation and deposition processes
+that move water between them. That one scenario can then be simulated at several levels of
+description — `ParcelModel`, the well-mixed parcel, in which every particle sees the parcel-mean
+supersaturation; `StationaryLangevin` and `NonstationaryLangevin`, which add turbulent
+supersaturation fluctuations along each particle's trajectory, the latter letting the variance of
+those fluctuations evolve with the phase change; and, to come, direct numerical simulation and
+large-eddy simulation of the underlying turbulent flow.
+
+`simulate(model, system)` runs a model and returns the recorded solution, which can be read as time
+series or called at a time for the interpolated state. For control over the time loop — a stopping
+rule of your own, diagnostics while the run proceeds — build a `Simulation(model, system)` and
+drive it with `run!` and a callback, or take single steps with `advance!`.
+
+The modules:
+
+- [`Thermodynamics`](@ref GBGCloudPhysics.Thermodynamics) — physical constants and the thermodynamic relations of moist air, evaluated at a reference state;
+- [`Processes`](@ref GBGCloudPhysics.Processes) — the particle growth laws, with optional curvature, solute and kinetic corrections;
+- [`Systems`](@ref GBGCloudPhysics.Systems) — the scenario: `CloudSystem`, and the phases and processes it is built from;
+- [`State`](@ref GBGCloudPhysics.State) — the evolving variables, the parcel means or the sampled ensemble;
+- [`Observables`](@ref GBGCloudPhysics.Observables) — quantities computed from a state, such as the mean supersaturations and the mean cubed radius;
+- [`Cache`](@ref GBGCloudPhysics.Cache) — the observables at the current state, stored for the time stepping and for you to read between steps;
+- [`Generator`](@ref GBGCloudPhysics.Generator) — the right-hand sides: growth rates, the supersaturation sink and the turbulent closure;
+- [`Propagator`](@ref GBGCloudPhysics.Propagator) — the integration schemes and the step-size control;
+- [`ParcelModels`](@ref GBGCloudPhysics.ParcelModels), [`StatisticalModels`](@ref GBGCloudPhysics.StatisticalModels) — the model types;
+- [`SimulationRun`](@ref GBGCloudPhysics.SimulationRun) — assembling a run and driving it in time.
 """
 module GBGCloudPhysics
 

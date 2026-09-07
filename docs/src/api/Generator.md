@@ -27,7 +27,7 @@ GBGCloudPhysics.Generator.KDEConditionalRates
 GBGCloudPhysics.Generator.LinearConditionalRates
 ```
 
-## The protocol
+## The right-hand side and its parts
 
 ```@docs
 GBGCloudPhysics.Generator.rhs!
@@ -43,7 +43,7 @@ GBGCloudPhysics.Generator.conditional_sink
 GBGCloudPhysics.Generator.noise_amplitude
 ```
 
-## Closing an iteration
+## Storing the observables
 
 ```@docs
 GBGCloudPhysics.Generator.deposit!

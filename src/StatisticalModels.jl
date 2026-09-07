@@ -1,15 +1,18 @@
 """
     StatisticalModels
 
-Statistical (Langevin) model rungs. The Stationary and Nonstationary Langevin Models realize a
-`CloudSystem` as a population of Lagrangian particles whose supersaturation along each trajectory
-follows a Langevin equation; the particle radii grow by the shared constitutive law. This module
-holds the rungs' model and solution types; the run — the ensemble sampled, advanced with a
-`Propagator` scheme, recorded at the storage cadence — is the run layer's (`SimulationRun`),
-reached through `simulate(model, system)` or a `Simulation`.
+The statistical (Langevin) models. The Stationary and Nonstationary Langevin Models simulate a
+`CloudSystem` as a population of Lagrangian particles, each carrying the supersaturation
+fluctuation it sees along its own trajectory, which follows a Langevin equation; the particle radii
+grow by the same growth law the parcel model uses. They are the parcel-mean picture with turbulent
+supersaturation fluctuations added.
 
-- [`StationaryLangevin`](@ref) — the SLM rung.
-- [`NonstationaryLangevin`](@ref) — the nSLM rung.
+This module defines the two model types. A run is set up with `simulate(model, system)` or as a
+`Simulation`, which samples the ensemble, advances it at a fixed timestep and stores a snapshot at
+the requested cadence.
+
+- [`StationaryLangevin`](@ref) — the Stationary Langevin Model (SLM), for fluctuations of fixed variance.
+- [`NonstationaryLangevin`](@ref) — the Nonstationary Langevin Model (nSLM), whose fluctuation variance evolves with the phase change.
 """
 module StatisticalModels
 
@@ -26,22 +29,34 @@ export StationaryLangevin, NonstationaryLangevin
 """
     StationaryLangevin(; N_w, N_i, σ_s_w, τ_s_w)
 
-The Stationary Langevin Model (SLM) rung. Realize a [`CloudSystem`](@ref) with
-`simulate(StationaryLangevin(...), system)`: the rung samples ``N_\\text{w}`` droplets and
-``N_\\text{i}`` ice particles from the system's (monodisperse) populations and evolves each
-particle's radius together with the supersaturation fluctuation along its trajectory.
+The Stationary Langevin Model (SLM), in which the turbulent supersaturation fluctuations are
+statistically stationary — of fixed variance, unaffected by the phase change. Simulate a
+[`CloudSystem`](@ref) with `simulate(StationaryLangevin(...), system)`: the model samples
+``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles from the system's (monodisperse)
+populations and evolves each particle's radius together with the supersaturation fluctuation along
+its trajectory.
 
-# Arguments
+The arguments are:
 - `N_w`: number of sampled droplets ``N_\\text{w}``.
 - `N_i`: number of sampled ice particles ``N_\\text{i}``.
 - `σ_s_w`: standard deviation ``\\sigma_{s_\\text{w}}`` of the (stationary) supersaturation
-  fluctuations; also sets the spread of the sampled initial fluctuations.
-- `τ_s_w`: Lagrangian autocorrelation time ``\\tau_{s_\\text{w}}`` [s] of the fluctuations.
+  fluctuations; also sets the spread of the sampled initial fluctuations. It must be non-negative
+  and finite.
+- `τ_s_w`: Lagrangian autocorrelation time ``\\tau_{s_\\text{w}}`` [s] of the fluctuations. It must
+  be positive and finite.
 
 ``N_\\text{w}`` and ``N_\\text{i}`` need not be the physical particle numbers — only the mean cubed
 radii and the concentrations ``n_\\text{w}``, ``n_\\text{i}`` (from the [`CloudSystem`](@ref)) enter
 the model equations; ``N_\\text{w}`` and ``N_\\text{i}`` only set how well the droplet and ice size
 distributions are sampled.
+
+# Fields
+- `N_w`, `N_i` — the numbers of sampled droplets and ice particles.
+- `σ_s_w` — the standard deviation of the supersaturation fluctuations.
+- `τ_s_w` — their Lagrangian autocorrelation time [s].
+
+`σ_s_w` and `τ_s_w` are promoted to a common floating-point type; a run converts them to the
+element type of the [`CloudSystem`](@ref) it simulates.
 
 # Examples
 
@@ -91,7 +106,7 @@ This should result in the following plot:
 
 The Stationary Langevin Model (SLM) assumes a statistically stationary state of turbulent
 supersaturation fluctuations, which is unaffected by the phase change of droplets and ice
-particles. In particular, both the variance ``\\sigma_{s_\\text{w}} = \\langle s_\\text{w}'^2 \\rangle`` and its dissipation rate ``\\varepsilon_{s_\\text{w}}`` are constant in time, and ``s_\\text{w}'`` is Gaussian-distributed. Turbulent fluctuations do, however, affect the growth of droplets and ice particles; in that regard the particle dynamics is enslaved to that of supersaturation fluctuations. Below we list the SLM equations. The ``A``-parameters along with other parameters not detailed here, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
+particles. In particular, both the variance ``\\sigma_{s_\\text{w}}^2 = \\langle s_\\text{w}'^2 \\rangle`` and its dissipation rate ``\\varepsilon_{s_\\text{w}}`` are constant in time, and ``s_\\text{w}'`` is Gaussian-distributed. Turbulent fluctuations do, however, affect the growth of droplets and ice particles; in that regard the particle dynamics is enslaved to that of supersaturation fluctuations. Below we list the SLM equations. The ``A``-parameters along with other parameters not detailed here, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
 
 The parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle`` and ``\\langle s_\\text{i} \\rangle`` over water and ice evolve as
 
@@ -125,12 +140,12 @@ The radii of each droplet and ice particle evolve according to
 \\begin{aligned}
   \\frac{\\mathrm{d} r_\\text{w}^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
-  & 2 A_{3, \\text{w}} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}' \\bigr) && \\text{if \$ r_\\text{w} > r_\\text{min}\$}, \\\\
+  & 2 A_{3, \\text{w}} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}' \\bigr) && \\text{if \$ r_\\text{w} > 0 \$}, \\\\
   & 0 && \\text{otherwise},
   \\end{aligned} \\\\
   \\frac{\\mathrm{d} r_\\text{i}^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
-  & 2 A_{3, \\text{i}} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}' \\bigr) && \\text{if \$ r_\\text{i} > r_\\text{min}\$}, \\\\
+  & 2 A_{3, \\text{i}} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}' \\bigr) && \\text{if \$ r_\\text{i} > 0 \$}, \\\\
   & 0 && \\text{otherwise},
   \\end{aligned}
 \\end{aligned}
@@ -175,26 +190,46 @@ end
 """
     NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w, closure = ConditionalRatesKDE())
 
-The Nonstationary Langevin Model (nSLM) rung. Like [`StationaryLangevin`](@ref) but the
-supersaturation variance evolves dynamically and is sampled by `N` *empty tracers* — Lagrangian
-particles without a condensed phase that track the parcel's supersaturation field. Realize a
-[`CloudSystem`](@ref) with `simulate(NonstationaryLangevin(...), system)`.
+The Nonstationary Langevin Model (nSLM). Like [`StationaryLangevin`](@ref), but the
+supersaturation variance evolves dynamically — depleted by the phase change and by dissipation —
+and is sampled by `N` *empty tracers*, Lagrangian particles without a condensed phase that follow
+the parcel's supersaturation field. Simulate a [`CloudSystem`](@ref) with
+`simulate(NonstationaryLangevin(...), system)`.
 
-# Arguments
+The arguments are:
 - `N_w`: number of sampled droplets ``N_\\text{w}``.
 - `N_i`: number of sampled ice particles ``N_\\text{i}``.
-- `N`: number of empty tracers ``N`` sampling the Eulerian supersaturation distribution.
+- `N`: number of empty tracers ``N`` sampling the Eulerian supersaturation distribution; at least
+  two are needed for a variance.
 - `σ_s_w`: standard deviation of the sampled *initial* supersaturation fluctuations (the variance
-  evolves thereafter and is read off the tracers).
-- `τ_s_w`: timescale ``\\tau_{s_\\text{w}}`` [s] of fluctuation decorrelation along trajectories.
+  evolves thereafter and is read off the tracers). It must be non-negative and finite.
+- `τ_s_w`: timescale ``\\tau_{s_\\text{w}}`` [s] of fluctuation decorrelation along trajectories. It
+  must be positive and finite.
 - `τ_ε_s_w`: dissipation timescale ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] of the fluctuation
-  variance (use `Inf` for a forced, non-decaying field).
-- `closure`: the closure of the conditional growth rates — [`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE)
-  (the default: kernel-density estimates of the conditional means) or [`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear)
-  (their Gaussian-closure slopes; the former `fast_condensation_model`).
+  variance. It must be positive and finite; a long dissipation time is how a weakly dissipating
+  field is modelled.
+- `closure`: how the conditional condensation and deposition rates that appear in the fluctuation
+  equation below — the mean rates among the particles that currently see a given fluctuation
+  ``s_\\text{w}'`` — are estimated from the ensemble.
+  [`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE) (the default)
+  estimates them by kernel density estimation, so the fluctuation distributions of droplets, ice
+  particles and tracers may take any shape;
+  [`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear) replaces them by
+  their linear (Gaussian-closure) approximation, in which each conditional rate is proportional to
+  ``s_\\text{w}'`` — cheaper, and exact when those distributions are jointly Gaussian.
 
 As for the SLM, ``N_\\text{w}``, ``N_\\text{i}`` and ``N`` only control sampling quality, not the
 physical particle numbers, which enter through the concentrations ``n_\\text{w}``, ``n_\\text{i}``.
+
+# Fields
+- `N_w`, `N_i`, `N` — the numbers of sampled droplets, ice particles and empty tracers.
+- `σ_s_w` — the standard deviation of the initial supersaturation fluctuations.
+- `τ_s_w` — the decorrelation time [s] of the fluctuations along a trajectory.
+- `τ_ε_s_w` — the dissipation time [s] of the fluctuation variance.
+- `closure` — how the conditional condensation and deposition rates are estimated.
+
+`σ_s_w`, `τ_s_w` and `τ_ε_s_w` are promoted to a common floating-point type; a run converts them to
+the element type of the [`CloudSystem`](@ref) it simulates.
 
 # Examples
 
@@ -271,12 +306,12 @@ The radii of each droplet and ice particle evolve according to
 \\begin{aligned}
   \\frac{\\mathrm{d} r_\\text{w}^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
-  & 2 A_{3, \\text{w}} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}' \\bigr) && \\text{if \$ r_\\text{w} > r_\\text{min}\$}, \\\\
+  & 2 A_{3, \\text{w}} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}' \\bigr) && \\text{if \$ r_\\text{w} > 0 \$}, \\\\
   & 0 && \\text{otherwise},
   \\end{aligned} \\\\
   \\frac{\\mathrm{d} r_\\text{i}^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
-  & 2 A_{3, \\text{i}} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}' \\bigr) && \\text{if \$ r_\\text{i} > r_\\text{min}\$}, \\\\
+  & 2 A_{3, \\text{i}} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}' \\bigr) && \\text{if \$ r_\\text{i} > 0 \$}, \\\\
   & 0 && \\text{otherwise},
   \\end{aligned}
 \\end{aligned}
@@ -299,7 +334,7 @@ Here ``W(t)`` is a Wiener process with independent realizations for each particl
 	= -2 A_{2,\\text{w}} \\langle C_\\text{w}' s_\\text{w}' \\rangle - 2 A_{2,\\text{i}} \\langle C_\\text{i}' s_\\text{w}' \\rangle - \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{\\varepsilon_{s_\\text{w}}}}.
 ```
 
-Setting ``\\tau_{\\varepsilon_{s_\\text{w}}} = \\infty`` corresponds to a forced supersaturation field, where dissipation is perfectly countered by the forcing.
+The last term is the dissipation of the variance; the longer ``\\tau_{\\varepsilon_{s_\\text{w}}}``, the weaker it is. In the limit ``\\tau_{\\varepsilon_{s_\\text{w}}} \\to \\infty`` the term vanishes and the equations describe a forced supersaturation field, in which dissipation is perfectly countered by the forcing — a limit the model approaches for a dissipation time long compared with the run, but which cannot be passed to the constructor, since `τ_ε_s_w` must be finite.
 
 The fluctuating conditional condensation and deposition rates are
 

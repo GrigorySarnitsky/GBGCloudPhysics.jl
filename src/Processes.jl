@@ -1,21 +1,20 @@
 """
     Processes
 
-The constitutive rate laws a `Process` edge of a `CloudSystem` carries — today the composable law of
-diffusional particle growth; collection kernels when a collision edge arrives. The edges themselves
-(which phases exchange what, `Condensation`, `Deposition`) live in `Systems`; this module holds
-what they compute with.
+The rate laws by which water is exchanged between the phases of a cloud: today the law of
+diffusional particle growth, and collection kernels once collisions are described.
 
-A growth law is assembled from a base diffusional-growth term and optional corrections — the
-curvature-and-solute (Köhler/Kelvin) equilibrium and a kinetic/accommodation factor — each its own
-type, with `nothing` meaning "disabled". The single representation-independent kernel
-[`growth_rate`](@ref) is written for one particle and broadcast over a population; it is the same
-law on every model rung (parcel, statistical, DNS).
+A growth law is assembled from a diffusional-growth term and two optional corrections — the
+curvature-and-solute (Köhler/Kelvin) equilibrium supersaturation and a kinetic (accommodation)
+factor — each its own type, with `nothing` meaning that the correction is not included.
+[`growth_rate`](@ref) gives the rate for a single particle and is broadcast over a population; the
+same law is evaluated by every model of the package, from the parcel model to the Langevin models
+and to the direct numerical simulation to come.
 
-- [`DiffusionalGrowth`](@ref) — the composable growth law.
+- [`DiffusionalGrowth`](@ref) — the growth law and its corrections.
 - [`KöhlerKelvin`](@ref) — the curvature-and-solute equilibrium correction.
 - [`KineticCorrection`](@ref) — the kinetic / accommodation correction.
-- [`growth_rate`](@ref) — the one per-particle kernel every rung broadcasts.
+- [`growth_rate`](@ref) — the growth rate of one particle.
 - [`equilibrium_supersaturation`](@ref) — the Köhler curve.
 - [`kinetic_factor`](@ref) — the kinetic factor.
 """
@@ -115,14 +114,24 @@ kinetic_factor(k::KineticCorrection, r) = inv(1 + k.r_A3 / r)
     DiffusionalGrowth(; equilibrium = nothing, kinetic = nothing)
 
 Diffusional growth law for a single condensed-phase particle, assembled from optional corrections.
-`equilibrium` is `nothing` or a [`KöhlerKelvin`](@ref) model of the equilibrium supersaturation
-``s_\\text{K}(r)``; `kinetic` is `nothing` or a [`KineticCorrection`](@ref) giving ``a_3(r)``. With
-both corrections disabled it is the bare law ``\\mathrm{d}r^2/\\mathrm{d}t = 2 A_3 s``.
+A correction given as `nothing` is left out of the expression entirely and costs nothing to
+evaluate. With both corrections omitted the law is the uncorrected
+``\\mathrm{d}r^2/\\mathrm{d}t = 2 A_3 s``, appropriate to a particle large enough for curvature,
+solute and accommodation effects to be negligible; ``A_3`` [m²/s] is the diffusional growth
+coefficient of the phase and ``s`` the supersaturation the particle sees.
 
-The law is the pure constitutive physics of how vapor diffuses to a particle; the dimensionless
-Damköhler knobs that scale a phase change — `rate_scale` (the particle-growth side) and `sink_scale`
-(the supersaturation-sink side) — live on the condensation/deposition process in the `Systems`
-module, not here. See [`growth_rate`](@ref).
+The arguments are:
+- `equilibrium` — `nothing` (the default) or a [`KöhlerKelvin`](@ref) model of the equilibrium
+  supersaturation ``s_\\text{K}(r)`` at the particle surface. `nothing` means
+  ``s_\\text{K} = 0``, so that the particle grows whenever the ambient supersaturation is positive.
+- `kinetic` — `nothing` (the default) or a [`KineticCorrection`](@ref) giving the dimensionless
+  accommodation factor ``a_3(r) \\in (0, 1]``. `nothing` means ``a_3 = 1``, the continuum limit.
+
+The law describes how vapor diffuses to one particle, and nothing else. The two dimensionless
+factors with which a phase change can be rescaled — `rate_scale`, multiplying the particle's growth
+rate, and `sink_scale`, multiplying the supersaturation sink the growing particles exert, together
+setting the Damköhler numbers of the phase change — are not properties of the law: they are given to
+the condensation or deposition process that carries it. See [`growth_rate`](@ref).
 """
 struct DiffusionalGrowth{E, K}
   equilibrium :: E
@@ -141,17 +150,18 @@ with growth coefficient `A_3` [m²/s]:
 ```math
   \\frac{\\mathrm{d}r^2}{\\mathrm{d}t} = 2 A_3\\, a_3(r)\\, \\bigl(s - s_\\text{K}(r)\\bigr).
 ```
-This is the representation-independent per-particle kernel: written for one particle, it is broadcast
-over a population (`growth_rate.(Ref(law), A_3, s, r)`) and is the same on every model rung. It is
-generic in the floating-point type and allocation-free. A phase's `rate_scale` (see the `Systems`
-module) multiplies this rate in each rung's growth term, where it is applied.
-
-
 The arguments are:
 - `law` — the [`DiffusionalGrowth`](@ref) law, with its corrections.
 - `A_3` — the growth coefficient ``A_3`` [m²/s] of the phase, from the thermodynamics.
 - `s` — the supersaturation the particle sees.
-- `r` — its radius [m]."""
+- `r` — its radius [m].
+
+The expression is written for one particle and broadcast over a population,
+`growth_rate.(Ref(law), A_3, s, r)`; every model of the package evaluates this same rate. It is
+generic in the floating-point type and allocates nothing. The `rate_scale` factor of a condensation
+or deposition process is not applied here: each model multiplies it onto the rate when it forms its
+growth term.
+"""
 growth_rate(law::DiffusionalGrowth, A_3, s, r) =
   2 * A_3 * kinetic_factor(law.kinetic, r) * (s - equilibrium_supersaturation(law.equilibrium, r))
 

@@ -20,7 +20,7 @@ GBGCloudPhysics.Systems.GasPhase
 GBGCloudPhysics.Systems.CondensedPhase
 ```
 
-## Processes (the edges)
+## The processes between phases
 
 ```@docs
 GBGCloudPhysics.Systems.Process

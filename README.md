@@ -1,6 +1,7 @@
 # GBGCloudPhysics.jl
 
-Julia package for simulating cloud microphysics developed in Gothenburg.
+Julia package for simulating mixed-phase cloud microphysics — coexisting water droplets and ice
+particles — developed in Gothenburg.
 
 
 ## Installation
@@ -33,7 +34,9 @@ Have fun!
 
 ## Running a simulation
 
-One `CloudSystem` — the physical scenario — is realized at any level of description:
+A `CloudSystem` states the physical scenario — the reference state, the phases present and the
+mass exchange between them. The same scenario can then be simulated at any level of description:
+as a well-mixed parcel, or with turbulent supersaturation fluctuations along particle paths.
 
 ```julia
 using GBGCloudPhysics
@@ -51,9 +54,10 @@ ensemble = simulate(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ
                     system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
 ```
 
-For control over the run, assemble a `Simulation` and drive it yourself — the callback observes the
-run after every iteration (reading the state through `sim.state` and the deposited observables
-through `sim.cache`) and decides whether it continues:
+For control over the time stepping, build a `Simulation` and drive it yourself. The function you
+pass to `run!` is called once at the initial instant and again after every step — a run of `n` steps
+therefore makes `n + 1` calls. It reads the state (`sim.state`) and the observables computed at that
+state (`sim.cache`), records whatever it needs, and returns `true` to continue or `false` to stop.
 
 ```julia
 using GBGCloudPhysics.Observables: mean_s_w

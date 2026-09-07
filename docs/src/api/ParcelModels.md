@@ -4,7 +4,7 @@
 GBGCloudPhysics.ParcelModels
 ```
 
-## The parcel rung
+## The parcel model
 
 ```@docs
 GBGCloudPhysics.ParcelModels.ParcelModel

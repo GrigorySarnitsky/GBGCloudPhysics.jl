@@ -13,7 +13,7 @@ GBGCloudPhysics.Propagator.ExponentialEuler
 GBGCloudPhysics.Propagator.RosenbrockW34
 ```
 
-## Registers and stepping
+## Workspace and stepping
 
 ```@docs
 GBGCloudPhysics.Propagator.IntegratorBuffers

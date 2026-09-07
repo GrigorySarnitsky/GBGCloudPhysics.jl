@@ -4,10 +4,11 @@
 GBGCloudPhysics.Cache
 ```
 
-## The cache
+## The caches
 
-Allocated by the run and seeded by the run's first `deposit!` — the closing verb lives with the
-producer, in [`Generator`](@ref GBGCloudPhysics.Generator.deposit!); the cache never computes.
+A cache holds the observables computed at the current state. It is allocated when the simulation is
+built, and its entries are filled by [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) at the
+end of every step; a cache never computes anything itself.
 
 ```@docs
 GBGCloudPhysics.Cache.EnsembleCache
@@ -15,9 +16,14 @@ GBGCloudPhysics.Cache.ParcelCache
 GBGCloudPhysics.Cache.state_modified!
 ```
 
-## The checked reads
+## Reading the stored values
 
 ```@docs
+GBGCloudPhysics.Cache.mean_s_w(::GBGCloudPhysics.Cache.EnsembleCache)
+GBGCloudPhysics.Cache.mean_s_i(::GBGCloudPhysics.Cache.EnsembleCache)
+GBGCloudPhysics.Cache.mean_cubed_radius(::GBGCloudPhysics.Cache.EnsembleCache, ::Symbol)
+GBGCloudPhysics.Cache.mean_s_w(::GBGCloudPhysics.Cache.ParcelCache)
+GBGCloudPhysics.Cache.mean_s_i(::GBGCloudPhysics.Cache.ParcelCache)
 GBGCloudPhysics.Cache.growth_rates
 GBGCloudPhysics.Cache.growth_rates(::GBGCloudPhysics.Cache.EnsembleCache)
 GBGCloudPhysics.Cache.fluctuation_drift

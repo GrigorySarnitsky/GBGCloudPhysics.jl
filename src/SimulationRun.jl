@@ -1,24 +1,25 @@
 """
-The run layer: a [`Simulation`](@ref) bundles everything the next iteration needs — the rung's
-model, its state, generator, cache, the scheme with its registers, the step control or the fixed
-step, the random stream, and the clock — and [`advance!`](@ref) / [`run!`](@ref) own the time
-loop. The loop is **observation-first**: after every iteration, and once at the initial instant,
-the caller's callback reads the run (the state through `sim.state`, the deposited observables
-through `sim.cache`) and its return decides whether the run continues — stopping is the caller's
-decision on observables, never a run option; [`GlaciationCriterion`](@ref) is the packaged one,
-valid on every rung.
+    SimulationRun
 
-The recorders — [`ParcelRecorder`](@ref), [`EnsembleRecorder`](@ref) — are the packaged recording
-observations: callbacks that write the run's series from the cache and the state, and afterwards
-**are** the result, readable as series and callable at a time for the interpolated state;
-`simulate(model, system; …)` is one line of sugar that assembles a run, records it and hands the
-recorder back. The layer holds no physics; the numerics it does hold are the parcel's
-step-acceptance policy and the orchestration of its event location, both over `Propagator`'s verbs.
+Setting a run up and driving it in time. A [`Simulation`](@ref) holds everything the next step
+needs — the model, its state, the right-hand sides, the observables at the current state, the
+scheme with its workspace, the step-size control or the fixed step, the random stream, and the
+clock — and [`advance!`](@ref) takes one step of it.
+
+[`run!`](@ref) drives the loop: it calls the callback you give it once at the initial instant and
+again after every step, and continues for as long as that callback returns `true`, so when a run
+stops is decided from what it shows rather than by a preset option. [`GlaciationCriterion`](@ref) is
+a ready-made callback that stops a run when the liquid is gone, and works with every model.
+
+The recorders [`ParcelRecorder`](@ref) and [`EnsembleRecorder`](@ref) are callbacks that write the
+run's time series as it proceeds and afterwards **are** the result — readable as series, and
+callable at a time for the interpolated state. [`simulate`](@ref) is the shorthand that assembles a
+run, records it and returns the recorder.
 
 - [`Simulation`](@ref) — assemble a run from a model and a `CloudSystem`, with defaults.
-- [`advance!`](@ref), [`run!`](@ref) — one iteration; observe and advance until the callback stops.
-- [`GlaciationCriterion`](@ref) — the packaged observation that stops a run at glaciation.
-- [`ParcelRecorder`](@ref), [`EnsembleRecorder`](@ref) — the packaged recording observations; [`simulate`](@ref) — the sugar.
+- [`advance!`](@ref), [`run!`](@ref) — one step; and the loop that observes and advances until the callback stops it.
+- [`GlaciationCriterion`](@ref) — a ready-made callback that stops a run at glaciation.
+- [`ParcelRecorder`](@ref), [`EnsembleRecorder`](@ref) — record a run; [`simulate`](@ref) — the shorthand.
 - [`current_time`](@ref), [`current_step`](@ref) — the clock.
 """
 module SimulationRun
@@ -54,41 +55,40 @@ end
 """
     Simulation(model, system; kwargs...)
 
-Everything the next iteration needs, in one value: the rung's `model` (a `ParcelModel`, a
-`StationaryLangevin` or a `NonstationaryLangevin`), the state it advances, the generator compiled
-from `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)), the observables cache
-holding what the last iteration deposited, the scheme with its registers, the step control or the
-fixed step, the random stream, and the clock — built with defaults and seeded so that the first
-observation finds the initial instant's observables. Advance it with [`advance!`](@ref) or
-[`run!`](@ref).
+A run of `model` on `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)), ready
+to be advanced: it holds the state, the right-hand sides computed once from the scenario, the
+observables at the current state, the scheme with its workspace, the step-size control or the fixed
+step, the random stream, and the clock. The observables at the initial state are computed as the
+simulation is built, so a callback called before the first step already finds them. `model` is a
+`ParcelModel`, a `StationaryLangevin` or a `NonstationaryLangevin`; advance the result with
+[`advance!`](@ref) or [`run!`](@ref).
 
-The keywords follow the rung:
+The keywords follow the model:
 
-- **Parcel** — `scheme = RosenbrockW34()`, `reltol = 1e-6`, `abstol = 1e-12`: the scheme and the
-  tolerances of its embedded-error step control. The state is the parcel means at the phases'
-  initial radii.
+- **Parcel** — `scheme = RosenbrockW34()`, `reltol = 1e-6`, `abstol = 1e-12` [m]: the integration
+  scheme, and the relative and absolute tolerances its embedded error estimate is judged against.
+  The initial state is the parcel means at the populations' initial radii.
 - **Langevin** — `dt` (required, the fixed timestep [s]), `scheme = ExponentialHeun()`,
-  `rng = Random.default_rng()` (the stream the ensemble is sampled from and the noise is drawn
-  from). The state is the ensemble sampled from the monodisperse populations, the fluctuations
-  drawn Gaussian with the model's ``\\sigma_{s_\\text{w}}``; the nonstationary rung's closure is the
-  model's.
+  `rng = Random.default_rng()` (the random stream both the initial ensemble and the noise are drawn
+  from, so seeding it reproduces a run). The initial state is the ensemble sampled from the
+  monodisperse populations, with the supersaturation fluctuations drawn Gaussian with the model's
+  ``\\sigma_{s_\\text{w}}``; the nonstationary model brings its own closure.
 
-A `Simulation` is a **container, not a reading surface**: read the state through `sim.state` and
-the deposited observables through `sim.cache`, each with the accessor that owns it —
-`mean_s_w(sim.cache)`, `growth_rates(sim.cache)`, `sim.state.droplets.r`, … — and the clock
+Read the state through `sim.state` and the observables through `sim.cache`, each with its accessor
+— `mean_s_w(sim.cache)`, `growth_rates(sim.cache)`, `sim.state.droplets.r`, … — and the clock
 through [`current_time`](@ref) / [`current_step`](@ref).
 
 # Fields
-- `model` — the rung.
+- `model` — the model being run.
 - `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) (replaced by every
   accepted step, the record being immutable) or the
   [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState) (advanced in place).
-- `generator`, `cache`, `buffers`, `scheme` — the run's generator, observables cache, the scheme's
-  registers, and the scheme.
+- `generator`, `cache`, `buffers`, `scheme` — the run's right-hand sides, the observables at the
+  current state, the scheme's workspace arrays, and the scheme itself.
 - `controller` — the [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) of a parcel
   run, `nothing` on a Langevin run.
 - `rng` — the random stream of a Langevin run, `nothing` on the parcel.
-- `dt` — the next step: the controller's proposal on the parcel, the fixed step on a Langevin run.
+- `dt` — the next step [s]: the proposed step on the parcel, the fixed step on a Langevin run.
 - `clock` — the elapsed time and the step count.
 """
 mutable struct Simulation{M, S, G, C, B, I, K, R}
@@ -156,9 +156,10 @@ end
 """
     deposit!(sim)
 
-Make the closing deposit of `sim`'s current state into its cache at the current time and check it
-— the run-level form of `deposit!(cache, state, generator, t)`, for a hand-run loop that stepped the
-state itself. Returns `sim`.
+Compute the observables of `sim`'s current state, store them in its cache at the current time, and
+check that every one of them was stored — the run-level form of
+`deposit!(cache, state, generator, t)`, for a loop you write yourself that has stepped the state on
+its own. Returns `sim`.
 """
 function deposit!(sim::Simulation)
   deposit!(sim.cache, sim.state, sim.generator, current_time(sim))
@@ -169,11 +170,13 @@ end
 """
     state_modified!(sim)
 
-Announce that `sim`'s state was changed outside the iteration — a re-seeded ensemble, a radius
-written by hand — and bring the run back to a consistent footing: the cache's epoch advances and is
-re-deposited at the current time, and on the parcel the step control forgets its memory and proposes
-a fresh first step from the new state. The run-level form of `state_modified!(cache)`, which alone
-would leave the parcel's controller and its next step stale. Returns `sim`.
+Announce that `sim`'s state was changed from outside the time loop — a re-seeded ensemble, a radius
+written by hand — so that the run continues from the new state rather than from stale numbers
+computed at the old one. The stored observables are marked as belonging to the previous step and
+recomputed at the current time, and on the parcel the step-size control forgets its history and
+proposes a fresh first step from the new state. The run-level form of `state_modified!(cache)`,
+which on its own would leave the parcel's step-size control and its next step size stale. Returns
+`sim`.
 """
 function state_modified!(sim::Simulation)
   state_modified!(sim.cache)
@@ -196,8 +199,8 @@ current_time(sim::Simulation) = sim.clock.time
 """
     current_step(sim)
 
-The number of iterations `sim` has taken. Distinct from the cache's epoch, which counts changes to
-the state (a completed step, and any announced out-of-band mutation).
+The number of steps `sim` has taken: the iterations of the time loop, counted from zero at the
+initial instant.
 """
 current_step(sim::Simulation) = sim.clock.step
 
@@ -205,26 +208,26 @@ current_step(sim::Simulation) = sim.clock.step
 """
     advance!(sim; dt = nothing, t_stop = Inf)
 
-Advance `sim` by one iteration in place and return it. On a Langevin run the iteration is one
-step of `dt` (the run's fixed step unless given), the closing deposit, and its completeness check.
-On the parcel it is the step control's next accepted step: the controller's proposal is tried,
-rejected and shortened until its embedded error passes the tolerances, a phase's evaporation is
-located and landed on, the closing deposit is made, and the next proposal recorded —
-so one iteration may cost several attempts (ten thousand rejections in a row is an error: the
-tolerances are unreasonable).
+Advance `sim` by one step in place and return it. On a Langevin run the step is a single step of
+`dt` (the run's fixed step unless one is given), after which the observables are recomputed at the
+new state. On the parcel it is the next accepted step of the step-size control: the proposed step
+is tried, then rejected and shortened until its embedded error estimate meets the tolerances; the
+instant at which a phase evaporates completely is located and stepped to; the observables are
+recomputed; and the next step size is proposed. One call may therefore cost several attempts (ten
+thousand rejections in a row is an error: the tolerances are unreasonable).
 
 The arguments are:
 - `sim` — the [`Simulation`](@ref).
-- `dt` — a hand-fixed step [s]; `nothing` takes the run's own (the controller's proposal, or the fixed step).
+- `dt` — a step [s] to take as given; `nothing` uses the run's own (the proposed step on the parcel, the fixed step on a Langevin run).
 - `t_stop` — a time [s] the step is clipped not to pass.
 
-Pass `dt` to take that step as given — no error estimate, no
-controller memory touched (a convergence study) — and `t_stop` to clip the step so the run never
-advances past that time — the way a caller lands exactly on a time budget. A step that leaves a
-non-finite state is an error, raised after the closing deposit so the cache stands at the last
-finite instant.
+A `dt` given here is taken as it stands — no error estimate, and the step-size control's history
+untouched, as a convergence study wants. `t_stop` clips the step so the run never advances past
+that time, which is how a run lands exactly on a time budget. A step that leaves a non-finite state
+is an error, raised after the observables are recomputed, so that they stand at the last finite
+instant.
 
-The cache is readable when this returns; the callback of [`run!`](@ref) reads it there.
+The observables are readable when this returns; the callback of [`run!`](@ref) reads them there.
 """
 function advance! end
 
@@ -298,22 +301,22 @@ end
     run!(callback, sim; dt = nothing, t_stop = Inf)
     run!(sim; kwargs...) do sim … end
 
-Observe and advance `sim` until the observation stops it. After every iteration — and once at the
-initial instant, before any advance — the `callback` **observes** the run as `callback(sim)`: it
-reads the state and the cached observables, records what it wants, and returns `true` to continue
-or `false` to stop (any other return throws an `ArgumentError`). Only then does the next
-[`advance!`](@ref) run, with the keywords forwarded. A run of ``n`` iterations therefore observes
-``n + 1`` instants, the last after the final iteration.
+Advance `sim` until the callback stops it. Once at the initial instant, before any step is taken,
+and again after every step, the run is handed to the `callback` as `callback(sim)`: it reads the
+state and the observables, records whatever it wants, and returns `true` for the run to continue or
+`false` for it to stop (any other return throws an `ArgumentError`). Only then is the next
+[`advance!`](@ref) taken, with the keywords forwarded. A run of ``n`` steps therefore makes
+``n + 1`` calls, the last of them after the final step.
 
 The arguments are:
-- `callback` — the observation: called as `callback(sim)` after every iteration and once at the start, returning `true` to continue.
+- `callback` — called as `callback(sim)` once at the initial instant and after every step, returning `true` to continue.
 - `sim` — the [`Simulation`](@ref).
-- `dt`, `t_stop` — forwarded to every [`advance!`](@ref); the run lands on `t_stop` and stops there.
+- `dt`, `t_stop` — forwarded to every [`advance!`](@ref); the run lands exactly on `t_stop` and stops there.
 
-Stopping is the observation's decision on observables, never a run option: a time budget compares
-[`current_time`](@ref) against a target (pass the target as `t_stop`, and the run lands on it and
-stops there, whatever the callback would say next — a budget composes with any criterion; it lands on it
-exactly); a step budget compares [`current_step`](@ref); glaciation is the packaged
+A run stops when the callback says so, not on a preset schedule: a time budget compares
+[`current_time`](@ref) against a target — or is passed as `t_stop`, in which case the run lands on
+that time exactly and stops there whatever the callback would say next, so a budget combines with
+any other criterion; a step budget compares [`current_step`](@ref); glaciation is the ready-made
 [`GlaciationCriterion`](@ref).
 
 # Examples
@@ -335,7 +338,7 @@ function run!(callback, sim::Simulation; kwargs...)
   while true
     keep = callback(sim)
     keep isa Bool ||
-      throw(ArgumentError("the observation callback must return a Bool — true to continue the run, " *
+      throw(ArgumentError("the callback passed to `run!` must return a Bool — true to continue the run, " *
                           "false to stop it; it returned a $(typeof(keep))"))
     keep || break
     current_time(sim) < get(kwargs, :t_stop, Inf) || break        # landed on the budget: the run is over
@@ -348,11 +351,16 @@ end
 """
     GlaciationCriterion(; t_max = 1e6)
 
-The packaged observation that stops a run at **glaciation** — when the liquid is gone: on the
-parcel, when the mean droplet radius has reached zero; on a
-Langevin rung, when every sampled droplet has. It is the same criterion on every rung, read off
-each rung's own state, and it gives up at `t_max` [s]. Pass it as the callback of [`run!`](@ref):
+A ready-made callback for [`run!`](@ref) that stops a run at **glaciation** — the instant the
+liquid water is gone: on the parcel, when the mean droplet radius has reached zero; on a Langevin
+model, when every sampled droplet has evaporated completely. It is the same physical criterion in
+either case, read from that model's own state. Should the run reach `t_max` [s] with droplets still
+present, the criterion gives up: it warns and stops the run there. Pass it as the callback:
 `run!(GlaciationCriterion(), sim)`.
+
+# Fields
+- `t_max` — the time [s] at which the criterion gives up, warns and stops the run. Stored as a
+  `Float64`, the type of the clock.
 """
 struct GlaciationCriterion
   t_max :: Float64
@@ -389,23 +397,26 @@ end
 """
     ParcelRecorder(sim)
 
-The parcel's recording observation, and afterwards its result. As the callback of [`run!`](@ref)
-it records every accepted instant — the clock `t`, the deposited means `mean_s_w`, `mean_s_i`,
-the state `r_w`, `r_i` [m] and the deposited growth rates `dr²_w`, `dr²_i` [m²/s] — and never
-stops the run (it returns `true`; compose it with a criterion, as `simulate` does). Afterwards
-read the series, or call it at a time, `record(t)`, for `(; mean_s_w, mean_s_i, r_w, r_i)` there:
-the **squared** radii interpolated by the cubic Hermite polynomial through the two bracketing
-instants and the rates recorded at them, the supersaturations reconstructed from the result. The
-interpolant is in the variable the scheme steps in, so for the bare law at frozen supersaturation —
-``r^2`` linear in ``t`` — it is exact rather than merely fourth-order accurate.
+Records a parcel run, and is its result afterwards. As the callback of [`run!`](@ref) it stores
+every accepted instant — the time `t` [s], the mean supersaturations over water and over ice
+`mean_s_w`, `mean_s_i`, the mean radii `r_w`, `r_i` [m] of the droplets and the ice, and the growth
+rates `dr²_w`, `dr²_i` [m²/s] of their squared radii — and never stops the run itself (it always
+returns `true`; combine it with a stopping criterion, as `simulate` does).
+
+Afterwards read the series, or call the recorder at a time, `record(t)`, for
+`(; mean_s_w, mean_s_i, r_w, r_i)` there: the **squared** radii are interpolated by the cubic
+Hermite polynomial through the two bracketing instants and the growth rates recorded at them, and
+the supersaturations are reconstructed from the result. The interpolation is in ``r^2``, the
+variable the scheme itself steps in, so for the uncorrected growth law at constant supersaturation —
+where ``r^2`` is linear in ``t`` — it is exact rather than merely fourth-order accurate.
 
 The arguments are:
-- `sim` — the parcel [`Simulation`](@ref) to record; the recorder keeps its generator, for the
-  reconstruction.
+- `sim` — the parcel [`Simulation`](@ref) to record; the recorder keeps its generator, from which
+  it reconstructs the supersaturations.
 
 # Fields
-- `t` — the recorded instants [s] (`Float64`, the clock); the rest are in the run's element type.
-- `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `dr²_w`, `dr²_i` — the series, one entry per instant.
+- `t` — the recorded instants [s] (`Float64`, the clock); every other series is in the run's element type.
+- `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `dr²_w`, `dr²_i` — the series, one entry per recorded instant.
 - `generator` — the run's [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator).
 
 # Examples
@@ -477,26 +488,33 @@ end
 """
     EnsembleRecorder(sim; t_stop, dt_save = sim.dt)
 
-A Langevin rung's recording observation, and afterwards its result. As the callback of
-[`run!`](@ref) it stores a snapshot of the run every `dt_save` [s] — a multiple of the run's `dt`,
-as `t_stop` [s] is of `dt_save` — the initial instant included, and stops the run at `t_stop`:
-the clock `t`, the deposited means `mean_s_w`, `mean_s_i`, and one column per snapshot of the
-radii `r_w`, `r_i` [m] and the fluctuations `fluct_s_w_w`, `fluct_s_w_i` at the droplets and the
-ice, and `fluct_s_w` at the tracers (`nothing` on the stationary rung, which has none — the
-contents follow the configuration). Afterwards read the series, or call it at a time, `record(t)`,
-for the state **linearly interpolated** between the two snapshots bracketing `t` (the run has no
-state between them), as `(; mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w)`,
-the means reconstructed from the interpolated radii.
+Records a Langevin run, and is its result afterwards. As the callback of [`run!`](@ref) it stores a
+snapshot of the run every `dt_save` [s] — which must be a multiple of the run's `dt`, as `t_stop`
+[s] must be of `dt_save` — the initial instant included, and stops the run at `t_stop`. A snapshot
+holds the time `t` [s], the mean supersaturations `mean_s_w`, `mean_s_i`, and one column each of
+the radii `r_w`, `r_i` [m] and of the supersaturation fluctuations carried by the droplets and the
+ice, `fluct_s_w_w`, `fluct_s_w_i`, and by the tracers, `fluct_s_w` (`nothing` for the stationary
+model, which has no tracers). It stops the run itself: having taken the snapshot at `t_stop` it
+returns `false`, and returns `true` at every earlier instant. Compose it with a criterion of your
+own by returning the conjunction of the two, since [`run!`](@ref) requires a `Bool`.
+
+Afterwards read the series, or call the recorder at a time, `record(t)`, for the state **linearly
+interpolated** between the two snapshots bracketing `t` (the run keeps nothing between them), as
+`(; mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w)`, the mean supersaturations
+reconstructed from the interpolated radii.
 
 The arguments are:
 - `sim` — the Langevin [`Simulation`](@ref) to record; the recorder is sized to its ensemble and
-  keeps its generator, for the reconstruction.
+  keeps its generator, from which it reconstructs the supersaturations.
 - `t_stop`, `dt_save` — the recording's length and cadence [s].
 
 # Fields
-- `t` — the snapshots' instants [s] (`Float64`, the clock); the rest are in the run's element type.
-- `mean_s_w`, `mean_s_i` — the means, one entry per snapshot.
-- `r_w`, `r_i`, `fluct_s_w_w`, `fluct_s_w_i`, `fluct_s_w` — the ensemble, one column per snapshot.
+- `t` — the snapshots' instants [s] (`Float64`, the clock); everything else is in the run's element type.
+- `mean_s_w`, `mean_s_i` — the mean supersaturations, one entry per snapshot.
+- `r_w`, `r_i`, `fluct_s_w_w`, `fluct_s_w_i`, `fluct_s_w` — the ensemble, one column per snapshot:
+  `r_w` and `fluct_s_w_w` are ``N_\\text{w} \\times N_t`` matrices, `r_i` and `fluct_s_w_i` are
+  ``N_\\text{i} \\times N_t``, and `fluct_s_w` is ``N \\times N_t``, with ``N_t`` the number of
+  snapshots, `t_stop / dt_save + 1`.
 - `generator` — the run's [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator).
 
 # Examples
@@ -570,20 +588,24 @@ end
     simulate(::StationaryLangevin, system; t_stop, dt, dt_save = dt, kwargs...)
     simulate(::NonstationaryLangevin, system; t_stop, dt, dt_save = dt, kwargs...)
 
-Realize `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) at the rung of the
-model and hand back the recording — one line of sugar over the run layer: a [`Simulation`](@ref)
-assembled with `kwargs` (the rung's, as for `Simulation`), recorded by [`run!`](@ref) under the
-rung's recorder, which is returned. The parcel runs under the criterion `stop` (a callback on the
-run, `nothing` for none) and lands on `t_stop` [s] if it gets there, every accepted step recorded
-into a [`ParcelRecorder`](@ref); a Langevin rung runs to `t_stop` with a snapshot every `dt_save`
-[s] into an [`EnsembleRecorder`](@ref). The recording reproduces the hand-run loop bitwise.
+Simulate `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) with the given
+model and return the recording — the shorthand for assembling a [`Simulation`](@ref) with `kwargs`
+(the model's own, as for `Simulation`), driving it with [`run!`](@ref) under the model's recorder,
+and handing that recorder back. The parcel runs under the stopping criterion `stop` (any callback
+on the run; `nothing` for none) and lands on `t_stop` [s] if it gets there, every accepted step
+recorded into a [`ParcelRecorder`](@ref); a Langevin model runs to `t_stop` with a snapshot every
+`dt_save` [s] into an [`EnsembleRecorder`](@ref). The result is exactly what a loop you write
+yourself produces.
 
 The arguments are:
-- `model`, `system` — the rung and the scenario.
-- `stop`, `t_stop` — the parcel's criterion and time budget.
-- `t_stop`, `dt`, `dt_save` — a Langevin run's length, fixed step and storage cadence [s].
+- `model`, `system` — the model and the scenario.
+- `stop`, `t_stop` — the parcel's stopping criterion and time budget.
+- `t_stop`, `dt`, `dt_save` — a Langevin run's length, fixed step and storage cadence [s]. The
+  cadence must divide the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a
+  whole multiple of `dt_save`, or the call throws an `ArgumentError`. With `t_stop = 350` and
+  `dt = 0.03`, for instance, no `dt_save` will do; `dt = 0.05` and `dt_save = 1.0` will.
 - `kwargs` — forwarded to [`Simulation`](@ref): `scheme`, `reltol`, `abstol` on the parcel;
-  `scheme`, `rng` on a Langevin rung.
+  `scheme`, `rng` on a Langevin model.
 
 # Examples
 ```julia

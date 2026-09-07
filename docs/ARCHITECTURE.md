@@ -175,6 +175,15 @@ adopted in decision 30; the build checks what it can):
 - **no dead references on the user-facing surface**: no `§n`, no "decision n", no repo path — a
   docstring is read at the REPL, where those point at nothing; pointers into this document belong
   in `#` comments. `docs/make.jl` refuses a docstring that carries one;
+- **the reader is a cloud physicist, not a contributor** — someone who knows thermodynamics,
+  turbulence and ODE/SDE integration, has never opened this document, and wants to call the
+  function. So a docstring speaks physics and numerical analysis and nothing else. The words this
+  package coined for its own structure ("rung", "knob", "edge", "the run layer", "slot") and the
+  metaphors borrowed from software and startups ("front door", "sugar", "ledger", "witness",
+  "register") say nothing a user can act on; neither does any statement about which module owns
+  what, what sits below what, or why a function lives where it does. All of it is correct *here*
+  and in `#` comments, and belongs in neither a docstring nor a documentation page. Say the physics
+  or the mechanics, not the design. `docs/make.jl` refuses a docstring carrying the coined words;
 - a paragraph stays under 120 words; a citation is a linked *title* with journal, volume and pages,
   not a DOI as link text; the examples section is `# Examples`;
 - every exported name is documented (`checkdocs = :exports` fails the build otherwise) and the API
@@ -1436,6 +1445,47 @@ the fixed phases become first-class (§5).
     below 10 nm, the last steps of the same order as those before). A confirmed defect is promoted
     there as part of its fix. The definition of done loses "ships a golden master" and gains
     "ships an oracle or a cross-model check". (§3, §5, §10)
+
+35. **The published docstrings speak physics, not architecture.** *(2026-09)* Read as a user
+    rather than as its author, the API reference turned out to be written in this package's own
+    dialect. Across the docstrings: 87 uses of "rung", 21 of "slot", 11 each of "register" and
+    "edge", 8 of "bare law", 7 of "the run layer", plus "knob", "front door", "sugar", "stamper",
+    "hand-run", "observation-first", "reified", "bitwise", "SoA", one "ladder" and one comparison
+    to a sibling package by name — words a cloud physicist cannot look up, wrapped around
+    statements about module ownership, layering and data-flow contracts that no user can act on.
+    The error messages were the same: `"must be a non-negative, finite knob"`, `"the cache has no
+    drift slots"`, `"the observation callback must return a Bool"`, `"undeposited — a scheduling
+    bug"`. A docstring is read at the REPL by someone who will never open this document; all of
+    that belongs *here*, and in `#` comments.
+
+    **The change.** Every docstring in `src/`, and every documentation page except this one, was
+    rewritten for one reader: a cloud physicist who knows thermodynamics, turbulence and ODE/SDE
+    integration, has never seen the design record, and wants to call the function. Standard
+    vocabulary of physics and numerical analysis is untouched — closure, sink, Damköhler, tracer,
+    Ornstein–Uhlenbeck, Rosenbrock-W, embedded error, PI control, Hermite interpolation, stage,
+    predictor. What went is the coined half: "rung" became *model*, "edge" *process*, "knob" *the
+    dimensionless factor that multiplies …* (said explicitly of $A_2$ and $A_3$, which are now
+    introduced where they are first used), "register" *workspace*, "slot" *entry*, "sugar"
+    *convenience function*, "front door" the plain statement of what the constructor rejects. §3
+    gains the rule, and `docs/make.jl` gains `lint_in_house_vocabulary`, which fails the build on a
+    docstring carrying any of the coined words — the rule-plus-check pairing, since a rule without
+    a check is a wish. The residue after the pass is one word in one docstring, from 176.
+
+    **What reading it as a user found.** The rewrite was audited by adversarial readers, and the
+    audit was worth more than the rewrite. Documentation defects: `NonstationaryLangevin` told the
+    reader to pass `τ_ε_s_w = Inf` for a forced field, which its constructor rejects — following
+    the documentation raised an error on the flagship model; `propose`'s signature line promised
+    two return values where the code returns three; `growth_rates(cache)` was documented as
+    returning arrays, true of the ensemble and false of the parcel's two means; the three cache
+    accessors that `Simulation` and the `run!` example instruct users to call had no docstrings at
+    all; `σ_{s_\text{w}} = \langle s_\text{w}'^2 \rangle` set a standard deviation equal to a
+    variance; the SLM and nSLM growth equations still branched on `r > r_min`, a cutoff radius
+    decision 23 deleted; `Processes` claimed a DNS that does not exist; `docs/src/index.md` linked
+    two API pages by names no file has; `allocate_buffers` claimed a strictness the parcel scheme
+    does not have; and `README.md` and the front page both stated the `run!` contract without the
+    initial-instant call, so their own examples collect $n+1$ values, not $n$. The entry point of
+    the package, `CloudSystem`, had no example at all, and every downstream example opened with an
+    undefined `system`; it now carries a runnable one. (§3)
 
 ## 14. References
 
