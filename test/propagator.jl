@@ -4,7 +4,7 @@ module TestPropagator
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
-                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, closure_slot
+                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
 using GBGCloudPhysics.Cache: EnsembleCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance, state_modified!
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
@@ -222,7 +222,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     state = EnsembleState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), TracerSamples(tracers))
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
       generator = LangevinGenerator(system, closure, r_w, r_i; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ)
-      cache = EnsembleCache(state; closure = closure_slot(generator, state))
+      cache = EnsembleCache(state; closure = empty_closure(generator, state))
       @test_throws ErrorException conditional_rates(cache)     # a fresh cache is unseeded: never deposited
       @test_throws ErrorException mean_s_w(cache)
       deposit!(cache, state, generator, 0.0)                    # the run's seeding deposit

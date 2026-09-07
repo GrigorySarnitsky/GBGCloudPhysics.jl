@@ -1056,7 +1056,7 @@ the fixed phases become first-class (§5).
     **The change.** `Cache` is included before `Generator` and names nothing of it — the include
     order itself now makes a cache that computes unwritable, and a test pins it. `ParcelCache(state)`
     and `EnsembleCache(state; closure)` allocate every slot at "never deposited"; `closure` is a
-    prototype value that types the closure slot (`closure_slot(generator, state)` builds an empty
+    prototype value that types the closure slot (`empty_closure(generator, state)` builds an empty
     estimate of exactly the type `estimate_closure` returns — unit boxes, zero tables, computed from
     nothing). Producers fill slots through unexported stampers — `take_growth!` / `deposit_growth!`,
     `deposit_numbers!`, `deposit_closure!`, `take_drift!` / `deposit_drift!`, `deposit_jacobian!` —
@@ -1065,7 +1065,7 @@ the fixed phases become first-class (§5).
     of everything deposited (the means through `Observables`, the rates, the Jacobian, the closure,
     the sink). It needs no scheme scratch here, so it sits one module below IT's home for it, with
     the same rationale: with the producer, never in the store. `Simulation` makes the seeding
-    deposit (`deposit!(EnsembleCache(state; closure = closure_slot(…)), state, generator, 0.0)`); a
+    deposit (`deposit!(EnsembleCache(state; closure = empty_closure(…)), state, generator, 0.0)`); a
     read before it throws "never deposited", which is now a state a cache can actually be in. The
     shared generics `growth_rates` / `growth_jacobian` — one name reading the deposited value off a
     cache or evaluating it on a state through a generator — are homed in `Cache`, the lower module,
@@ -1469,7 +1469,10 @@ the fixed phases become first-class (§5).
     *convenience function*, "front door" the plain statement of what the constructor rejects. §3
     gains the rule, and `docs/make.jl` gains `lint_in_house_vocabulary`, which fails the build on a
     docstring carrying any of the coined words — the rule-plus-check pairing, since a rule without
-    a check is a wish. The residue after the pass is one word in one docstring, from 176.
+    a check is a wish. The residue after the pass is one word in one docstring, from 176. One
+    public name changed with the vocabulary: `closure_slot` became `empty_closure`, an exported
+    name being the one place on the user-facing surface no rewriting could reach — and with it
+    "slot" is gone from every name in the package, not only from its prose.
 
     **What reading it as a user found.** The rewrite was audited by adversarial readers, and the
     audit was worth more than the rewrite. Documentation defects: `NonstationaryLangevin` told the

@@ -4,7 +4,7 @@ module TestSimulationRun
 using GBGCloudPhysics
 using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_cubed_radius
 using GBGCloudPhysics.Propagator: order, allocate_buffers, step!, ExponentialEuler
-using GBGCloudPhysics.Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, closure_slot
+using GBGCloudPhysics.Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, empty_closure
 using GBGCloudPhysics.State: EnsembleState, PhaseSamples, TracerSamples
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using Random

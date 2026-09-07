@@ -47,5 +47,5 @@ GBGCloudPhysics.Generator.noise_amplitude
 
 ```@docs
 GBGCloudPhysics.Generator.deposit!
-GBGCloudPhysics.Generator.closure_slot
+GBGCloudPhysics.Generator.empty_closure
 ```

@@ -30,7 +30,7 @@ using Statistics: mean
 using ..Systems: CloudSystem, element_type
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using ..Observables: mean_s_w, mean_s_i
-using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, closure_slot
+using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure
 using ..Cache: ParcelCache, EnsembleCache, check_deposits, advance_epoch!, growth_rates
 import ..Cache: state_modified!
 import ..Generator: deposit!
@@ -147,7 +147,7 @@ function Simulation(model::NonstationaryLangevin, system::CloudSystem;
   closure = model.closure
   generator = LangevinGenerator(system, closure, r_w, r_i;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w, τ_ε_s_w = model.τ_ε_s_w)
-  cache = deposit!(EnsembleCache(state; closure = closure_slot(generator, state)), state, generator, 0.0)   # the seeding deposit
+  cache = deposit!(EnsembleCache(state; closure = empty_closure(generator, state)), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end

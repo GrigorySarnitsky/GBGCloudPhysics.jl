@@ -21,7 +21,7 @@ The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
 - The turbulent closures and the estimates they produce: [`StationaryFluctuations`](@ref),
   [`ConditionalRatesKDE`](@ref), [`ConditionalRatesLinear`](@ref), [`estimate_closure`](@ref),
   [`KDEConditionalRates`](@ref), [`LinearConditionalRates`](@ref).
-- Storing the observables of a step: [`deposit!`](@ref), [`closure_slot`](@ref).
+- Storing the observables of a step: [`deposit!`](@ref), [`empty_closure`](@ref).
 """
 module Generator
 
@@ -42,7 +42,7 @@ export Conditions, ParcelGenerator, LangevinGenerator,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
-       deposit!, closure_slot
+       deposit!, empty_closure
 
 
 #####################################################
@@ -672,22 +672,22 @@ function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGener
 end
 
 """
-    closure_slot(generator, state)
+    empty_closure(generator, state)
 
 An empty closure estimate of the type this model's closure produces: exactly what
 [`estimate_closure`](@ref) returns for the [`LangevinGenerator`](@ref) `generator` and an ensemble
 shaped like `state`, but with unit-width intervals and zero tables. A cache is built with it,
 
-    EnsembleCache(state; closure = closure_slot(generator, state))
+    EnsembleCache(state; closure = empty_closure(generator, state))
 
 and the first [`deposit!`](@ref) replaces it with the estimate at that state; nothing reads it in
 between. Returns `nothing` under [`StationaryFluctuations`](@ref), which has no closure.
 """
-function closure_slot end
+function empty_closure end
 
-closure_slot(::LangevinGenerator{<:Any, StationaryFluctuations}, ::EnsembleState) = nothing
+empty_closure(::LangevinGenerator{<:Any, StationaryFluctuations}, ::EnsembleState) = nothing
 
-function closure_slot(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::EnsembleState)
+function empty_closure(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::EnsembleState)
   p, c = generator.conditions, generator.closure
   T = promote_type(eltype(x.tracers.fluct_s_w), typeof(p.A_2_w))
   lo, hi = -one(T), one(T)
@@ -698,7 +698,7 @@ function closure_slot(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, 
                              grid, zeros(T, c.query_points), zeros(T, c.query_points), T(p.A_2_w), T(p.A_2_i))
 end
 
-function closure_slot(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::EnsembleState)
+function empty_closure(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::EnsembleState)
   p = generator.conditions
   return LinearConditionalRates(promote(zero(eltype(x.droplets.r)), zero(eltype(x.tracers.fluct_s_w)), p.A_2_w, p.A_2_i)...)
 end

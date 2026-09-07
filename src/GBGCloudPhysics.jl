@@ -52,7 +52,7 @@ export thermodynamic_parameters,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
-       deposit!, closure_slot,
+       deposit!, empty_closure,
        EnsembleCache, ParcelCache, fluctuation_drift, conditional_rates, tracer_variance, state_modified!,
        AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, propose, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step
@@ -82,7 +82,7 @@ include("Generator.jl")
 using .Generator: Conditions, ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
                   KDEConditionalRates, LinearConditionalRates,
                   stage_growth_rates, rhs!, fluctuation_transition, growth_rhs!, relaxation_rate, noise_amplitude,
-                  estimate_closure, fluctuation_sink!, conditional_sink, deposit!, closure_slot
+                  estimate_closure, fluctuation_sink!, conditional_sink, deposit!, empty_closure
 
 include("Propagator.jl")
 using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractIntegrator, IntegratorBuffers,

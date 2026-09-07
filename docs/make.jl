@@ -51,7 +51,7 @@ lint_dead_references(MODULES)
 # and startups ("front door", "sugar", "ledger", "witness") are unreadable there. They are correct
 # in ARCHITECTURE.md and in `#` comments, which is where they belong. The list is deliberately
 # narrow — terms with a legitimate use are left to review ("bin edges" is carved out here;
-# `deposit!`, `advance_epoch!` and `closure_slot` are names, not prose).
+# `deposit!` and `advance_epoch!` are names, not prose).
 const IN_HOUSE_VOCABULARY = r"\brungs?\b|\bknobs?\b|front[- ]door|\bsugar\b|\bstampers?\b|\brun layer\b|\bhand-run\b|\bobservation-first\b|\breified\b|\bbitwise\b|\bledgers?\b|\bwitness(es)?\b|\bregisters?\b|\bladder\b|GBGIsotropicTurbulence|\bSoA\b|\bFSAL\b|(?<!bin )\bedges?\b|\bslots?\b|\bscratch\b|\bstamps?\b|\bfooting\b|frozen supersaturation|observation callback"i
 
 function lint_in_house_vocabulary(modules)
