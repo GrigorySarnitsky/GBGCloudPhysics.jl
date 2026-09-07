@@ -10,7 +10,7 @@ continuous, vapor-carrying air ([`GasPhase`](@ref)) and the dispersed particle p
 ([`Condensation`](@ref), [`Deposition`](@ref)).
 
 - [`CloudSystem`](@ref) — the scenario: a reference state, the phases, and the processes joining them.
-- [`ReferenceState`](@ref) — the reference thermodynamic state, which also fixes a run's floating-point type.
+- [`ReferenceThermodynamicState`](@ref) — the reference thermodynamic state, which also fixes a run's floating-point type.
 - [`Phase`](@ref) — supertype of the phases.
 - [`GasPhase`](@ref) — the air and its supersaturation.
 - [`CondensedPhase`](@ref) — a population of droplets or of ice particles.
@@ -24,11 +24,11 @@ module Systems
 
 using ..Processes: DiffusionalGrowth
 
-export ReferenceState, Phase, GasPhase, CondensedPhase, element_type,
+export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_type,
        Process, Condensation, Deposition, CloudSystem, simulate
 
 """
-    ReferenceState(; p_0, T_0, s_w_0 = 0)
+    ReferenceThermodynamicState(; p_0, T_0, s_w_0 = 0)
 
 Reference thermodynamic state about which the governing equations are linearized: pressure `p_0`
 [Pa], temperature `T_0` [K], and reference supersaturation over water `s_w_0` (default `0`, i.e.
@@ -45,18 +45,18 @@ The arguments are:
 - `s_w_0`: the reference supersaturation over water.
 
 The three are promoted to a common floating-point type, which is then the type of the whole run."""
-struct ReferenceState{T}
+struct ReferenceThermodynamicState{T}
   p_0   :: T
   T_0   :: T
   s_w_0 :: T
 end
-function ReferenceState(; p_0, T_0, s_w_0 = 0)
+function ReferenceThermodynamicState(; p_0, T_0, s_w_0 = 0)
   # The front door validates; nothing below it guesses. Each refusal names the argument, its value
   # and the remedy.
   isfinite(p_0) && p_0 > 0 || throw(ArgumentError("`p_0` must be a positive, finite pressure [Pa], got $p_0"))
   isfinite(T_0) && T_0 > 0 || throw(ArgumentError("`T_0` must be a positive, finite temperature [K], got $T_0"))
   isfinite(s_w_0) || throw(ArgumentError("`s_w_0` must be finite, got $s_w_0"))
-  return ReferenceState(promote(p_0, T_0, s_w_0)...)
+  return ReferenceThermodynamicState(promote(p_0, T_0, s_w_0)...)
 end
 
 
@@ -84,7 +84,7 @@ is set by the `sink_scale` of the [`Condensation`](@ref)/[`Deposition`](@ref) pr
 here.
 
 `s_w` here is the *initial* supersaturation, an initial condition that evolves — distinct from the
-[`ReferenceState`](@ref)'s `s_w_0`, the fixed base state the governing equations are linearized about.
+[`ReferenceThermodynamicState`](@ref)'s `s_w_0`, the fixed base state the governing equations are linearized about.
 
 The arguments are:
 - `s_w` — the initial parcel-mean supersaturation over water (default `0`, i.e. saturation); must
@@ -214,10 +214,10 @@ Deposition(edge::Pair{Symbol, Symbol}; law = DiffusionalGrowth(), rate_scale = 1
 #####################################################
 
 """
-    CloudSystem(; reference_state, air = GasPhase(), droplets, ice,
+    CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice,
                 processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
 
-The physical scenario every model simulates: a `reference_state` ([`ReferenceState`](@ref)), the
+The physical scenario every model simulates: a `reference_thermodynamic_state` ([`ReferenceThermodynamicState`](@ref)), the
 phases present — the air `air` ([`GasPhase`](@ref)) together with the `droplets` and `ice`
 [`CondensedPhase`](@ref)s — and the `processes` that move water between them
 ([`Condensation`](@ref) and [`Deposition`](@ref), by default the uncorrected exchanges from vapor
@@ -227,13 +227,13 @@ predictions compared directly. A particle that evaporates completely reaches rad
 there; no numerical length scale enters the scenario.
 
 The arguments are:
-- `reference_state` — the [`ReferenceState`](@ref); its floating-point type is the run's.
+- `reference_thermodynamic_state` — the [`ReferenceThermodynamicState`](@ref); its floating-point type is the run's.
 - `air` — the vapor phase, a [`GasPhase`](@ref).
 - `droplets`, `ice` — the two [`CondensedPhase`](@ref)s.
 - `processes` — the processes joining the phases, by default uncorrected condensation and deposition.
 
 # Fields
-- `reference_state`: the [`ReferenceState`](@ref) the equations are linearized about.
+- `reference_thermodynamic_state`: the [`ReferenceThermodynamicState`](@ref) the equations are linearized about.
 - `phases`: the named tuple `(; air, droplets, ice)` of the phases present.
 - `processes`: the tuple of [`Condensation`](@ref) and [`Deposition`](@ref) processes joining them.
 
@@ -245,10 +245,10 @@ droplets' expense — simulated as a well-mixed parcel until the droplets are go
 using GBGCloudPhysics
 
 system = CloudSystem(
-  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air             = GasPhase(s_w = 0.0),                     # saturated over water, no updraft
-  droplets        = CondensedPhase(n = 20e6,  r = 5e-6),     # 20 cm⁻³ droplets of 5 μm
-  ice             = CondensedPhase(n = 0.1e6, r = 1e-6))     # 0.1 cm⁻³ ice of 1 μm
+  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  air                           = GasPhase(s_w = 0.0),                     # saturated over water, no updraft
+  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),     # 20 cm⁻³ droplets of 5 μm
+  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))     # 0.1 cm⁻³ ice of 1 μm
 
 parcel = simulate(ParcelModel(), system)
 parcel.t[end]                                                # the glaciation time [s]
@@ -256,15 +256,15 @@ parcel.r_i[end]                                              # the ice radius th
 ```
 """
 struct CloudSystem{T, P, R}
-  reference_state :: ReferenceState{T}
-  phases          :: P
-  processes       :: R
+  reference_thermodynamic_state :: ReferenceThermodynamicState{T}
+  phases                        :: P
+  processes                     :: R
 end
 
-function CloudSystem(; reference_state, air = GasPhase(), droplets, ice,
+function CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice,
                      processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
   phases = (air = air, droplets = droplets, ice = ice)
-  CloudSystem(reference_state, phases, processes)
+  CloudSystem(reference_thermodynamic_state, phases, processes)
 end
 
 """

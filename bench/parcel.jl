@@ -9,10 +9,10 @@
 using GBGCloudPhysics
 
 system = CloudSystem(
-  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air             = GasPhase(s_w = 0.0),
-  droplets        = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
+  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  air                           = GasPhase(s_w = 0.0),
+  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
+  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
 
 simulate(ParcelModel(), system)                                          # warm up
 ms = 1e3 * minimum(@elapsed(simulate(ParcelModel(), system)) for _ in 1:20)

@@ -140,7 +140,7 @@ struct Conditions{T, LW, LI}
 end
 
 function Conditions(system::CloudSystem; σ_s_w = NaN, τ_s_w = NaN, τ_ε_s_w = NaN)
-  ref = system.reference_state
+  ref = system.reference_thermodynamic_state
   p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
   T = typeof(p.A_3_w)                       # the run's element type: the reference state's
   air  = system.phases.air

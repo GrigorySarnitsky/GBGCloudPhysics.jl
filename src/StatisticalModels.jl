@@ -74,10 +74,10 @@ for command in ["\\\\usepackage{amsmath}"]
 end
 
 system = CloudSystem(
-  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air             = GasPhase(s_w = 0.0, u_vert = 0.0),
-  droplets        = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
+  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  air                           = GasPhase(s_w = 0.0, u_vert = 0.0),
+  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
+  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
 
 sms = @time simulate(
   StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0),
@@ -247,10 +247,10 @@ for command in ["\\\\usepackage{amsmath}"]
 end
 
 system = CloudSystem(
-  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air             = GasPhase(s_w = 0.0, u_vert = 0.0),
-  droplets        = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
+  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  air                           = GasPhase(s_w = 0.0, u_vert = 0.0),
+  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
+  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
 
 sms = @time simulate(
   NonstationaryLangevin(N_w = 10^3, N_i = 10^3, N = 10^4, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0),

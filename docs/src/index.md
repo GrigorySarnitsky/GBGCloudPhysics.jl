@@ -44,10 +44,10 @@ as a well-mixed parcel, or with turbulent supersaturation fluctuations along par
 using GBGCloudPhysics
 
 system = CloudSystem(
-  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air             = GasPhase(s_w = 0.0),                     # saturated over water, no updraft
-  droplets        = CondensedPhase(n = 20e6,  r = 5e-6),     # 20 cm⁻³ droplets of 5 μm
-  ice             = CondensedPhase(n = 0.1e6, r = 1e-6))     # 0.1 cm⁻³ ice of 1 μm
+  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  air                           = GasPhase(s_w = 0.0),                     # saturated over water, no updraft
+  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),     # 20 cm⁻³ droplets of 5 μm
+  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))     # 0.1 cm⁻³ ice of 1 μm
 
 parcel = simulate(ParcelModel(), system)                     # runs to glaciation
 parcel.t[end]                                                # the glaciation time [s]

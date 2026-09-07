@@ -21,10 +21,10 @@ using Test
 
 const σ, τ = 0.02, 60.0
 const system = CloudSystem(
-  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air             = GasPhase(s_w = 0.0),
-  droplets        = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
+  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  air                           = GasPhase(s_w = 0.0),
+  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
+  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
 
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
 function assemble(scheme; N = 1000, σ_s_w = σ, rng = MersenneTwister(1))
@@ -117,10 +117,10 @@ struct NoSuchScheme <: AbstractIntegrator end
   # n_w = n_i = 0 there is no supersaturation sink and no updraft, so ⟨s_w⟩ is exactly constant.
   @testset "the growth is exact at any step (r² law, σ = 0)" begin
     free = CloudSystem(
-      reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air             = GasPhase(s_w = 0.01),
-      droplets        = CondensedPhase(n = 0.0, r = 5e-6),
-      ice             = CondensedPhase(n = 0.0, r = 1e-6))
+      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      air                           = GasPhase(s_w = 0.01),
+      droplets                      = CondensedPhase(n = 0.0, r = 5e-6),
+      ice                           = CondensedPhase(n = 0.0, r = 1e-6))
     for scheme in (ExponentialHeun(), ExponentialEuler()), dt in (0.05, 5.0, 50.0)
       Random.seed!(3)
       a = simulate(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.0, τ_s_w = 60.0), free;
@@ -155,7 +155,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   # first order, measured at ratio 2.0 per halving (decision 29).
   @testset "the fluctuation transition is exact in the mean-field variance at any step" begin
     σ, τ, τε, T = 0.02, 60.0, 60.0, 60.0
-    empty = CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    empty = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                         air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 0.0, r = 5e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
     gen = Simulation(NonstationaryLangevin(N_w = 2, N_i = 2, N = 4, σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τε, closure = ConditionalRatesLinear()), empty;
                      dt = 0.05).generator
@@ -284,7 +284,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   # must report the crossing through its raw r² (negative), and the landing must find t* — its
   # first chord IS the closed form here, so the iteration finishes at once (decision 26).
   @testset "the crossing is located on the closed form, to 1e-12" begin
-    free = CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    free = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                        air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
     generator = ParcelGenerator(free)
     p = generator.conditions

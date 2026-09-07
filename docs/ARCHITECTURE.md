@@ -401,7 +401,7 @@ use GBGPeriodicFields' `PointSet`/`PointValues` directly.
 are generic in the floating-point type `T <: AbstractFloat`, chosen per run and preserved end to end.
 Single precision (`Float32`) matters for GPU throughput and memory; double (`Float64`) is the
 reference accuracy on the CPU. Concretely: `T` enters once, as the element type of the
-`ReferenceState` (`element_type(system)`) — IT's `FixedDomain` role, until the DNS rung brings a
+`ReferenceThermodynamicState` (`element_type(system)`) — IT's `FixedDomain` role, until the DNS rung brings a
 frame of its own — and flows from there: `thermodynamic_parameters` returns its numbers in the type
 of its arguments, the compiled `conditions` and the turbulence parameters are converted to it, the
 ensemble is sampled in it, the ROS34PW1a tableau is converted to it in the step, the run's clock
@@ -1169,7 +1169,7 @@ the fixed phases become first-class (§5).
     `T` radii, the ROS34PW1a tableau promoted every parcel stage, the recorders and all three solution
     types were hard `Float64`, and a `Float32` parcel run failed at `sim.state = proposal`.
 
-    **The change.** `T` enters once, as the element type of the `ReferenceState`
+    **The change.** `T` enters once, as the element type of the `ReferenceThermodynamicState`
     (`element_type(system)`), and flows: `thermodynamic_parameters` returns every number in the
     type of its arguments; `compile_conditions` converts the phases' numbers and the Damköhler knobs
     to it and `LangevinGenerator` the turbulence parameters; the ensemble is sampled with
@@ -1203,7 +1203,7 @@ the fixed phases become first-class (§5).
     to what the workflow and the suite are.
 
     *Guards (T9), each in IT's register — the argument, its value, the remedy.* The front door
-    validates and nothing below it guesses: `ReferenceState` (positive, finite $p_0$, $T_0$),
+    validates and nothing below it guesses: `ReferenceThermodynamicState` (positive, finite $p_0$, $T_0$),
     `GasPhase` and `CondensedPhase` (finite; $n, r \ge 0$), the Langevin model types ($N \ge 1$, a
     tracer count of at least two, $\sigma \ge 0$, $\tau, \tau_\varepsilon > 0$), the parcel's
     `reltol` / `abstol` (positive, finite), a Langevin `dt` (positive, finite — `Inf` used to pass
@@ -1472,7 +1472,12 @@ the fixed phases become first-class (§5).
     a check is a wish. The residue after the pass is one word in one docstring, from 176. One
     public name changed with the vocabulary: `closure_slot` became `empty_closure`, an exported
     name being the one place on the user-facing surface no rewriting could reach — and with it
-    "slot" is gone from every name in the package, not only from its prose.
+    "slot" is gone from every name in the package, not only from its prose. `ReferenceState`
+    became `ReferenceThermodynamicState` (and its keyword `reference_thermodynamic_state`) in the
+    same spirit: it holds exactly the three numbers `thermodynamic_parameters` takes, it is the
+    basis on which the *ice* coefficients are evaluated as much as the water ones — so it is not
+    the air's state — and under the old name it read as a member of the `State` family, which is
+    the evolving state a model integrates and the opposite kind of object.
 
     **What reading it as a user found.** The rewrite was audited by adversarial readers, and the
     audit was worth more than the rewrite. Documentation defects: `NonstationaryLangevin` told the

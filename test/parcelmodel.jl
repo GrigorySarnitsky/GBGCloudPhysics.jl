@@ -6,10 +6,10 @@ using Test
 
 @testset "ParcelModel" begin
   system = CloudSystem(
-    reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air             = GasPhase(s_w = 0.0),
-    droplets        = CondensedPhase(n = 20e6, r = 5e-6),
-    ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
+    reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    air                           = GasPhase(s_w = 0.0),
+    droplets                      = CondensedPhase(n = 20e6, r = 5e-6),
+    ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
   ps = simulate(ParcelModel(), system)
   p = ps.generator.conditions
 
@@ -59,10 +59,10 @@ using Test
   #     inspiration/warm_cloud_solution_corrected.tex.
   @testset "warm cloud: equilibrium + full-trajectory closed form (exact)" begin
     warm = CloudSystem(
-      reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air             = GasPhase(s_w = 0.01),
-      droplets        = CondensedPhase(n = 20e6, r = 5e-6),
-      ice             = CondensedPhase(n = 0.0,  r = 1e-6))
+      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      air                           = GasPhase(s_w = 0.01),
+      droplets                      = CondensedPhase(n = 20e6, r = 5e-6),
+      ice                           = CondensedPhase(n = 0.0,  r = 1e-6))
     wms = simulate(ParcelModel(), warm; stop = nothing, t_stop = 3000.0)
     q = wms.generator.conditions
     C = (4/3) * π * q.ρ_w / q.ρ_0 * q.n_w
@@ -88,10 +88,10 @@ using Test
   # the suite: it is exact, environment-robust and unit-free.
   @testset "r² law: r² = r₀² + 2 A_3 s t at constant supersaturation (exact oracle)" begin
     free = CloudSystem(
-      reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air             = GasPhase(s_w = 0.01),
-      droplets        = CondensedPhase(n = 0.0, r = 5e-6),
-      ice             = CondensedPhase(n = 0.0, r = 1e-6))
+      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      air                           = GasPhase(s_w = 0.01),
+      droplets                      = CondensedPhase(n = 0.0, r = 5e-6),
+      ice                           = CondensedPhase(n = 0.0, r = 1e-6))
     fs = simulate(ParcelModel(), free; stop = nothing, t_stop = 100.0)
     q = fs.generator.conditions
     s_w = fs.generator.s_w_inv                                   # no sink, no forcing ⇒ ⟨s_w⟩ ≡ s_w_inv
@@ -111,7 +111,7 @@ using Test
   # Glaciation as an exact event: with no sink and no forcing a droplet vanishes at t* = r₀²/(2A_3|s|)
   # exactly, and the run must stop there — the crossing located, not step-resolved (decision 26).
   @testset "glaciation time is the closed-form evaporation time (exact oracle)" begin
-    free = CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    free = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                        air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
     gs = simulate(ParcelModel(), free)
     q = gs.generator.conditions
@@ -125,7 +125,7 @@ using Test
   @testset "Damköhler knobs (rate_scale, sink_scale)" begin
     base = simulate(ParcelModel(), system; stop = nothing, t_stop = 1.0).generator.conditions
     scaled = simulate(ParcelModel(),
-      CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                   air      = GasPhase(),
                   droplets = CondensedPhase(n = 20e6,  r = 5e-6),
                   ice      = CondensedPhase(n = 0.1e6, r = 1e-6),
@@ -137,7 +137,7 @@ using Test
 
     # rate_scale speeds the growth ODE: the rate_scale = 2 droplet outgrows the default at early time
     grow(rate_scale) = simulate(ParcelModel(),
-      CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                   air      = GasPhase(s_w = 0.01),
                   droplets = CondensedPhase(n = 20e6, r = 5e-6),
                   ice      = CondensedPhase(n = 0.0,  r = 1e-6),

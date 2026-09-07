@@ -15,10 +15,10 @@ using Test
 # the two precisions must agree to Float32's own accuracy.
 
 system_of(T) = CloudSystem(
-  reference_state = ReferenceState(p_0 = T(700e2), T_0 = T(258.15), s_w_0 = T(0)),
-  air             = GasPhase(s_w = T(0)),
-  droplets        = CondensedPhase(n = T(20e6),  r = T(5e-6)),
-  ice             = CondensedPhase(n = T(0.1e6), r = T(1e-6)))
+  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = T(700e2), T_0 = T(258.15), s_w_0 = T(0)),
+  air                           = GasPhase(s_w = T(0)),
+  droplets                      = CondensedPhase(n = T(20e6),  r = T(5e-6)),
+  ice                           = CondensedPhase(n = T(0.1e6), r = T(1e-6)))
 
 @testset "element type is preserved end to end" begin
   results = Dict{DataType, Any}()

@@ -15,10 +15,10 @@ using Statistics
 
 @testset "StatisticalModel" begin
   system = CloudSystem(
-    reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air             = GasPhase(s_w = 0.0),
-    droplets        = CondensedPhase(n = 20e6,  r = 5e-6),
-    ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
+    reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    air                           = GasPhase(s_w = 0.0),
+    droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
+    ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
 
   @testset "Stationary Langevin (SLM)" begin
     function run_slm(seed)
@@ -132,10 +132,10 @@ using Statistics
   @testset "nSLM tracer variance decays as σ² e^{-2t/τ_ε} without particles (analytic oracle)" begin
     σ, τ_ε = 0.02, 60.0
     empty = CloudSystem(
-      reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air             = GasPhase(s_w = 0.0),
-      droplets        = CondensedPhase(n = 0.0, r = 5e-6),
-      ice             = CondensedPhase(n = 0.0, r = 1e-6))
+      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+      air                           = GasPhase(s_w = 0.0),
+      droplets                      = CondensedPhase(n = 0.0, r = 5e-6),
+      ice                           = CondensedPhase(n = 0.0, r = 1e-6))
     run_empty(fast; dt = 0.05) = (Random.seed!(13);
       simulate(NonstationaryLangevin(N_w = 10, N_i = 10, N = 4000, σ_s_w = σ, τ_s_w = 60.0, τ_ε_s_w = τ_ε,
                                      closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),

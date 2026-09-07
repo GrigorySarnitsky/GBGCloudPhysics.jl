@@ -7,7 +7,7 @@ GBGCloudPhysics.Systems
 ## The scenario
 
 ```@docs
-GBGCloudPhysics.Systems.ReferenceState
+GBGCloudPhysics.Systems.ReferenceThermodynamicState
 GBGCloudPhysics.Systems.CloudSystem
 GBGCloudPhysics.Systems.element_type
 ```

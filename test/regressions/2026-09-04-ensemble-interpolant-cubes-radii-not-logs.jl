@@ -20,10 +20,10 @@ using Random
 
 @testset "the ensemble interpolant returns radii and reconstructs the mean from them" begin
   system = CloudSystem(
-    reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air             = GasPhase(s_w = 0.0),
-    droplets        = CondensedPhase(n = 20e6,  r = 5e-6),
-    ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
+    reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+    air                           = GasPhase(s_w = 0.0),
+    droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
+    ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
   Random.seed!(42)
   a = simulate(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0), system;
                t_stop = 50.0, dt_save = 10.0, dt = 0.05)

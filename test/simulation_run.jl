@@ -16,10 +16,10 @@ using Test
 # every rung, and simulate as sugar that reproduces a hand-run loop.
 
 const system = CloudSystem(
-  reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air             = GasPhase(s_w = 0.0),
-  droplets        = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice             = CondensedPhase(n = 0.1e6, r = 1e-6))
+  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+  air                           = GasPhase(s_w = 0.0),
+  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
+  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
 
 @testset "SimulationRun" begin
   @testset "the loop is observation-first and stopping is the callback's" begin
@@ -123,8 +123,8 @@ const system = CloudSystem(
   end
 
   @testset "the front door validates; nothing below it guesses" begin
-    @test_throws ArgumentError ReferenceState(p_0 = -1.0, T_0 = 258.15)
-    @test_throws ArgumentError ReferenceState(p_0 = 700e2, T_0 = 0.0)
+    @test_throws ArgumentError ReferenceThermodynamicState(p_0 = -1.0, T_0 = 258.15)
+    @test_throws ArgumentError ReferenceThermodynamicState(p_0 = 700e2, T_0 = 0.0)
     @test_throws ArgumentError CondensedPhase(n = -1.0, r = 1e-6)
     @test_throws ArgumentError CondensedPhase(n = 1e6, r = -1e-6)
     @test_throws ArgumentError GasPhase(s_w = NaN)
