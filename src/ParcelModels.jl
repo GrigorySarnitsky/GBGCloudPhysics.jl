@@ -1,11 +1,16 @@
 """
+    ParcelModels
+
 The parcel-model rung: realize a `CloudSystem` as a 0-D ODE for the parcel-mean state. Well-mixed
 and monodisperse; the parcel-mean supersaturation is reconstructed from the conserved invariant
 ``s_{\\text{w},\\text{inv}}`` rather than integrated, and the state is the radii themselves, the
 scheme advancing them through ``r^2``. This module holds the rung's model and solution types; the
 run itself — a linearly-implicit scheme under embedded-error step control, with the evaporation
 crossing located by `Propagator` — is the run layer's (`SimulationRun`), reached through
-`simulate(ParcelModel(), system)` or a `Simulation`. See `docs/ARCHITECTURE.md` §9.
+`simulate(ParcelModel(), system)` or a `Simulation`.
+
+- [`ParcelModel`](@ref) — the rung.
+- [`ParcelSolution`](@ref) — its recorded, callable solution.
 """
 module ParcelModels
 

@@ -1,11 +1,20 @@
 """
+    Processes
+
 Composable constitutive models for diffusional particle growth.
 
 A growth law is assembled from a base diffusional-growth term and optional corrections — the
 curvature-and-solute (Köhler/Kelvin) equilibrium and a kinetic/accommodation factor — each its own
 type, with `nothing` meaning "disabled". The single representation-independent kernel
 [`growth_rate`](@ref) is written for one particle and broadcast over a population; it is the same
-law on every model rung (parcel, statistical, DNS). See `docs/ARCHITECTURE.md` §4.
+law on every model rung (parcel, statistical, DNS).
+
+- [`DiffusionalGrowth`](@ref) — the composable growth law.
+- [`KöhlerKelvin`](@ref) — the curvature-and-solute equilibrium correction.
+- [`KineticCorrection`](@ref) — the kinetic / accommodation correction.
+- [`growth_rate`](@ref) — the one per-particle kernel every rung broadcasts.
+- [`equilibrium_supersaturation`](@ref) — the Köhler curve.
+- [`kinetic_factor`](@ref) — the kinetic factor.
 """
 module Processes
 
@@ -38,6 +47,11 @@ equilibrium_supersaturation(::Nothing, r) = zero(r)
   s_\\text{K}(r) = \\frac{r^3 - r_\\text{dry}^3}{r^3 - r_\\text{dry}^3 (1 - \\kappa)}
   \\exp\\biggl(\\frac{r_\\sigma}{r}\\biggr) - 1 .
 ```
+
+The arguments are:
+- `κ` — the hygroscopicity parameter.
+- `r_dry` — the dry-particle radius [m].
+- `r_σ` — the Kelvin length [m].
 
 # Fields
 - `κ`: hygroscopicity ``\\kappa`` — how strongly the dissolved aerosol depresses the equilibrium
@@ -128,7 +142,13 @@ This is the representation-independent per-particle kernel: written for one part
 over a population (`growth_rate.(Ref(law), A_3, s, r)`) and is the same on every model rung. It is
 generic in the floating-point type and allocation-free. A phase's `rate_scale` (see the `Systems`
 module) multiplies this rate in each rung's growth term, where it is applied.
-"""
+
+
+The arguments are:
+- `law` — the [`DiffusionalGrowth`](@ref) law, with its corrections.
+- `A_3` — the growth coefficient ``A_3`` [m²/s] of the phase, from the thermodynamics.
+- `s` — the supersaturation the particle sees.
+- `r` — its radius [m]."""
 growth_rate(law::DiffusionalGrowth, A_3, s, r) =
   2 * A_3 * kinetic_factor(law.kinetic, r) * (s - equilibrium_supersaturation(law.equilibrium, r))
 

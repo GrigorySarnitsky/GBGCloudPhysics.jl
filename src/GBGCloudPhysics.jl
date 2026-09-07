@@ -1,5 +1,21 @@
 """
-Our very own package for cloud simulation
+    GBGCloudPhysics
+
+Mixed-phase cloud microphysics — coexisting water droplets and ice particles — as a ladder of models
+over one physical scenario: a `CloudSystem` (the reference state, the phases, the mass-exchange
+processes between them) realized by a model rung — the well-mixed `ParcelModel`, the stochastic
+`StationaryLangevin` and `NonstationaryLangevin` (turbulent supersaturation fluctuations along
+particle paths), and, to come, DNS and LES on GBGPeriodicFields — through one shared constitutive
+core. `simulate(model, system)` runs a rung; `Simulation`, `advance!` and `run!` are the run layer a
+hand-written loop drives. The modules, bottom up:
+
+- `Thermodynamics` — constants and relations at a reference state;
+- `Processes` — the constitutive growth laws a process edge carries;
+- `Systems` — the declarative scenario, `CloudSystem`;
+- `State`, `Observables`, `Cache`, `Generator`, `Propagator` — the numerical roles a rung is built
+  from: the record, the pure measurements, the dated storage, the right-hand side, the schemes;
+- `ParcelModels`, `StatisticalModels` — the rung and solution types;
+- `SimulationRun` — the observation-first run layer.
 """
 module GBGCloudPhysics
 

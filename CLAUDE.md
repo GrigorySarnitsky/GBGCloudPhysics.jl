@@ -84,12 +84,12 @@ Schemes: parcel → `RosenbrockW34` under `StepController` (`reltol = 1e-6`, `ab
 - **Names track the papers.** Full descriptive names in the public API (`thermodynamic_parameters`, not `thermo_prms`); standard abbreviations like `LWC` are fine. Types/modules `CamelCase`, everything else `lowercase_with_underscores`.
 - **Long lines are fine** — do not wrap long mathematical formulas.
 - **Mutating functions end in `!`** (Julia bang convention).
-- **Every exported entity needs a docstring** that says what it does and how to call it (not how it's implemented), with the physical formula in LaTeX and a DOI link when it implements a specific relation. These docstrings are the published API reference.
+- **Every exported entity needs a docstring** that says what it does and how to call it (not how it's implemented), with the physical formula in LaTeX and a linked title when it implements a specific relation. These docstrings are the published API reference, and they follow one template (`ARCHITECTURE.md` §3): signature line first; "The arguments are:" for three or more arguments; `# Examples`; paragraphs under 120 words; a module docstring is its name, an identity paragraph and a linked contents list; **no dead references** — no `§n`, no "decision n", no repo path in a docstring (they read as nothing at the REPL; put the pointer in a `#` comment). `docs/make.jl` refuses dead references and undocumented exports; the API pages are hand-written `@docs` lists, never `@autodocs`.
 - Prefer short, pure functions; avoid side effects and mutation in high-level logic (local mutation in hot inner loops is fine); no global variables.
 
 **Editing the docs.** `docs/ARCHITECTURE.md` is rendered on the site and is the spec — edit it with care:
 
-- Run the five-point check on every doc change: **Correct** (claims true and precise), **Self-contained** (every symbol introduced at first use), **Formatted** (math is rendered LaTeX, never Unicode-glyph or backtick; code identifiers always backticked), **Current** (matches the code's present state, and complete), **Cited** (author–year; full ref in `ARCHITECTURE.md` §14; never cite an inaccessible source — the gitignored notes stay private).
+- Run the six-point check on every doc change: **Correct** (claims true and precise), **Self-contained** (every symbol introduced at first use), **Formatted** (math is rendered LaTeX, never Unicode-glyph or backtick; code identifiers always backticked), **Current** (matches the code's present state, and complete — sweep both the identifiers *and the words*: a renamed field leaves "cutoff" and "frozen" behind in prose), **Notation** (the papers' symbols; no subscripts in identifiers), **Cited** (a linked title with journal, volume and pages; full ref in `ARCHITECTURE.md` §14; never cite an inaccessible source — the gitignored notes stay private).
 - A flagged defect is a *sample of a class* — fix the class across all doc surfaces, not just the line.
 - **Verify a doc edit by building** (`julia --project=docs docs/make.jl`), not by eyeballing the diff — the strict build is the source of truth for broken `@ref`s and undocumented exports.
 - Markdown tables must be top-level, never indented inside a list item (Documenter renders them as literal text otherwise).
@@ -102,3 +102,20 @@ Schemes: parcel → `RosenbrockW34` under `StepController` (`reltol = 1e-6`, `ab
 package's development — consult it for the intended physics and notation when designing or
 refactoring. The two papers cited in `docs/src/index.md` define the models and the notation this code
 mirrors.
+
+## Working agreements
+
+- Routine changes go straight to `master` and are pushed at once (the repo is solo and unprotected; a PR is for work that wants review). Every push is preceded by a green local suite (`julia --project=. -e 'using Pkg; Pkg.test()'`) and a clean strict docs build (`julia --project=docs docs/make.jl`); a change to the parcel's loop, scheme or kernels is benchmarked with `bench/parcel.jl` and the before/after quoted in the commit.
+- A commit that changes numerics states what moved and why in its message and in a decision-log entry; golden masters move only for a recorded change of scheme or physics, never as tolerated drift.
+- `inspiration/` is study material only: read it for the physics and the sibling packages' craft, never copy from it, never cite it.
+
+## Known weaknesses — self-guards
+
+Written from this package's own misses; each is a rule paired with the check that would have caught it.
+
+- **A representation change must sweep both directions of the conversion and every constructor call site**, not the old field name: decision 22 grepped `ln_r` and missed `PhaseSamples(log.(r_w), …)`, a live defect for two commits. Check: grep the *operation* (`log(`, `exp(`) and the *constructors* (`PhaseSamples(`, `ParcelState(`), then run a value-checking test — a `haskey` test proves nothing.
+- **Prose is a surface too.** Renaming an identifier leaves its words ("cutoff", "frozen", "bisect") on docstrings, `CLAUDE.md` and the spec. Check: grep the words, not just the name, before declaring the docs done.
+- **Measure before rewriting, and measure after.** Decision 23's cutoff removal first *cost* 20 parcel steps; the band-by-radius measurement found a kink the bisection had been hiding, and the fix made it 13 % faster. A benchmark number in a commit message is the check.
+- **`Int * π` is `Float64`.** Multiply π onto a value of the conditions' type, never onto an integer; the element-type test over `(Float32, Float64)` is the check.
+- **A rule without a check is a wish.** Every rule in §3 that this package once broke — no subscripts, no dead references, documented exports, a benchmark harness — was stated long before it was checked. When adding a rule, add its check in the same commit.
+- **A freeze guard at a trial stage is a kink.** A vanished-particle test inside a scheme's stage made the step controller creep to zero geometrically. A stage keeps the law through zero; the state freezes at zero.

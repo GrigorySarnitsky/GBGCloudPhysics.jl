@@ -1,21 +1,19 @@
 # StatisticalModels
-## Modules
 
-```@autodocs
-Modules = [GBGCloudPhysics.StatisticalModels]
-Order   = [:module]
+```@docs
+GBGCloudPhysics.StatisticalModels
 ```
 
-## Types
+## The Langevin rungs
 
-```@autodocs
-Modules = [GBGCloudPhysics.StatisticalModels]
-Order   = [:type]
+```@docs
+GBGCloudPhysics.StatisticalModels.StationaryLangevin
+GBGCloudPhysics.StatisticalModels.NonstationaryLangevin
 ```
 
-## Functions
+## Their solutions
 
-```@autodocs
-Modules = [GBGCloudPhysics.StatisticalModels]
-Order   = [:function]
+```@docs
+GBGCloudPhysics.StatisticalModels.StationaryLangevinSolution
+GBGCloudPhysics.StatisticalModels.NonstationaryLangevinSolution
 ```

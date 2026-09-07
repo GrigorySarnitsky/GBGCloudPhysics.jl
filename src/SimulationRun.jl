@@ -6,10 +6,11 @@ loop. The loop is **observation-first**: after every iteration, and once at the 
 the caller's callback reads the run (the state through `sim.state`, the deposited observables
 through `sim.cache`) and its return decides whether the run continues — stopping is the caller's
 decision on observables, never a run option; [`GlaciationCriterion`](@ref) is the packaged one,
-valid on every rung. The `simulate` methods of the rungs are sugar over this layer: a recording
+valid on every rung.
+
+The `simulate` methods of the rungs are sugar over this layer: a recording
 callback over the cache. The layer holds no physics; the numerics it does hold are the parcel's
 step-acceptance policy and the orchestration of its event location, both over `Propagator`'s verbs.
-See `docs/ARCHITECTURE.md` §9 and decision 19.
 
 - [`Simulation`](@ref) — assemble a run from a model and a `CloudSystem`, with defaults.
 - [`advance!`](@ref), [`run!`](@ref) — one iteration; observe and advance until the callback stops.
@@ -209,7 +210,14 @@ On the parcel it is the step control's next accepted step: the controller's prop
 rejected and shortened until its embedded error passes the tolerances, a phase's evaporation is
 located and landed on, the closing deposit is made, and the next proposal recorded —
 so one iteration may cost several attempts (ten thousand rejections in a row is an error: the
-tolerances are unreasonable). Pass `dt` to take that step as given — no error estimate, no
+tolerances are unreasonable).
+
+The arguments are:
+- `sim` — the [`Simulation`](@ref).
+- `dt` — a hand-fixed step [s]; `nothing` takes the run's own (the controller's proposal, or the fixed step).
+- `t_stop` — a time [s] the step is clipped not to pass.
+
+Pass `dt` to take that step as given — no error estimate, no
 controller memory touched (a convergence study) — and `t_stop` to clip the step so the run never
 advances past that time — the way a caller lands exactly on a time budget. A step that leaves a
 non-finite state is an error, raised after the closing deposit so the cache stands at the last
@@ -295,6 +303,11 @@ reads the state and the cached observables, records what it wants, and returns `
 or `false` to stop (any other return throws an `ArgumentError`). Only then does the next
 [`advance!`](@ref) run, with the keywords forwarded. A run of ``n`` iterations therefore observes
 ``n + 1`` instants, the last after the final iteration.
+
+The arguments are:
+- `callback` — the observation: called as `callback(sim)` after every iteration and once at the start, returning `true` to continue.
+- `sim` — the [`Simulation`](@ref).
+- `dt`, `t_stop` — forwarded to every [`advance!`](@ref); the run lands on `t_stop` and stops there.
 
 Stopping is the observation's decision on observables, never a run option: a time budget compares
 [`current_time`](@ref) against a target (pass the target as `t_stop`, and the run lands on it and
@@ -393,7 +406,13 @@ Solve the parcel model for `system` — [`Simulation`](@ref) assembled with thes
 or `:t_max` (run to `t_max` [s], landing on it exactly, any evaporation on the way located
 and that phase left at zero). Every accepted step is recorded. Returns a
 [`ParcelSolution`](@ref GBGCloudPhysics.ParcelModels.ParcelSolution).
-"""
+
+
+The arguments are:
+- `system` — the [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem).
+- `stop_condition` — `:glaciation` (stop when the droplets vanish) or `:t_max` (run to `t_max`).
+- `t_max` — the time budget [s].
+- `scheme`, `reltol`, `abstol` — the parcel's scheme and tolerances, as for [`Simulation`](@ref)."""
 function simulate(model::ParcelModel, system::CloudSystem; stop_condition = :glaciation, t_max = 1e6,
                   scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
   stop_condition in (:glaciation, :t_max) ||
@@ -460,7 +479,13 @@ Solve the Stationary Langevin Model for `system` — [`Simulation`](@ref) assemb
 of `dt_save`, itself a multiple of `dt`), a snapshot stored every `dt_save` [s], the initial
 instant included. Returns a
 [`StationaryLangevinSolution`](@ref GBGCloudPhysics.StatisticalModels.StationaryLangevinSolution).
-"""
+
+
+The arguments are:
+- `model` — the [`StationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.StationaryLangevin) rung: ensemble sizes and turbulence parameters.
+- `system` — the [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem).
+- `t_max`, `dt`, `dt_save` — the run's length, its fixed step, and the storage cadence [s].
+- `scheme`, `rng` — the Langevin scheme and the random stream."""
 function simulate(model::StationaryLangevin, system::CloudSystem;
                   t_max, dt, dt_save, scheme::AbstractIntegrator = ExponentialHeun(),
                   rng::AbstractRNG = default_rng())
@@ -484,7 +509,14 @@ end
 Solve the Nonstationary Langevin Model for `system` — as the stationary form, with
 `fast_condensation_model` selecting the linear closure over the kernel-density one. Returns a
 [`NonstationaryLangevinSolution`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevinSolution).
-"""
+
+
+The arguments are:
+- `model` — the [`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin) rung.
+- `system` — the [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem).
+- `t_max`, `dt`, `dt_save` — the run's length, its fixed step, and the storage cadence [s].
+- `fast_condensation_model` — the linear closure in place of the kernel-density one.
+- `scheme`, `rng` — the Langevin scheme and the random stream."""
 function simulate(model::NonstationaryLangevin, system::CloudSystem;
                   t_max, dt, dt_save, fast_condensation_model = false,
                   scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())

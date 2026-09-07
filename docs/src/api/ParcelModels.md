@@ -1,21 +1,12 @@
 # ParcelModels
-## Modules
 
-```@autodocs
-Modules = [GBGCloudPhysics.ParcelModels]
-Order   = [:module]
+```@docs
+GBGCloudPhysics.ParcelModels
 ```
 
-## Types
+## The parcel rung
 
-```@autodocs
-Modules = [GBGCloudPhysics.ParcelModels]
-Order   = [:type]
-```
-
-## Functions
-
-```@autodocs
-Modules = [GBGCloudPhysics.ParcelModels]
-Order   = [:function]
+```@docs
+GBGCloudPhysics.ParcelModels.ParcelModel
+GBGCloudPhysics.ParcelModels.ParcelSolution
 ```

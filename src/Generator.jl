@@ -24,7 +24,7 @@ parameters) behind a small verb protocol a scheme consumes:
 
 A scheme does only stage arithmetic over these verbs and never assembles the physics itself; the
 verbs read the state through the `State` records and the mean supersaturations through
-`Observables`. See `docs/ARCHITECTURE.md` §9.
+`Observables`.
 """
 module Generator
 
@@ -134,6 +134,11 @@ Each phase's rate is its edge's `rate_scale` times the constitutive
 variable it is written in — and is zero for a phase that has evaporated or sublimated completely
 (``r = 0``). Returns the named tuple `(; droplets, ice)` of the two rates.
 
+The arguments are:
+- `generator` — the [`ParcelGenerator`](@ref).
+- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) the growth is evaluated at.
+- `t` — the time [s], for the reconstruction of the means.
+
 This is the variable every scheme advances the growth in and the derivative the parcel solution
 interpolates with; ``\\mathrm{d}r/\\mathrm{d}t = (\\mathrm{d}r^2/\\mathrm{d}t)/(2r)`` is never formed,
 being singular where a particle vanishes.
@@ -176,7 +181,15 @@ The growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] at a **trial stage** of a s
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) whose radii may have been clipped to zero
 from a negative ``r^2`` the stage proposed — at the stage's time `t` [s], for the step that began
 at `start`, for the [`ParcelGenerator`](@ref) `generator`; the parcel-mean supersaturations are
-reconstructed at the stage. A phase that is
+reconstructed at the stage.
+
+The arguments are:
+- `generator` — the [`ParcelGenerator`](@ref).
+- `stage` — the trial [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState), radii clipped to zero where the stage overshot.
+- `start` — the state the step began at; a phase present there keeps its law through the stage.
+- `t` — the stage's time [s].
+
+A phase that is
 present at the start of the step keeps its law through the stage even where the stage has
 overshot zero: this is the linear continuation of ``r^2(t)`` past the crossing that lets a scheme
 locate the evaporation as a transversal event, with no kink inside the step. A phase already
@@ -202,6 +215,11 @@ supersaturations are reconstructed here.
 Returns the named tuple `(; ww, wi, iw, ii, dt_w, dt_i)`: the four entries
 ``\\partial f_\\phi / \\partial r_\\psi^2`` and the two ``\\partial f_\\phi / \\partial t``.
 
+The arguments are:
+- `generator` — the [`ParcelGenerator`](@ref).
+- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState).
+- `t` — the time [s].
+
 The coupling runs through the reconstructed supersaturation: with
 ``f_\\phi = k_\\phi\\, g_\\phi(s_\\phi, r_\\phi)`` and ``\\langle s_\\text{w} \\rangle`` a function of
 both cubed radii and of ``t`` (the updraft forcing),
@@ -224,7 +242,7 @@ In this variable the bare law's diagonal entry is exactly minus the phase relaxa
 ``\\partial f_\\text{w} / \\partial r_\\text{w}^2 = -4\\pi (\\rho_\\text{w}/\\rho_0) A_{2,\\text{w}} A_{3,\\text{w}} n_\\text{w} r_\\text{w} = -1/\\tau_\\text{phase}``,
 of order ``10^{-2}\\,\\text{s}^{-1}`` and *decreasing* as a droplet shrinks — the growth carries no
 stiffness of its own. The evaporation stiffness the retired log-radius formulation had to be
-implicit about was an artefact of that coordinate (`docs/ARCHITECTURE.md` decision 22); the
+implicit about was an artefact of that coordinate; the
 linearly-implicit treatment is kept for the genuine stiffness the Kelvin term brings near
 activation.
 """
@@ -268,7 +286,9 @@ droplets and the ice are folded into one `Histogram1D` each over a common box (t
 each; the marginal densities and the conditional mean radii are then read out post hoc at the
 normal-reference bandwidth of each summary (local-linear in the fluctuation), on a grid of
 `query_points` points spanning the box, and the rates are tabulated there for linear
-interpolation to the particles. The estimate at a
+interpolation to the particles.
+
+The estimate at a
 stage state is a [`KDEConditionalRates`](@ref), which carries the summaries — so any further
 readout, a standard error included, is one GBGStreamingStatistics call away.
 
@@ -307,15 +327,14 @@ estimate at a stage state is a [`LinearConditionalRates`](@ref).
 struct ConditionalRatesLinear end
 
 """
-    LangevinGenerator(system, closure, r_w, r_i; turbulence...)
+    LangevinGenerator(system, closure, r_w, r_i; σ_s_w, τ_s_w, τ_ε_s_w = nothing)
 
 A Langevin rung's generator: `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem))
 compiled for a sampled ensemble whose initial droplet and ice radii are the vectors `r_w`, `r_i`
 [m] — they fix the conserved invariant ``s_{\\text{w},\\text{inv}}`` — under the fluctuation
 `closure` ([`StationaryFluctuations`](@ref), [`ConditionalRatesKDE`](@ref) or
-[`ConditionalRatesLinear`](@ref)). The keyword `turbulence` parameters (``\\sigma_{s_\\text{w}}``,
-``\\tau_{s_\\text{w}}`` and, for the nonstationary rung, ``\\tau_{\\varepsilon_{s_\\text{w}}}``) are
-merged into the compiled `conditions`, which the Langevin solutions expose as their `parameters`.
+[`ConditionalRatesLinear`](@ref)). The turbulence parameters — the keywords `σ_s_w`, `τ_s_w` and, for the nonstationary rung,
+`τ_ε_s_w` — are converted to the run's element type and merged into the compiled `conditions`, which the Langevin solutions expose as their `parameters`.
 """
 struct LangevinGenerator{P, C}
   conditions :: P
@@ -343,6 +362,12 @@ each at the supersaturation it sees — the parcel means `s_w`, `s_i` plus its o
 The shared constitutive law of `Processes` is broadcast over each population, scaled by its edge's
 `rate_scale`, and is zero for a particle that has evaporated or sublimated completely (``r = 0``).
 Returns `dstate`.
+
+The arguments are:
+- `dstate` — the [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState) of registers written into (its radius slots).
+- `generator` — the [`LangevinGenerator`](@ref).
+- `state` — the ensemble the rates are evaluated at.
+- `s_w`, `s_i` — the parcel-mean supersaturations over water and ice at that state.
 
 The rate is written in ``r^2``, the variable the Langevin schemes advance the growth in and the one
 the law is linear in; it is what the cache deposits as `growth_rates(cache)`. This is the growth
@@ -399,6 +424,12 @@ supersaturations are reconstructed from `state` at `t` and the closure is estima
 ensemble **here**, once, and used for both; a scheme hands in a stage and its time and can never
 pair them with means from another stage.
 
+The arguments are:
+- `dstate` — the registers written into: radius slots for the growth, fluctuation slots for the sink (present iff the rung carries tracers).
+- `generator` — the [`LangevinGenerator`](@ref).
+- `state` — the stage state.
+- `t` — the stage's time [s].
+
 Returns the named tuple `(; mean_s_w, mean_s_i, mean_r_w_cubed, mean_r_i_cubed, closure)` — the
 reconstruction the deposit stores as the instant's numbers, and the closure estimate for its slot
 (`nothing` on the stationary rung). `dstate` must not alias `state`.
@@ -425,6 +456,11 @@ matching Gaussian increment. A scheme applies
 ``s \\leftarrow \\texttt{decay}\\,(s + \\Delta t\\, G) + \\texttt{noise}\\,\\xi`` with
 ``\\xi \\sim \\mathcal{N}(0, 1)`` and computes nothing about the transition itself.
 
+The arguments are:
+- `generator` — the [`LangevinGenerator`](@ref).
+- `tracer_variance` — the deposited ``\\langle s_\\text{w}'^2 \\rangle``, or `nothing` on the stationary rung.
+- `dt` — the step [s], in the run's element type.
+
 The increment's scale is fixed by the variance the transition must carry across the step:
 
 - under [`StationaryFluctuations`](@ref), ``\\texttt{noise}^2 = \\sigma_{s_\\text{w}}^2 (1 - \\texttt{decay}^2)``
@@ -437,7 +473,7 @@ The increment's scale is fixed by the variance the transition must carry across 
   without particles) **exact for any step**. Freezing the continuous-time amplitude
   [`noise_amplitude`](@ref) over the step instead — ``\\texttt{noise}^2 = b^2 (\\texttt{decay}^2 - 1)/(2\\lambda)``
   — is first order: the variance drifts by ``2 T \\Delta t / (\\tau_{s_\\text{w}} \\tau_{\\varepsilon_{s_\\text{w}}})``
-  over a run of length ``T`` (measured, and derived; `docs/ARCHITECTURE.md` decision 29). The two
+  over a run of length ``T`` (measured, and derived). The two
   scales agree to first order in ``\\Delta t``.
 
 The conditional-rate sink ``G`` is not part of the transition; the scheme integrates it explicitly.
@@ -471,6 +507,12 @@ growth rates, and under a nonstationary closure the tracer variance, the closure
 per-particle drift — write them into the [`EnsembleCache`](@ref) `cache`'s slots, and record each at
 the current epoch. Every recovery is work the next step's first stage would have done anyway, so
 closing the iteration costs nothing beyond the last one of a run.
+
+The arguments are:
+- `cache` — the [`EnsembleCache`](@ref GBGCloudPhysics.Cache.EnsembleCache) or [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache) written into.
+- `state` — the state just produced.
+- `generator` — the rung's generator.
+- `t` — the time [s] the state stands at.
 
 The `Simulation` of a run makes the seeding deposit at construction and the closing deposit after
 every step; a hand-run loop calls this after each `step!`, and after any out-of-band mutation it
@@ -610,7 +652,12 @@ supersaturations `s_w`, `s_i`: a [`KDEConditionalRates`](@ref) under
 [`ConditionalRatesLinear`](@ref), and `nothing` under [`StationaryFluctuations`](@ref), whose
 fluctuations carry no sink. A scheme calls this at every stage state; the closing deposit stores
 the estimate at the new instant in the cache.
-"""
+
+
+The arguments are:
+- `generator` — the [`LangevinGenerator`](@ref), whose closure type selects the estimator.
+- `state` — the ensemble the estimate is drawn from.
+- `s_w`, `s_i` — the parcel-mean supersaturations at that state."""
 function estimate_closure end
 
 estimate_closure(::LangevinGenerator{<:Any, StationaryFluctuations}, x::EnsembleState, s_w, s_i) = nothing
@@ -660,7 +707,13 @@ tracer of `state` (an [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState
 [`estimate_closure`](@ref). The linear relaxation is **not** included — a scheme advances it exactly
 through [`relaxation_rate`](@ref). Under [`StationaryFluctuations`](@ref) there is no sink and this
 does nothing. Returns `dstate`.
-"""
+
+
+The arguments are:
+- `dstate` — the registers written into (the fluctuation slots).
+- `generator` — the [`LangevinGenerator`](@ref).
+- `state` — the ensemble whose fluctuations the sink is evaluated at.
+- `closure` — the estimate [`estimate_closure`](@ref) returned for that state."""
 function fluctuation_sink! end
 
 fluctuation_sink!(d::EnsembleState, ::LangevinGenerator{<:Any, StationaryFluctuations}, x::EnsembleState, closure) = d

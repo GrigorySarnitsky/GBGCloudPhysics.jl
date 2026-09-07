@@ -1,9 +1,16 @@
 """
+    Observables
+
 The measured functions of the state. Today: the parcel-mean supersaturations, which are
 *reconstructed* from the conserved invariant rather than integrated — the elimination every 0-D
-rung rests on (`docs/ARCHITECTURE.md` §2, §9). Each observable is a pure function of a `State`
+rung rests on. Each observable is a pure function of a `State`
 record and the rung's compiled conditions; the generator reads them at every stage and the
 solution objects at every stored instant.
+
+- [`mean_s_w`](@ref) — the parcel-mean supersaturation over water, reconstructed from the invariant.
+- [`mean_s_i`](@ref) — the one over ice, from it.
+- [`mean_cubed_radius`](@ref) — ⟨r³⟩ of a phase.
+- [`mean_s_w_from_cubed_radii`](@ref) — the reconstruction from already-reduced ⟨r³⟩ values.
 """
 module Observables
 
@@ -26,6 +33,11 @@ mean_cubed_radius(r::AbstractVector) = mapreduce(x -> x^3, +, r) / length(r)
 
 The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` at time `t` [s],
 reconstructed from the conserved invariant ``s_{\\text{w},\\text{inv}}`` in `conditions`:
+
+The arguments are:
+- `state` — a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState).
+- `t` — the time [s]; the run's clock, cast to the conditions' element type here.
+- `conditions` — the rung's compiled parameter set, carrying the invariant.
 
 ```math
 \\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g u_\\text{vert} t
@@ -53,7 +65,12 @@ The reconstruction of [`mean_s_w`](@ref) from the already-reduced mean cubed rad
 uses, having formed the two reductions once for its own slots. `t` is the run's clock (`Float64`
 on every rung); it enters the physics in the conditions' element type here — the one place time
 meets a state quantity — so a `Float32` run stays `Float32`.
-"""
+
+
+The arguments are:
+- `r_w_cubed`, `r_i_cubed` — the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle`` [m³].
+- `t` — the time [s].
+- `conditions` — the rung's compiled parameter set."""
 mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * oftype(p.A_1, t)
   - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * r_w_cubed
   - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * r_i_cubed)

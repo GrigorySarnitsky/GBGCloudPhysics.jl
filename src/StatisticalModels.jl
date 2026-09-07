@@ -1,10 +1,17 @@
 """
+    StatisticalModels
+
 Statistical (Langevin) model rungs. The Stationary and Nonstationary Langevin Models realize a
 `CloudSystem` as a population of Lagrangian particles whose supersaturation along each trajectory
 follows a Langevin equation; the particle radii grow by the shared constitutive law. This module
 holds the rungs' model and solution types; the run — the ensemble sampled, advanced with a
 `Propagator` scheme, recorded at the storage cadence — is the run layer's (`SimulationRun`),
-reached through `simulate(model, system)` or a `Simulation`. See `docs/ARCHITECTURE.md` §9.
+reached through `simulate(model, system)` or a `Simulation`.
+
+- [`StationaryLangevin`](@ref) — the SLM rung.
+- [`NonstationaryLangevin`](@ref) — the nSLM rung.
+- [`StationaryLangevinSolution`](@ref) — the SLM's recorded, callable solution.
+- [`NonstationaryLangevinSolution`](@ref) — the nSLM's.
 """
 module StatisticalModels
 
@@ -49,7 +56,7 @@ radii and the concentrations ``n_\\text{w}``, ``n_\\text{i}`` (from the [`CloudS
 the model equations; ``N_\\text{w}`` and ``N_\\text{i}`` only set how well the droplet and ice size
 distributions are sampled.
 
-# Example
+# Examples
 
 ```julia
 using GBGCloudPhysics
@@ -251,7 +258,7 @@ particles without a condensed phase that track the parcel's supersaturation fiel
 As for the SLM, ``N_\\text{w}``, ``N_\\text{i}`` and ``N`` only control sampling quality, not the
 physical particle numbers, which enter through the concentrations ``n_\\text{w}``, ``n_\\text{i}``.
 
-# Example
+# Examples
 
 ```julia
 using GBGCloudPhysics

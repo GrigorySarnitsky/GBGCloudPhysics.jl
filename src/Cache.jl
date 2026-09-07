@@ -5,8 +5,7 @@ contract of a run rather than a speed-up: the state holds only what is integrate
 component computes for another is deposited into a dated **slot** at the iteration's end, from the
 state just produced; a slot *is* the register its producer computed it in; nothing is ever
 recomputed on a read — a read either finds the deposited value or throws; and the contents are
-derived from the scheme's schedule, so they follow the solver options. See `docs/ARCHITECTURE.md`
-§9 and decision 16.
+derived from the scheme's schedule, so they follow the solver options.
 
 - [`EnsembleCache`](@ref) — the cache of a Langevin rung: the slots, their epochs, and the counter.
 - [`ParcelCache`](@ref) — the cache of the parcel rung: the means, the growth rates, and the
@@ -72,6 +71,10 @@ generator's closure estimate has (`closure_slot(generator, state)` in `Generator
 one), or `nothing` on the stationary rung — it fixes the slot's type and is never read. The run
 seeds the cache with `deposit!(cache, state, generator, t)` (in `Generator`) right after
 construction; a read before that throws "never deposited".
+
+The arguments are:
+- `state` — the [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState) the slots are sized from.
+- `closure` — the prototype that types the closure slot, or `nothing`.
 
 The contents are derived from the schedule, not declared. An observable is cached exactly when it is
 a function of the state at one instant, some component of the iteration computes it anyway, it is

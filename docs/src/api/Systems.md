@@ -1,21 +1,30 @@
 # Systems
-## Modules
 
-```@autodocs
-Modules = [GBGCloudPhysics.Systems]
-Order   = [:module]
+```@docs
+GBGCloudPhysics.Systems
 ```
 
-## Types
+## The scenario
 
-```@autodocs
-Modules = [GBGCloudPhysics.Systems]
-Order   = [:type]
+```@docs
+GBGCloudPhysics.Systems.ReferenceState
+GBGCloudPhysics.Systems.CloudSystem
+GBGCloudPhysics.Systems.element_type
+GBGCloudPhysics.Systems.simulate
 ```
 
-## Functions
+## Phases
 
-```@autodocs
-Modules = [GBGCloudPhysics.Systems]
-Order   = [:function]
+```@docs
+GBGCloudPhysics.Systems.Phase
+GBGCloudPhysics.Systems.GasPhase
+GBGCloudPhysics.Systems.CondensedPhase
+```
+
+## Processes (the edges)
+
+```@docs
+GBGCloudPhysics.Systems.Process
+GBGCloudPhysics.Systems.Condensation
+GBGCloudPhysics.Systems.Deposition
 ```

@@ -165,6 +165,26 @@ implements — **these docstrings are the published API reference**. Across docs
 the full reference lives once in §14. **Never cite an inaccessible source** — our gitignored notes and
 any unpublished result stay private and out of every committed surface.
 
+**Docstrings are the published API reference, and they follow one template** (GBGIsotropicTurbulence's,
+adopted in decision 30; the build checks what it can):
+
+- the first line is the signature, indented; the first paragraph says *what* and *how to call*,
+  never how it is implemented; a mutator without a return arrow ends with "Returns x.";
+- a function documenting three or more arguments, or any keyword, lists them under
+  "The arguments are:" after the lead paragraph;
+- **no dead references on the user-facing surface**: no `§n`, no "decision n", no repo path — a
+  docstring is read at the REPL, where those point at nothing; pointers into this document belong
+  in `#` comments. `docs/make.jl` refuses a docstring that carries one;
+- a paragraph stays under 120 words; a citation is a linked *title* with journal, volume and pages,
+  not a DOI as link text; the examples section is `# Examples`;
+- every exported name is documented (`checkdocs = :exports` fails the build otherwise) and the API
+  pages are hand-written `@docs` lists, never `@autodocs` — a page says what it presents;
+- a module docstring is its name as the signature, an identity paragraph, and a linked contents list.
+
+Two IT pages this package does not have yet — a notation glossary and a validation page against an
+external code — are deferred, not omitted by oversight: the notation is the papers', and there is
+no second implementation of the Langevin models to validate against.
+
 ## 4. Module layout
 
 The package is one dependency chain; each module depends only on those above it in this table.
@@ -599,47 +619,47 @@ the fixed phases become first-class (§5).
 
 ## 13. Decision log
 
-*Chronological, append-only. Later entries supersede earlier "deferred" notes rather than contradicting
-them.*
+*Chronological, append-only, each entry dated (year-month) from its commit. Later entries supersede earlier
+"deferred" notes rather than contradicting them — a superseded claim gets a bracketed note, never a rewrite.*
 
-1. **Two-axis architecture.** `System` (representation-independent physical scenario) vs `Model` (a rung
+1. **Two-axis architecture.** *(2026-06)* `System` (representation-independent physical scenario) vs `Model` (a rung
    — one level of description — of the model ladder), over a shared representation-independent
    constitutive core. Rationale: keeps physics and level of description independent; O(processes) +
    O(models), not their product. (§2)
-2. **Composable processes via `Nothing`-dispatch.** Each effect is a type; its absence is a type,
+2. **Composable processes via `Nothing`-dispatch.** *(2026-06)* Each effect is a type; its absence is a type,
    compiled to zero cost. Growth is written through mass and capacitance, the sphere being the $C = r$
    case. (§6)
-3. **State as an interface.** Laws query the air and particle state; they never assume a concrete shape.
+3. **State as an interface.** *(2026-06)* Laws query the air and particle state; they never assume a concrete shape.
    The air has swappable representations (single supersaturation now; vapor-and-temperature later). (§7)
-4. **SoA, population-typed; no per-droplet structs.** State shape is rung-dependent; the DNS rung uses
+4. **SoA, population-typed; no per-droplet structs.** *(2026-06)* State shape is rung-dependent; the DNS rung uses
    GBGPeriodicFields' `PointSet`/`PointValues`. (§8)
-5. **Parameter locality.** A law type marks the active terms (per population); the parameters may be
+5. **Parameter locality.** *(2026-06)* A law type marks the active terms (per population); the parameters may be
    per-particle attributes. Heterogeneous nuclei → per-particle $\kappa$ and $r_\mathrm{dry}$; distinct
    aerosol modes → separate populations; a different equilibrium *form* → an `EquilibriumModel` type.
    (§7)
-6. **Wide interfaces, narrow implementations; the two-implementations rule.** No premature generality;
+6. **Wide interfaces, narrow implementations; the two-implementations rule.** *(2026-06)* No premature generality;
    water and ice stay explicit. (§9, §12)
-7. **Borrow GBGPeriodicFields' craft, not its abstraction axis.** This is a physics consumer; the
+7. **Borrow GBGPeriodicFields' craft, not its abstraction axis.** *(2026-06)* This is a physics consumer; the
    particle–field vapor exchange is the interpolate/anterpolate pair. (§11)
-8. **ModelingToolkit rejected as the core.** A symbolic equation-DSL spans only the 0-D rungs — DNS/LES
+8. **ModelingToolkit rejected as the core.** *(2026-06)* A symbolic equation-DSL spans only the 0-D rungs — DNS/LES
    are a PDE plus particles on GBGPeriodicFields, not a symbolic ODE system — and what we share across
    rungs is a per-particle constitutive law, not a symbolic equation graph. Plain typed structs, multiple
    dispatch, and the SciML *problem* interface instead. *(The SciML half is superseded: decisions
    15–19 replaced the solvers by the package's own schemes; the rejection of a symbolic DSL stands.)*
-9. **Element type is parametric (`Float32` / `Float64`).** State and laws are generic in
+9. **Element type is parametric (`Float32` / `Float64`).** *(2026-06)* State and laws are generic in
    `T <: AbstractFloat`, chosen per run and preserved end to end — single precision for GPU throughput,
    double for reference accuracy; no mixing within a run; element-type preservation is a tested
    invariant. (§6, §8)
-10. **Evaluation pipeline: compile → integrate → observe.** 0-D rungs delegate to SciML; DNS/LES use a
+10. **Evaluation pipeline: compile → integrate → observe.** *(2026-06)* 0-D rungs delegate to SciML; DNS/LES use a
     bespoke pseudospectral loop on GBGPeriodicFields, *not* forced through SciML's vector-state
     integrator. The rungs share only the `simulate` verb and the observer interface. (§9) *(Superseded
     by decisions 15–19: every rung now runs on the package's own schemes under one run layer, and
     the three stages are the `Generator`, `Propagator` and `SimulationRun` modules.)*
-11. **Output via observers; statistics in a separate module (deferred).** Output is a set of declared
+11. **Output via observers; statistics in a separate module (deferred).** *(2026-06)* Output is a set of declared
     reductions accumulated during the run; the same observer runs on every rung (comparable cross-model
     outputs). The diagnostics catalogue and any advanced statistics live in a separate module, specified
     later. (§9)
-12. **Explicit vapor phase + Damköhler knobs.** The `System` carries an explicit `GasPhase` component
+12. **Explicit vapor phase + Damköhler knobs.** *(2026-06)* The `System` carries an explicit `GasPhase` component
     (the vapor phase: initial supersaturation `s_w` and updraft forcing `u_vert`), restoring symmetry
     with the `CondensedPhase`s and giving the supersaturation equation a declarative home — `GasPhase`
     is a continuum field, *not* a `CondensedPhase`. Two dimensionless similarity knobs tune the Damköhler
@@ -648,7 +668,7 @@ them.*
     model; together they let one study larger systems / higher-Damköhler regimes otherwise out of
     computational reach. (Both knobs were later co-located on the condensation/deposition process as
     `rate_scale` / `sink_scale` — decision 13.) (§2, §7)
-13. **The System is an open reaction network; processes become first-class.** A
+13. **The System is an open reaction network; processes become first-class.** *(2026-06)* A
     `CloudSystem` is a graph — `Phase` nodes (the carrier `GasPhase`; the `CondensedPhase`s) joined by
     `Process` edges (`Condensation`, `Deposition`; later `Freezing` / `Melting` / `Riming`) that move
     conserved water with a fixed stoichiometry, so **mass conservation is structural**. We adopt applied
@@ -663,7 +683,7 @@ them.*
     Implementation is incremental — the `Phase` / `processes` data model first (0-D `compile` still
     hardcoded), then the type-stable reduction over the process tuple when a third process needs it.
     (§5, §8)
-14. **Phases named by thermodynamic role: `GasPhase` / `CondensedPhase`.** The carrier is `GasPhase`
+14. **Phases named by thermodynamic role: `GasPhase` / `CondensedPhase`.** *(2026-06)* The carrier is `GasPhase`
     (the vapor); droplets and ice are `CondensedPhase`s — the native mixed-phase carving (gas vs
     condensed), self-documenting and same-register, superseding the earlier `Air` / `Population`. The
     condensed phases share one concrete `CondensedPhase` type today (droplets and ice differ only by
@@ -672,7 +692,7 @@ them.*
     two-implementations rule), hosting the shared particle-population interface (concentration,
     sampling, the supersaturation-sink contribution). `GasPhase` stays a one-off concrete type — there
     is only ever one carrier. (§5, §7)
-15. **Re-carve the numerics on GBGIsotropicTurbulence's pattern and retire the SciML solvers.** The
+15. **Re-carve the numerics on GBGIsotropicTurbulence's pattern and retire the SciML solvers.** *(2026-09)* The
     sibling package GBGIsotropicTurbulence (IT) — thin fixed physics over rich, interchangeable numerics,
     the inverse of this package's rich physics over a thin numerical core — carries a numerics discipline
     worth having here too: the Mori–Zwanzig roles **State** (a bare record, every operation external),
@@ -706,7 +726,7 @@ them.*
     behind the decision, with the module map and the integrator designs, is
     `inspiration/IT-architecture-study.md` (gitignored). (§4, §9, §10)
 
-16. **The observables cache is adopted, and it enters with the propagator (stage 2).** IT's
+16. **The observables cache is adopted, and it enters with the propagator (stage 2).** *(2026-09)* IT's
     `ObservablesCache` is not a memoization for speed — by construction it adds nothing to what an
     iteration computes, moves, or stores — but the run's **data-flow contract**: the state holds only
     what is integrated; every value one component computes for another is deposited into a dated
@@ -836,7 +856,7 @@ them.*
     the approaching ones diverge), so an ensemble step governed by its fastest particle is not
     meaningful and a fixed `dt` chosen by the user stays — and a spin-up criterion, the parcel
     having no stationary state to detect. (§4, §9)
-20. **The docs sweep closes decision 15 (stage 5).** Every surface was swept for the retired
+20. **The docs sweep closes decision 15 (stage 5).** *(2026-09)* Every surface was swept for the retired
     vocabulary and re-read whole: the status, §2's invariant (the bitwise claim now stated for what
     it covers — the knobs — with the schemes' agreement stated for what it is), §9 rewritten as one
     piece from the run layer down, §10's coverage contract extended to schemes (an order test in a
@@ -884,7 +904,7 @@ them.*
     wants a different trade. `KernelDensity` leaves the dependencies: the package depends on
     `GBGStreamingStatistics`, `Random` and `Statistics`. Roadmap item 0 is closed. (§4, §9, §12)
 
-22. **The state becomes the radius; the schemes step in $r^2$.** The state records held $\ln r$ and
+22. **The state becomes the radius; the schemes step in $r^2$.** *(2026-09)* The state records held $\ln r$ and
     every rung exponentiated it — the constitutive core, the observables and the closure estimators
     all speak $r$, so the state was the only layer in a different variable, and each crossing of
     that boundary cost a transcendental. Worse, the coordinate *manufactured* the stiffness the
@@ -956,7 +976,7 @@ them.*
     $\Delta t = 50\,\mathrm{s}$. It is exact, environment-robust and unit-free, a sharper regression
     net than the values it replaces. (§2, §8, §9, §10)
 
-23. **The cutoff radius $r_\mathrm{min}$ is removed; a particle evaporates to exactly zero.**
+23. **The cutoff radius $r_\mathrm{min}$ is removed; a particle evaporates to exactly zero.** *(2026-09)*
     $r_\mathrm{min} = 10^{-8}\,\mathrm{m}$ entered as a numerical artefact of the log-radius state —
     $\ln 0$ is undefined — and decision 22 removed the coordinate but kept the guard. In $r^2$
     nothing is singular at $r = 0$: the bare law's rate $2 A_3 s$ does not depend on the radius, the
@@ -1007,7 +1027,7 @@ them.*
     and the dry core — never by a numerical length: $r_\mathrm{min}$ must not come back under a new
     name. (§2, §5, §9, §12)
 
-24. **The cache moves below the generator; `deposit!` moves to the producer.** IT's `Cache` is
+24. **The cache moves below the generator; `deposit!` moves to the producer.** *(2026-09)* IT's `Cache` is
     dated storage that imports nothing above `Observables`; the verb that fills it, `deposit!`,
     lives with the producer (`Propagator`, since it needs the scheme's scratch); the constructor
     allocates slots at "never deposited" and `Simulation` seeds. CP's `Cache` had `using`ed
@@ -1048,7 +1068,7 @@ them.*
     itself at its later stages (audit theme T2), which the whole-RHS protocol will absorb next.
     (§4, §9)
 
-25. **The whole-right-hand-side protocol: a scheme hands in a state and a time, never a mean.**
+25. **The whole-right-hand-side protocol: a scheme hands in a state and a time, never a mean.** *(2026-09)*
     IT's decision 31 — "both schemes now contain no physics: no viscosity, no forcing calls, no
     conditions" — exists because a scheme that assembles the right-hand side from parts can pair a
     stage with the wrong intermediate, which is how IT's decision-29 bug silently dropped an order.
@@ -1089,7 +1109,7 @@ them.*
     class is now unrepresentable in the same sense as IT's: a stage's `t` and its state enter one
     verb together. (§4, §9)
 
-26. **The event location moves beside the step and lands on the closed-form crossing.** The
+26. **The event location moves beside the step and lands on the closed-form crossing.** *(2026-09)* The
     parcel's crossing of complete evaporation was found by bisecting the step length — up to sixty-four
     Rosenbrock steps per crossing, about forty in practice — from `_crosses` / `_land_on_crossing`
     homed in `ParcelModels`, a module whose docstring said "types", which had to import
@@ -1125,7 +1145,7 @@ them.*
     $t^{*} = r_0^2 / (2 A_3 \lvert s \rvert)$, and both `land_on_crossing` on one step and the
     glaciation run reproduce it to $10^{-12}$. (§4, §9, §12)
 
-27. **The element-type invariant is made true, and tested.** §2 and §8 asserted that a run is
+27. **The element-type invariant is made true, and tested.** *(2026-09)* §2 and §8 asserted that a run is
     `Float32` or `Float64` throughout and that this was tested; the fidelity audit found it neither
     held nor tested above `growth_rate` (R-A, H4, C16): `thermodynamic_parameters` returned `Float64`
     constants whatever the reference state, the ensemble was sampled with `randn` in `Float64` beside
@@ -1155,7 +1175,7 @@ them.*
     (`SimulationDomain`'s role) carrying the storage backend as well as `T`; the reference state is
     that frame's element-type half until then. (§2, §8)
 
-28. **The hygiene pass: guards IT has, stale surfaces, and three run-layer semantics.** The
+28. **The hygiene pass: guards IT has, stale surfaces, and three run-layer semantics.** *(2026-09)* The
     fidelity audit's themes T7, T9 and T10, closed together (2026-09-07).
 
     *Stale surfaces (T7).* Decision 16 advertised three things never built — a cached growth-rate
@@ -1244,26 +1264,60 @@ them.*
     move at the $10^{-4}$ level, as the first-order agreement predicts); every other oracle is
     untouched. (§9)
 
+30. **Documentation craft, adopted from GBGIsotropicTurbulence with its checks.** *(2026-09)* The
+    fidelity audit's T8 and T13. The findings were a list of habits IT has and this package had not
+    adopted, and the one it had stated and broken — 37 identifiers with subscripts against its own
+    §3 rule.
+
+    *Code level (`fc08786`).* File names match module names (`ParcelModels.jl`,
+    `StatisticalModels.jl`); the umbrella exports the whole hand-run protocol, as IT does, all but
+    `Thermodynamics`' constants; the pure parcel step is `propose` (it shadowed `Base.step`); the
+    subscripted identifiers are gone (`dr²dt`, `∂s_growth_rate`, `f1`, `d0`, …); every test file is
+    a module of its own and standalone-runnable, with its own `SKIP_GOLDEN`; `bench/parcel.jl` is
+    the benchmark harness the definition of done had no harness for.
+
+    *Docs level.* Every docstring follows IT's template — signature line, what-not-how, "The
+    arguments are:" for three or more arguments (28 docstrings gained one), `# Examples`, a
+    120-word paragraph cap (five split), citations as linked titles with journal, volume and pages
+    (all nine converted, §14's incomplete entries completed) — and **no dead references** on the
+    user-facing surface: seventeen docstring lines cited `§n` or "decision n", which read as
+    nothing at the REPL; they are gone, the pointers moved to `#` comments where they earn their
+    place, and `docs/make.jl` now refuses a docstring that carries one (`lint_dead_references`),
+    lists every module, and sets `checkdocs = :exports` — the strictness `CLAUDE.md` claimed was
+    now pinned in the file. The five `@autodocs` API pages are hand-written `@docs` lists and the
+    umbrella page carries an `@index`; every module docstring has its signature line and a linked
+    contents list; the umbrella docstring is an identity paragraph rather than "our very own
+    package". The decision log is dated from its commits. §3 states the template and its checks
+    together, IT's rule-plus-check pairing, and names the two IT pages (notation, validation) this
+    package defers. `CLAUDE.md` gains the docstring rules, a Notation point in its five-point
+    check, working agreements, and a self-guards section written from this week's misses.
+
+    What is not adopted: IT's `docstring_shape.csv` ratchet (a per-docstring baseline that fails the
+    build if a docstring grows) and its notation-variant lint — the paragraph cap and the
+    dead-reference lint are the two checks that would have caught this package's actual defects,
+    and the rest can follow when a defect they would catch appears. (§3)
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).
 
-- G. Sarnitsky et al., *Phys. Rev. Fluids* **10**, 053803 (2025),
-  [doi:10.1103/PhysRevFluids.10.053803](https://doi.org/10.1103/PhysRevFluids.10.053803) — the parcel
-  and Langevin models this package implements.
-- Mixed-phase chamber intercomparison, arXiv:2512.09915 — the intercomparison the models were validated
-  against.
-- M. D. Petters & S. M. Kreidenweis, *Atmos. Chem. Phys.* **7**, 1961 (2007),
-  [doi:10.5194/acp-7-1961-2007](https://doi.org/10.5194/acp-7-1961-2007) — the $\kappa$-Köhler model of
-  equilibrium supersaturation (§6).
-- M. Pinsky et al., *Atmos. Chem. Phys.* (2016) — the homogeneous-mixing closed-form warm-cloud
-  trajectory used as an analytic oracle (§10).
-- J. C. Baez & B. S. Pollard, *Rev. Math. Phys.* **29**, 1750028 (2017) — a compositional framework for
-  reaction networks (the open-reaction-network mental model, §5).
+- G. Sarnitsky et al., [*Phys. Rev. Fluids* **10**, 053803](https://doi.org/10.1103/PhysRevFluids.10.053803)
+  (2025) — the parcel and Langevin models this package implements.
+- The mixed-phase chamber intercomparison, [arXiv:2512.09915](https://arxiv.org/abs/2512.09915) — the
+  intercomparison the models were validated against.
+- M. D. Petters & S. M. Kreidenweis, [*A single parameter representation of hygroscopic growth and
+  cloud condensation nucleus activity*](https://doi.org/10.5194/acp-7-1961-2007), *Atmos. Chem. Phys.*
+  **7**, 1961–1971 (2007) — the $\kappa$-Köhler model of equilibrium supersaturation (§6).
+- M. Pinsky, A. Khain, A. Korolev & L. Magaritz-Ronen, [*Theoretical investigation of mixing in warm
+  clouds – Part 2: Homogeneous mixing*](https://doi.org/10.5194/acp-16-9255-2016), *Atmos. Chem. Phys.*
+  **16**, 9255–9272 (2016) — the homogeneous-mixing closed-form warm-cloud trajectory used as an
+  analytic oracle (§10).
+- J. C. Baez & B. S. Pollard, [*A compositional framework for reaction networks*](https://doi.org/10.1142/S0129055X17500283),
+  *Rev. Math. Phys.* **29**, 1750028 (2017) — the open-reaction-network mental model (§5).
 - C. A. Petri, *Kommunikation mit Automaten*, Ph.D. thesis, Univ. Bonn (1962) — Petri nets (§5).
-- J. Rang & L. Angermann, *BIT Numer. Math.* **45**, 761–787 (2005),
-  [doi:10.1007/s10543-005-0035-y](https://doi.org/10.1007/s10543-005-0035-y) — the Rosenbrock-W
-  method ROS34PW1a the parcel steps on (`RosenbrockW34`, §9, decision 18).
+- J. Rang & L. Angermann, [*New Rosenbrock W-methods of order 3 for partial differential algebraic
+  equations of index 1*](https://doi.org/10.1007/s10543-005-0035-y), *BIT Numer. Math.* **45**, 761–787
+  (2005) — the Rosenbrock-W method ROS34PW1a the parcel steps on (`RosenbrockW34`, §9, decision 18).
 - E. Hairer, S. P. Nørsett & G. Wanner, *Solving Ordinary Differential Equations I: Nonstiff
   Problems*, 2nd ed., Springer (1993), §II.4 — the embedded-error norm, the step controller's form,
   and the initial-step estimate (`StepController`, `initial_step`, §9).

@@ -7,7 +7,7 @@ Every scheme here advances the growth in ``r^2`` — the variable diffusional gr
 where the bare law's rate ``2 A_3 s`` does not depend on the radius at all and complete evaporation
 is a transversal crossing of zero rather than an approach at unbounded speed. The state is the
 radius (`State`); the working variable belongs to the scheme, which squares on entry and takes the
-root on exit (`docs/ARCHITECTURE.md` decision 22).
+root on exit.
 
 The Langevin schemes are of the **exponential** family: the linear relaxation of the
 supersaturation fluctuations — an Ornstein–Uhlenbeck process — is advanced *exactly*, through its
@@ -391,6 +391,14 @@ the named tuple `(; droplets, ice)` of the scheme's working variable ``r^2`` at 
 **before** landing, negative where the step carried a phase past complete evaporation — the sign
 [`crosses`](@ref) and [`land_on_crossing`](@ref) locate the event by.
 
+The arguments are:
+- `scheme` — the stateless tag, [`RosenbrockW34`](@ref).
+- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) at ``t``.
+- `generator` — the [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator).
+- `buffers` — the scheme's [`IntegratorBuffers`](@ref).
+- `cache` — the run's [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache), current at ``t``.
+- `t`, `dt` — the current time and the trial step [s].
+
 The arguments are those of [`step!`](@ref) without the random stream: `generator` the
 [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator), `buffers` the scheme's
 [`IntegratorBuffers`](@ref), `cache` the run's [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache).
@@ -473,6 +481,11 @@ step length at which the first phase to vanish reaches ``r^2 = 0`` and the state
 the phase exactly at zero, the run then continuing with it frozen there. Every trial is one
 [`propose`](@ref) of the scheme from the same start (the cache is current there).
 
+The arguments are:
+- `scheme`, `state`, `generator`, `buffers`, `cache`, `t` — as for [`propose`](@ref).
+- `dt` — the step [s] that crossed.
+- `proposal`, `squared_radii` — what [`propose`](@ref) returned for it: the landed state and the raw ``r^2``.
+
 The root of ``r^2(\\tau)`` in the step length ``\\tau`` is found by the Illinois iteration — a
 bracketed secant, the bracket being ``(0, r_n^2)`` and ``(\\Delta t, r^2(\\Delta t) \\le 0)`` — to a
 bracket width of ``10^{-12}\\,\\Delta t``. Its first chord is the closed-form crossing of the bare
@@ -524,6 +537,11 @@ end
 The tolerance-weighted norm of a scheme's embedded `error` estimate (the tuple [`propose`](@ref)
 returns) between the parcel states `state` and `state_new`,
 
+The arguments are:
+- `error` — the embedded error estimate [`propose`](@ref) returned, in metres.
+- `state`, `state_new` — the states at the step's start and end, whose radii scale the relative tolerance.
+- `abstol`, `reltol` — the tolerances: absolute [m] and relative.
+
 ```math
 \\mathrm{err} = \\sqrt{\\frac{1}{2} \\sum_{\\phi} \\Bigl(\\frac{e_\\phi}{\\texttt{abstol} + \\max(\\lvert u_\\phi\\rvert, \\lvert u_\\phi^{\\mathrm{new}}\\rvert)\\, \\texttt{reltol}}\\Bigr)^2},
 ```
@@ -539,7 +557,7 @@ of the unit the radius is measured in. (The retired log-radius state weighted `r
 ``\\lvert \\ln r \\rvert``, the logarithm of a dimensional quantity: measured in metres that scale is
 ``\\approx 12`` and in microns ``\\approx 1.6``, so the same physical run was accepted on different
 criteria — and against `abstol = 1e-6` the relative term never governed at all. See
-`docs/ARCHITECTURE.md` decision 22.)
+the design record.)
 """
 function error_norm(error, x::ParcelState, y::ParcelState, abstol, reltol)
   w = error[1] / (abstol + max(abs(x.r_w), abs(y.r_w)) * reltol)
@@ -559,6 +577,10 @@ within ``[1, 1.2]`` keeps the step. A rejected step is shortened by ``\\min(1/q_
 These are the conventions of OrdinaryDiffEq.jl, the integrator the parcel was validated with, so a
 run under the defaults reproduces its step sequence to within the differences of the two
 implementations.
+
+The arguments are:
+- `reltol`, `abstol` — the tolerances [`error_norm`](@ref) weighs by.
+- `order` — the scheme's order, which sets the controller's exponents.
 
 The controller carries the previous accepted error (its integral memory, seeded at ``10^{-4}``), so
 build a fresh one per run. `reltol` and `abstol` are stored here for [`error_norm`](@ref).
@@ -622,7 +644,14 @@ tolerance-weighted norms ``d_0`` of the state and ``d_1`` of its growth rate, an
 to estimate the second derivative ``d_2``, and ``\\Delta t = \\min\\bigl(100\\,\\Delta t_0,\\ (0.01/\\max(d_1, d_2))^{1/(p+1)},\\ \\texttt{dt\\_max}\\bigr)``
 for a scheme of order ``p``. The growth rate at `state` is read from `cache` (a
 [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache)); the probe evaluates the generator once.
-"""
+
+
+The arguments are:
+- `generator`, `state`, `cache` — the parcel's generator, its state, and the cache current at `t`.
+- `t` — the time [s] the run starts from.
+- `abstol`, `reltol` — the tolerances of the step control.
+- `order` — the scheme's order, [`order`](@ref).
+- `dt_max` — a cap on the estimate [s]."""
 function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::ParcelCache, t;
                       abstol, reltol, order::Integer = 3, dt_max = Inf) where {T}
   # The deposited rate is d(r²)/dt; the estimate is formed on the state's own derivative dr/dt =

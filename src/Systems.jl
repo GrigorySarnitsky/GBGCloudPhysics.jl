@@ -1,10 +1,21 @@
 """
+    Systems
+
 Declarative, representation-independent description of a cloud scenario — the `CloudSystem` a user
 specifies and every model rung realizes — together with the `simulate` verb that realizes it.
 
 A `CloudSystem` is a small **graph**: [`Phase`](@ref) nodes (the continuous carrier [`GasPhase`](@ref); the
 dispersed particle [`CondensedPhase`](@ref)s) joined by [`Process`](@ref) edges ([`Condensation`](@ref),
-[`Deposition`](@ref)) that exchange water between phases. See `docs/ARCHITECTURE.md` §2, §7 and §12.
+[`Deposition`](@ref)) that exchange water between phases.
+
+- [`CloudSystem`](@ref) — the scenario: a reference state and a phase/process graph.
+- [`ReferenceState`](@ref) — the reference thermodynamic state — and the run's element type.
+- [`GasPhase`](@ref) — the continuous carrier.
+- [`CondensedPhase`](@ref) — a dispersed particle phase.
+- [`Condensation`](@ref) — the vapor ↔ liquid edge.
+- [`Deposition`](@ref) — the vapor ↔ ice edge.
+- [`element_type`](@ref) — the floating-point type a run of the system is carried out in.
+- [`simulate`](@ref) — the verb every rung extends.
 """
 module Systems
 
@@ -19,7 +30,12 @@ export ReferenceState, Phase, GasPhase, CondensedPhase, element_type,
 Reference thermodynamic state about which the governing equations are linearized: pressure `p_0`
 [Pa], temperature `T_0` [K], and reference supersaturation over water `s_w_0` (default `0`, i.e.
 saturation).
-"""
+
+
+The arguments are:
+- `p_0` — the reference pressure [Pa].
+- `T_0` — the reference temperature [K].
+- `s_w_0` — the reference supersaturation over water."""
 struct ReferenceState{T}
   p_0   :: T
   T_0   :: T
@@ -45,7 +61,7 @@ end
 Abstract supertype of the phases that make up a [`CloudSystem`](@ref) — the nodes of its phase graph.
 There are two kinds, with disjoint state: the single continuous carrier phase ([`GasPhase`](@ref), a
 supersaturation field) and the dispersed particle phases ([`CondensedPhase`](@ref)s, size-resolved
-ensembles of droplets or ice). See `docs/ARCHITECTURE.md` §12.
+ensembles of droplets or ice).
 """
 abstract type Phase end
 
@@ -99,8 +115,7 @@ end
 Abstract supertype of the mass-exchange processes — the edges of a [`CloudSystem`](@ref)'s phase
 graph. Each process moves water between two phases along the [`DiffusionalGrowth`](@ref) law it
 carries; summed over the edges, total water is conserved by construction. The concrete edges are
-[`Condensation`](@ref) (vapor ↔ liquid) and [`Deposition`](@ref) (vapor ↔ ice). See
-`docs/ARCHITECTURE.md` §12.
+[`Condensation`](@ref) (vapor ↔ liquid) and [`Deposition`](@ref) (vapor ↔ ice).
 """
 abstract type Process end
 
@@ -113,7 +128,12 @@ phases (e.g. `:air => :droplets`). It carries the diffusional growth `law` ([`Di
 and two dimensionless Damköhler knobs, each default `1`: `rate_scale` multiplies the per-particle
 growth rate (the ``A_3`` side) and `sink_scale` multiplies how fast this phase depletes the
 supersaturation (the ``A_2`` side). Both `1` reproduces the unscaled model.
-"""
+
+
+The arguments are:
+- `source => target` — the phases' keys in the [`CloudSystem`](@ref), vapor to liquid.
+- `law` — the [`DiffusionalGrowth`](@ref) law the edge carries.
+- `rate_scale`, `sink_scale` — the two Damköhler knobs."""
 struct Condensation{L, S} <: Process
   source     :: Symbol
   target     :: Symbol
@@ -131,7 +151,12 @@ The deposition/sublimation process: the edge exchanging water between the vapor 
 ice [`CondensedPhase`](@ref) `target` (named by their keys in the [`CloudSystem`](@ref), e.g.
 `:air => :ice`). Same fields and Damköhler knobs as [`Condensation`](@ref), but for the vapor–ice
 exchange.
-"""
+
+
+The arguments are:
+- `source => target` — the phases' keys, vapor to ice.
+- `law` — the [`DiffusionalGrowth`](@ref) law the edge carries.
+- `rate_scale`, `sink_scale` — the two Damköhler knobs."""
 struct Deposition{L, S} <: Process
   source     :: Symbol
   target     :: Symbol
@@ -158,7 +183,13 @@ small graph of phases joined by mass-exchange processes. The phases are the cont
 vapor→ice exchanges). The same `CloudSystem` is representation-independent — any model rung can
 realize it. A condensed particle that evaporates completely reaches radius zero and stays there;
 there is no cutoff radius and no length scale of the numerics in the scenario.
-"""
+
+
+The arguments are:
+- `reference_state` — the [`ReferenceState`](@ref); its element type is the run's.
+- `air` — the [`GasPhase`](@ref).
+- `droplets`, `ice` — the two [`CondensedPhase`](@ref)s.
+- `processes` — the tuple of edges, defaulting to bare condensation and deposition."""
 struct CloudSystem{T, P, R}
   reference_state :: ReferenceState{T}
   phases          :: P

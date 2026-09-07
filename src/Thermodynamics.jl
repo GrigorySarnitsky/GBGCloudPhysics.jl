@@ -1,5 +1,9 @@
 """
+    Thermodynamics
+
 Thermodynamic parameters for modeling mixed-phase clouds.
+
+- [`thermodynamic_parameters`](@ref) — every coefficient below evaluated at a reference state, as one named tuple in its element type.
 """
 module Thermodynamics
 
@@ -21,7 +25,7 @@ const R_a = 287.05
 """
     R_v
 
-Specific gas constant ``R_\\text{v}`` [J/(kg K)] of water vapor, from _Thermal Physics of the Atmosphere_ by M. H. P. Ambaum, [10.1016/C2020-0-03048-3](https://doi.org/10.1016/C2020-0-03048-3):
+Specific gas constant ``R_\\text{v}`` [J/(kg K)] of water vapor, from [*Thermal Physics of the Atmosphere*](https://doi.org/10.1016/C2020-0-03048-3) by M. H. P. Ambaum:
 ```math
   R_\\text{v} = 461.52 \\, \\frac{\\text{J}}{\\text{kg} \\, \\text{K}}.
 ```
@@ -52,7 +56,7 @@ const g = 9.80665
 """
     ρ_w
 
-Liquid water density ``\\rho_\\text{w}`` [kg/m³], from _Physics and chemistry of clouds_ by D. Lamb and J. Verlinde, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
+Liquid water density ``\\rho_\\text{w}`` [kg/m³], from [*Physics and chemistry of clouds*](https://doi.org/10.1017/CBO9780511976377) by D. Lamb and J. Verlinde:
 ```math
   \\rho_\\text{w} = 1.00 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
@@ -63,7 +67,7 @@ const ρ_w = 1000
 """
     ρ_i
 
-Ice density ``\\rho_\\text{i}`` [kg/m³], from _Physics and chemistry of clouds_ by D. Lamb and J. Verlinde, [10.1017/CBO9780511976377](https://doi.org/10.1017/CBO9780511976377):
+Ice density ``\\rho_\\text{i}`` [kg/m³], from [*Physics and chemistry of clouds*](https://doi.org/10.1017/CBO9780511976377) by D. Lamb and J. Verlinde:
 ```math
   \\rho_\\text{i} = 0.917 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
@@ -86,7 +90,7 @@ Dry air density ``\\rho_\\text{a}`` [kg/m³] as a function of pressure `p` [Pa] 
     p_v_w(T)
 
 Saturation water vapor pressure ``p_{\\text{v}, \\text{w}}`` [Pa] over liquid water as a function of temperature `T` [K].
-Based on WMO _Guide to Instruments and Methods of Observation_, Annex 4B, [10.59327/WMO/CIMO/1](https://doi.org/10.59327/WMO/CIMO/1):
+Based on the WMO [*Guide to Instruments and Methods of Observation*](https://doi.org/10.59327/WMO/CIMO/1), Annex 4B:
 ```math
 p_{\\text{v}, \\text{w}}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 17.62 \\frac{T - 273.15 \\, \\text{K}}{T - 30.03 \\, \\text{K}} \\biggr).
 ```
@@ -98,7 +102,7 @@ p_v_w(T) = 611.2 * exp(17.62 * (T - 273.15) / (T - 30.03))
     p_v_i(T)
 
 Saturation water vapor pressure ``p_{\\text{v}, \\text{i}}`` [Pa] over ice as a function of temperature `T` [K].
-Based on WMO _Guide to Instruments and Methods of Observation_, Annex 4B, [10.59327/WMO/CIMO/1](https://doi.org/10.59327/WMO/CIMO/1):
+Based on the WMO [*Guide to Instruments and Methods of Observation*](https://doi.org/10.59327/WMO/CIMO/1), Annex 4B:
 ```math
 p_{\\text{v}, \\text{i}}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 22.46 \\frac{T - 273.15 \\, \\text{K}}{T - 0.53 \\, \\text{K}} \\biggr).
 ```
@@ -134,7 +138,7 @@ L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
     ν(p, T)
 
 Kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use the parametrization by W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
+We use the parametrization of W. J. Massman, [*Molecular diffusivities of Hg vapor in air, O₂ and N₂ near STP and the kinematic viscosity and thermal diffusivity of air near STP*](https://doi.org/10.1016/S1352-2310(98)00204-0), *Atmos. Environ.* **33**, 453–457 (1999):
 ```math
   \\nu(p, T) = 1.327 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
@@ -146,7 +150,7 @@ We use the parametrization by W. J. Massman (1999), [10.1016/S1352-2310(98)00204
     ϰ_T(p, T)
 
 Thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use the parametrization by W. J. Massman (1999), [10.1016/S1352-2310(98)00204-0](https://doi.org/10.1016/S1352-2310(98)00204-0):
+We use the parametrization of W. J. Massman, [*Molecular diffusivities of Hg vapor in air, O₂ and N₂ near STP and the kinematic viscosity and thermal diffusivity of air near STP*](https://doi.org/10.1016/S1352-2310(98)00204-0), *Atmos. Environ.* **33**, 453–457 (1999):
 ```math
   \\varkappa_T(p, T) = 1.869 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
@@ -158,7 +162,7 @@ We use the parametrization by W. J. Massman (1999), [10.1016/S1352-2310(98)00204
     ϰ_q_v(p, T)
 
 Water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use the parametrization by W. J. Massman (1997), [10.1016/S1352-2310(97)00391-9](https://doi.org/10.1016/S1352-2310(97)00391-9):
+We use the parametrization of W. J. Massman, [*A review of the molecular diffusivities of H₂O, CO₂, CH₄, CO, O₃, SO₂, NH₃, N₂O, NO, and NO₂ in air, O₂ and N₂ near STP*](https://doi.org/10.1016/S1352-2310(97)00391-9), *Atmos. Environ.* **32**, 1111–1127 (1998):
 ```math
   \\varkappa_{q_\\text{v}}(p, T) = 2.178 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
@@ -294,6 +298,11 @@ q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_v_w(T) / p
 
 Return a `NamedTuple` with thermodynamic parameters evaluated at the reference values of pressure `p_0` [Pa], temperature `T_0` [K] and supersaturation with respect to
 liquid water `s_w_0`. These reference values ``p_0``, ``T_0`` and ``s_{\\text{w}, 0}`` correspond to the domain-averaged values of the Oberbeck–Boussinesq approximation.
+
+The arguments are:
+- `p_0` — the reference pressure [Pa].
+- `T_0` — the reference temperature [K].
+- `s_w_0` — the reference supersaturation over water.
 
 All quantities are computed using the functions and constants defined in this module, `GBGCloudPhysics.Thermodynamics`.
 

@@ -1,4 +1,6 @@
 """
+    State
+
 The evolving state a rung advances — a bare, inert record with every operation external: the
 generator advances it and the observables read it, both as functions of the record. Two
 representations, one per family of rungs: [`ParcelState`](@ref), the parcel means, and
@@ -7,8 +9,12 @@ representations, one per family of rungs: [`ParcelState`](@ref), the parcel mean
 only what is integrated, in the variable the physics is written in — the radius ``r`` [m], not a
 numerically convenient function of it; the choice of working variable belongs to the scheme
 (`Propagator`), not to the representation. The mean supersaturation is *not* state — it is
-reconstructed from the conserved invariant by the `Observables` module. See
-`docs/ARCHITECTURE.md` §8 and §9.
+reconstructed from the conserved invariant by the `Observables` module.
+
+- [`ParcelState`](@ref) — the parcel means, two radii.
+- [`EnsembleState`](@ref) — the SoA particle ensemble of a Langevin rung.
+- [`PhaseSamples`](@ref) — one condensed phase's samples: radii and fluctuations.
+- [`TracerSamples`](@ref) — the empty tracers' fluctuations (nonstationary rung).
 """
 module State
 
@@ -22,7 +28,7 @@ The radius itself is the state — the physical quantity every observable and ev
 already speaks — and a scheme integrates it through whatever function of it its own arithmetic
 wants (`Propagator` works in ``r^2``, in which diffusional growth is non-stiff). A radius reaches
 zero when its particle evaporates completely and stays there; positivity is not a property of the
-coordinate but of the arithmetic every scheme lands with. See `docs/ARCHITECTURE.md` §8.
+coordinate but of the arithmetic every scheme lands with.
 """
 struct ParcelState{T}
   r_w :: T

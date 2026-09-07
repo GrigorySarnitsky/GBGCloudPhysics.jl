@@ -1,21 +1,21 @@
 # Processes
-## Modules
 
-```@autodocs
-Modules = [GBGCloudPhysics.Processes]
-Order   = [:module]
+```@docs
+GBGCloudPhysics.Processes
 ```
 
-## Types
+## The growth law and its corrections
 
-```@autodocs
-Modules = [GBGCloudPhysics.Processes]
-Order   = [:type]
+```@docs
+GBGCloudPhysics.Processes.DiffusionalGrowth
+GBGCloudPhysics.Processes.KöhlerKelvin
+GBGCloudPhysics.Processes.KineticCorrection
 ```
 
-## Functions
+## The kernel
 
-```@autodocs
-Modules = [GBGCloudPhysics.Processes]
-Order   = [:function]
+```@docs
+GBGCloudPhysics.Processes.growth_rate
+GBGCloudPhysics.Processes.equilibrium_supersaturation
+GBGCloudPhysics.Processes.kinetic_factor
 ```
