@@ -589,13 +589,12 @@ end
     simulate(::NonstationaryLangevin, system; t_stop, dt, dt_save = dt, kwargs...)
 
 Simulate `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) with the given
-model and return the recording — the shorthand for assembling a [`Simulation`](@ref) with `kwargs`
-(the model's own, as for `Simulation`), driving it with [`run!`](@ref) under the model's recorder,
-and handing that recorder back. The parcel runs under the stopping criterion `stop` (any callback
-on the run; `nothing` for none) and lands on `t_stop` [s] if it gets there, every accepted step
-recorded into a [`ParcelRecorder`](@ref); a Langevin model runs to `t_stop` with a snapshot every
-`dt_save` [s] into an [`EnsembleRecorder`](@ref). The result is exactly what a loop you write
-yourself produces.
+model and return what was recorded: the shorthand for assembling a [`Simulation`](@ref), driving it
+with [`run!`](@ref), and handing back the recorder that did the recording. For the parcel model that
+is a [`ParcelRecorder`](@ref), holding every accepted step; the run stops at the criterion `stop`
+(any callback on the run; `nothing` for none) and lands on `t_stop` [s] if it gets there. For a
+Langevin model it is an [`EnsembleRecorder`](@ref), holding a snapshot every `dt_save` [s], and the
+run ends at `t_stop`. The result is exactly what a loop you write yourself produces.
 
 The arguments are:
 - `model`, `system` — the model and the scenario.
