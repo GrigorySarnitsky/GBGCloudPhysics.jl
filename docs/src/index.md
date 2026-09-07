@@ -109,6 +109,71 @@ evaporated[end]                                   # droplets gone by t = 100 s
 run!(GlaciationCriterion(), sim)                  # resume it, to glaciation
 ```
 
+## Main components
+
+Listed in order of dependence — each module uses the ones before it. The example above ran the other
+way round, from the scenario to the model to the run, so the names it used appear here in reverse:
+`CloudSystem` a third of the way down, `simulate` and `run!` at the end.
+
+- [`Thermodynamics`](api/Thermodynamics.md): the moist-air thermodynamics the models are written in —
+  the physical constants, the saturation vapor pressures and latent heats over liquid water and over
+  ice, the transport coefficients of air, and the coefficients ``A_1`` to ``A_4`` of the
+  supersaturation and growth equations. Each is a plain function of pressure and temperature and
+  carries no state; `thermodynamic_parameters` evaluates the whole set once at a reference state.
+  These names are reached qualified, as `GBGCloudPhysics.Thermodynamics.p_v_w`, so that short ones
+  like `g` and `ν` stay out of your namespace.
+- [`Processes`](api/Processes.md): the rate laws by which water moves between the phases — today
+  `DiffusionalGrowth`, composed with an optional curvature-and-solute term (`KöhlerKelvin`) and an
+  optional kinetic factor (`KineticCorrection`), with collection kernels to follow once collisions
+  are described. `growth_rate` gives the rate for one particle and is broadcast over a population.
+  The law is written once and evaluated identically by every model, so a correction enabled here
+  reaches all of them.
+- [`Systems`](api/Systems.md): the scenario, stated independently of how it is afterwards simulated.
+  A `CloudSystem` collects a `ReferenceThermodynamicState`, the vapor-carrying `GasPhase`, the
+  droplet and ice `CondensedPhase` populations, and the `Condensation` and `Deposition` processes
+  that move water between them. `element_type` is the floating-point type a run is carried out in,
+  and `simulate` is declared here for every model to extend.
+- [`State`](api/State.md): the variables a model integrates, and nothing besides — the parcel's two
+  mean radii (`ParcelState`), or a sampled ensemble (`EnsembleState`) of `PhaseSamples`, each
+  particle's radius together with the supersaturation fluctuation it sees, and `TracerSamples` for
+  particles carrying no condensed phase. What is stored is the radius itself, in metres; the mean
+  supersaturation is deliberately absent.
+- [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated
+  alongside it. `mean_s_w` and `mean_s_i` reconstruct the parcel-mean supersaturations at any instant
+  from a conserved combination of supersaturation and condensed water — which is why the
+  supersaturation is not a state variable — and `mean_cubed_radius` is what that reconstruction is
+  built on.
+- [`Cache`](api/Cache.md): where a step leaves what it computed on the way, kept for the next step
+  and for anything that reads between steps — the mean supersaturations, the growth rates, and,
+  where a model has them, the turbulent closure estimate and the variance of the fluctuations.
+  Nothing is recomputed on a read: a value that was never stored, or one belonging to an earlier
+  step, throws rather than quietly returning a wrong number.
+- [`Generator`](api/Generator.md): the right-hand side of a model's equations, evaluated at a state
+  and a time. A `ParcelGenerator` or a `LangevinGenerator` holds everything that does not change with
+  the state — the thermodynamic coefficients, the number concentrations, the growth laws and their
+  scaling factors, the turbulence parameters, the conserved supersaturation invariant — in one
+  `Conditions` record, and computes from them the growth of every particle, the mean supersaturations
+  and the turbulent closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`).
+- [`Propagator`](api/Propagator.md): the interchangeable time-stepping schemes and their step-size
+  control. `ExponentialHeun` and `ExponentialEuler` advance the Langevin models, integrating the
+  fluctuations' linear relaxation exactly and the growth explicitly; `RosenbrockW34` advances the
+  parcel, linearly implicit and of order three with an embedded error estimate driving a
+  `StepController`. Every scheme advances the growth in ``r^2``, in which diffusional growth is
+  linear, so complete evaporation is a crossing of zero that `land_on_crossing` lands on exactly.
+- [`ParcelModels`](api/ParcelModels.md): `ParcelModel`, the well-mixed parcel — one droplet radius
+  and one ice radius growing in the parcel-mean supersaturations, every particle seeing the same air.
+- [`StatisticalModels`](api/StatisticalModels.md): the Langevin models, which add turbulent
+  supersaturation fluctuations to that picture by following an ensemble of Lagrangian particles, each
+  carrying the fluctuation it sees along its own trajectory. `StationaryLangevin` holds the variance
+  of those fluctuations fixed; `NonstationaryLangevin` lets it evolve with the phase change. Direct
+  numerical simulation and large-eddy simulation are to come, as further model types run the same way.
+- [`SimulationRun`](api/SimulationRun.md): assembling a run and driving it in time.
+  `Simulation(model, system)` builds everything the next step needs and `advance!` takes one step of
+  it; `run!` calls a function of yours at the initial instant and after every step, continuing while
+  it returns `true` — `GlaciationCriterion` is that function ready made. `ParcelRecorder` and
+  `EnsembleRecorder` are two more: they record a run as it proceeds and afterwards **are** its
+  result; `simulate` is the shorthand that assembles a run, records it and hands the recorder back.
+
 ## Documentation structure
 
 ### General documentation
@@ -128,8 +193,8 @@ Pages = [
   "api/Systems.md",
   "api/State.md",
   "api/Observables.md",
-  "api/Generator.md",
   "api/Cache.md",
+  "api/Generator.md",
   "api/Propagator.md",
   "api/ParcelModels.md",
   "api/StatisticalModels.md",
