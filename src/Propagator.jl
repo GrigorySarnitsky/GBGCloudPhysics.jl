@@ -35,10 +35,7 @@ module Propagator
 using Random: randn!, AbstractRNG, default_rng
 
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
-using ..Observables: mean_s_w, mean_s_i
-using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations,
-                   stage_growth_rates, growth_rhs!, fluctuation_sink!, estimate_closure,
-                   relaxation_rate, noise_amplitude
+using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition
 using ..Cache: EnsembleCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
                tracer_variance, take_closure!, take_drift!, advance_epoch!
 
@@ -80,8 +77,10 @@ s_{n+1} &= s^{*} + \\tfrac{\\Delta t}{2}\\bigl(G^{*} - \\alpha G_n\\bigr),
 ```
 
 with ``F_n``, ``G_n`` evaluated at the start of the step (read from the cache), ``F^{*}``, ``G^{*}``
-at the predictor, and one Gaussian increment ``\\eta = b \\sqrt{(\\alpha^2 - 1)/(2\\lambda)}\\, \\xi``,
-``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector. A squared radius that
+at the predictor — the whole right-hand side there, from the generator at ``t + \\Delta t`` — and one
+Gaussian increment ``\\eta = b \\sqrt{(\\alpha^2 - 1)/(2\\lambda)}\\, \\xi``, ``\\xi \\sim \\mathcal{N}(0, 1)``,
+shared by the predictor and the corrector; ``\\alpha`` and the increment's scale are the
+generator's [`fluctuation_transition`](@ref GBGCloudPhysics.Generator.fluctuation_transition). A squared radius that
 would fall below zero lands on zero, where the particle has evaporated and its rate is zero.
 
 Both channels are then exact in their own exactly-integrable part. The increment is the exact
@@ -89,11 +88,12 @@ Ornstein–Uhlenbeck transition over ``\\Delta t``: on the stationary rung, wher
 fluctuation update is exact in distribution for *any* step. The growth is exact for the bare law
 at frozen supersaturation, where ``F`` is constant and ``r^2`` is linear in ``t``, for any step as
 well; what remains is the truncation error of the coupling — the variation of the supersaturation a
-particle sees within the step — which is what the corrector is second order in. Each stage
-reconstructs the parcel-mean supersaturations at its own state.
+particle sees within the step — which is what the corrector is second order in. The generator
+reconstructs the parcel-mean supersaturations at each stage's own state and time; the scheme never
+handles them.
 
 Two evaluations of the growth law (and of the closure) per step; one predictor register per state
-array.
+array and one growth register per condensed phase.
 """
 struct ExponentialHeun <: AbstractIntegrator end
 
@@ -129,10 +129,14 @@ closing deposit refills.
 - `noise` — the named tuple `(; droplets, ice, tracers)` of registers the Gaussian increments are
   drawn into (`tracers` is `nothing` on the stationary rung); [`ExponentialEuler`](@ref) only, else
   `nothing` (Heun draws its increment straight into the predictor).
+- `rhs` — the named tuple `(; droplets, ice)` of growth registers the corrector's right-hand side
+  is written into (its sink part goes into the cache's drift slots, taken as scratch);
+  [`ExponentialHeun`](@ref) only, else `nothing`.
 """
-struct IntegratorBuffers{P, N}
+struct IntegratorBuffers{P, N, R}
   predictor :: P
   noise     :: N
+  rhs       :: R
 end
 
 """
@@ -150,11 +154,12 @@ _similar_tracers(x::TracerSamples) = TracerSamples(similar(x.fluct_s_w))
 
 allocate_buffers(::ExponentialHeun, state::EnsembleState) =
   IntegratorBuffers(EnsembleState(_similar_samples(state.droplets), _similar_samples(state.ice),
-                                  _similar_tracers(state.tracers)), nothing)
+                                  _similar_tracers(state.tracers)),
+                    nothing, (droplets = similar(state.droplets.r), ice = similar(state.ice.r)))
 
 allocate_buffers(::ExponentialEuler, state::EnsembleState) =
   IntegratorBuffers(nothing, (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
-                              tracers = state.tracers === nothing ? nothing : similar(state.tracers.fluct_s_w)))
+                              tracers = state.tracers === nothing ? nothing : similar(state.tracers.fluct_s_w)), nothing)
 
 
 # One step of the growth channel. The schemes advance r² — the variable diffusional growth is
@@ -165,18 +170,11 @@ allocate_buffers(::ExponentialEuler, state::EnsembleState) =
 # stays.
 _advance_radius(r, Δy) = (y = muladd(r, r, Δy); y > 0 ? sqrt(y) : zero(y))
 
-# The exact Ornstein–Uhlenbeck transition over dt: the flow map α = exp(λ dt) of the relaxation and
-# the standard deviation of the matching Gaussian increment, √(b² (α² − 1)/(2λ)), for λ < 0.
-function _relaxation(generator::LangevinGenerator, b, dt)
-  λ = relaxation_rate(generator)
-  α = exp(λ * dt)
-  return α, b * sqrt((α^2 - 1) / (2λ))
-end
-
-# The noise amplitude of this step: the stationary rung's constant, or scalar arithmetic on the
-# deposited tracer variance.
-_noise_amplitude(generator::LangevinGenerator{<:Any, StationaryFluctuations}, cache) = noise_amplitude(generator, nothing)
-_noise_amplitude(generator::LangevinGenerator, cache) = noise_amplitude(generator, tracer_variance(cache))
+# The fluctuations' transition over this step, from the generator: its decay factor and noise scale
+# (the exact Ornstein–Uhlenbeck transition), at the deposited tracer variance when the run carries
+# tracers. A branch on the state's shape, never on the generator's type.
+_transition(generator, x::EnsembleState, cache, Δt) =
+  fluctuation_transition(generator, x.tracers === nothing ? nothing : tracer_variance(cache), Δt)
 
 
 """
@@ -212,9 +210,9 @@ function step!(::ExponentialHeun, state::EnsembleState, generator::LangevinGener
   x, x★ = state, buffers.predictor
   T = eltype(x.droplets.r)
   Δt = T(dt); half = Δt / 2
-  α, c = _relaxation(generator, _noise_amplitude(generator, cache), Δt)
-  F = growth_rates(cache)                                         # d(r²)/dt at t_n, the deposited first stage
   nonstationary = x.tracers !== nothing
+  α, c = _transition(generator, x, cache, Δt)
+  F = growth_rates(cache)                                         # d(r²)/dt at t_n, the deposited first stage
   G = nonstationary ? fluctuation_drift(cache) : nothing          # G_n, the deposited sink
 
   # ---- stage 1: the predictor. ξ is drawn straight into the predictor's fluctuation registers.
@@ -231,31 +229,33 @@ function step!(::ExponentialHeun, state::EnsembleState, generator::LangevinGener
     x★.ice.fluct_s_w      .= α .* x.ice.fluct_s_w      .+ c .* x★.ice.fluct_s_w
   end
 
-  # ---- stage 2: the corrector at the predictor state (means and closure reconstructed there).
-  s_w★ = mean_s_w(x★, t + Δt, generator.conditions)
-  s_i★ = mean_s_i(s_w★, generator.conditions)
-  closure★ = nonstationary ? (take_closure!(cache); estimate_closure(generator, x★, s_w★, s_i★)) : nothing
-  # The radii: form the corrector rate over the predictor's own radius registers (elementwise, so
-  # the read and the write of each entry do not interfere), then advance r² by the trapezoid of the
-  # two rates. `x.droplets.r` still holds r_n on both sides — the broadcast is elementwise.
-  growth_rhs!(x★, generator, x★, s_w★, s_i★)                          # x★.r now holds d(r²)/dt at the predictor
-  x.droplets.r .= _advance_radius.(x.droplets.r, half .* (F.droplets .+ x★.droplets.r))
-  x.ice.r      .= _advance_radius.(x.ice.r,      half .* (F.ice      .+ x★.ice.r))
-  # The fluctuations: s_{n+1} = s* + (Δt/2)(G* − α G_n). G_n is consumed first, freeing its slots
-  # for G*, which the sink verb forms over them (taken as scratch until the closing deposit).
+  # ---- stage 2: the whole right-hand side at the predictor, from the generator, at t + Δt. Its
+  # growth part lands in the scheme's rhs registers, its sink part in the cache's drift slots taken
+  # as scratch (G_n is consumed into the state first, freeing them); the closure slot is taken too,
+  # the generator re-estimating the closure at the predictor inside `rhs!`.
   if nonstationary
     x.droplets.fluct_s_w .= x★.droplets.fluct_s_w .- (half * α) .* G.droplets
     x.ice.fluct_s_w      .= x★.ice.fluct_s_w      .- (half * α) .* G.ice
     x.tracers.fluct_s_w  .= x★.tracers.fluct_s_w  .- (half * α) .* G.tracers
+    take_closure!(cache)
     G★ = take_drift!(cache)
-    fluctuation_sink!(EnsembleState(PhaseSamples(nothing, G★.droplets), PhaseSamples(nothing, G★.ice),
-                                    TracerSamples(G★.tracers)), generator, x★, closure★)
-    x.droplets.fluct_s_w .+= half .* G★.droplets
-    x.ice.fluct_s_w      .+= half .* G★.ice
-    x.tracers.fluct_s_w  .+= half .* G★.tracers
   else
     x.droplets.fluct_s_w .= x★.droplets.fluct_s_w
     x.ice.fluct_s_w      .= x★.ice.fluct_s_w
+    G★ = nothing
+  end
+  R = buffers.rhs
+  d★ = EnsembleState(PhaseSamples(R.droplets, nonstationary ? G★.droplets : nothing),
+                     PhaseSamples(R.ice,      nonstationary ? G★.ice      : nothing),
+                     nonstationary ? TracerSamples(G★.tracers) : nothing)
+  rhs!(d★, generator, x★, t + Δt)
+  # The trapezoid: r² by the mean of the two growth rates, s by the mean of the two sinks.
+  x.droplets.r .= _advance_radius.(x.droplets.r, half .* (F.droplets .+ R.droplets))
+  x.ice.r      .= _advance_radius.(x.ice.r,      half .* (F.ice      .+ R.ice))
+  if nonstationary
+    x.droplets.fluct_s_w .+= half .* G★.droplets
+    x.ice.fluct_s_w      .+= half .* G★.ice
+    x.tracers.fluct_s_w  .+= half .* G★.tracers
   end
 
   advance_epoch!(cache)                       # the step advanced the state — the cache goes stale
@@ -267,7 +267,7 @@ function step!(::ExponentialEuler, state::EnsembleState, generator::LangevinGene
   x, ξ = state, buffers.noise
   T = eltype(x.droplets.r)
   Δt = T(dt)
-  α, c = _relaxation(generator, _noise_amplitude(generator, cache), Δt)
+  α, c = _transition(generator, x, cache, Δt)
   F = growth_rates(cache)
   x.droplets.r .= _advance_radius.(x.droplets.r, Δt .* F.droplets)
   x.ice.r      .= _advance_radius.(x.ice.r,      Δt .* F.ice)
@@ -328,7 +328,7 @@ abscissa being zero), no registers.
 """
 struct RosenbrockW34 <: AbstractIntegrator end
 
-allocate_buffers(::RosenbrockW34, ::ParcelState) = IntegratorBuffers(nothing, nothing)
+allocate_buffers(::RosenbrockW34, ::ParcelState) = IntegratorBuffers(nothing, nothing, nothing)
 
 # The ROS34PW1a tableau in the Rodas form OrdinaryDiffEq.jl uses (A, C, γ, c, d, b, b̃).
 const _ROS34PW1a_γ = 0.435866521508459
@@ -352,8 +352,7 @@ _solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m1
 # shorten its way to zero geometrically instead of landing on it — measured as 42 steps below 10 nm.
 function _stage_growth(generator::ParcelGenerator, y_w, y_i, t, x::ParcelState)
   u = ParcelState(y_w > 0 ? sqrt(y_w) : zero(y_w), y_i > 0 ? sqrt(y_i) : zero(y_i))
-  s_w = mean_s_w(u, t, generator.conditions)
-  return stage_growth_rates(generator, u, x, s_w, mean_s_i(s_w, generator.conditions))
+  return stage_growth_rates(generator, u, x, t)
 end
 
 # The stages are written out (no loop over a stage register): the step is two scalars per stage,
@@ -530,7 +529,6 @@ for a scheme of order ``p``. The growth rate at `state` is read from `cache` (a
 """
 function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::ParcelCache, t;
                       abstol, reltol, order::Integer = 3, dt_max = Inf) where {T}
-  p = generator.conditions
   # The deposited rate is d(r²)/dt; the estimate is formed on the state's own derivative dr/dt =
   # (d(r²)/dt)/(2r), zero for a phase that has vanished, and the Euler probe is taken in r².
   radial(f, r) = r > 0 ? f / (2 * r) : zero(f)
@@ -546,8 +544,7 @@ function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::Parc
   dt₀ = min(dt₀, T(dt_max))
   root(y) = y > 0 ? sqrt(y) : zero(y)
   u₁ = ParcelState(root(x.r_w^2 + dt₀ * g₀.droplets), root(x.r_i^2 + dt₀ * g₀.ice))
-  s_w = mean_s_w(u₁, t + dt₀, p)
-  g₁ = growth_rates(generator, u₁, s_w, mean_s_i(s_w, p))
+  g₁ = growth_rates(generator, u₁, t + dt₀)
   f₁ = (droplets = radial(g₁.droplets, u₁.r_w), ice = radial(g₁.ice, u₁.r_i))
   d₂ = rms((f₁.droplets - f₀.droplets) / sk_w, (f₁.ice - f₀.ice) / sk_i) / dt₀
   dt₁ = max(d₁, d₂) ≤ 1e-15 ? max(small, dt₀ * T(1 // 10^3)) : T((1 // 100 / max(d₁, d₂))^(1 / (order + 1)))

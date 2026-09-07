@@ -46,9 +46,29 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test isdefined(GBGCloudPhysics.Generator, :deposit!)
   end
 
+  # The scheme consumes the physics only through whole-right-hand-side verbs (decision 25): it does
+  # not import the observables, never reconstructs a mean supersaturation, and derives nothing about
+  # the fluctuations' transition — the generator hands it (state, t) → everything.
+  @testset "the scheme assembles no physics" begin
+    P = GBGCloudPhysics.Propagator
+    @test !isdefined(P, :mean_s_w) && !isdefined(P, :mean_s_i)
+    @test !isdefined(P, :estimate_closure) && !isdefined(P, :growth_rhs!) && !isdefined(P, :fluctuation_sink!)
+    @test !isdefined(P, :relaxation_rate) && !isdefined(P, :noise_amplitude)
+    @test isdefined(P, :rhs!) && isdefined(P, :fluctuation_transition) && isdefined(P, :stage_growth_rates)
+    # rhs! returns the reconstruction the observables would make, and fills the registers the
+    # part-verbs would fill.
+    state, generator, cache, _ = assemble(ExponentialHeun(); N = 50)
+    d = EnsembleState(PhaseSamples(similar(state.droplets.r), nothing), PhaseSamples(similar(state.ice.r), nothing), nothing)
+    r = GBGCloudPhysics.Generator.rhs!(d, generator, state, 0.0)
+    @test r.mean_s_w == mean_s_w(state, 0.0, generator.conditions) && r.closure === nothing
+    @test d.droplets.r == growth_rates(cache).droplets && d.ice.r == growth_rates(cache).ice
+    τ = GBGCloudPhysics.Generator.fluctuation_transition(generator, nothing, 0.5)
+    @test τ.decay ≈ exp(-0.5 / 60.0) && τ.noise ≈ 0.02 * sqrt(1 - τ.decay^2)   # the exact OU transition, σ = 0.02, τ = 60
+  end
+
   @testset "registers are per scheme, with no fallback" begin
     state, _, _, heun = assemble(ExponentialHeun())
-    @test heun.predictor isa EnsembleState && heun.noise === nothing
+    @test heun.predictor isa EnsembleState && heun.noise === nothing && length(heun.rhs.droplets) == 1000
     @test size(heun.predictor.droplets.r) == size(state.droplets.r)
     euler = allocate_buffers(ExponentialEuler(), state)
     @test euler.predictor === nothing && euler.noise.tracers === nothing && length(euler.noise.droplets) == 1000
@@ -193,9 +213,8 @@ struct NoSuchScheme <: AbstractIntegrator end
     # difference is of `growth_rates` (d(r²)/dt) in r² — perturbed relatively, r² being ~1e-11 m².
     x = ParcelState(4e-6, 3e-6); t = 7.0
     p = generator.conditions
-    f(y_w, y_i) = (u = ParcelState(sqrt(y_w), sqrt(y_i)); s_w = mean_s_w(u, t, p);
-                   GBGCloudPhysics.Generator.growth_rates(generator, u, s_w, mean_s_i(s_w, p)))
-    J = growth_jacobian(generator, x, mean_s_w(x, t, p), mean_s_i(mean_s_w(x, t, p), p))
+    f(y_w, y_i) = GBGCloudPhysics.Generator.growth_rates(generator, ParcelState(sqrt(y_w), sqrt(y_i)), t)
+    J = growth_jacobian(generator, x, t)
     y_w, y_i = x.r_w^2, x.r_i^2
     h_w, h_i = 1e-6 * y_w, 1e-6 * y_i
     fd_w = (f(y_w + h_w, y_i), f(y_w - h_w, y_i))

@@ -38,7 +38,7 @@ export EnsembleCache, ParcelCache, growth_rates, fluctuation_drift, conditional_
 # generator; `Generator` extends them). The cache never computes either.
 """
     growth_rates(cache)
-    growth_rates(generator, state, s_w, s_i)
+    growth_rates(generator, state, t)
 
 The growth ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s]: read off a cache at the current epoch (the checked
 read below), or evaluated on a state by a generator (see `GBGCloudPhysics.Generator`). One generic,
@@ -48,7 +48,7 @@ function growth_rates end
 
 """
     growth_jacobian(cache)
-    growth_jacobian(generator, state, s_w, s_i)
+    growth_jacobian(generator, state, t)
 
 The parcel growth's Jacobian and explicit time derivative: read off a [`ParcelCache`](@ref) at the
 current epoch, or evaluated on a state by a `ParcelGenerator` (see `GBGCloudPhysics.Generator`).

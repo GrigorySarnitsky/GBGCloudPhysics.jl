@@ -5,17 +5,18 @@ The generator — the right-hand side a rung's time-stepping advances, reified a
 concentrations, the growth laws and Damköhler knobs read off the process edges, the turbulence
 parameters) behind a small verb protocol a scheme consumes:
 
-- [`growth_rates`](@ref) / [`growth_rhs!`](@ref) — the per-particle growth of the radii at a
-  stage state, the shared constitutive law of `Processes` applied to the supersaturation each
-  particle sees;
-- [`growth_jacobian`](@ref) — on the parcel rung, the Jacobian and the explicit time derivative of
-  that growth, which a linearly-implicit scheme consumes;
-- [`relaxation_rate`](@ref) — the linear relaxation of the supersaturation fluctuations, the
-  exactly integrable part of their dynamics;
-- [`estimate_closure`](@ref), [`fluctuation_sink!`](@ref), [`conditional_sink`](@ref) — on the
-  nonstationary rung, the conditional condensation-rate closure estimated from the ensemble at a
-  stage state, and the sink it puts on every particle's fluctuation;
-- [`noise_amplitude`](@ref) — the diffusion coefficient of the fluctuation channel;
+- [`rhs!`](@ref) — on the Langevin rungs, the **whole right-hand side at a stage state and time**:
+  the parcel means reconstructed there, the growth of every radius, the closure estimated from the
+  ensemble, and the sink on every fluctuation — a scheme hands in a state and a `t` and gets back
+  everything it may advance with, and can never pair a stage with means from another;
+- [`growth_rates`](@ref), [`stage_growth_rates`](@ref), [`growth_jacobian`](@ref) — the same on the
+  parcel rung: the growth at a state and time (and at a trial stage, continued through zero), and
+  the Jacobian a linearly-implicit scheme consumes;
+- [`fluctuation_transition`](@ref) — the exact Ornstein–Uhlenbeck transition of the fluctuations
+  over a step: the decay factor and the noise scale a scheme applies, built from
+  [`relaxation_rate`](@ref) and [`noise_amplitude`](@ref), the coefficients;
+- the parts a whole is assembled from, readable on their own: [`growth_rhs!`](@ref),
+  [`estimate_closure`](@ref), [`fluctuation_sink!`](@ref), [`conditional_sink`](@ref);
 - [`deposit!`](@ref) — close an iteration: evaluate the generator at the new state and stamp the
   cache's slots. The cache (`Cache`, below this module) is dated storage that never computes; the
   verb that fills it lives here, with the producer, and the run seeds a fresh cache with it.
@@ -42,8 +43,9 @@ using ..Cache: EnsembleCache, ParcelCache, take_growth!, take_drift!, deposit_gr
 export ParcelGenerator, LangevinGenerator,
        StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
-       growth_rates, stage_growth_rates, growth_rhs!, growth_jacobian, relaxation_rate, noise_amplitude,
-       estimate_closure, fluctuation_sink!, conditional_sink, deposit!, closure_slot
+       growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
+       growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
+       deposit!, closure_slot
 
 
 #####################################################
@@ -111,12 +113,20 @@ end
 # statement (nothing is left to grow on), not a length.
 ∂ₜr²(law, rate_scale, A_3, s, r) = r > 0 ? rate_scale * growth_rate(law, A_3, s, r) : zero(r)
 
+# The parcel-mean supersaturations over water and ice at a state and time — the reconstruction of
+# `Observables`, made once per verb so every verb takes (state, t) and none takes the means.
+function _parcel_means(generator::ParcelGenerator, state::ParcelState, t)
+  s_w = mean_s_w(state, t, generator.conditions)
+  return s_w, mean_s_i(s_w, generator.conditions)
+end
+
 """
-    growth_rates(generator, state, s_w, s_i)
+    growth_rates(generator, state, t)
 
 The parcel-mean growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] of the droplet and ice radii held in
-`state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), at the parcel-mean
-supersaturations `s_w` and `s_i` over water and ice, for the [`ParcelGenerator`](@ref) `generator`.
+`state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) at time `t` [s], for the
+[`ParcelGenerator`](@ref) `generator` — the parcel-mean supersaturations over water and ice
+reconstructed here, from the state and the time, so a caller never supplies them.
 Each phase's rate is its edge's `rate_scale` times the constitutive
 [`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate) of its law — the law itself, in the
 variable it is written in — and is zero for a phase that has evaporated or sublimated completely
@@ -126,8 +136,9 @@ This is the variable every scheme advances the growth in and the derivative the 
 interpolates with; ``\\mathrm{d}r/\\mathrm{d}t = (\\mathrm{d}r^2/\\mathrm{d}t)/(2r)`` is never formed,
 being singular where a particle vanishes.
 """
-function growth_rates(generator::ParcelGenerator, state::ParcelState, s_w, s_i)
+function growth_rates(generator::ParcelGenerator, state::ParcelState, t)
   p = generator.conditions
+  s_w, s_i = _parcel_means(generator, state, t)
   return (droplets = ∂ₜr²(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w),
           ice      = ∂ₜr²(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i))
 end
@@ -157,32 +168,35 @@ function _growth_partials(law, k, A_3, s, r)
 end
 
 """
-    stage_growth_rates(generator, stage, start, s_w, s_i)
+    stage_growth_rates(generator, stage, start, t)
 
 The growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] at a **trial stage** of a step — `stage`, a
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) whose radii may have been clipped to zero
-from a negative ``r^2`` the stage proposed — for the step that began at `start`, at the parcel-mean
-supersaturations `s_w`, `s_i`, for the [`ParcelGenerator`](@ref) `generator`. A phase that is
+from a negative ``r^2`` the stage proposed — at the stage's time `t` [s], for the step that began
+at `start`, for the [`ParcelGenerator`](@ref) `generator`; the parcel-mean supersaturations are
+reconstructed at the stage. A phase that is
 present at the start of the step keeps its law through the stage even where the stage has
 overshot zero: this is the linear continuation of ``r^2(t)`` past the crossing that lets a scheme
 locate the evaporation as a transversal event, with no kink inside the step. A phase already
 vanished at the start (``r = 0`` in `start`) stays at zero. [`growth_rates`](@ref) is the same law
 on a state, where a vanished phase is frozen. Returns `(; droplets, ice)`.
 """
-function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState, start::ParcelState, s_w, s_i)
+function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState, start::ParcelState, t)
   p = generator.conditions
+  s_w, s_i = _parcel_means(generator, stage, t)
   continued(law, k, A_3, s, r, alive) = alive ? k * growth_rate(law, A_3, s, r) : zero(r)
   return (droplets = continued(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, stage.r_w, start.r_w > 0),
           ice      = continued(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, stage.r_i, start.r_i > 0))
 end
 
 """
-    growth_jacobian(generator, state, s_w, s_i)
+    growth_jacobian(generator, state, t)
 
 The Jacobian of the parcel's growth ([`growth_rates`](@ref)) with respect to the scheme's
 working variable ``(r_\\text{w}^2, r_\\text{i}^2)``, and its explicit time derivative, at `state` (a
-[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) and the parcel-mean supersaturations `s_w`,
-`s_i`, for the [`ParcelGenerator`](@ref) `generator` — what a linearly-implicit scheme consumes.
+[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) and time `t` [s], for the
+[`ParcelGenerator`](@ref) `generator` — what a linearly-implicit scheme consumes; the parcel-mean
+supersaturations are reconstructed here.
 Returns the named tuple `(; ww, wi, iw, ii, dt_w, dt_i)`: the four entries
 ``\\partial f_\\phi / \\partial r_\\psi^2`` and the two ``\\partial f_\\phi / \\partial t``.
 
@@ -212,8 +226,9 @@ implicit about was an artefact of that coordinate (`docs/ARCHITECTURE.md` decisi
 linearly-implicit treatment is kept for the genuine stiffness the Kelvin term brings near
 activation.
 """
-function growth_jacobian(generator::ParcelGenerator, state::ParcelState, s_w, s_i)
+function growth_jacobian(generator::ParcelGenerator, state::ParcelState, t)
   p = generator.conditions
+  s_w, s_i = _parcel_means(generator, state, t)
   ∂s_w, ∂r²_w = _growth_partials(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w)
   ∂s_i, ∂r²_i = _growth_partials(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i)
   σ_w = -2 * π * p.A_2_w * p.ρ_w / p.ρ_0 * p.n_w * state.r_w      # ∂⟨s_w⟩/∂r_w²
@@ -320,11 +335,12 @@ each at the supersaturation it sees — the parcel means `s_w`, `s_i` plus its o
 (``s_\\text{i}' = A_4 s_\\text{w}'`` for ice) — for the [`LangevinGenerator`](@ref) `generator`.
 The shared constitutive law of `Processes` is broadcast over each population, scaled by its edge's
 `rate_scale`, and is zero for a particle that has evaporated or sublimated completely (``r = 0``).
-`dstate` may be `state` itself: the rates are formed elementwise over the radii they read. Returns
-`dstate`.
+Returns `dstate`.
 
 The rate is written in ``r^2``, the variable the Langevin schemes advance the growth in and the one
-the law is linear in; it is what the cache deposits as `growth_rates(cache)`.
+the law is linear in; it is what the cache deposits as `growth_rates(cache)`. This is the growth
+*part* of the right-hand side, taking the means a caller reconstructed; a scheme consumes the whole
+through [`rhs!`](@ref), which reconstructs them itself.
 """
 function growth_rhs!(d::EnsembleState, generator::LangevinGenerator, x::EnsembleState, s_w, s_i)
   p = generator.conditions
@@ -363,6 +379,55 @@ noise_amplitude(generator::LangevinGenerator, tracer_variance) =
 
 
 
+"""
+    rhs!(dstate, generator, state, t)
+
+The whole right-hand side of a Langevin rung at one stage `state` (an
+[`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState)) and time `t` [s], for the
+[`LangevinGenerator`](@ref) `generator`, written into the registers of `dstate`: the growth
+``\\mathrm{d}r^2/\\mathrm{d}t`` of every droplet and ice particle into its radius slots, and — when
+`dstate` carries tracers, i.e. on the nonstationary rung — the conditional-rate sink on every
+droplet's, ice particle's and tracer's fluctuation into its fluctuation slots. The parcel-mean
+supersaturations are reconstructed from `state` at `t` and the closure is estimated from the
+ensemble **here**, once, and used for both; a scheme hands in a stage and its time and can never
+pair them with means from another stage.
+
+Returns the named tuple `(; mean_s_w, mean_s_i, mean_r_w_cubed, mean_r_i_cubed, closure)` — the
+reconstruction the deposit stores as the instant's numbers, and the closure estimate for its slot
+(`nothing` on the stationary rung). `dstate` must not alias `state`.
+"""
+function rhs!(d::EnsembleState, generator::LangevinGenerator, x::EnsembleState, t)
+  p = generator.conditions
+  r_w_cubed, r_i_cubed = mean_cubed_radius(x.droplets.r), mean_cubed_radius(x.ice.r)
+  s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p)
+  s_i = mean_s_i(s_w, p)
+  growth_rhs!(d, generator, x, s_w, s_i)
+  closure = estimate_closure(generator, x, s_w, s_i)
+  d.tracers === nothing || fluctuation_sink!(d, generator, x, closure)
+  return (mean_s_w = s_w, mean_s_i = s_i, mean_r_w_cubed = r_w_cubed, mean_r_i_cubed = r_i_cubed, closure = closure)
+end
+
+"""
+    fluctuation_transition(generator, tracer_variance, dt)
+
+The exact Ornstein–Uhlenbeck transition of a supersaturation fluctuation over a step `dt` [s], for
+the [`LangevinGenerator`](@ref) `generator`: the named tuple `(; decay, noise)` with
+``\\texttt{decay} = \\mathrm{e}^{\\lambda\\,\\Delta t}``, the flow map of the linear relaxation, and
+``\\texttt{noise} = b\\sqrt{(\\texttt{decay}^2 - 1)/(2\\lambda)}``, the standard deviation of the
+matching Gaussian increment — ``\\lambda`` being [`relaxation_rate`](@ref) and ``b`` the
+[`noise_amplitude`](@ref) at `tracer_variance` (ignored on the stationary rung, whose amplitude is a
+constant; pass `nothing`). A scheme applies ``s \\leftarrow \\texttt{decay}\\,(s + \\Delta t\\, G) + \\texttt{noise}\\,\\xi``
+with ``\\xi \\sim \\mathcal{N}(0, 1)`` and computes nothing about the transition itself; on the
+stationary rung, where the sink ``G`` is zero, that update is exact in distribution for any step.
+"""
+function fluctuation_transition(generator::LangevinGenerator, tracer_variance, dt)
+  λ = relaxation_rate(generator)
+  b = noise_amplitude(generator, tracer_variance)
+  decay = exp(λ * dt)
+  return (decay = decay, noise = b * sqrt((decay^2 - 1) / (2λ)))
+end
+
+
 #####################################################
 #      Closing an iteration: the deposit           #
 #####################################################
@@ -384,32 +449,25 @@ announced with [`state_modified!`](@ref GBGCloudPhysics.Cache.state_modified!).
 Returns `cache`.
 """
 function deposit!(cache::EnsembleCache, state::EnsembleState, generator::LangevinGenerator, t)
-  p = generator.conditions
-  r_w_cubed, r_i_cubed = mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r)
-  s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p)
-  s_i = mean_s_i(s_w, p)
-  deposit_numbers!(cache, s_w, s_i, r_w_cubed, r_i_cubed, state.tracers === nothing ? NaN : var(state.tracers.fluct_s_w))
+  nonstationary = state.tracers !== nothing
   g = take_growth!(cache)
-  growth_rhs!(EnsembleState(PhaseSamples(g.droplets, nothing), PhaseSamples(g.ice, nothing), nothing), generator, state, s_w, s_i)
+  d = nonstationary ? take_drift!(cache) : nothing
+  registers = EnsembleState(PhaseSamples(g.droplets, nonstationary ? d.droplets : nothing),
+                            PhaseSamples(g.ice,      nonstationary ? d.ice      : nothing),
+                            nonstationary ? TracerSamples(d.tracers) : nothing)
+  r = rhs!(registers, generator, state, t)
+  deposit_numbers!(cache, r.mean_s_w, r.mean_s_i, r.mean_r_w_cubed, r.mean_r_i_cubed,
+                   nonstationary ? var(state.tracers.fluct_s_w) : NaN)
   deposit_growth!(cache)
-  closure = estimate_closure(generator, state, s_w, s_i)
-  deposit_closure!(cache, closure)
-  if state.tracers !== nothing
-    d = take_drift!(cache)
-    fluctuation_sink!(EnsembleState(PhaseSamples(nothing, d.droplets), PhaseSamples(nothing, d.ice), TracerSamples(d.tracers)),
-                      generator, state, closure)
-    deposit_drift!(cache)
-  end
+  deposit_closure!(cache, r.closure)
+  nonstationary && deposit_drift!(cache)
   return cache
 end
 
 function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGenerator, t)
-  p = generator.conditions
-  s_w = mean_s_w(state, t, p)
-  s_i = mean_s_i(s_w, p)
-  deposit_numbers!(cache, s_w, s_i)
-  deposit_growth!(cache, growth_rates(generator, state, s_w, s_i))
-  deposit_jacobian!(cache, growth_jacobian(generator, state, s_w, s_i))
+  deposit_numbers!(cache, _parcel_means(generator, state, t)...)
+  deposit_growth!(cache, growth_rates(generator, state, t))
+  deposit_jacobian!(cache, growth_jacobian(generator, state, t))
   return cache
 end
 

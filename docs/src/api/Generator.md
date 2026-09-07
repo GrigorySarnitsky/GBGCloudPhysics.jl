@@ -29,10 +29,12 @@ GBGCloudPhysics.Generator.LinearConditionalRates
 ## The protocol
 
 ```@docs
-GBGCloudPhysics.Generator.growth_rates(::GBGCloudPhysics.Generator.ParcelGenerator, ::GBGCloudPhysics.State.ParcelState, ::Any, ::Any)
+GBGCloudPhysics.Generator.rhs!
+GBGCloudPhysics.Generator.growth_rates(::GBGCloudPhysics.Generator.ParcelGenerator, ::GBGCloudPhysics.State.ParcelState, ::Any)
 GBGCloudPhysics.Generator.stage_growth_rates
+GBGCloudPhysics.Generator.growth_jacobian(::GBGCloudPhysics.Generator.ParcelGenerator, ::GBGCloudPhysics.State.ParcelState, ::Any)
+GBGCloudPhysics.Generator.fluctuation_transition
 GBGCloudPhysics.Generator.growth_rhs!
-GBGCloudPhysics.Generator.growth_jacobian(::GBGCloudPhysics.Generator.ParcelGenerator, ::GBGCloudPhysics.State.ParcelState, ::Any, ::Any)
 GBGCloudPhysics.Generator.relaxation_rate
 GBGCloudPhysics.Generator.estimate_closure
 GBGCloudPhysics.Generator.fluctuation_sink!
