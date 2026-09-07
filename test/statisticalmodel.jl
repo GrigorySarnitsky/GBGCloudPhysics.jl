@@ -63,9 +63,9 @@ using Statistics
     @test size(a.fluct_s_w) == (1000, 3)                             # empty-tracer ensemble
     @test all(a.r_w .≥ 0) && all(a.r_i .> 0)
     @test run_nslm(7).r_w == a.r_w                                   # seed reproducibility
-    @test mean(a.r_w[:, end]) ≈ 4.543894584049953e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined, no cutoff)
+    @test mean(a.r_w[:, end]) ≈ 4.543881141886835e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, full closure (re-baselined: exact-variance transition)
     af = run_nslm(7; fast = true)
-    @test mean(af.r_w[:, end]) ≈ 4.527126234403865e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure (re-baselined, no cutoff)
+    @test mean(af.r_w[:, end]) ≈ 4.52715865069658e-6 rtol = 1e-3 skip = SKIP_GOLDEN  # golden, fast closure (re-baselined: exact-variance transition)
     at = a(a.t[2])                                                     # the nSLM interpolant, by value
     @test at.r_w == a.r_w[:, 2] && at.fluct_s_w == a.fluct_s_w[:, 2]
     @test at.mean_s_w ≈ a.mean_s_w[2] rtol = 1e-12
@@ -152,13 +152,17 @@ using Statistics
       air             = GasPhase(s_w = 0.0),
       droplets        = CondensedPhase(n = 0.0, r = 5e-6),
       ice             = CondensedPhase(n = 0.0, r = 1e-6))
-    run_empty(fast) = (Random.seed!(13);
+    run_empty(fast; dt = 0.05) = (Random.seed!(13);
       simulate(NonstationaryLangevin(N_w = 10, N_i = 10, N = 4000, σ_s_w = σ, τ_s_w = 60.0, τ_ε_s_w = τ_ε),
-               empty; t_max = 60.0, dt_save = 30.0, dt = 0.05, fast_condensation_model = fast))
+               empty; t_max = 60.0, dt_save = 30.0, dt, fast_condensation_model = fast))
     c = run_empty(true)
     for (k, t) in enumerate(c.t)
       @test var(c.fluct_s_w[:, k]) / σ^2 ≈ exp(-2t / τ_ε) rtol = 0.1
     end
     @test run_empty(false).fluct_s_w == c.fluct_s_w
+    # The transition carries the variance exactly, so a step twenty times longer is as good here
+    # (decision 29; the frozen amplitude would sit 1.7 % high at dt = 0.5 over 60 s).
+    big = run_empty(true; dt = 0.5)
+    @test var(big.fluct_s_w[:, end]) / σ^2 ≈ exp(-2 * 60.0 / τ_ε) rtol = 0.1
   end
 end

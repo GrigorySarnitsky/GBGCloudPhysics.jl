@@ -127,6 +127,31 @@ struct NoSuchScheme <: AbstractIntegrator end
     end
   end
 
+  # The nonstationary transition carries the variance exactly: iterating the scheme's own
+  # (; decay, noise) as a mean-field recursion v → decay² v + noise² reproduces σ² e^{−2T/τ_ε} to
+  # rounding at ANY step, where the frozen continuous-time amplitude drifted by 2T·dt/(τ τ_ε) —
+  # first order, measured at ratio 2.0 per halving (decision 29).
+  @testset "the fluctuation transition is exact in the mean-field variance at any step" begin
+    σ, τ, τε, T = 0.02, 60.0, 60.0, 60.0
+    empty = CloudSystem(reference_state = ReferenceState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+                        air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 0.0, r = 5e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
+    gen = Simulation(NonstationaryLangevin(N_w = 2, N_i = 2, N = 4, σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τε), empty;
+                     dt = 0.05, fast_condensation_model = true).generator
+    for dt in (0.8, 0.05)
+      v = σ^2
+      for _ in 1:round(Int, T / dt)
+        tr = GBGCloudPhysics.Generator.fluctuation_transition(gen, v, dt)
+        v = tr.decay^2 * v + tr.noise^2
+      end
+      @test v ≈ σ^2 * exp(-2T / τε) rtol = 1e-12
+    end
+    # and the frozen amplitude's first-order drift, for the record
+    frozen(v, dt) = (λ = GBGCloudPhysics.Generator.relaxation_rate(gen); d = exp(λ * dt); (d = d, n2 = 2v / τ * (d^2 - 1) / (2λ)))
+    drift(dt) = (v = σ^2; for _ in 1:round(Int, T / dt); f = frozen(v, dt); v = f.d^2 * v + f.n2; end; v / (σ^2 * exp(-2T / τε)) - 1)
+    @test drift(0.4) ≈ 2T * 0.4 / (τ * τε) rtol = 0.02
+    @test drift(0.4) / drift(0.2) ≈ 2 rtol = 0.02
+  end
+
   @testset "temporal order of the explicit part (σ = 0, Cauchy ratios)" begin
     function integrate(scheme, dt)
       sol = simulate(StationaryLangevin(N_w = 2, N_i = 2, σ_s_w = 0.0, τ_s_w = τ), system;

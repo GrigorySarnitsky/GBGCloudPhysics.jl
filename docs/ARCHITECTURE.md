@@ -1200,6 +1200,50 @@ them.*
     baked to the sample through $s_{\mathrm{w},\mathrm{inv}}$, so adopting a state means rebuilding
     the generator, a design of its own. (§4, §9)
 
+29. **The nonstationary transition carries the variance exactly; the frozen amplitude was first
+    order.** The fidelity audit's T12 (R-H): the nSLM's noise amplitude $b = \sqrt{2\langle s'^2\rangle/\tau}$
+    is state-dependent and was frozen over the step from the deposited tracer variance — the
+    left-endpoint rule IT's decision 58 warns can collapse an order — and decision 17's Cauchy
+    ratios were measured at $\sigma = 0$, so its order had never been measured.
+
+    **Measured (2026-09-07).** Iterating the scheme's own transition as the mean-field variance
+    recursion $v \to \texttt{decay}^2 v + \texttt{noise}^2$ with no particles, against the variance
+    equation's closed form $v_0\, \mathrm{e}^{-2T/\tau_\varepsilon}$ ($\tau = \tau_\varepsilon = 60\,\mathrm{s}$,
+    $T = 60\,\mathrm{s}$): the frozen amplitude drifts by $+2.7\,\%$, $+1.34\,\%$, $+0.67\,\%$,
+    $+0.33\,\%$, $+0.17\,\%$ at $\Delta t = 0.8, 0.4, 0.2, 0.1, 0.05\,\mathrm{s}$ — a ratio of $2.0$
+    per halving, **first order** — with the coefficient derived by hand,
+
+    ```math
+    \frac{v(T)}{v_0\,\mathrm{e}^{-2T/\tau_\varepsilon}} - 1 \approx \frac{2\,T\,\Delta t}{\tau\,\tau_\varepsilon},
+    ```
+
+    ($0.0133$ predicted, $0.0134$ measured at $\Delta t = 0.4$). A Monte Carlo of $10^5$ tracers
+    confirms it: $+1.3\,\% \pm 0.45\,\%$ at $\Delta t = 0.5$, noise-level at $0.05$. Over the
+    reference run's $350\,\mathrm{s}$ that is $0.2\,\%$ at the default $\Delta t = 0.01$ and $10\,\%$
+    at $\Delta t = 0.5$ — the bound roadmap item 0's convergence study would have run into.
+
+    **The change.** `fluctuation_transition` on the nonstationary closures now sets the increment's
+    scale from the variance the step must carry,
+
+    ```math
+    \texttt{noise}^2 = \langle s'^2\rangle \bigl(\mathrm{e}^{-2\Delta t/\tau_\varepsilon} - \mathrm{e}^{2\lambda\Delta t}\bigr),
+    ```
+
+    which makes the mean-field recursion exact for any step — the same principle as decision 17's
+    exact relaxation, applied to the one coefficient that was still explicit. It agrees with the
+    frozen amplitude to first order in $\Delta t$ (so a run at the default step is unchanged to
+    $0.2\,\%$ in the variance), and on the stationary rung the transition is unchanged (there the
+    amplitude is a constant and $\sigma^2(1 - \texttt{decay}^2)$ was already exact). The continuous-time
+    coefficient `noise_amplitude` stays, as the SDE's $b$; the transition no longer freezes it. The
+    conditional-rate sink is still integrated explicitly by the scheme's stage combination — the
+    variance carried exactly is the sink-free part, as before.
+
+    **Verified.** The recursion test reproduces $v_0 \mathrm{e}^{-2T/\tau_\varepsilon}$ to $10^{-12}$
+    at $\Delta t = 0.8$ and $0.05$; the Monte Carlo oracle now passes at $\Delta t = 0.5$ where the
+    frozen amplitude sat $1.7\,\%$ high; the nSLM goldens are re-baselined (the default-step values
+    move at the $10^{-4}$ level, as the first-order agreement predicts); every other oracle is
+    untouched. (§9)
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).

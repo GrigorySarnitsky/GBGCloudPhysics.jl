@@ -419,19 +419,42 @@ end
 
 The exact Ornstein–Uhlenbeck transition of a supersaturation fluctuation over a step `dt` [s], for
 the [`LangevinGenerator`](@ref) `generator`: the named tuple `(; decay, noise)` with
-``\\texttt{decay} = \\mathrm{e}^{\\lambda\\,\\Delta t}``, the flow map of the linear relaxation, and
-``\\texttt{noise} = b\\sqrt{(\\texttt{decay}^2 - 1)/(2\\lambda)}``, the standard deviation of the
-matching Gaussian increment — ``\\lambda`` being [`relaxation_rate`](@ref) and ``b`` the
-[`noise_amplitude`](@ref) at `tracer_variance` (ignored on the stationary rung, whose amplitude is a
-constant; pass `nothing`). A scheme applies ``s \\leftarrow \\texttt{decay}\\,(s + \\Delta t\\, G) + \\texttt{noise}\\,\\xi``
-with ``\\xi \\sim \\mathcal{N}(0, 1)`` and computes nothing about the transition itself; on the
-stationary rung, where the sink ``G`` is zero, that update is exact in distribution for any step.
+``\\texttt{decay} = \\mathrm{e}^{\\lambda\\,\\Delta t}``, the flow map of the linear relaxation
+(``\\lambda`` being [`relaxation_rate`](@ref)), and ``\\texttt{noise}`` the standard deviation of the
+matching Gaussian increment. A scheme applies
+``s \\leftarrow \\texttt{decay}\\,(s + \\Delta t\\, G) + \\texttt{noise}\\,\\xi`` with
+``\\xi \\sim \\mathcal{N}(0, 1)`` and computes nothing about the transition itself.
+
+The increment's scale is fixed by the variance the transition must carry across the step:
+
+- under [`StationaryFluctuations`](@ref), ``\\texttt{noise}^2 = \\sigma_{s_\\text{w}}^2 (1 - \\texttt{decay}^2)``
+  — the stationary Ornstein–Uhlenbeck transition, exact in distribution for any step
+  (`tracer_variance` is ignored; pass `nothing`);
+- under the nonstationary closures, ``\\texttt{noise}^2 = \\langle s_\\text{w}'^2 \\rangle \\bigl(\\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}} - \\texttt{decay}^2\\bigr)``
+  with ``\\langle s_\\text{w}'^2 \\rangle`` the deposited `tracer_variance` — the scale that makes the
+  step's mean-field variance recursion ``\\langle s_\\text{w}'^2 \\rangle \\to \\langle s_\\text{w}'^2 \\rangle\\, \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}``
+  (the variance equation of [`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin)
+  without particles) **exact for any step**. Freezing the continuous-time amplitude
+  [`noise_amplitude`](@ref) over the step instead — ``\\texttt{noise}^2 = b^2 (\\texttt{decay}^2 - 1)/(2\\lambda)``
+  — is first order: the variance drifts by ``2 T \\Delta t / (\\tau_{s_\\text{w}} \\tau_{\\varepsilon_{s_\\text{w}}})``
+  over a run of length ``T`` (measured, and derived; `docs/ARCHITECTURE.md` decision 29). The two
+  scales agree to first order in ``\\Delta t``.
+
+The conditional-rate sink ``G`` is not part of the transition; the scheme integrates it explicitly.
 """
-function fluctuation_transition(generator::LangevinGenerator, tracer_variance, dt)
+function fluctuation_transition end
+
+function fluctuation_transition(generator::LangevinGenerator{<:Any, StationaryFluctuations}, tracer_variance, dt)
   λ = relaxation_rate(generator)
   b = noise_amplitude(generator, tracer_variance)
   decay = exp(λ * dt)
-  return (decay = decay, noise = b * sqrt((decay^2 - 1) / (2λ)))
+  return (decay = decay, noise = b * sqrt((decay^2 - 1) / (2λ)))     # = σ √(1 − decay²)
+end
+
+function fluctuation_transition(generator::LangevinGenerator, tracer_variance, dt)
+  decay = exp(relaxation_rate(generator) * dt)
+  carried = exp(-2 * dt / generator.conditions.τ_ε_s_w)               # the variance's own decay over the step
+  return (decay = decay, noise = sqrt(tracer_variance * max(carried - decay^2, zero(carried))))
 end
 
 
