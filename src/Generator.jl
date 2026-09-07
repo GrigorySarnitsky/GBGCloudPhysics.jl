@@ -64,10 +64,11 @@ function compile_conditions(system::CloudSystem)
   air  = system.phases.air
   cond = process_onto(system, :droplets)   # the condensation edge (vapor → droplets)
   dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
-  p = merge(p, (A_2_w = cond.sink_scale * p.A_2_w, A_2_i = dep.sink_scale * p.A_2_i))  # supersaturation-sink Damköhler knob
-  return merge(p, (u_vert = air.u_vert, n_w = system.phases.droplets.n, n_i = system.phases.ice.n,
+  T = typeof(p.A_3_w)                       # the run's element type: the reference state's
+  p = merge(p, (A_2_w = T(cond.sink_scale * p.A_2_w), A_2_i = T(dep.sink_scale * p.A_2_i)))  # supersaturation-sink Damköhler knob
+  return merge(p, (u_vert = T(air.u_vert), n_w = T(system.phases.droplets.n), n_i = T(system.phases.ice.n),
     droplet_growth = cond.law, ice_growth = dep.law,
-    rate_scale_w = cond.rate_scale, rate_scale_i = dep.rate_scale))
+    rate_scale_w = T(cond.rate_scale), rate_scale_i = T(dep.rate_scale)))
 end
 
 # The conserved supersaturation invariant s_w_inv = s_w(0) + Σ_phase A_2 (4/3)π (ρ/ρ_0) n ⟨r³⟩(0):
@@ -97,9 +98,10 @@ end
 
 function ParcelGenerator(system::CloudSystem)
   p = compile_conditions(system)
-  r_w = system.phases.droplets.r
-  r_i = system.phases.ice.r
-  s_w_inv = supersaturation_invariant(p, system.phases.air.s_w, r_w^3, r_i^3)
+  T = typeof(p.A_3_w)
+  r_w = T(system.phases.droplets.r)
+  r_i = T(system.phases.ice.r)
+  s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), r_w^3, r_i^3)
   return ParcelGenerator(merge(p, (s_w_inv = s_w_inv, r_w_initial = r_w, r_i_initial = r_i)))
 end
 
@@ -231,8 +233,8 @@ function growth_jacobian(generator::ParcelGenerator, state::ParcelState, t)
   s_w, s_i = _parcel_means(generator, state, t)
   ∂s_w, ∂r²_w = _growth_partials(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w)
   ∂s_i, ∂r²_i = _growth_partials(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i)
-  σ_w = -2 * π * p.A_2_w * p.ρ_w / p.ρ_0 * p.n_w * state.r_w      # ∂⟨s_w⟩/∂r_w²
-  σ_i = -2 * π * p.A_2_i * p.ρ_i / p.ρ_0 * p.n_i * state.r_i      # ∂⟨s_w⟩/∂r_i²
+  σ_w = -2 * p.A_2_w * p.ρ_w / p.ρ_0 * p.n_w * state.r_w * π      # ∂⟨s_w⟩/∂r_w²  (π last: `2π` alone would be Float64)
+  σ_i = -2 * p.A_2_i * p.ρ_i / p.ρ_0 * p.n_i * state.r_i * π      # ∂⟨s_w⟩/∂r_i²
   forcing = p.A_1 * p.g * p.u_vert                                 # ∂⟨s_w⟩/∂t
   return (ww = ∂s_w * σ_w + ∂r²_w,         wi = ∂s_w * σ_i,
           iw = ∂s_i * p.A_4 * σ_w,         ii = ∂s_i * p.A_4 * σ_i + ∂r²_i,
@@ -322,8 +324,9 @@ end
 
 function LangevinGenerator(system::CloudSystem, closure, r_w, r_i; turbulence...)
   p = compile_conditions(system)
-  s_w_inv = supersaturation_invariant(p, system.phases.air.s_w, mean(r_w .^ 3), mean(r_i .^ 3))
-  return LangevinGenerator(merge(p, (s_w_inv = s_w_inv,), values(turbulence)), closure)
+  T = typeof(p.A_3_w)
+  s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), T(mean(r_w .^ 3)), T(mean(r_i .^ 3)))
+  return LangevinGenerator(merge(p, (s_w_inv = s_w_inv,), map(T, values(turbulence))), closure)   # turbulence parameters in the run's element type
 end
 
 """
@@ -685,8 +688,8 @@ function conditional_condensation_rates(closure::ConditionalRatesKDE, r_w, r_i, 
 
   var"⟨r_w⟩", var"⟨r_w s_w⟩" = _radius_moments(r_w, fluct_s_w_w, mean_s_w, one(T))
   var"⟨r_i⟩", var"⟨r_i s_i⟩" = _radius_moments(r_i, fluct_s_w_i, mean_s_i, T(p.A_4))
-  prefactor_C_w = 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w
-  prefactor_C_i = 4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i
+  prefactor_C_w = 4 * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w * π            # π last: the product stays in the conditions' type
+  prefactor_C_i = 4 * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i * π
 
   # The post-hoc readouts on the query grid, and the rates tabulated there.
   grid = range(lo, hi, length = nquery)
@@ -724,8 +727,8 @@ end
 # ⟨C' s_w'⟩ / ⟨s_w'²⟩ used by the fast condensation model.
 function linear_conditional_condensation_rate_factors(r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p)
   var"⟨s_w'²⟩" = var(fluct_s_w)
-  slope_w = _condensation_slope(r_w, fluct_s_w_w, mean_s_w, one(mean_s_w), 4 * π * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w, var"⟨s_w'²⟩")
-  slope_i = _condensation_slope(r_i, fluct_s_w_i, mean_s_i, p.A_4,            4 * π * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i, var"⟨s_w'²⟩")
+  slope_w = _condensation_slope(r_w, fluct_s_w_w, mean_s_w, one(mean_s_w), 4 * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w * π, var"⟨s_w'²⟩")
+  slope_i = _condensation_slope(r_i, fluct_s_w_i, mean_s_i, p.A_4,            4 * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i * π, var"⟨s_w'²⟩")
   return slope_w, slope_i
 end
 

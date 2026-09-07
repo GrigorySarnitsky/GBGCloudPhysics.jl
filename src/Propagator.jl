@@ -343,6 +343,12 @@ const _ROS34PW1a_d = (0.435866521508459, -1.7829209461448272, 0.3333333333333333
 const _ROS34PW1a_b = (6.1538321465310215, -0.8364233759732359, -0.8614792120957679, 2.294280360279042)
 const _ROS34PW1a_b̃ = (-5.429679341539398, -1.3273810331413745, 0.0, 0.0)
 
+# The tableau in the step's element type — the identity for `Float64`, a conversion of the
+# constants otherwise — so a `Float32` parcel never promotes through its own scheme.
+_tableau(::Type{T}) where {T} = (γ = T(_ROS34PW1a_γ), A = map(r -> map(T, r), _ROS34PW1a_A),
+                                 C = map(r -> map(T, r), _ROS34PW1a_C), c = map(T, _ROS34PW1a_c),
+                                 d = map(T, _ROS34PW1a_d), b = map(T, _ROS34PW1a_b), b̃ = map(T, _ROS34PW1a_b̃))
+
 # The 2×2 solve of (I/(γΔt) − J) k = b with the inverse's entries formed once per step.
 _solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m11 * b_i - m21 * b_w) / det)
 
@@ -391,10 +397,11 @@ function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::
   y_w, y_i = x.r_w * x.r_w, x.r_i * x.r_i
   f₁ = growth_rates(cache)
   J = growth_jacobian(cache)
-  invγΔt = inv(_ROS34PW1a_γ * Δt)
+  tableau = _tableau(T)
+  invγΔt = inv(tableau.γ * Δt)
   m11, m12, m21, m22 = invγΔt - J.ww, -J.wi, -J.iw, invγΔt - J.ii
   det = m11 * m22 - m12 * m21
-  A, C, c, d = _ROS34PW1a_A, _ROS34PW1a_C, _ROS34PW1a_c, _ROS34PW1a_d
+  A, C, c, d = tableau.A, tableau.C, tableau.c, tableau.d
   dT_w, dT_i = Δt * J.dt_w, Δt * J.dt_i
   # stage 1 — at the deposited start-of-step growth
   k1_w, k1_i = _solve2(m11, m12, m21, m22, det, f₁.droplets + d[1] * dT_w, f₁.ice + d[1] * dT_i)
@@ -413,7 +420,7 @@ function step(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::
   k4_w, k4_i = _solve2(m11, m12, m21, m22, det,
                        f₄.droplets + d[4] * dT_w + (C[4][1] * k1_w + C[4][2] * k2_w + C[4][3] * k3_w) / Δt,
                        f₄.ice      + d[4] * dT_i + (C[4][1] * k1_i + C[4][2] * k2_i + C[4][3] * k3_i) / Δt)
-  b, b̃ = _ROS34PW1a_b, _ROS34PW1a_b̃
+  b, b̃ = tableau.b, tableau.b̃
   u_w = y_w + b[1] * k1_w + b[2] * k2_w + b[3] * k3_w + b[4] * k4_w
   u_i = y_i + b[1] * k1_i + b[2] * k2_i + b[3] * k3_i + b[4] * k4_i
   e_w = b̃[1] * k1_w + b̃[2] * k2_w                            # b̃₃ = b̃₄ = 0

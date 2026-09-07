@@ -10,7 +10,7 @@ module Systems
 
 using ..Processes: DiffusionalGrowth
 
-export ReferenceState, Phase, GasPhase, CondensedPhase,
+export ReferenceState, Phase, GasPhase, CondensedPhase, element_type,
        Process, Condensation, Deposition, CloudSystem, simulate
 
 """
@@ -155,6 +155,16 @@ function CloudSystem(; reference_state, air = GasPhase(), droplets, ice,
   phases = (air = air, droplets = droplets, ice = ice)
   CloudSystem(reference_state, phases, processes)
 end
+
+"""
+    element_type(system)
+
+The floating-point element type a run of `system` (a [`CloudSystem`](@ref)) is carried out in —
+the reference state's — which every state, condition, cached observable and recorded series then
+shares (`Float32` in, `Float32` throughout); the run's clock stays `Float64`. Phases given in another
+type are converted to it when the system is compiled.
+"""
+element_type(::CloudSystem{T}) where {T} = T
 
 # The process whose `target` is the phase keyed `target` in `system.phases` — the edge that grows that
 # phase. Each rung's `compile` reads the growth law and Damköhler knobs off it. Runs once per

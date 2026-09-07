@@ -20,7 +20,7 @@ module SimulationRun
 using Random: AbstractRNG, default_rng, randn
 using Statistics: mean
 
-using ..Systems: CloudSystem
+using ..Systems: CloudSystem, element_type
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using ..Observables: mean_s_w, mean_s_i
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
@@ -112,10 +112,11 @@ end
 function Simulation(model::StationaryLangevin, system::CloudSystem;
                     dt, scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
   dt > 0 || throw(ArgumentError("`dt` must be positive, got $dt"))
-  r_w = fill(system.phases.droplets.r, model.N_w)
-  r_i = fill(system.phases.ice.r,      model.N_i)
-  state = EnsembleState(PhaseSamples(r_w, model.σ_s_w * randn(rng, model.N_w)),
-                        PhaseSamples(r_i, model.σ_s_w * randn(rng, model.N_i)), nothing)
+  T = element_type(system)
+  r_w = fill(T(system.phases.droplets.r), model.N_w)
+  r_i = fill(T(system.phases.ice.r),      model.N_i)
+  state = EnsembleState(PhaseSamples(r_w, T(model.σ_s_w) * randn(rng, T, model.N_w)),
+                        PhaseSamples(r_i, T(model.σ_s_w) * randn(rng, T, model.N_i)), nothing)
   generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w)
   cache = deposit!(EnsembleCache(state), state, generator, 0.0)   # the seeding deposit
@@ -127,11 +128,12 @@ function Simulation(model::NonstationaryLangevin, system::CloudSystem;
                     dt, fast_condensation_model::Bool = false,
                     scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
   dt > 0 || throw(ArgumentError("`dt` must be positive, got $dt"))
-  r_w = fill(system.phases.droplets.r, model.N_w)
-  r_i = fill(system.phases.ice.r,      model.N_i)
-  fluct_s_w_w = model.σ_s_w * randn(rng, model.N_w)
-  fluct_s_w_i = model.σ_s_w * randn(rng, model.N_i)
-  fluct_s_w   = model.σ_s_w * randn(rng, model.N)
+  T = element_type(system)
+  r_w = fill(T(system.phases.droplets.r), model.N_w)
+  r_i = fill(T(system.phases.ice.r),      model.N_i)
+  fluct_s_w_w = T(model.σ_s_w) * randn(rng, T, model.N_w)
+  fluct_s_w_i = T(model.σ_s_w) * randn(rng, T, model.N_i)
+  fluct_s_w   = T(model.σ_s_w) * randn(rng, T, model.N)
   fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
   state = EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
                         TracerSamples(fluct_s_w))
@@ -295,14 +297,14 @@ glaciated(sim::Simulation{<:LangevinModel}) = all(≤(0), sim.state.droplets.r)
 # The parcel's recording observation: every instant, the state and the deposited growth rates
 # (the solution's interpolation derivatives). A plain function of the run, not a closure over
 # loop locals — the loop is `run!`'s, and a boxed capture once cost the parcel 12× (decision 18).
-struct ParcelRecorder
+struct ParcelRecorder{T}
   t     :: Vector{Float64}
-  r_w   :: Vector{Float64}
-  r_i   :: Vector{Float64}
-  dr²_w :: Vector{Float64}
-  dr²_i :: Vector{Float64}
+  r_w   :: Vector{T}
+  r_i   :: Vector{T}
+  dr²_w :: Vector{T}
+  dr²_i :: Vector{T}
 end
-ParcelRecorder() = ParcelRecorder(Float64[], Float64[], Float64[], Float64[], Float64[])
+ParcelRecorder(::Type{T}) where {T} = ParcelRecorder(Float64[], T[], T[], T[], T[])
 
 function (record::ParcelRecorder)(sim::Simulation{<:ParcelModel})
   rates = growth_rates(sim.cache)
@@ -328,7 +330,7 @@ function simulate(model::ParcelModel, system::CloudSystem; stop_condition = :gla
     throw(ArgumentError("`stop_condition` must be `:glaciation` or `:t_max`, got `$stop_condition`"))
   t_max > 0 || throw(ArgumentError("`t_max` must be positive, got $t_max"))
   sim = Simulation(model, system; scheme, reltol, abstol)
-  record = ParcelRecorder()
+  record = ParcelRecorder(element_type(system))
   stop = stop_condition === :glaciation ? GlaciationCriterion(; t_max) : (s -> current_time(s) < t_max)
   run!(sim; t_stop = t_max) do s
     record(s)
@@ -355,14 +357,14 @@ end
 
 # The Langevin recording observation: a snapshot at every `save_every`-th iteration into column
 # k ÷ save_every + 1 (the initial instant included), stopping after n_saves · save_every.
-struct EnsembleRecorder{T}
+struct EnsembleRecorder{T, S}
   save_every :: Int
   n_steps    :: Int
   dt_save    :: Float64
   t          :: Vector{Float64}
-  s_w        :: Vector{Float64}
-  s_i        :: Vector{Float64}
-  series     :: T                # (r_w, r_i, fluct_w, fluct_i[, tracers]) matrices, one column per snapshot
+  s_w        :: Vector{T}
+  s_i        :: Vector{T}
+  series     :: S                # (r_w, r_i, fluct_w, fluct_i[, tracers]) matrices, one column per snapshot
 end
 
 function (record::EnsembleRecorder)(sim::Simulation{<:LangevinModel})
@@ -395,9 +397,10 @@ function simulate(model::StationaryLangevin, system::CloudSystem;
   save_every, n_saves = _cadence(t_max, dt, dt_save)
   sim = Simulation(model, system; dt, scheme, rng)
   N_t = n_saves + 1
-  series = (r_w = Matrix{Float64}(undef, model.N_w, N_t), r_i = Matrix{Float64}(undef, model.N_i, N_t),
-            fluct_w = Matrix{Float64}(undef, model.N_w, N_t), fluct_i = Matrix{Float64}(undef, model.N_i, N_t))
-  record = EnsembleRecorder(save_every, save_every * n_saves, Float64(dt_save), zeros(N_t), zeros(N_t), zeros(N_t), series)
+  T = element_type(system)
+  series = (r_w = Matrix{T}(undef, model.N_w, N_t), r_i = Matrix{T}(undef, model.N_i, N_t),
+            fluct_w = Matrix{T}(undef, model.N_w, N_t), fluct_i = Matrix{T}(undef, model.N_i, N_t))
+  record = EnsembleRecorder(save_every, save_every * n_saves, Float64(dt_save), zeros(N_t), zeros(T, N_t), zeros(T, N_t), series)
   run!(record, sim)
   return StationaryLangevinSolution(record.t, record.s_w, record.s_i, series.r_w, series.r_i, series.fluct_w, series.fluct_i,
                                     sim.generator.conditions)
@@ -418,10 +421,11 @@ function simulate(model::NonstationaryLangevin, system::CloudSystem;
   save_every, n_saves = _cadence(t_max, dt, dt_save)
   sim = Simulation(model, system; dt, fast_condensation_model, scheme, rng)
   N_t = n_saves + 1
-  series = (r_w = Matrix{Float64}(undef, model.N_w, N_t), r_i = Matrix{Float64}(undef, model.N_i, N_t),
-            fluct_w = Matrix{Float64}(undef, model.N_w, N_t), fluct_i = Matrix{Float64}(undef, model.N_i, N_t),
-            tracers = Matrix{Float64}(undef, model.N, N_t))
-  record = EnsembleRecorder(save_every, save_every * n_saves, Float64(dt_save), zeros(N_t), zeros(N_t), zeros(N_t), series)
+  T = element_type(system)
+  series = (r_w = Matrix{T}(undef, model.N_w, N_t), r_i = Matrix{T}(undef, model.N_i, N_t),
+            fluct_w = Matrix{T}(undef, model.N_w, N_t), fluct_i = Matrix{T}(undef, model.N_i, N_t),
+            tracers = Matrix{T}(undef, model.N, N_t))
+  record = EnsembleRecorder(save_every, save_every * n_saves, Float64(dt_save), zeros(N_t), zeros(T, N_t), zeros(T, N_t), series)
   run!(record, sim)
   return NonstationaryLangevinSolution(record.t, record.s_w, record.s_i, series.r_w, series.r_i, series.fluct_w, series.fluct_i,
                                        series.tracers, sim.generator.conditions)

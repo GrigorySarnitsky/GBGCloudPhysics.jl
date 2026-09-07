@@ -123,8 +123,10 @@ them. Change one only deliberately, with the user.
   Langevin ensembles within the sampling error of the retired solvers (decisions 17–18) — which the
   golden-master guards (§10) pin. A change that shifts the goldens must be justified as physics or as
   a recorded change of scheme, never tolerated as drift.
-- **Element type is preserved end to end** — a run is `Float32` or `Float64` throughout, never mixed
-  (§8).
+- **Element type is preserved end to end** — a run is `Float32` or `Float64` throughout, never mixed:
+  the element type of the system's reference state is the element type of every state, condition,
+  cached observable, recorded series and interpolated value; only the clock is `Float64`, as IT
+  keeps time. Tested on every rung over both types (§8; decision 27).
 - **Water and ice stay explicit** — there is no framework for an arbitrary number of phases; only the
   *processes* between the fixed phases are first-class (§5; decision 6).
 
@@ -369,9 +371,18 @@ use GBGPeriodicFields' `PointSet`/`PointValues` directly.
 **Element type is parametric — `Float32` and `Float64`.** All state arrays *and* the constitutive laws
 are generic in the floating-point type `T <: AbstractFloat`, chosen per run and preserved end to end.
 Single precision (`Float32`) matters for GPU throughput and memory; double (`Float64`) is the
-reference accuracy on the CPU. Concretely: state containers are parameterized by `T` (matching the
-GBGPeriodicFields field / `PointValues` types, which are likewise `T`-parametric); the rate functions
-avoid hard-coded `Float64`; and **element-type preservation is a tested invariant**. A run is single- or
+reference accuracy on the CPU. Concretely: `T` enters once, as the element type of the
+`ReferenceState` (`element_type(system)`) — IT's `FixedDomain` role, until the DNS rung brings a
+frame of its own — and flows from there: `thermodynamic_parameters` returns its numbers in the type
+of its arguments, the compiled `conditions` and the turbulence parameters are converted to it, the
+ensemble is sampled in it, the ROS34PW1a tableau is converted to it in the step, the run's clock
+(`Float64`) meets a state quantity at exactly one point (the forcing term of the reconstruction,
+cast there), and the recorders, solutions and interpolants are parametric in it. State containers
+match the GBGPeriodicFields field / `PointValues` types, which are likewise `T`-parametric. Two rules
+the code follows because `Float64` literals and `Int * π` promote silently: multiply `π` onto a
+value of the conditions' type, never onto an integer; and never hold a state quantity in a
+`Float64`-typed field. **Element-type preservation is a tested invariant** (`test/element_type.jl`:
+every rung over both types, the two precisions agreeing to Float32's accuracy). A run is single- or
 double-precision throughout — precisions are never mixed within a run.
 
 ## 9. The Model layer
@@ -1108,6 +1119,36 @@ them.*
     oracles: with $n_\mathrm{w} = n_\mathrm{i} = 0$ and $s_\mathrm{w} < 0$ a droplet vanishes at
     $t^{*} = r_0^2 / (2 A_3 \lvert s \rvert)$, and both `land_on_crossing` on one step and the
     glaciation run reproduce it to $10^{-12}$. (§4, §9, §12)
+
+27. **The element-type invariant is made true, and tested.** §2 and §8 asserted that a run is
+    `Float32` or `Float64` throughout and that this was tested; the fidelity audit found it neither
+    held nor tested above `growth_rate` (R-A, H4, C16): `thermodynamic_parameters` returned `Float64`
+    constants whatever the reference state, the ensemble was sampled with `randn` in `Float64` beside
+    `T` radii, the ROS34PW1a tableau promoted every parcel stage, the recorders and all three solution
+    types were hard `Float64`, and a `Float32` parcel run failed at `sim.state = proposal`.
+
+    **The change.** `T` enters once, as the element type of the `ReferenceState`
+    (`element_type(system)`), and flows: `thermodynamic_parameters` returns every number in the
+    type of its arguments; `compile_conditions` converts the phases' numbers and the Damköhler knobs
+    to it and `LangevinGenerator` the turbulence parameters; the ensemble is sampled with
+    `randn(rng, T, N)`; the step converts the tableau to `T` (`_tableau(T)`, the identity for
+    `Float64`); the clock — `Float64` on every rung, as IT keeps time — meets a state quantity at
+    exactly one point, the forcing term of the reconstruction, and is cast there; `ParcelRecorder`,
+    `EnsembleRecorder`, `ParcelSolution` and both Langevin solutions are parametric in `T`, their `t`
+    series `Float64`, their interpolants formed in `T`. Three prefactors of the form `2π · …` /
+    `4π · …` were `Float64` before meeting anything (`Int * π` promotes) — the linear closure's was
+    the one that broke a `Float32` run outright, returning `LinearConditionalRates{Float64}` into a
+    `Float32` slot; all three now multiply `π` last. `test/element_type.jl` pins, over
+    `(Float32, Float64)`, the conditions, the state, the cache slots, the Jacobian, the transition, the
+    recorded series, the interpolants and the closure estimates of every rung, and that the two
+    precisions' glaciation times agree to `1e-5` (measured `1.5e-7`, Float32's own accuracy).
+
+    **Measured.** `Float64` is untouched: 297 steps, 0.050 ms, every golden and oracle to the digit.
+    A `Float32` parcel run at the default tolerances takes the same 297 steps and lands at
+    $137.70534\,\mathrm{s}$ against $137.70532\,\mathrm{s}$; the `Float32` KDE closure runs through
+    GBGStreamingStatistics unchanged. What this does not do: the DNS rung will need a frame
+    (`SimulationDomain`'s role) carrying the storage backend as well as `T`; the reference state is
+    that frame's element-type half until then. (§2, §8)
 
 ## 14. References
 

@@ -312,6 +312,10 @@ The returned tuple has the fields
   - `g`: gravitational acceleration ``g`` [m/s²], see [`g`](@ref).
 
 This function is a convenience constructor for passing a self-consistent set of thermodynamic parameters to cloud models.
+
+Every number is returned in the floating-point element type of the arguments — `Float32` in,
+`Float32` out, the constants included — so a run compiled from a `Float32` reference state carries
+one element type throughout.
 """
 function thermodynamic_parameters(p_0, T_0, s_w_0)
   parameters = (
@@ -334,8 +338,10 @@ function thermodynamic_parameters(p_0, T_0, s_w_0)
     R_v = R_v,
     g = g,
   )
-  
-  return parameters
+  # Every number in the element type of the reference state — `Float32` in, `Float32` out — so the
+  # conditions a run compiles from it, and everything downstream, carry one element type.
+  T = float(promote_type(typeof(p_0), typeof(T_0), typeof(s_w_0)))
+  return map(x -> T(x), parameters)
 end
 
 

@@ -18,5 +18,6 @@ const SKIP_GOLDEN = haskey(ENV, "CI")
   include("propagator.jl")
   include("simulation_run.jl")
   include("processes.jl")
+  include("element_type.jl")
   include("aqua.jl")
 end

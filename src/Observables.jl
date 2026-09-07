@@ -50,9 +50,11 @@ mean_s_w(state::EnsembleState, t, p) =
 
 The reconstruction of [`mean_s_w`](@ref) from the already-reduced mean cubed radii
 ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle`` — the form a closing deposit
-uses, having formed the two reductions once for its own slots.
+uses, having formed the two reductions once for its own slots. `t` is the run's clock (`Float64`
+on every rung); it enters the physics in the conditions' element type here — the one place time
+meets a state quantity — so a `Float32` run stays `Float32`.
 """
-mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * t
+mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p) = (p.s_w_inv + p.A_1 * p.g * p.u_vert * oftype(p.A_1, t)
   - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * r_w_cubed
   - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * r_i_cubed)
 

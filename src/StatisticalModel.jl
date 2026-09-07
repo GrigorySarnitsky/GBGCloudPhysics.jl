@@ -177,12 +177,12 @@ Solution returned by `simulate(::StationaryLangevin, system)`, holding the evolu
 
 # Fields
 
-Time series of size ``N_t`` (`Vector{Float64}`):
+Time series of size ``N_t`` (`t` a `Vector{Float64}`, the run's clock; the rest `Vector{T}`, the run's element type):
 - `t`: time points ``t`` [s] at which the solution was stored.
 - `mean_s_w`, `mean_s_i`: parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle``,
   ``\\langle s_\\text{i} \\rangle`` over water and ice.
 
-Time series of size ``(N_\\text{w}, N_t)`` and ``(N_\\text{i}, N_t)`` (`Matrix{Float64}`):
+Time series of size ``(N_\\text{w}, N_t)`` and ``(N_\\text{i}, N_t)`` (`Matrix{T}`):
 - `r_w`, `r_i`: droplet and ice particle radii [m].
 - `fluct_s_w_w`, `fluct_s_w_i`: supersaturation fluctuation ``s_\\text{w}'`` at the droplet and
   ice particle positions.
@@ -197,19 +197,20 @@ interpolated** between the two stored instants bracketing `t` (the run has no st
 returns a named tuple with fields `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `fluct_s_w_w`,
 `fluct_s_w_i`, the mean supersaturations reconstructed from the interpolated radii.
 """
-struct StationaryLangevinSolution{P}
+struct StationaryLangevinSolution{T, P}
   t           :: Vector{Float64}
-  mean_s_w    :: Vector{Float64}
-  mean_s_i    :: Vector{Float64}
-  r_w         :: Matrix{Float64}
-  r_i         :: Matrix{Float64}
-  fluct_s_w_w :: Matrix{Float64}
-  fluct_s_w_i :: Matrix{Float64}
+  mean_s_w    :: Vector{T}
+  mean_s_i    :: Vector{T}
+  r_w         :: Matrix{T}
+  r_i         :: Matrix{T}
+  fluct_s_w_w :: Matrix{T}
+  fluct_s_w_i :: Matrix{T}
   parameters  :: P
 end
 
-function (sms::StationaryLangevinSolution)(t)
+function (sms::StationaryLangevinSolution{T})(t) where {T}
   k, θ = _bracket(sms.t, t)
+  θ = T(θ)                                                       # the interpolant in the run's element type
   lerp(A) = @views (1 - θ) .* A[:, k] .+ θ .* A[:, k + 1]
   r_w, r_i = lerp(sms.r_w), lerp(sms.r_i)
   fluct_s_w_w, fluct_s_w_i = lerp(sms.fluct_s_w_w), lerp(sms.fluct_s_w_i)
@@ -388,20 +389,21 @@ Call the solution object at a time `t` for the state linearly interpolated betwe
 instants bracketing `t`; returns a named tuple with fields `mean_s_w`, `mean_s_i`, `r_w`, `r_i`,
 `fluct_s_w_w`, `fluct_s_w_i`, `fluct_s_w`.
 """
-struct NonstationaryLangevinSolution{P}
+struct NonstationaryLangevinSolution{T, P}
   t           :: Vector{Float64}
-  mean_s_w    :: Vector{Float64}
-  mean_s_i    :: Vector{Float64}
-  r_w         :: Matrix{Float64}
-  r_i         :: Matrix{Float64}
-  fluct_s_w_w :: Matrix{Float64}
-  fluct_s_w_i :: Matrix{Float64}
-  fluct_s_w   :: Matrix{Float64}
+  mean_s_w    :: Vector{T}
+  mean_s_i    :: Vector{T}
+  r_w         :: Matrix{T}
+  r_i         :: Matrix{T}
+  fluct_s_w_w :: Matrix{T}
+  fluct_s_w_i :: Matrix{T}
+  fluct_s_w   :: Matrix{T}
   parameters  :: P
 end
 
-function (sms::NonstationaryLangevinSolution)(t)
+function (sms::NonstationaryLangevinSolution{T})(t) where {T}
   k, θ = _bracket(sms.t, t)
+  θ = T(θ)                                                       # the interpolant in the run's element type
   lerp(A) = @views (1 - θ) .* A[:, k] .+ θ .* A[:, k + 1]
   r_w, r_i = lerp(sms.r_w), lerp(sms.r_i)
   fluct_s_w_w, fluct_s_w_i, fluct_s_w = lerp(sms.fluct_s_w_w), lerp(sms.fluct_s_w_i), lerp(sms.fluct_s_w)

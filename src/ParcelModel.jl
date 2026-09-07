@@ -36,30 +36,31 @@ bare law at frozen supersaturation — where ``r^2`` is linear in ``t`` — it i
 merely fourth-order accurate.
 
 # Fields
-- `t`, `s_w`, `s_i`, `r_w`, `r_i` — the recorded series; `r_w`, `r_i` are also the interpolation
-  nodes, the state being the radius itself.
+- `t`, `s_w`, `s_i`, `r_w`, `r_i` — the recorded series (`t` in `Float64`, the run's clock; the rest
+  in the run's element type `T`); `r_w`, `r_i` are also the interpolation nodes, the state being the
+  radius itself.
 - `parameters` — the compiled conditions of the run's generator.
 - `dr²_w`, `dr²_i` — the growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] at every recorded
   instant, the interpolant's derivatives.
 """
-struct ParcelSolution{P}
+struct ParcelSolution{T, P}
   t          :: Vector{Float64}
-  s_w        :: Vector{Float64}
-  s_i        :: Vector{Float64}
-  r_w        :: Vector{Float64}
-  r_i        :: Vector{Float64}
+  s_w        :: Vector{T}
+  s_i        :: Vector{T}
+  r_w        :: Vector{T}
+  r_i        :: Vector{T}
   parameters :: P
-  dr²_w      :: Vector{Float64}
-  dr²_i      :: Vector{Float64}
+  dr²_w      :: Vector{T}
+  dr²_i      :: Vector{T}
 end
 
-function (ps::ParcelSolution)(t)
+function (ps::ParcelSolution{T})(t) where {T}
   ts = ps.t
   ts[1] ≤ t ≤ ts[end] ||
     throw(ArgumentError("t = $t lies outside the run's interval [$(ts[1]), $(ts[end])]"))
   k = min(searchsortedlast(ts, t), length(ts) - 1)
-  h = ts[k + 1] - ts[k]
-  θ = (t - ts[k]) / h
+  h = T(ts[k + 1] - ts[k])                                       # the interpolant in the run's element type
+  θ = T((t - ts[k]) / (ts[k + 1] - ts[k]))
   h00 = (1 + 2θ) * (1 - θ)^2; h10 = θ * (1 - θ)^2; h01 = θ^2 * (3 - 2θ); h11 = θ^2 * (θ - 1)
   # Hermite in r², the variable the scheme steps in: nodes r², derivatives the recorded d(r²)/dt.
   hermite(r, d) = h00 * r[k]^2 + h10 * h * d[k] + h01 * r[k + 1]^2 + h11 * h * d[k + 1]
