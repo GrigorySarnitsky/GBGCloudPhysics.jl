@@ -1,9 +1,9 @@
 using GBGCloudPhysics
 using Test
 
-# Regression and oracle tests for the pre-refactor models. These pin the current,
-# physically-validated behaviour so the architecture refactor can be checked against it.
-# See docs/ARCHITECTURE.md §8 for the oracle strategy.
+# Regression and oracle tests: the analytic oracles pin the physics, the golden masters the
+# values, the structural tests the architecture's boundaries. See docs/ARCHITECTURE.md §10 for the
+# oracle strategy.
 
 # Golden-master *values* are env-pinned: they depend on the resolved solver versions and,
 # for the SDE models, the RNG stream. They run locally as the refactor anchor but are

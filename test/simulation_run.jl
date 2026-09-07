@@ -1,5 +1,8 @@
 using GBGCloudPhysics
-using GBGCloudPhysics.Cache: growth_rates, conditional_rates
+using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_cubed_radius
+using GBGCloudPhysics.Propagator: order, allocate_buffers, step!, ExponentialEuler
+using GBGCloudPhysics.Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, closure_slot
+using GBGCloudPhysics.State: EnsembleState, PhaseSamples, TracerSamples
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using Random
 using Statistics
@@ -51,8 +54,8 @@ const system = CloudSystem(
     run!(GlaciationCriterion(; t_max = 400.0), ensemble)
     @test all(==(0), ensemble.state.droplets.r)
     @test current_time(ensemble) ≈ current_time(parcel) atol = 0.1
-    budget = run!(GlaciationCriterion(; t_max = 1.0), Simulation(ParcelModel(), system))
-    @test current_time(budget) ≥ 1.0                               # gave up at t_max
+    budget = @test_logs (:warn, r"gave up at t_max") run!(GlaciationCriterion(; t_max = 1.0), Simulation(ParcelModel(), system))
+    @test current_time(budget) ≥ 1.0                               # gave up at t_max, and said so
   end
 
   @testset "a callback reads the cache between iterations" begin
@@ -81,6 +84,71 @@ const system = CloudSystem(
     hand = Simulation(StationaryLangevin(N_w = 100, N_i = 100, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
     run!(hand) do s; current_step(s) < 20; end
     @test hand.state.droplets.r == a.r_w[:, end]                 # bitwise: the same draws, the same steps
-    @test a.t == [0.0, 0.5, 1.0]
+    @test a.t ≈ [0.0, 0.5, 1.0]                                     # the clock as it ran, not a nominal j·dt_save
+  end
+
+  @testset "a time budget composes with a criterion: lands on it and stops" begin
+    sim = run!(GlaciationCriterion(), Simulation(ParcelModel(), system); t_stop = 50.0)
+    @test current_time(sim) == 50.0                                # not glaciated, not an error: the budget ended the run
+    @test sim.state.r_w > 0
+  end
+
+  @testset "the run-level deposit! and state_modified! forms" begin
+    sim = run!(Simulation(ParcelModel(), system); t_stop = 10.0) do s; current_time(s) < 10.0; end
+    dt_before = sim.dt
+    sim.state = GBGCloudPhysics.State.ParcelState(3e-6, sim.state.r_i)   # a radius written by hand — the cache cannot know
+    stale = growth_rates(sim.cache).droplets                         # it still serves the old deposit
+    state_modified!(sim)
+    @test growth_rates(sim.cache).droplets != stale                  # re-deposited at the current time, from the new state
+    @test mean_s_w(sim.cache) == mean_s_w(sim.state, current_time(sim), sim.generator.conditions)
+    @test sim.dt != dt_before                                        # and a fresh first step proposed
+    run!(sim; t_stop = 20.0) do s; current_time(s) < 20.0; end
+    @test current_time(sim) == 20.0
+    ens = Simulation(StationaryLangevin(N_w = 20, N_i = 20, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
+    ens.state.droplets.r .*= 2
+    @test deposit!(state_modified!(ens)) === ens
+    @test mean_cubed_radius(ens.cache, :droplets) ≈ mean(ens.state.droplets.r .^ 3)
+  end
+
+  @testset "a non-finite state is an error, raised after the closing deposit" begin
+    ens = Simulation(StationaryLangevin(N_w = 20, N_i = 20, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
+    ens.state.droplets.fluct_s_w[1] = NaN; state_modified!(ens)
+    @test_throws ErrorException advance!(ens)
+    @test isnan(ens.state.droplets.fluct_s_w[1])                    # the state stands where it blew up
+    @test_throws ArgumentError Simulation(StationaryLangevin(N_w = 2, N_i = 2, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = Inf)
+    @test_throws ArgumentError advance!(ens; dt = NaN)
+  end
+
+  @testset "the front door validates; nothing below it guesses" begin
+    @test_throws ArgumentError ReferenceState(p_0 = -1.0, T_0 = 258.15)
+    @test_throws ArgumentError ReferenceState(p_0 = 700e2, T_0 = 0.0)
+    @test_throws ArgumentError CondensedPhase(n = -1.0, r = 1e-6)
+    @test_throws ArgumentError CondensedPhase(n = 1e6, r = -1e-6)
+    @test_throws ArgumentError GasPhase(s_w = NaN)
+    @test_throws ArgumentError StationaryLangevin(N_w = 0, N_i = 1, σ_s_w = 0.02, τ_s_w = 60.0)
+    @test_throws ArgumentError StationaryLangevin(N_w = 1, N_i = 1, σ_s_w = -0.02, τ_s_w = 60.0)
+    @test_throws ArgumentError NonstationaryLangevin(N_w = 1, N_i = 1, N = 1, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0)
+    @test_throws ArgumentError NonstationaryLangevin(N_w = 1, N_i = 1, N = 2, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 0.0)
+    @test_throws ArgumentError Simulation(ParcelModel(), system; reltol = 0.0)
+    @test_throws ArgumentError Simulation(ParcelModel(), system; abstol = -1e-12)
+    r = fill(5e-6, 4)
+    @test_throws MethodError LangevinGenerator(system, StationaryFluctuations(), r, r; σ_s_w = 0.02, τ_s_w = 60.0, τ_sw = 60.0)   # an unknown keyword is refused by the language
+    @test_throws UndefKeywordError LangevinGenerator(system, StationaryFluctuations(), r, r; σ_s_w = 0.02)   # and a missing one
+    @test order(RosenbrockW34()) == 3                                # the scheme declares its order
+    ens = Simulation(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
+    @test_throws ArgumentError step!(ExponentialHeun(), ens.state, ens.generator, allocate_buffers(ExponentialEuler(), ens.state), ens.cache, 0.0, 0.05)   # Euler's registers under Heun
+    nst = Simulation(NonstationaryLangevin(N_w = 4, N_i = 4, N = 8, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0), system; dt = 0.05, fast_condensation_model = true)
+    @test_throws ArgumentError deposit!(ens.cache, nst.state, nst.generator, 0.0)   # a tracer state into a cache with no drift slots
+  end
+
+  @testset "simulate reproduces a hand-run loop on the nonstationary rung too" begin
+    Random.seed!(43)
+    a = simulate(NonstationaryLangevin(N_w = 40, N_i = 40, N = 80, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0), system;
+                 t_max = 1.0, dt_save = 0.5, dt = 0.05, fast_condensation_model = true)
+    Random.seed!(43)
+    hand = Simulation(NonstationaryLangevin(N_w = 40, N_i = 40, N = 80, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0), system;
+                      dt = 0.05, fast_condensation_model = true)
+    run!(hand) do s; current_step(s) < 20; end
+    @test hand.state.droplets.r == a.r_w[:, end] && hand.state.tracers.fluct_s_w == a.fluct_s_w[:, end]   # bitwise
   end
 end

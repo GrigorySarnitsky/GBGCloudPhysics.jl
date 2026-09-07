@@ -87,7 +87,7 @@ using Statistics
     v = [var(a.fluct_s_w_w[:, k]) for k in eachindex(a.t)]
     @test all(0.85 .< v ./ σ^2 .< 1.15)                     # every save: ⟨s'²⟩ = σ² to sampling noise
     @test mean(v[a.t .>= τ]) ≈ σ^2 rtol = 0.05               # pooled stationary variance
-    at(t) = findfirst(==(t), a.t)
+    at(t) = findfirst(≈(t), a.t)
     corr(t1, t2) = cor(a.fluct_s_w_w[:, at(t1)], a.fluct_s_w_w[:, at(t2)])
     @test corr(60.0, 120.0) ≈ exp(-1) atol = 0.06            # lag τ
     @test corr(60.0, 180.0) ≈ exp(-2) atol = 0.06            # lag 2τ
@@ -125,7 +125,7 @@ using Statistics
                  (30.0, 4.0425308239e-06, 2.25e-08, 1.6785570617e-05, 8.12e-09),
                  (50.0, 3.6127582599e-06, 2.68e-08, 2.1462496266e-05, 1.01e-08))
     for (t, r_w, se_w, r_i, se_i) in reference
-      k = findfirst(==(t), a.t)
+      k = findfirst(≈(t), a.t)
       @test z(a.r_w[:, k], r_w, se_w) < 4
       @test z(a.r_i[:, k], r_i, se_i) < 4
     end

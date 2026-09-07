@@ -20,6 +20,7 @@ GBGCloudPhysics.Propagator.IntegratorBuffers
 GBGCloudPhysics.Propagator.allocate_buffers
 GBGCloudPhysics.Propagator.step!
 GBGCloudPhysics.Propagator.step
+GBGCloudPhysics.Propagator.order
 ```
 
 ## Event location

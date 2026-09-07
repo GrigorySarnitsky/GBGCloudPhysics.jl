@@ -166,7 +166,12 @@ struct StationaryLangevin{T}
   σ_s_w :: T
   τ_s_w :: T
 end
-StationaryLangevin(; N_w, N_i, σ_s_w, τ_s_w) = StationaryLangevin(N_w, N_i, promote(σ_s_w, τ_s_w)...)
+function StationaryLangevin(; N_w, N_i, σ_s_w, τ_s_w)
+  N_w ≥ 1 && N_i ≥ 1 || throw(ArgumentError("`N_w` and `N_i` must be at least 1, got N_w = $N_w, N_i = $N_i"))
+  isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
+  isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
+  return StationaryLangevin(N_w, N_i, promote(σ_s_w, τ_s_w)...)
+end
 
 
 """
@@ -372,8 +377,13 @@ struct NonstationaryLangevin{T}
   τ_s_w   :: T
   τ_ε_s_w :: T
 end
-NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w) =
-  NonstationaryLangevin(N_w, N_i, N, promote(σ_s_w, τ_s_w, τ_ε_s_w)...)
+function NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w)
+  N_w ≥ 1 && N_i ≥ 1 && N ≥ 2 || throw(ArgumentError("`N_w` and `N_i` must be at least 1 and `N` at least 2 (a variance needs two tracers), got N_w = $N_w, N_i = $N_i, N = $N"))
+  isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
+  isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
+  isfinite(τ_ε_s_w) && τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive, finite time [s], got $τ_ε_s_w"))
+  return NonstationaryLangevin(N_w, N_i, N, promote(σ_s_w, τ_s_w, τ_ε_s_w)...)
+end
 
 
 """

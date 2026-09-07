@@ -322,11 +322,15 @@ struct LangevinGenerator{P, C}
   closure    :: C
 end
 
-function LangevinGenerator(system::CloudSystem, closure, r_w, r_i; turbulence...)
+function LangevinGenerator(system::CloudSystem, closure, r_w, r_i; σ_s_w, τ_s_w, τ_ε_s_w = nothing)
+  # The turbulence parameters are named, not splatted: a misspelt keyword is refused here, by the
+  # language, rather than accepted into the conditions and missed later as an absent field.
   p = compile_conditions(system)
   T = typeof(p.A_3_w)
   s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), T(mean(r_w .^ 3)), T(mean(r_i .^ 3)))
-  return LangevinGenerator(merge(p, (s_w_inv = s_w_inv,), map(T, values(turbulence))), closure)   # turbulence parameters in the run's element type
+  turbulence = τ_ε_s_w === nothing ? (σ_s_w = T(σ_s_w), τ_s_w = T(τ_s_w)) :
+                                     (σ_s_w = T(σ_s_w), τ_s_w = T(τ_s_w), τ_ε_s_w = T(τ_ε_s_w))
+  return LangevinGenerator(merge(p, (s_w_inv = s_w_inv,), turbulence), closure)
 end
 
 """
@@ -452,6 +456,13 @@ announced with [`state_modified!`](@ref GBGCloudPhysics.Cache.state_modified!).
 Returns `cache`.
 """
 function deposit!(cache::EnsembleCache, state::EnsembleState, generator::LangevinGenerator, t)
+  # A tracer-carrying state deposited into a cache built without drift slots would advance its
+  # sink and never observe it; the mispairing is a construction mistake, named here.
+  (state.tracers === nothing) == (cache.fluctuation_drift === nothing) ||
+    throw(ArgumentError("this state and cache disagree on the empty tracers: the state " *
+                        (state.tracers === nothing ? "carries none" : "carries them") *
+                        " and the cache " * (cache.fluctuation_drift === nothing ? "has no drift slots" : "has drift slots") *
+                        "; build both from the same ensemble"))
   nonstationary = state.tracers !== nothing
   g = take_growth!(cache)
   d = nonstationary ? take_drift!(cache) : nothing

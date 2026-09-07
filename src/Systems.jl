@@ -25,7 +25,14 @@ struct ReferenceState{T}
   T_0   :: T
   s_w_0 :: T
 end
-ReferenceState(; p_0, T_0, s_w_0 = 0) = ReferenceState(promote(p_0, T_0, s_w_0)...)
+function ReferenceState(; p_0, T_0, s_w_0 = 0)
+  # The front door validates; nothing below it guesses. Each refusal names the argument, its value
+  # and the remedy.
+  isfinite(p_0) && p_0 > 0 || throw(ArgumentError("`p_0` must be a positive, finite pressure [Pa], got $p_0"))
+  isfinite(T_0) && T_0 > 0 || throw(ArgumentError("`T_0` must be a positive, finite temperature [K], got $T_0"))
+  isfinite(s_w_0) || throw(ArgumentError("`s_w_0` must be finite, got $s_w_0"))
+  return ReferenceState(promote(p_0, T_0, s_w_0)...)
+end
 
 
 #####################################################
@@ -58,7 +65,11 @@ struct GasPhase{T} <: Phase
   s_w    :: T
   u_vert :: T
 end
-GasPhase(; s_w = 0, u_vert = 0) = GasPhase(promote(s_w, u_vert)...)
+function GasPhase(; s_w = 0, u_vert = 0)
+  isfinite(s_w) || throw(ArgumentError("`s_w` must be finite, got $s_w"))
+  isfinite(u_vert) || throw(ArgumentError("`u_vert` must be a finite velocity [m/s], got $u_vert"))
+  return GasPhase(promote(s_w, u_vert)...)
+end
 
 """
     CondensedPhase(; n, r)
@@ -71,7 +82,11 @@ struct CondensedPhase{T} <: Phase
   n :: T
   r :: T
 end
-CondensedPhase(; n, r) = CondensedPhase(promote(n, r)...)
+function CondensedPhase(; n, r)
+  isfinite(n) && n ≥ 0 || throw(ArgumentError("`n` must be a non-negative, finite concentration [m⁻³], got $n"))
+  isfinite(r) && r ≥ 0 || throw(ArgumentError("`r` must be a non-negative, finite radius [m], got $r (a phase that starts at zero starts vanished)"))
+  return CondensedPhase(promote(n, r)...)
+end
 
 
 #####################################################

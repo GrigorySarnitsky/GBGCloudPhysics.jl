@@ -167,7 +167,7 @@ any unpublished result stay private and out of every committed surface.
 
 ## 4. Module layout
 
-The package is four layers; each depends only on those above it in this table.
+The package is one dependency chain; each module depends only on those above it in this table.
 
 | Layer | Holds / role |
 |---|---|
@@ -179,7 +179,7 @@ The package is four layers; each depends only on those above it in this table.
 | **`Cache`** | The observables cache of a run (`EnsembleCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable record: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
-| **`Models`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin`, `DNS`, `LES` — the rung types and their solution types (with the interpolation a solution offers; the parcel's event location at the cutoff). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
+| **`ParcelModels`, `StatisticalModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types and their solution types (with the interpolation a solution offers); the DNS and LES rungs are unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
 | **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; the rungs' `simulate` methods are sugar — a recording observation over the cache (§9). |
 
 Cross-module access is through explicit `using ..Module: name` lists.
@@ -726,11 +726,16 @@ them.*
     read by both right-hand-side verbs, the callback, and the recorded solution), the per-particle
     growth rates $\mathrm{d}r/\mathrm{d}t$ (the Heun scheme's first-stage register, deposited at the
     close — the per-particle condensation rates), and their maximum (the one number the
-    physics-derived step choice reads, scalar arithmetic and no pass — IT's `max_speed` pattern);
+    physics-derived step choice reads, scalar arithmetic and no pass — IT's `max_speed` pattern)
+    *(superseded: the maximum was never built — decision 19 dropped the physics-derived step, and no
+    slot holds it)*;
     **depends on the configuration** — the tracer variance and mean (nSLM, formed in `prepare!` for
-    the noise amplitude), the conditional-rate closure itself (the fitted densities and moments under
+    the noise amplitude) *(superseded: there is no `prepare!`; the variance is formed in the closing
+    deposit, and no mean is cached)*, the conditional-rate closure itself (the fitted densities and moments under
     `ConditionalRatesKDE`, the regression slopes under `ConditionalRatesLinear`: built at the closing
-    deposit into the generator's closure register, read by stage 1, taken as scratch by stage 2 — so
+    deposit into the generator's closure register *(superseded: the estimate is a cache slot the
+    deposit replaces, the generator owning no register — decision 24 and the audit's H8)*, read by
+    stage 1, taken as scratch by stage 2 — so
     the closure, the research question, is readable at every instant), and the parcel's $2\times2$
     Jacobian (a Rosenbrock scheme forms it, an explicit one never would); **never** — the exact
     relaxation factor $\exp(-\lambda\,\Delta t)$, the noise increments, the predictor states, the
@@ -1149,6 +1154,51 @@ them.*
     GBGStreamingStatistics unchanged. What this does not do: the DNS rung will need a frame
     (`SimulationDomain`'s role) carrying the storage backend as well as `T`; the reference state is
     that frame's element-type half until then. (§2, §8)
+
+28. **The hygiene pass: guards IT has, stale surfaces, and three run-layer semantics.** The
+    fidelity audit's themes T7, T9 and T10, closed together (2026-09-07).
+
+    *Stale surfaces (T7).* Decision 16 advertised three things never built — a cached growth-rate
+    maximum, a `prepare!` verb, a generator closure register — and now carries *(superseded)* notes
+    at each, the log being append-only. The §4 table named a `Models` module that does not exist and
+    listed `DNS` / `LES` types that are unbuilt; it now names `ParcelModels` / `StatisticalModels` and
+    points at the roadmap. `CLAUDE.md`'s CI matrix line and `test/runtests.jl`'s header were rewritten
+    to what the workflow and the suite are.
+
+    *Guards (T9), each in IT's register — the argument, its value, the remedy.* The front door
+    validates and nothing below it guesses: `ReferenceState` (positive, finite $p_0$, $T_0$),
+    `GasPhase` and `CondensedPhase` (finite; $n, r \ge 0$), the Langevin model types ($N \ge 1$, a
+    tracer count of at least two, $\sigma \ge 0$, $\tau, \tau_\varepsilon > 0$), the parcel's
+    `reltol` / `abstol` (positive, finite), a Langevin `dt` (positive, finite — `Inf` used to pass
+    `dt > 0`). `LangevinGenerator` takes its turbulence parameters as named keywords rather than a
+    splat, so a misspelt one is refused by the language instead of merged into the conditions and
+    missed later as an absent field. `RosenbrockW34` declares `order(::RosenbrockW34) = 3` and the
+    controller and initial step take it from the scheme — no fallback, a second parcel scheme cannot
+    silently inherit another's exponents (IT's rule for `recommended_cfl`). A step that leaves a
+    non-finite state is an error on both rungs, raised *after* the closing deposit so the cache
+    stands at the last finite instant (IT's post-deposit blow-up guard). `step!` refuses another
+    scheme's `IntegratorBuffers`; `deposit!` refuses a tracer-carrying state into a cache built
+    without drift slots. What is *not* added: a physical bound on the Langevin `Δt` — that is the
+    convergence study of roadmap item 0, a defaults decision, not a guard; decision 29 measures what
+    bounds it.
+
+    *Run-layer semantics (T10).* A time budget composes with a criterion: `run!(…; t_stop = T)` now
+    lands on `T` and **stops there** whatever the callback would say next, where before the next
+    `advance!` threw; stopping is still the observation's — the budget is a landing that ends the
+    loop, and a hand-run `advance!` at the budget still refuses. `GlaciationCriterion` **warns**
+    when it gives up at `t_max` with droplets still present, as IT's `StationarityCriterion` does at
+    its cap. A hand-fixed `dt` on the parcel takes the step as given and touches no controller memory
+    (`step_factor!` used to run anyway). `EnsembleRecorder` records the clock as it ran, not a nominal
+    $j \cdot \Delta t_\mathrm{save}$ — the stored `t` is now the instant the stored mean was
+    reconstructed at. Two run-level forms IT has and CP lacked: `deposit!(sim)` and
+    `state_modified!(sim)`, the latter re-depositing and, on the parcel, forgetting the controller's
+    memory (`restart!`) and proposing a fresh first step — a hand-written radius no longer leaves
+    `sim.dt` stale. The module docstring no longer claims the layer holds no numerics: it holds the
+    parcel's acceptance policy and the event-location orchestration. The nonstationary rung's
+    "`simulate` reproduces a hand-run loop bitwise" is now tested (it was tested on the other two).
+    The injection door (adopt a caller's state at construction) stays deferred: the generator is
+    baked to the sample through $s_{\mathrm{w},\mathrm{inv}}$, so adopting a state means rebuilding
+    the generator, a design of its own. (§4, §9)
 
 ## 14. References
 

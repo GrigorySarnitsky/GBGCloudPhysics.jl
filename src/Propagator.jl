@@ -25,7 +25,8 @@ activation when one is composed in.
 - [`RosenbrockW34`](@ref) — the parcel scheme: the Rosenbrock-W method ROS34PW1a of Rang &
   Angermann, order 3 with an embedded order-2 error estimate.
 - [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated per-step registers.
-- [`step!`](@ref), [`step`](@ref) — advance the state one timestep.
+- [`step!`](@ref), [`step`](@ref) — advance the state one timestep; [`order`](@ref) — the order a
+  scheme declares for its step control.
 - [`crosses`](@ref), [`land_on_crossing`](@ref) — the parcel's event location: did a step carry a
   phase through complete evaporation, and the step that lands exactly on it.
 - [`StepController`](@ref), [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
@@ -42,7 +43,7 @@ using ..Cache: EnsembleCache, ParcelCache, growth_rates, growth_jacobian, fluctu
                tracer_variance, take_closure!, take_drift!, advance_epoch!
 
 export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
-       IntegratorBuffers, allocate_buffers, step!, step, crosses, land_on_crossing,
+       IntegratorBuffers, allocate_buffers, step!, step, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step
 
 
@@ -209,6 +210,7 @@ function step! end
 
 function step!(::ExponentialHeun, state::EnsembleState, generator::LangevinGenerator,
                buffers::IntegratorBuffers, cache::EnsembleCache, t, dt; rng::AbstractRNG = default_rng())
+  buffers.predictor === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no predictor: they were not built for `ExponentialHeun` (use `allocate_buffers(ExponentialHeun(), state)`)"))
   x, x★ = state, buffers.predictor
   T = eltype(x.droplets.r)
   Δt = T(dt); half = Δt / 2
@@ -266,6 +268,7 @@ end
 
 function step!(::ExponentialEuler, state::EnsembleState, generator::LangevinGenerator,
                buffers::IntegratorBuffers, cache::EnsembleCache, t, dt; rng::AbstractRNG = default_rng())
+  buffers.noise === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no noise registers: they were not built for `ExponentialEuler` (use `allocate_buffers(ExponentialEuler(), state)`)"))
   x, ξ = state, buffers.noise
   T = eltype(x.droplets.r)
   Δt = T(dt)
@@ -329,6 +332,17 @@ Two evaluations of the growth law per step beyond the deposited first one (stage
 abscissa being zero), no registers.
 """
 struct RosenbrockW34 <: AbstractIntegrator end
+
+"""
+    order(scheme)
+
+The order of accuracy a parcel scheme declares, which its embedded-error step control
+([`StepController`](@ref), [`initial_step`](@ref)) is tuned by. Declared per concrete scheme with
+**no fallback**: a scheme that does not state its order cannot be run under control, rather than
+being controlled with another scheme's exponents.
+"""
+function order end
+order(::RosenbrockW34) = 3
 
 allocate_buffers(::RosenbrockW34, ::ParcelState) = IntegratorBuffers(nothing, nothing, nothing)
 
@@ -591,6 +605,10 @@ function accept_step!(c::StepController, err, dt, q)
   c.qold = max(err, c.qoldinit)
   return dt / q
 end
+
+# Forget the memory (an out-of-band change of state makes the last error meaningless): back to the
+# seeded state a fresh controller has.
+restart!(c::StepController) = (c.qold = c.qoldinit; c.q11 = one(c.q11); c)
 
 # Reject: shorten the step from the last proportional factor.
 reject_step!(c::StepController, dt) = dt / min(inv(c.qmin), c.q11 / c.gamma)

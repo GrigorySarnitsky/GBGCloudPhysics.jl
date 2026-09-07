@@ -7,8 +7,9 @@ the caller's callback reads the run (the state through `sim.state`, the deposite
 through `sim.cache`) and its return decides whether the run continues — stopping is the caller's
 decision on observables, never a run option; [`GlaciationCriterion`](@ref) is the packaged one,
 valid on every rung. The `simulate` methods of the rungs are sugar over this layer: a recording
-callback over the cache. The layer holds no physics or numerics of its own. See
-`docs/ARCHITECTURE.md` §9 and decision 19.
+callback over the cache. The layer holds no physics; the numerics it does hold are the parcel's
+step-acceptance policy and the orchestration of its event location, both over `Propagator`'s verbs.
+See `docs/ARCHITECTURE.md` §9 and decision 19.
 
 - [`Simulation`](@ref) — assemble a run from a model and a `CloudSystem`, with defaults.
 - [`advance!`](@ref), [`run!`](@ref) — one iteration; observe and advance until the callback stops.
@@ -24,16 +25,18 @@ using ..Systems: CloudSystem, element_type
 using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
 using ..Observables: mean_s_w, mean_s_i
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
-                   deposit!, closure_slot
+                   closure_slot
 using ..Cache: ParcelCache, EnsembleCache, check_deposits, advance_epoch!, growth_rates
+import ..Cache: state_modified!
+import ..Generator: deposit!
 using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, step, crosses, land_on_crossing,
-                    StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!
+                    StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!, order, restart!
 using ..ParcelModels: ParcelModel, ParcelSolution
 using ..StatisticalModels: StationaryLangevin, NonstationaryLangevin,
                            StationaryLangevinSolution, NonstationaryLangevinSolution
 import ..Systems: simulate
 
-export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step
+export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, deposit!, state_modified!
 
 const LangevinModel = Union{StationaryLangevin, NonstationaryLangevin}
 
@@ -99,19 +102,21 @@ end
 
 function Simulation(model::ParcelModel, system::CloudSystem;
                     scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
+  isfinite(reltol) && reltol > 0 || throw(ArgumentError("`reltol` must be a positive, finite tolerance, got $reltol"))
+  isfinite(abstol) && abstol > 0 || throw(ArgumentError("`abstol` must be a positive, finite tolerance [m], got $abstol"))
   generator = ParcelGenerator(system)
   p = generator.conditions
   state = ParcelState(p.r_w_initial, p.r_i_initial)
   cache = deposit!(ParcelCache(state), state, generator, 0.0)     # the seeding deposit
-  controller = StepController(; reltol, abstol, order = 3)
-  dt = initial_step(generator, state, cache, 0.0; abstol, reltol, order = 3)
+  controller = StepController(; reltol, abstol, order = order(scheme))   # the scheme declares its order
+  dt = initial_step(generator, state, cache, 0.0; abstol, reltol, order = order(scheme))
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, controller,
                     nothing, Float64(dt), Clock(0.0, 0))
 end
 
 function Simulation(model::StationaryLangevin, system::CloudSystem;
                     dt, scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
-  dt > 0 || throw(ArgumentError("`dt` must be positive, got $dt"))
+  isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
   T = element_type(system)
   r_w = fill(T(system.phases.droplets.r), model.N_w)
   r_i = fill(T(system.phases.ice.r),      model.N_i)
@@ -127,7 +132,7 @@ end
 function Simulation(model::NonstationaryLangevin, system::CloudSystem;
                     dt, fast_condensation_model::Bool = false,
                     scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
-  dt > 0 || throw(ArgumentError("`dt` must be positive, got $dt"))
+  isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
   T = element_type(system)
   r_w = fill(T(system.phases.droplets.r), model.N_w)
   r_i = fill(T(system.phases.ice.r),      model.N_i)
@@ -145,6 +150,39 @@ function Simulation(model::NonstationaryLangevin, system::CloudSystem;
                     rng, Float64(dt), Clock(0.0, 0))
 end
 
+
+"""
+    deposit!(sim)
+
+Make the closing deposit of `sim`'s current state into its cache at the current time and check it
+— the run-level form of `deposit!(cache, state, generator, t)`, for a hand-run loop that stepped the
+state itself. Returns `sim`.
+"""
+function deposit!(sim::Simulation)
+  deposit!(sim.cache, sim.state, sim.generator, current_time(sim))
+  check_deposits(sim.cache)
+  return sim
+end
+
+"""
+    state_modified!(sim)
+
+Announce that `sim`'s state was changed outside the iteration — a re-seeded ensemble, a radius
+written by hand — and bring the run back to a consistent footing: the cache's epoch advances and is
+re-deposited at the current time, and on the parcel the step control forgets its memory and proposes
+a fresh first step from the new state. The run-level form of `state_modified!(cache)`, which alone
+would leave the parcel's controller and its next step stale. Returns `sim`.
+"""
+function state_modified!(sim::Simulation)
+  state_modified!(sim.cache)
+  deposit!(sim)
+  if sim.controller !== nothing
+    restart!(sim.controller)
+    sim.dt = Float64(initial_step(sim.generator, sim.state, sim.cache, current_time(sim);
+                                  abstol = sim.controller.abstol, reltol = sim.controller.reltol, order = order(sim.scheme)))
+  end
+  return sim
+end
 
 """
     current_time(sim)
@@ -170,9 +208,12 @@ step of `dt` (the run's fixed step unless given), the closing deposit, and its c
 On the parcel it is the step control's next accepted step: the controller's proposal is tried,
 rejected and shortened until its embedded error passes the tolerances, a phase's evaporation is
 located and landed on, the closing deposit is made, and the next proposal recorded —
-so one iteration may cost several attempts. Pass `dt` to take that step regardless of the error
-estimate (a convergence study; no control then), and `t_stop` to clip the step so the run never
-advances past that time — the way a caller lands exactly on a time budget.
+so one iteration may cost several attempts (ten thousand rejections in a row is an error: the
+tolerances are unreasonable). Pass `dt` to take that step as given — no error estimate, no
+controller memory touched (a convergence study) — and `t_stop` to clip the step so the run never
+advances past that time — the way a caller lands exactly on a time budget. A step that leaves a
+non-finite state is an error, raised after the closing deposit so the cache stands at the last
+finite instant.
 
 The cache is readable when this returns; the callback of [`run!`](@ref) reads it there.
 """
@@ -186,23 +227,18 @@ function advance!(sim::Simulation{<:ParcelModel}; dt = nothing, t_stop = Inf)
   Δt = min(Δt, Float64(t_stop) - t)
   Δt > 0 || throw(ArgumentError("the timestep must be positive, got $Δt" *
                                 (dt === nothing ? " (the run stands at t_stop = $t_stop?)" : "")))
+  if dt !== nothing                                                # a hand-fixed step: taken as given, no control touched
+    proposal, _, squared_radii = step(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
+    return _commit!(sim, x, proposal, squared_radii, t, Δt)
+  end
   attempts = 0
   while true
     proposal, error, squared_radii = step(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
     err = error_norm(error, x, proposal, controller.abstol, controller.reltol)
     q = step_factor!(controller, err)
-    if err ≤ 1 || dt !== nothing
-      taken = Δt
-      if crosses(x, squared_radii)
-        taken, proposal = land_on_crossing(sim.scheme, x, generator, sim.buffers, cache, t, Δt, proposal, squared_radii)
-      end
-      sim.state = proposal
-      sim.clock.time = t + taken
-      sim.clock.step += 1
-      advance_epoch!(cache)
-      deposit!(cache, proposal, generator, sim.clock.time)          # the closing deposit
-      check_deposits(cache)
-      dt === nothing && (sim.dt = accept_step!(controller, err, Δt, q))   # the controller judges the full step
+    if err ≤ 1
+      _commit!(sim, x, proposal, squared_radii, t, Δt)
+      sim.dt = accept_step!(controller, err, Δt, q)                 # the controller judges the full step
       return sim
     end
     Δt = reject_step!(controller, Δt)
@@ -210,15 +246,41 @@ function advance!(sim::Simulation{<:ParcelModel}; dt = nothing, t_stop = Inf)
   end
 end
 
+# Commit an accepted parcel step: land on a crossing if there is one, advance the state and the
+# clock, close the iteration with the deposit, and refuse to report a step that produced a
+# non-finite state — after the deposit, so the cache is current at the last finite instant.
+function _commit!(sim, x, proposal, squared_radii, t, Δt)
+  generator, cache = sim.generator, sim.cache
+  taken = Δt
+  if crosses(x, squared_radii)
+    taken, proposal = land_on_crossing(sim.scheme, x, generator, sim.buffers, cache, t, Δt, proposal, squared_radii)
+  end
+  sim.state = proposal
+  sim.clock.time = t + taken
+  sim.clock.step += 1
+  advance_epoch!(cache)
+  deposit!(cache, proposal, generator, sim.clock.time)              # the closing deposit
+  check_deposits(cache)
+  isfinite(proposal.r_w) && isfinite(proposal.r_i) ||
+    error("the parcel state is not finite after the step to t = $(sim.clock.time) (r_w = $(proposal.r_w), r_i = $(proposal.r_i))")
+  return sim
+end
+
 function advance!(sim::Simulation{<:LangevinModel}; dt = nothing, t_stop = Inf)
   Δt = dt === nothing ? sim.dt : Float64(dt)
   Δt = min(Δt, Float64(t_stop) - sim.clock.time)
-  Δt > 0 || throw(ArgumentError("the timestep must be positive, got $Δt"))
+  isfinite(Δt) && Δt > 0 || throw(ArgumentError("the timestep must be positive and finite, got $Δt"))
   step!(sim.scheme, sim.state, sim.generator, sim.buffers, sim.cache, sim.clock.time, Δt; rng = sim.rng)
-  sim.clock.time += Δt
   sim.clock.step += 1
+  # A fixed-step run's clock is `step · dt` — one rounding — rather than an accumulation of `dt`s,
+  # so a stored instant reads as the multiple it is; a clipped or hand-given step accumulates.
+  sim.clock.time = (dt === nothing && Δt == sim.dt) ? sim.clock.step * sim.dt : sim.clock.time + Δt
   deposit!(sim.cache, sim.state, sim.generator, sim.clock.time)       # the closing deposit
   check_deposits(sim.cache)
+  x = sim.state
+  all(isfinite, x.droplets.r) && all(isfinite, x.ice.r) && all(isfinite, x.droplets.fluct_s_w) && all(isfinite, x.ice.fluct_s_w) &&
+    (x.tracers === nothing || all(isfinite, x.tracers.fluct_s_w)) ||
+    error("the ensemble is not finite after the step to t = $(sim.clock.time)")
   return sim
 end
 
@@ -235,7 +297,8 @@ or `false` to stop (any other return throws an `ArgumentError`). Only then does 
 ``n + 1`` instants, the last after the final iteration.
 
 Stopping is the observation's decision on observables, never a run option: a time budget compares
-[`current_time`](@ref) against a target (pass the same target as `t_stop`, and the run lands on it
+[`current_time`](@ref) against a target (pass the target as `t_stop`, and the run lands on it and
+stops there, whatever the callback would say next — a budget composes with any criterion; it lands on it
 exactly); a step budget compares [`current_step`](@ref); glaciation is the packaged
 [`GlaciationCriterion`](@ref).
 
@@ -261,6 +324,7 @@ function run!(callback, sim::Simulation; kwargs...)
       throw(ArgumentError("the observation callback must return a Bool — true to continue the run, " *
                           "false to stop it; it returned a $(typeof(keep))"))
     keep || break
+    current_time(sim) < get(kwargs, :t_stop, Inf) || break        # landed on the budget: the run is over
     advance!(sim; kwargs...)
   end
   return sim
@@ -281,8 +345,14 @@ struct GlaciationCriterion
 end
 GlaciationCriterion(; t_max = 1e6) = GlaciationCriterion(Float64(t_max))
 
-(criterion::GlaciationCriterion)(sim::Simulation) =
-  !(glaciated(sim) || current_time(sim) ≥ criterion.t_max)
+function (criterion::GlaciationCriterion)(sim::Simulation)
+  glaciated(sim) && return false
+  if current_time(sim) ≥ criterion.t_max
+    @warn "GlaciationCriterion gave up at t_max = $(criterion.t_max) s without glaciation (t = $(current_time(sim)) s); the run's droplets are still present"
+    return false
+  end
+  return true
+end
 
 # Glaciation on each rung's own state: the mean droplet, or every sampled droplet, evaporated
 # completely — at radius zero.
@@ -345,7 +415,7 @@ end
 
 # The storage cadence of a Langevin run: `dt_save` a multiple of `dt`, `t_max` of `dt_save`.
 function _cadence(t_max, dt, dt_save)
-  dt > 0 || throw(ArgumentError("`dt` must be positive, got $dt"))
+  isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
   save_every = round(Int, dt_save / dt)
   save_every ≥ 1 && isapprox(save_every * dt, dt_save; rtol = 1e-8) ||
     throw(ArgumentError("`dt_save` must be a positive multiple of `dt`, got dt_save = $dt_save, dt = $dt"))
@@ -372,7 +442,7 @@ function (record::EnsembleRecorder)(sim::Simulation{<:LangevinModel})
   if k % record.save_every == 0
     j = k ÷ record.save_every + 1
     x = sim.state
-    record.t[j] = j == 1 ? 0.0 : (j - 1) * record.dt_save
+    record.t[j] = current_time(sim)                                 # the clock, not a nominal j·dt_save
     record.s_w[j] = mean_s_w(sim.cache); record.s_i[j] = mean_s_i(sim.cache)
     record.series.r_w[:, j] .= x.droplets.r; record.series.r_i[:, j] .= x.ice.r
     record.series.fluct_w[:, j] .= x.droplets.fluct_s_w; record.series.fluct_i[:, j] .= x.ice.fluct_s_w
