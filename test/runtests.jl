@@ -17,6 +17,7 @@ using Test
   include("simulation_run.jl")
   include("processes.jl")
   include("element_type.jl")
+  include("initial_data.jl")
   include("aqua.jl")
   # The regression witnesses, in order of the defects' discovery; each file is its own module.
   for witness in sort(filter(endswith(".jl"), readdir(joinpath(@__DIR__, "regressions"))))

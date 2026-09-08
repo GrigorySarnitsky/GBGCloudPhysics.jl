@@ -27,10 +27,10 @@ module SimulationRun
 using Random: AbstractRNG, default_rng, randn
 using Statistics: mean
 
-using ..Systems: CloudSystem, element_type
+using ..Systems: CloudSystem, element_type, initial_radii
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i
-using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure
+using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius
 using ..Cache: ParcelCache, StochasticModelCache, check_deposits, advance_epoch!, growth_rates
 import ..Cache: state_modified!
 import ..Generator: deposit!
@@ -40,7 +40,7 @@ using ..ParcelModels: ParcelModel
 using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
 import ..Systems: simulate
 
-export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, deposit!, state_modified!,
+export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, deposit!, state_modified!, initial_state,
        ParcelRecord, StochasticModelRecord, simulate
 
 const LangevinModel = Union{StationaryLangevin, NonstationaryLangevin}
@@ -104,12 +104,54 @@ mutable struct Simulation{M, S, G, C, B, I, K, R}
   const clock      :: Clock
 end
 
+"""
+    initial_state(model, system; rng = Random.default_rng())
+
+The state a run of `model` starts from, built from the initial data `system` gives: the populations'
+radii, stated either as one radius for every particle or as the radii themselves, and the initial
+supersaturation. The parcel model reduces each population to one radius — the radius given, or the
+radius of the same water content, ``\\langle r^3 \\rangle^{1/3}``, when the radii are given one by
+one. A Langevin model takes the radii as given, or samples the model's `N_w` and `N_i` copies of the
+single radius, and draws each particle's supersaturation fluctuation from `rng` with the model's
+``\\sigma_{s_\\text{w}}``; the nonstationary model draws its `N` tracers' fluctuations as well,
+centred on zero. [`Simulation`](@ref) calls this; call it yourself for the starting state alone.
+
+The arguments are:
+- `model` — the model whose variables the state is written in.
+- `system` — the [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) giving the initial data.
+- `rng` — the random stream the fluctuations are drawn from (ignored by the parcel model).
+"""
+function initial_state(model::ParcelModel, system::CloudSystem; rng = nothing)
+  T = element_type(system)
+  return ParcelState(parcel_radius(system.phases.droplets, T), parcel_radius(system.phases.ice, T))
+end
+
+function initial_state(model::StationaryLangevin, system::CloudSystem; rng::AbstractRNG = default_rng())
+  T = element_type(system)
+  r_w = initial_radii(system.phases.droplets, T; count = model.N_w)
+  r_i = initial_radii(system.phases.ice,      T; count = model.N_i)
+  return StochasticModelState(PhaseSamples(r_w, T(model.σ_s_w) * randn(rng, T, length(r_w))),
+                              PhaseSamples(r_i, T(model.σ_s_w) * randn(rng, T, length(r_i))), nothing)
+end
+
+function initial_state(model::NonstationaryLangevin, system::CloudSystem; rng::AbstractRNG = default_rng())
+  T = element_type(system)
+  r_w = initial_radii(system.phases.droplets, T; count = model.N_w)
+  r_i = initial_radii(system.phases.ice,      T; count = model.N_i)
+  fluct_s_w_w = T(model.σ_s_w) * randn(rng, T, length(r_w))
+  fluct_s_w_i = T(model.σ_s_w) * randn(rng, T, length(r_i))
+  fluct_s_w   = T(model.σ_s_w) * randn(rng, T, model.N)
+  fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
+  return StochasticModelState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
+                              TracerSamples(fluct_s_w))
+end
+
 function Simulation(model::ParcelModel, system::CloudSystem;
                     scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
   isfinite(reltol) && reltol > 0 || throw(ArgumentError("`reltol` must be a positive, finite tolerance, got $reltol"))
   isfinite(abstol) && abstol > 0 || throw(ArgumentError("`abstol` must be a positive, finite tolerance [m], got $abstol"))
   generator = ParcelGenerator(system)
-  state = ParcelState(generator.r_w_initial, generator.r_i_initial)
+  state = initial_state(model, system)
   cache = deposit!(ParcelCache(state), state, generator, 0.0)     # the seeding deposit
   controller = StepController(; reltol, abstol, order = order(scheme))   # the scheme declares its order
   dt = initial_step(generator, state, cache, 0.0; abstol, reltol, order = order(scheme))
@@ -120,12 +162,8 @@ end
 function Simulation(model::StationaryLangevin, system::CloudSystem;
                     dt, scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
-  T = element_type(system)
-  r_w = fill(T(system.phases.droplets.r), model.N_w)
-  r_i = fill(T(system.phases.ice.r),      model.N_i)
-  state = StochasticModelState(PhaseSamples(r_w, T(model.σ_s_w) * randn(rng, T, model.N_w)),
-                        PhaseSamples(r_i, T(model.σ_s_w) * randn(rng, T, model.N_i)), nothing)
-  generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i;
+  state = initial_state(model, system; rng)
+  generator = LangevinGenerator(system, StationaryFluctuations(), state.droplets.r, state.ice.r;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w)
   cache = deposit!(StochasticModelCache(state), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
@@ -135,17 +173,9 @@ end
 function Simulation(model::NonstationaryLangevin, system::CloudSystem;
                     dt, scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
-  T = element_type(system)
-  r_w = fill(T(system.phases.droplets.r), model.N_w)
-  r_i = fill(T(system.phases.ice.r),      model.N_i)
-  fluct_s_w_w = T(model.σ_s_w) * randn(rng, T, model.N_w)
-  fluct_s_w_i = T(model.σ_s_w) * randn(rng, T, model.N_i)
-  fluct_s_w   = T(model.σ_s_w) * randn(rng, T, model.N)
-  fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
-  state = StochasticModelState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
-                        TracerSamples(fluct_s_w))
+  state = initial_state(model, system; rng)
   closure = model.closure
-  generator = LangevinGenerator(system, closure, r_w, r_i;
+  generator = LangevinGenerator(system, closure, state.droplets.r, state.ice.r;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w, τ_ε_s_w = model.τ_ε_s_w)
   cache = deposit!(StochasticModelCache(state; closure = empty_closure(generator, state)), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,

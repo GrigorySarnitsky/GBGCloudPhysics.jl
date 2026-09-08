@@ -15,6 +15,7 @@ conditions.
 module Observables
 
 using ..State: ParcelState, StochasticModelState
+using ..Systems: CondensedPhase
 
 export mean_cubed_radius, mean_s_w, mean_s_i, mean_s_w_from_cubed_radii
 
@@ -27,6 +28,7 @@ single mean radius ``r^3``, for a sampled population the ensemble average
 """
 mean_cubed_radius(r::Real) = r^3
 mean_cubed_radius(r::AbstractVector) = mapreduce(x -> x^3, +, r) / length(r)
+mean_cubed_radius(phase::CondensedPhase) = mean_cubed_radius(phase.r)
 
 """
     mean_s_w(state, t, conditions, s_w_inv)

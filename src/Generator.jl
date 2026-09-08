@@ -30,7 +30,7 @@ using GBGStreamingStatistics: Histogram1D, Histogram2D, observe!, observe_pairs!
 
 using ..Thermodynamics: thermodynamic_parameters
 using ..Processes: DiffusionalGrowth, growth_rate
-using ..Systems: CloudSystem, process_onto
+using ..Systems: CloudSystem, process_onto, CondensedPhase
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii
 import ..Cache: growth_rates, growth_jacobian
@@ -181,7 +181,7 @@ and the condensed water and ice, and the initial radii of the two phases.
   the initial radii of the two phases. The mean supersaturation at any later time is reconstructed
   from it, so it is the argument of that name taken by
   [`mean_s_w`](@ref GBGCloudPhysics.Observables.mean_s_w).
-- `r_w_initial`, `r_i_initial`: the initial radii [m] of the droplets and of the ice.
+- `r_w_initial`, `r_i_initial` — the parcel's one radius per population, the radius given or ``\\langle r^3 \\rangle^{1/3}`` of the radii given: the initial radii [m] of the droplets and of the ice.
 """
 struct ParcelGenerator{C, T}
   conditions  :: C
@@ -193,11 +193,17 @@ end
 function ParcelGenerator(system::CloudSystem)
   p = Conditions(system)
   T = typeof(p.A_3_w)
-  r_w = T(system.phases.droplets.r)
-  r_i = T(system.phases.ice.r)
+  r_w = parcel_radius(system.phases.droplets, T)
+  r_i = parcel_radius(system.phases.ice, T)
   s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), r_w^3, r_i^3)
   return ParcelGenerator(p, s_w_inv, r_w, r_i)
 end
+
+# The one radius the parcel model gives a population: the radius itself when every particle has it
+# — the path the validated runs took, kept bitwise — and otherwise the radius of the same water
+# content, ⟨r³⟩^{1/3}, so that the parcel's invariant is the population's.
+parcel_radius(phase::CondensedPhase, ::Type{T}) where {T} =
+  phase.r isa Real ? T(phase.r) : T(cbrt(mean_cubed_radius(phase)))
 
 # The one growth kernel of every rung, in the variable diffusional growth is linear in: the
 # constitutive law *is* ∂ₜ r² = rate_scale · growth_rate(law, A_3, s, r), where the total

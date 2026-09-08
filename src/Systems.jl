@@ -24,7 +24,7 @@ module Systems
 
 using ..Processes: DiffusionalGrowth
 
-export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_type,
+export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_type, initial_radii,
        Process, Condensation, Deposition, CloudSystem, simulate
 
 """
@@ -109,27 +109,66 @@ end
 """
     CondensedPhase(; n, r)
 
-A monodisperse population of one condensed phase: number concentration `n` [m⁻³] and initial radius
-`r` [m]. The growth law by which this phase exchanges water with the vapor is carried by the
+A population of one condensed phase: its number concentration `n` [m⁻³] and its initial radii `r`
+[m], given either as one radius every particle has — a monodisperse population — or as the radii
+themselves, one per particle, from a measured spectrum or an earlier run. Each model reads the
+population in its own terms: the parcel model as one radius, the Langevin models as one particle per
+radius (see [`initial_state`](@ref GBGCloudPhysics.SimulationRun.initial_state)). The growth law by
+which this phase exchanges water with the vapor is carried by the
 [`Condensation`](@ref)/[`Deposition`](@ref) process that feeds it, not by the population itself.
 
 The arguments are:
 - `n` — the number concentration [m⁻³]; must be non-negative and finite. No default.
-- `r` — the initial radius [m] of every particle of the population; must be non-negative and
-  finite. No default; a population given `r = 0` starts out completely evaporated.
+- `r` — either a single initial radius [m] for every particle, or a vector of radii, one per
+  particle; every radius must be non-negative and finite, and a vector must not be empty. No
+  default; a radius of `0` starts that particle out completely evaporated.
 
 # Fields
 - `n`: the number concentration [m⁻³].
-- `r`: the initial radius [m].
+- `r`: the initial radius [m], or the vector of initial radii.
 """
-struct CondensedPhase{T} <: Phase
+struct CondensedPhase{T, R} <: Phase
   n :: T
-  r :: T
+  r :: R          # one radius every particle has, or a vector of radii, one per particle
 end
 function CondensedPhase(; n, r)
   isfinite(n) && n ≥ 0 || throw(ArgumentError("`n` must be a non-negative, finite concentration [m⁻³], got $n"))
+  if r isa AbstractVector
+    isempty(r) && throw(ArgumentError("`r` given as the radii themselves must hold at least one"))
+    all(x -> isfinite(x) && x ≥ 0, r) || throw(ArgumentError("`r` must hold non-negative, finite radii [m]"))
+    T = promote_type(typeof(n), eltype(r))
+    return CondensedPhase{T, Vector{T}}(T(n), Vector{T}(r))
+  end
   isfinite(r) && r ≥ 0 || throw(ArgumentError("`r` must be a non-negative, finite radius [m], got $r (a phase that starts at zero starts vanished)"))
-  return CondensedPhase(promote(n, r)...)
+  n, r = promote(n, r)
+  return CondensedPhase{typeof(n), typeof(n)}(n, r)
+end
+
+"""
+    initial_radii(phase, T; count = nothing)
+
+The radii a model that follows individual particles starts from, in the element type `T`: the
+radii the [`CondensedPhase`](@ref) `phase` gives one per particle, as they are — or, when it gives
+one radius for every particle, `count` copies of it. The two are the same population stated at
+different levels of detail, so a count given alongside the radii themselves must agree with their
+number.
+
+The arguments are:
+- `phase` — the population.
+- `T` — the run's element type.
+- `count` — how many particles to sample when the phase gives a single radius; must be omitted or
+  equal to their number when it gives the radii.
+"""
+function initial_radii(phase::CondensedPhase, ::Type{T}; count = nothing) where {T}
+  r = phase.r
+  if r isa AbstractVector
+    count === nothing || count == length(r) ||
+      throw(ArgumentError("the phase gives $(length(r)) radii but the model asks to sample $count particles; give one or the other"))
+    return Vector{T}(r)
+  end
+  count === nothing &&
+    throw(ArgumentError("the phase gives one radius for every particle, so the model must say how many to sample (`N_w`, `N_i`)"))
+  return fill(T(r), count)
 end
 
 
@@ -224,9 +263,10 @@ The physical scenario every model simulates: the water phases present — the `a
 [`CondensedPhase`](@ref)s — the `processes` that move water between them ([`Condensation`](@ref)
 and [`Deposition`](@ref), by default the uncorrected exchanges from vapor to droplets and from
 vapor to ice), and a `reference_thermodynamic_state` ([`ReferenceThermodynamicState`](@ref)) giving
-the pressure, temperature and supersaturation at which the thermodynamic coefficients are evaluated. A `CloudSystem` says nothing about how it is solved, so the
-same one can be handed to the parcel model and to either Langevin model in turn and their
-predictions compared directly. A particle that evaporates completely reaches radius zero and stays
+the pressure, temperature and supersaturation at which the thermodynamic coefficients are evaluated. A `CloudSystem` is the cloud at the start and the laws it evolves under, in terms no model
+owns: it says nothing about how it is solved, so the same one can be handed to the parcel model and
+to either Langevin model in turn and their predictions compared directly, each model building its
+own starting state from it ([`initial_state`](@ref GBGCloudPhysics.SimulationRun.initial_state)). A particle that evaporates completely reaches radius zero and stays
 there; no numerical length scale enters the scenario.
 
 The arguments are:

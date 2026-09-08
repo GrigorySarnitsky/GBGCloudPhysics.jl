@@ -26,8 +26,12 @@ export StationaryLangevin, NonstationaryLangevin
 #             Stationary Langevin Model             #
 #####################################################
 
+# A sample count is a positive integer, or `nothing` — then the phase must give the radii themselves.
+_sample_count(N, name) = N === nothing || N ≥ 1 ||
+  throw(ArgumentError("`$name` must be at least 1, or omitted when the phase gives the radii one per particle, got $N"))
+
 """
-    StationaryLangevin(; N_w, N_i, σ_s_w, τ_s_w)
+    StationaryLangevin(; σ_s_w, τ_s_w, N_w = nothing, N_i = nothing)
 
 The Stationary Langevin Model (SLM), in which the turbulent supersaturation fluctuations are
 statistically stationary — of fixed variance, unaffected by the phase change. Simulate a
@@ -37,8 +41,9 @@ populations and evolves each particle's radius together with the supersaturation
 its trajectory.
 
 The arguments are:
-- `N_w`: number of sampled droplets ``N_\\text{w}``.
-- `N_i`: number of sampled ice particles ``N_\\text{i}``.
+- `N_w`: number of sampled droplets ``N_\text{w}`` when the droplet population gives one radius for
+  every particle; omit it when the population gives the radii themselves, which fix the number.
+- `N_i`: number of sampled ice particles ``N_\text{i}``; likewise optional.
 - `σ_s_w`: standard deviation ``\\sigma_{s_\\text{w}}`` of the (stationary) supersaturation
   fluctuations; also sets the spread of the sampled initial fluctuations. It must be non-negative
   and finite.
@@ -51,7 +56,8 @@ the model equations; ``N_\\text{w}`` and ``N_\\text{i}`` only set how well the d
 distributions are sampled.
 
 # Fields
-- `N_w`, `N_i` — the numbers of sampled droplets and ice particles.
+- `N_w`, `N_i` — the numbers of sampled droplets and ice particles, or `nothing` when the
+  populations give their radii one per particle.
 - `σ_s_w` — the standard deviation of the supersaturation fluctuations.
 - `τ_s_w` — their Lagrangian autocorrelation time [s].
 
@@ -168,13 +174,13 @@ Here ``W(t)`` is a Wiener process with independent realizations for each particl
 Both ``\\sigma_{s_\\text{w}}`` and ``\\tau_{s_\\text{w}}`` are treated as constant in time and must be supplied to run the model.
 """
 struct StationaryLangevin{T}
-  N_w   :: Int
-  N_i   :: Int
+  N_w   :: Union{Int, Nothing}
+  N_i   :: Union{Int, Nothing}
   σ_s_w :: T
   τ_s_w :: T
 end
-function StationaryLangevin(; N_w, N_i, σ_s_w, τ_s_w)
-  N_w ≥ 1 && N_i ≥ 1 || throw(ArgumentError("`N_w` and `N_i` must be at least 1, got N_w = $N_w, N_i = $N_i"))
+function StationaryLangevin(; N_w = nothing, N_i = nothing, σ_s_w, τ_s_w)
+  _sample_count(N_w, "N_w"); _sample_count(N_i, "N_i")
   isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
   isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
   return StationaryLangevin(N_w, N_i, promote(σ_s_w, τ_s_w)...)
@@ -186,7 +192,7 @@ end
 ########################################################
 
 """
-    NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w,
+    NonstationaryLangevin(; N, σ_s_w, τ_s_w, τ_ε_s_w, N_w = nothing, N_i = nothing,
                           closure = ConditionalRatesKDE())
 
 The Nonstationary Langevin Model (nSLM). Like [`StationaryLangevin`](@ref), but the
@@ -196,8 +202,9 @@ the parcel's supersaturation field. Simulate a [`CloudSystem`](@ref) with
 `simulate(NonstationaryLangevin(...), system)`.
 
 The arguments are:
-- `N_w`: number of sampled droplets ``N_\\text{w}``.
-- `N_i`: number of sampled ice particles ``N_\\text{i}``.
+- `N_w`: number of sampled droplets ``N_\text{w}`` when the droplet population gives one radius for
+  every particle; omit it when the population gives the radii themselves, which fix the number.
+- `N_i`: number of sampled ice particles ``N_\text{i}``; likewise optional.
 - `N`: number of empty tracers ``N`` sampling the Eulerian supersaturation distribution; at least
   two are needed for a variance.
 - `σ_s_w`: standard deviation of the sampled *initial* supersaturation fluctuations (the variance
@@ -222,7 +229,8 @@ As for the SLM, ``N_\\text{w}``, ``N_\\text{i}`` and ``N`` only control sampling
 physical particle numbers, which enter through the concentrations ``n_\\text{w}``, ``n_\\text{i}``.
 
 # Fields
-- `N_w`, `N_i`, `N` — the numbers of sampled droplets, ice particles and empty tracers.
+- `N_w`, `N_i`, `N` — the numbers of sampled droplets and ice particles (`nothing` when the
+  populations give their radii one per particle) and of empty tracers.
 - `σ_s_w` — the standard deviation of the initial supersaturation fluctuations.
 - `τ_s_w` — the decorrelation time [s] of the fluctuations along a trajectory.
 - `τ_ε_s_w` — the dissipation time [s] of the fluctuation variance.
@@ -351,16 +359,17 @@ The fluctuating conditional condensation and deposition rates are
 Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the langevin_record. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
 """
 struct NonstationaryLangevin{T, C}
-  N_w     :: Int
-  N_i     :: Int
+  N_w     :: Union{Int, Nothing}
+  N_i     :: Union{Int, Nothing}
   N       :: Int
   σ_s_w   :: T
   τ_s_w   :: T
   τ_ε_s_w :: T
   closure :: C
 end
-function NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w, closure = ConditionalRatesKDE())
-  N_w ≥ 1 && N_i ≥ 1 && N ≥ 2 || throw(ArgumentError("`N_w` and `N_i` must be at least 1 and `N` at least 2 (a variance needs two tracers), got N_w = $N_w, N_i = $N_i, N = $N"))
+function NonstationaryLangevin(; N_w = nothing, N_i = nothing, N, σ_s_w, τ_s_w, τ_ε_s_w, closure = ConditionalRatesKDE())
+  _sample_count(N_w, "N_w"); _sample_count(N_i, "N_i")
+  N ≥ 2 || throw(ArgumentError("`N` must be at least 2 (a variance needs two tracers), got $N"))
   isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
   isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
   τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive time [s] (`Inf` for a forced field, whose variance turbulence does not dissipate), got $τ_ε_s_w"))

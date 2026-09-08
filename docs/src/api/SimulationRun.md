@@ -7,6 +7,7 @@ GBGCloudPhysics.SimulationRun
 ## The run
 
 ```@docs
+GBGCloudPhysics.SimulationRun.initial_state
 GBGCloudPhysics.SimulationRun.Simulation
 GBGCloudPhysics.SimulationRun.advance!
 GBGCloudPhysics.SimulationRun.run!

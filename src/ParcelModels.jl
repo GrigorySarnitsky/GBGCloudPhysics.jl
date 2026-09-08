@@ -26,7 +26,9 @@ export ParcelModel
 The well-mixed parcel model: one mean droplet radius and one mean ice radius, growing in the
 parcel-mean supersaturations over water and over ice with no turbulent fluctuations. The model
 carries no settings of its own — the physics is the scenario's, and the numerics are chosen when a
-run is set up.
+run is set up. A population whose radii are given one
+per particle is represented by the single radius of the same water content, ``\\langle r^3
+\\rangle^{1/3}``.
 
 `simulate(ParcelModel(), system)` simulates a
 [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) and returns a

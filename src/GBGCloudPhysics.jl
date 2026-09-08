@@ -49,6 +49,7 @@ export thermodynamic_parameters,
        StationaryLangevin, NonstationaryLangevin,
        ExponentialHeun, ExponentialEuler, RosenbrockW34,
        Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord,
+       initial_state, initial_radii,
        # the hand-run protocol: the state structs, the observables, the generators and their verbs,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as IT exports it
@@ -71,7 +72,7 @@ using .Processes: DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
                   growth_rate, equilibrium_supersaturation, kinetic_factor
 
 include("Systems.jl")
-using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_type,
+using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_type, initial_radii,
                 Process, Condensation, Deposition, CloudSystem, simulate
 
 include("State.jl")
@@ -101,7 +102,8 @@ include("StochasticModels.jl")
 using .StochasticModels: StationaryLangevin, NonstationaryLangevin
 
 include("SimulationRun.jl")
-using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord
+using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord,
+                      initial_state
 
 
 end # module GBGCloudPhysics

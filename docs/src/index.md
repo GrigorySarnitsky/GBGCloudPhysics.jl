@@ -131,8 +131,9 @@ way round, from the scenario to the model to the run, so the names it used appea
   to follow once collisions are described.
 - [`Systems`](api/Systems.md): the scenario, independent of how it is afterwards simulated — the
   `CloudSystem`, built from a `ReferenceThermodynamicState`, the vapor-carrying `GasPhase`, the
-  droplet and ice `CondensedPhase` populations, and the `Condensation` and `Deposition` processes
-  that move water between them; `element_type`, the floating-point type of a run; and `simulate`.
+  droplet and ice `CondensedPhase` populations — each with a single radius or its radii one per
+  particle — and the `Condensation` and `Deposition` processes that move water between them;
+  `element_type`, the floating-point type of a run; and `simulate`.
 - [`State`](api/State.md): the variables a model integrates — the parcel's two mean radii
   (`ParcelState`), or a sampled ensemble (`StochasticModelState`) of `PhaseSamples`, each particle's
   radius and the supersaturation fluctuation it sees, and `TracerSamples` for particles carrying no
@@ -160,8 +161,8 @@ way round, from the scenario to the model to the run, so the names it used appea
   carrying the fluctuation it sees along its own trajectory — `StationaryLangevin`, with the
   variance of those fluctuations held fixed, and `NonstationaryLangevin`, with the variance evolving
   with the phase change. Direct numerical simulation and large-eddy simulation are to come.
-- [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run from
-  a model and a `CloudSystem`; `advance!` and `run!`, the time loop and its callback;
+- [`SimulationRun`](api/SimulationRun.md): running a model — `initial_state`, each model's starting
+  state built from a `CloudSystem`; `Simulation`, which assembles a run; `advance!` and `run!`, the time loop and its callback;
   `GlaciationCriterion`, the ready-made stopping rule; `current_time` and `current_step`; the records
   `ParcelRecord` and `StochasticModelRecord`, a run's time series and its interpolant; and `simulate`,
   the shorthand for all of it.

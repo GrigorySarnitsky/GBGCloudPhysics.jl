@@ -702,6 +702,9 @@ implemented:
    species fields, and reaction networks; it couples back to growth by making the hygroscopicity
    $\kappa$ a function of composition.
 6. LES.
+7. Initial data beyond a single radius (decision 39): a supersaturation *field*, lowered to every
+   model, once GBGPeriodicFields arrives with the DNS rung; a size *distribution*, once its third
+   moment is stated rather than drawn.
 
 Discipline: **wide interfaces, narrow implementations** — introduce an interface seam only where at
 least two concrete implementations are actually named (decision 6). Water and ice stay explicit; there
@@ -1657,6 +1660,44 @@ the fixed phases become first-class (§5).
     record", "one typed record"); those became *struct*, so `ParcelRecord` does not compete with
     `ParcelState`. And both records gained a `Base.show`: the name had been the first token of a
     47,005-character dump at the REPL. (§4, §9)
+
+39. **The initial data live in the system, at whatever detail the user has; each model lowers them
+    to its own state.** *(2026-09)* `CloudSystem` and `State` felt overlapping, and the overlap was
+    exactly one thing: the initial condition. `CondensedPhase(n, r)` states the cloud at the start;
+    `ParcelState` and `StochasticModelState` hold it at $t = 0$ — the same numbers in two encodings.
+    Everything else in the system (the reference conditions, the concentrations, the forcing, the
+    laws) never appears in a state. The question was whether to decouple an initial condition from
+    the system, and the answer is no, for two reasons. The system states the initial cloud in terms
+    no model owns — a population, not a mean radius and not `N` samples — and that is what lets one
+    specification feed every model; an initial condition written per representation would break
+    the package's one capability. And the line between a fixed parameter and an initial condition
+    moves with the physics: today $n$ is fixed, and the day collisions land it evolves, at which
+    point a decoupled design would have to migrate $n$ across an API boundary. Under "the system
+    is the cloud at the start and the laws it evolves under", nothing moves.
+
+    **The rule, then: initial data in the system, realizations in the model, checkpoints
+    elsewhere.** A datum can be given at any level of detail — a number, a distribution, the
+    values themselves, a field — and each model *lowers* it: a coarser model discards detail, a
+    finer one realizes what the data leave open (which particle got which fluctuation, positions,
+    random phases). What the system never holds is a realization in a model's variables: a
+    `StochasticModelState` with its particular draw is a checkpoint, restored through a different
+    door. The turbulence parameters stay on the models by the same test — an input at one level
+    and an outcome at the next is a closure parameter, not scenario data.
+
+    **What landed.** `CondensedPhase.r` accepts the radii themselves, one per particle, beside the
+    single radius it always took (the monodisperse form is unchanged and remains the default way to
+    write a scenario). The lowering has a name, `initial_state(model, system; rng)`, one method per
+    model, replacing the sampling that was inlined in each `Simulation` constructor: the parcel
+    reduces a population to the radius of the same water content, $\langle r^3\rangle^{1/3}$ (the
+    single-radius path is kept bitwise — `parcel_radius`); a Langevin model takes the radii as given
+    or draws `N_w` copies of the one radius, so `N_w`/`N_i` are optional and consulted only for a
+    single radius, and a count that disagrees with the data is refused (`initial_radii`). A uniform
+    vector reproduces the single radius to the last bit of a run — tested. **Reserved:** a
+    supersaturation *field* as initial data, which lowers to every model (its mean for the parcel,
+    sampled at random positions for the Langevin models, interpolated to the domain for a DNS) —
+    when GBGPeriodicFields arrives with the DNS rung, since a field is its type; and a size
+    *distribution*, which needs a stated third moment for the parcel's reduction, not a draw.
+    (§5, §9, §12)
 
 ## 14. References
 
