@@ -11,7 +11,7 @@ page. Every exported name:
 ```@index
 Modules = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysics.Processes, GBGCloudPhysics.Systems,
            GBGCloudPhysics.State, GBGCloudPhysics.Observables, GBGCloudPhysics.Cache, GBGCloudPhysics.Generator,
-           GBGCloudPhysics.Propagator, GBGCloudPhysics.ParcelModels, GBGCloudPhysics.StatisticalModels,
+           GBGCloudPhysics.Propagator, GBGCloudPhysics.ParcelModels, GBGCloudPhysics.StochasticModels,
            GBGCloudPhysics.SimulationRun]
 Order = [:module, :type, :function, :constant]
 ```

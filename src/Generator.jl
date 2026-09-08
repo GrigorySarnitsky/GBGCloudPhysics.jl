@@ -372,7 +372,7 @@ struct StationaryFluctuations end
 The full closure of the nonstationary Langevin model: the conditional condensation and deposition
 rates ``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle`` are estimated from the particle ensemble by
 kernel smoothing of the size-versus-fluctuation statistics. The formulas are given with
-[`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin).
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.StochasticModels.NonstationaryLangevin).
 
 At every state the fluctuations of the tracers, the droplets and the ice are each accumulated into
 a `Histogram1D` of the `GBGStreamingStatistics` package over a common interval — the range of the
@@ -417,7 +417,7 @@ ConditionalRatesKDE(; bins::Integer = 256, query_points::Integer = 64) =
 The linear (Gaussian) closure of the nonstationary Langevin model: the conditional rates are
 replaced by their regression slopes ``\\langle C_\\phi' s_\\text{w}' \\rangle / \\langle s_\\text{w}'^2 \\rangle``
 times the fluctuation — the `closure = ConditionalRatesLinear()` of a
-[`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin). The
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.StochasticModels.NonstationaryLangevin). The
 estimate at a given state is a [`LinearConditionalRates`](@ref).
 """
 struct ConditionalRatesLinear end
@@ -589,7 +589,7 @@ The increment's scale is fixed by the variance the transition must carry across 
 - under the nonstationary closures, ``\\texttt{noise}^2 = \\langle s_\\text{w}'^2 \\rangle \\bigl(\\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}} - \\texttt{decay}^2\\bigr)``
   with ``\\langle s_\\text{w}'^2 \\rangle`` the `tracer_variance` at the start of the step — the scale that makes the
   step's mean-field variance recursion ``\\langle s_\\text{w}'^2 \\rangle \\to \\langle s_\\text{w}'^2 \\rangle\\, \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}``
-  (the variance equation of [`NonstationaryLangevin`](@ref GBGCloudPhysics.StatisticalModels.NonstationaryLangevin)
+  (the variance equation of [`NonstationaryLangevin`](@ref GBGCloudPhysics.StochasticModels.NonstationaryLangevin)
   without particles) **exact for any step**. Freezing the continuous-time amplitude
   [`noise_amplitude`](@ref) over the step instead — ``\\texttt{noise}^2 = b^2 (\\texttt{decay}^2 - 1)/(2\\lambda)``
   — is first order: the variance drifts by ``2 T \\Delta t / (\\tau_{s_\\text{w}} \\tau_{\\varepsilon_{s_\\text{w}}})``

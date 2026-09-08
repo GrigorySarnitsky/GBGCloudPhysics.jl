@@ -1,5 +1,5 @@
 """
-    StatisticalModels
+    StochasticModels
 
 The statistical (Langevin) models. The Stationary and Nonstationary Langevin Models simulate a
 `CloudSystem` as a population of Lagrangian particles, each carrying the supersaturation
@@ -14,7 +14,7 @@ the requested cadence.
 - [`StationaryLangevin`](@ref) — the Stationary Langevin Model (SLM), for fluctuations of fixed variance.
 - [`NonstationaryLangevin`](@ref) — the Nonstationary Langevin Model (nSLM), whose fluctuation variance evolves with the phase change.
 """
-module StatisticalModels
+module StochasticModels
 
 using ..Systems: CloudSystem, simulate           # referenced by the docstrings
 using ..Generator: ConditionalRatesKDE, ConditionalRatesLinear
@@ -369,4 +369,4 @@ function NonstationaryLangevin(; N_w, N_i, N, σ_s_w, τ_s_w, τ_ε_s_w, closure
   return NonstationaryLangevin(N_w, N_i, N, promote(σ_s_w, τ_s_w, τ_ε_s_w)..., closure)
 end
 
-end # module StatisticalModels
+end # module StochasticModels

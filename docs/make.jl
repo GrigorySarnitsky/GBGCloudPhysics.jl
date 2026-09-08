@@ -27,7 +27,7 @@ using GBGCloudPhysics
 
 const MODULES = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysics.Processes, GBGCloudPhysics.Systems,
                  GBGCloudPhysics.State, GBGCloudPhysics.Observables, GBGCloudPhysics.Cache, GBGCloudPhysics.Generator,
-                 GBGCloudPhysics.Propagator, GBGCloudPhysics.ParcelModels, GBGCloudPhysics.StatisticalModels,
+                 GBGCloudPhysics.Propagator, GBGCloudPhysics.ParcelModels, GBGCloudPhysics.StochasticModels,
                  GBGCloudPhysics.SimulationRun]
 
 # No dead references on the user-facing surface: a docstring is read at the REPL, where "§9" and
@@ -166,7 +166,7 @@ makedocs(
       "Generator"        => "api/Generator.md",
       "Propagator"       => "api/Propagator.md",
       "ParcelModels"      => "api/ParcelModels.md",
-      "StatisticalModels" => "api/StatisticalModels.md",
+      "StochasticModels" => "api/StochasticModels.md",
       "SimulationRun"    => "api/SimulationRun.md",
     ],
     "Architecture" => "architecture.md",

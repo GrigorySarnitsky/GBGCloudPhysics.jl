@@ -12,7 +12,7 @@ using Test
 
 @testset "GBGCloudPhysics" begin
   include("parcelmodel.jl")
-  include("statisticalmodel.jl")
+  include("stochasticmodel.jl")
   include("propagator.jl")
   include("simulation_run.jl")
   include("processes.jl")

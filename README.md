@@ -65,7 +65,7 @@ parcel_record.t[end]                                     # the glaciation time [
 parcel_record.r_i[end]                                   # the ice radius there [m]
 ```
 
-The same `system` also drives a statistical model, which follows an ensemble of droplets and ice
+The same `system` also drives a stochastic model, which follows an ensemble of droplets and ice
 particles through turbulent supersaturation fluctuations. There the time budget `t_stop`, the step
 `dt` and the interval `dt_save` between recorded instants are given explicitly, and the cadence has
 to divide the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a whole multiple

@@ -68,7 +68,7 @@ parcel_record.t[end]                                     # the glaciation time [
 parcel_record.r_i[end]                                   # the ice radius there [m]
 ```
 
-The same `system` also drives a statistical model, which follows an ensemble of droplets and ice
+The same `system` also drives a stochastic model, which follows an ensemble of droplets and ice
 particles through turbulent supersaturation fluctuations. There the time budget `t_stop`, the step
 `dt` and the interval `dt_save` between recorded instants are given explicitly, and the cadence has
 to divide the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a whole multiple
@@ -155,7 +155,7 @@ way round, from the scenario to the model to the run, so the names it used appea
   embedded-error `StepController`; and `land_on_crossing`, which locates complete evaporation.
 - [`ParcelModels`](api/ParcelModels.md): `ParcelModel`, the well-mixed parcel — one droplet radius
   and one ice radius growing in the parcel-mean supersaturations, every particle seeing the same air.
-- [`StatisticalModels`](api/StatisticalModels.md): the Langevin models, which add turbulent
+- [`StochasticModels`](api/StochasticModels.md): the Langevin models, which add turbulent
   supersaturation fluctuations to that picture by following an ensemble of Lagrangian particles, each
   carrying the fluctuation it sees along its own trajectory — `StationaryLangevin`, with the
   variance of those fluctuations held fixed, and `NonstationaryLangevin`, with the variance evolving
@@ -189,6 +189,6 @@ Pages = [
   "api/Generator.md",
   "api/Propagator.md",
   "api/ParcelModels.md",
-  "api/StatisticalModels.md",
+  "api/StochasticModels.md",
   "api/SimulationRun.md"]
 ```

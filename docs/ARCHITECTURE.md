@@ -216,7 +216,7 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable struct: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
-| **`ParcelModels`, `StatisticalModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS and LES rungs are unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
+| **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS and LES rungs are unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
 | **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `StochasticModelRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). |
 
 Cross-module access is through explicit `using ..Module: name` lists.
@@ -1150,7 +1150,7 @@ the fixed phases become first-class (§5).
     **Measured.** No cost: the parcel glaciation run is 297 accepted steps, 0.050 ms, 35.2 KiB — the
     figures of decision 23 to the digit — and every golden and oracle passes unchanged; the change is
     a boundary, not an algorithm. Include order: `Thermodynamics → Processes → Systems → State →
-    Observables → Cache → Generator → Propagator → ParcelModels → StatisticalModels → SimulationRun`.
+    Observables → Cache → Generator → Propagator → ParcelModels → StochasticModels → SimulationRun`.
 
     **What it does not do.** The closure estimate is still allocated afresh at every stage
     (`estimate_closure` returns a new object), so the closure slot is a value the deposit replaces
@@ -1272,7 +1272,7 @@ the fixed phases become first-class (§5).
     *Stale surfaces (T7).* Decision 16 advertised three things never built — a cached growth-rate
     maximum, a `prepare!` verb, a generator closure register — and now carries *(superseded)* notes
     at each, the log being append-only. The §4 table named a `Models` module that does not exist and
-    listed `DNS` / `LES` types that are unbuilt; it now names `ParcelModels` / `StatisticalModels` and
+    listed `DNS` / `LES` types that are unbuilt; it now names `ParcelModels` / `StochasticModels` and
     points at the roadmap. `CLAUDE.md`'s CI matrix line and `test/runtests.jl`'s header were rewritten
     to what the workflow and the suite are.
 
@@ -1361,7 +1361,7 @@ the fixed phases become first-class (§5).
     §3 rule.
 
     *Code level (`fc08786`).* File names match module names (`ParcelModels.jl`,
-    `StatisticalModels.jl`); the umbrella exports the whole hand-run protocol, as IT does, all but
+    `StochasticModels.jl`); the umbrella exports the whole hand-run protocol, as IT does, all but
     `Thermodynamics`' constants; the pure parcel step is `propose` (it shadowed `Base.step`); the
     subscripted identifiers are gone (`dr²dt`, `∂s_growth_rate`, `f1`, `d0`, …); every test file is
     a module of its own and standalone-runnable, with its own `SKIP_GOLDEN`; `bench/parcel.jl` is
@@ -1474,7 +1474,7 @@ the fixed phases become first-class (§5).
     rather than the recorder's, the solutions' `parameters` field, and `simulate` itself as a verb
     with a docstring per rung — a second front door beside `Simulation` + `run!`.
 
-    **The change.** The three solution types are gone; `ParcelModels` and `StatisticalModels`
+    **The change.** The three solution types are gone; `ParcelModels` and `StochasticModels`
     hold the rung types only. The recorders are public and are the result: `ParcelRecord(sim)`
     and `StochasticModelRecord(sim; t_stop, dt_save)` are the packaged recording observations —
     callbacks of `run!` that write the series from the cache and the state (the parcel's every
@@ -1514,7 +1514,7 @@ the fixed phases become first-class (§5).
     glaciation time beside the cost figures. And `test/regressions/` is opened, as IT's: one
     standalone file per confirmed defect, named by the date of its discovery, asserting the
     invariant the defect violated without prescribing the mechanism — the Langevin interpolant
-    that cubed log-radii (the audit of 2026-09-04, promoted from `statisticalmodel.jl`) and the
+    that cubed log-radii (the audit of 2026-09-04, promoted from `stochasticmodel.jl`) and the
     parcel's step control creeping to zero at a trial-stage kink (decision 23: no accepted instant
     below 10 nm, the last steps of the same order as those before). A confirmed defect is promoted
     there as part of its fix. The definition of done loses "ships a golden master" and gains
@@ -1645,7 +1645,7 @@ the fixed phases become first-class (§5).
     variable — which is what makes the axis total as the ladder grows (`DNSRecord`, `LESRecord`).
     Between `Langevin`, the papers' word for the two present models, and `StochasticModel`, the
     level of description, the owner chose the level: a mapping-closure model would be a stochastic
-    model that is not a Langevin equation and yet yields the same record. `StatisticalModel` was
+    model that is not a Langevin equation and yet yields the same record. `StochasticModel` was
     the closer contender — the intercomparison's own table row — and lost as vaguer. The state and
     the cache follow, `StochasticModelState` and `StochasticModelCache`, so a level reads the same
     at every layer; `LangevinGenerator` and the `LangevinModel` union keep their name, being

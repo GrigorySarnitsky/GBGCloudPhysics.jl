@@ -3,7 +3,7 @@
 The package is an umbrella module (`GBGCloudPhysics`) that re-exports a set of submodules. The
 include order reflects the dependency layering: `Thermodynamics` → `Processes` → `Systems` →
 `State` → `Observables` → `Cache` → `Generator` → `Propagator` → `ParcelModels` →
-`StatisticalModels` → `SimulationRun`. Every public name is re-exported except the constants and
+`StochasticModels` → `SimulationRun`. Every public name is re-exported except the constants and
 relations of `Thermodynamics`, which are reached qualified — `GBGCloudPhysics.Thermodynamics.p_v_w`
 — so that short names like `g` and `ν` do not enter your namespace; `thermodynamic_parameters` is
 the exception, re-exported with the rest.
@@ -23,7 +23,7 @@ Pages = [
   "api/Generator.md",
   "api/Propagator.md",
   "api/ParcelModels.md",
-  "api/StatisticalModels.md",
+  "api/StochasticModels.md",
   "api/SimulationRun.md",
 ]
 Depth = 2

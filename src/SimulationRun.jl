@@ -37,7 +37,7 @@ import ..Generator: deposit!
 using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, propose, crosses, land_on_crossing,
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!, order, restart!
 using ..ParcelModels: ParcelModel
-using ..StatisticalModels: StationaryLangevin, NonstationaryLangevin
+using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
 import ..Systems: simulate
 
 export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, deposit!, state_modified!,

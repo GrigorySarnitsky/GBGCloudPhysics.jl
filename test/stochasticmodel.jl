@@ -1,5 +1,5 @@
-# Standalone: `julia --project=. -e 'include("test/statisticalmodel.jl")'` runs this file alone; the suite includes it.
-module TestStatisticalmodel
+# Standalone: `julia --project=. -e 'include("test/stochasticmodel.jl")'` runs this file alone; the suite includes it.
+module TestStochasticmodel
 
 using GBGCloudPhysics
 using Test
@@ -13,7 +13,7 @@ using Statistics
 # retired solvers' ensemble statistics, the tracer-variance decay — and the regression witnesses in
 # test/regressions/; shapes, positivity and seed reproducibility are checked here.
 
-@testset "StatisticalModel" begin
+@testset "StochasticModel" begin
   system = CloudSystem(
     reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
     air                           = GasPhase(s_w = 0.0),
@@ -179,4 +179,4 @@ using Statistics
   end
 end
 
-end # module TestStatisticalmodel
+end # module TestStochasticmodel

@@ -35,7 +35,7 @@ The modules:
 - [`Cache`](@ref GBGCloudPhysics.Cache) — the observables at the current state, stored for the time stepping and for you to read between steps;
 - [`Generator`](@ref GBGCloudPhysics.Generator) — the right-hand sides: growth rates, the supersaturation sink and the turbulent closure;
 - [`Propagator`](@ref GBGCloudPhysics.Propagator) — the integration schemes and the step-size control;
-- [`ParcelModels`](@ref GBGCloudPhysics.ParcelModels), [`StatisticalModels`](@ref GBGCloudPhysics.StatisticalModels) — the model types;
+- [`ParcelModels`](@ref GBGCloudPhysics.ParcelModels), [`StochasticModels`](@ref GBGCloudPhysics.StochasticModels) — the model types;
 - [`SimulationRun`](@ref GBGCloudPhysics.SimulationRun) — assembling a run and driving it in time.
 """
 module GBGCloudPhysics
@@ -97,8 +97,8 @@ using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractInt
 include("ParcelModels.jl")
 using .ParcelModels: ParcelModel
 
-include("StatisticalModels.jl")
-using .StatisticalModels: StationaryLangevin, NonstationaryLangevin
+include("StochasticModels.jl")
+using .StochasticModels: StationaryLangevin, NonstationaryLangevin
 
 include("SimulationRun.jl")
 using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord
