@@ -11,14 +11,14 @@
 """
     FieldGenerator
 
-The resolved flow's equations of motion (lifted from GBGIsotropicTurbulence's `Generator`) — the
+The resolved flow's equations of motion (lifted from the sibling turbulence package's `Generator`) — the
 incompressible Navier–Stokes right-hand side in rotational form (the dealiased, Leray-projected
 nonlinear term), the scalar advection, and the exact viscous integrating factor.
 
 Its contents (each formula lives in the operation's own docstring):
 - [`FlowConditions`](@ref) — the physical conditions the right-hand side is built from (the viscosity,
   the scalar diffusivity, the forcings).
-- [`ResolvedGenerator`](@ref) — the conditions bundled with the assembly scratch, consumed
+- [`ResolvedGenerator`](@ref) — the conditions bundled with the assembly storage, consumed
   through the protocol below.
 - [`prepare!`](@ref) — open a step: advance the forcings' internal state and fill the linear rate
   arrays the integrating factors consume.
@@ -31,7 +31,7 @@ Its contents (each formula lives in the operation's own docstring):
 The assemblies recover displaced fields in physical representation with the four-argument,
 source-preserving form of
 `to_physical!` — the extra
-argument is a scratch field the transform consumes in the source's place — and with
+argument is a working field the transform consumes in the source's place — and with
 [`vorticity_physical!`](@ref GBGCloudPhysics.FieldObservables.vorticity_physical!).
 """
 module FieldGenerator
@@ -287,14 +287,14 @@ end
     ResolvedGenerator(domain, conditions; scalar = false)
 
 The flow's generator as one value a scheme can hold. It carries the
-[`FlowConditions`](@ref) parameter record together with the assembly scratch its evaluations write
+[`FlowConditions`](@ref) parameter record together with the assembly storage its evaluations write
 through: the quadratic-product fields, the per-mode forcing-rate arrays, and — when the domain
 dealiases by [`PhaseShift`](@ref GBGCloudPhysics.FieldDomain.PhaseShift) — the
 displaced-evaluation buffers.
 
-That scratch is the **generator's own** storage, distinct from the run's observables cache. The two
+That working storage is the **generator's own** storage, distinct from the run's observables cache. The two
 do meet at one point: the physical quadratic products are formed *in place over the cache's arrays*,
-the Lamb vector over the vorticity slot and the scalar flux over the velocity slot, so no product
+the Lamb vector over the vorticity cached value and the scalar flux over the velocity cached value, so no product
 field in physical representation is allocated anywhere.
 
 A time-marching scheme consumes the generator through a fixed protocol: [`prepare!`](@ref) once per
@@ -304,7 +304,7 @@ subflows, and [`finalize!`](@ref) after the completed step. The scheme does only
 it can never assemble the right-hand side from a mismatched intermediate state.
 
 # Arguments
-- `domain` — the [`Domain`](@ref) the assembly scratch is sized on.
+- `domain` — the [`Domain`](@ref) the assembly storage is sized on.
 - `conditions` — the `FlowConditions` the generator resolves: the viscosity, the Schmidt
   number, and the two forcing strategies.
 - `scalar = false` — pass `true` when the run carries a passive scalar; it allocates the scalar's
@@ -324,9 +324,9 @@ you.
 !!! note "One optimization crosses two verbs"
     Under `PhaseShift`, `velocity_rhs!` leaves the stage's displaced velocity fresh for the same
     stage's `scalar_rhs!` to reuse. Neither verb's signature carries the handoff: the generator
-    records which `û` the displaced velocity was taken of, and `scalar_rhs!` reuses the scratch only
+    records which `û` the displaced velocity was taken of, and `scalar_rhs!` reuses the working storage only
     when that record matches its own `û` **and** its caller promises through
-    `displaced_velocity_current` that the scratch is still fresh. The record is opportunistic,
+    `displaced_velocity_current` that the working storage is still fresh. The record is opportunistic,
     never load-bearing — a
     mismatch only forces a redundant rebuild with the same value: a `scalar_rhs!` handed a different
     `û` than the recorded one rebuilds the displaced velocity itself, value-identically.
@@ -338,7 +338,7 @@ you.
   ``\\boldsymbol{u}\\varphi``). In physical representation each product is formed in place over an
   operand's own array — the Lamb vector over the vorticity's, the flux over the velocity's — so
   no physical product array exists.
-- `phase_shift` — the displaced-evaluation scratch and translation kernels (`PhaseShift` dealiasing
+- `phase_shift` — the displaced-evaluation storage and translation kernels (`PhaseShift` dealiasing
   only), else `nothing`.
 - `velocity_rate`, `scalar_rate` — the per-mode linear forcing-rate arrays ``A(\\boldsymbol{\\kappa})``.
   `prepare!` fills them at the start of each step; a rate that has been filled is one the
@@ -350,7 +350,7 @@ you.
 - `displaced_velocity_source` — the `û` whose displaced velocity `phase_shift.u_shifted` holds,
   left fresh by `velocity_rhs!` for the same stage's `scalar_rhs!` (`PhaseShift` only). Reuse takes
   two conditions together: this record must match the caller's `û`, **and** the caller must promise
-  through `displaced_velocity_current` that the scratch is still fresh. The record alone can only
+  through `displaced_velocity_current` that the working storage is still fresh. The record alone can only
   force a rebuild.
 """
 mutable struct ResolvedGenerator{C<:FlowConditions, PS, PB, RK, SR}
@@ -486,7 +486,7 @@ written, not one: `N̂` receives the result, and `ω_consumed` is consumed in pl
 
 The arguments are:
 - `N̂` — the field in spectral representation receiving the assembled term.
-- `generator` — the [`ResolvedGenerator`](@ref) whose conditions and assembly scratch are used.
+- `generator` — the [`ResolvedGenerator`](@ref) whose conditions and assembly storage are used.
 - `û` — the stage velocity in spectral representation, consulted by `PhaseShift`'s displaced
   evaluation; a mask strategy leaves it unused.
 - `u` — the stage velocity in physical representation, only read.
@@ -515,7 +515,7 @@ strategy ([`TwoThirds`](@ref),
 [`HouLi`](@ref)) forms the term once from `u`, `ω` and multiplies by the low-pass `domain.dealias`,
 leaving `û` unused; [`PhaseShift`](@ref) forms it **twice** — from `u`, `ω`, and from the fields
 recovered on a grid displaced by half a cell (using `û` and the generator's displaced-evaluation
-scratch) — averages the two to cancel the aliasing, then truncates spherically with `domain.dealias`.
+working storage) — averages the two to cancel the aliasing, then truncates spherically with `domain.dealias`.
 
 Two linear pieces are deliberately **not** in `N̂`: the viscous term and the exactly-linear part of a
 forcing are advanced exactly by the integrating factor ([`velocity_integrating_factor`](@ref)).
@@ -536,7 +536,7 @@ Returns `N̂`.
     Which operand is consumed follows the **physics**, not the argument position: the Lamb vector
     forms over the vorticity here, and the scalar flux over the velocity in
     [`scalar_rhs!`](@ref) — which is why both name the consumed argument rather than leaving a caller
-    to infer it. Only the spectral product scratch remains on the generator, and the operation
+    to infer it. Only the spectral product working storage remains on the generator, and the operation
     allocates nothing.
 """
 velocity_rhs!(N̂, generator::ResolvedGenerator, û, u, ω_consumed, domain::Domain) =
@@ -651,7 +651,7 @@ the result, and `u_consumed` is consumed in place — the `_consumed` suffix mar
 
 The arguments are:
 - `N̂` — the field in spectral representation receiving the assembled term.
-- `generator` — the [`ResolvedGenerator`](@ref) whose conditions and assembly scratch are used.
+- `generator` — the [`ResolvedGenerator`](@ref) whose conditions and assembly storage are used.
 - `û`, `φ̂` — the stage velocity and scalar in spectral representation, consulted by `PhaseShift`;
   a mask strategy leaves both unused.
 - `u_consumed` — the stage velocity in physical representation, consumed (see the note below).
@@ -674,7 +674,7 @@ plus the per-stage additive source of the generator's scalar forcing (its
 The dealiasing strategy controls the aliasing of the quadratic product. A **mask** strategy
 ([`TwoThirds`](@ref), [`HouLi`](@ref)) forms the flux once from `u_consumed`, `φ`, leaving `û` and
 `φ̂` unused. [`PhaseShift`](@ref) instead averages it with the flux recovered on a grid displaced
-half a cell — using `φ̂` and the generator's displaced-evaluation scratch, and reading the displaced
+half a cell — using `φ̂` and the generator's displaced-evaluation storage, and reading the displaced
 velocity the same stage's [`velocity_rhs!`](@ref) left fresh there (a bare `scalar_rhs!` with no
 preceding velocity evaluation rebuilds it from `û` instead) — before the spherical truncation.
 
@@ -701,7 +701,7 @@ Returns `N̂`.
     The flux ``\\boldsymbol{u}\\varphi`` is formed in place over the velocity's array (a pointwise
     product may write into an operand), so on return `u_consumed` no longer holds the velocity; `φ`
     is only read. As in `velocity_rhs!`, the consumed argument is fixed by the physics rather than
-    by its position in the signature, and is named for it. Only the spectral product scratch remains
+    by its position in the signature, and is named for it. Only the spectral product working storage remains
     on the generator, and the operation allocates nothing.
 """
 scalar_rhs!(N̂, generator::ResolvedGenerator, û, φ̂, u_consumed, φ, domain::Domain;

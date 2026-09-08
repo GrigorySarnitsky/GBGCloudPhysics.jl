@@ -8,7 +8,7 @@
 """
     FieldObservables
 
-The measured functions of the resolved flow state (lifted from GBGIsotropicTurbulence's
+The measured functions of the resolved flow state (lifted from the sibling turbulence package's
 `Observables`):
 - [`kinetic_energy`](@ref), [`scalar_variance`](@ref) — the turbulent kinetic energy and the scalar
   variance.
@@ -148,7 +148,7 @@ Measure the turbulent kinetic energy ``k`` and the viscous dissipation rate ``\\
 together, from one fused traversal of the velocity in spectral representation.
 
 The two values are [`kinetic_energy`](@ref)`(û)` and [`dissipation`](@ref)`(û, domain,
-viscosity)` — each formula at its own home; the dissipation is bitwise identical to its single
+viscosity)` — each formula at its own home; the dissipation is to the last bit to its single
 call, the kinetic energy equal to within summation-order roundoff (a few ulp: the single reduces
 on a threaded tree, the fused pass serially) — but the pair costs one read of the coefficients and
 one blocking device-to-host readback instead of two. Reach for it wherever both are
@@ -319,7 +319,7 @@ From the velocity field `û` in spectral representation, the strain is formed di
 (skipping the full nine-component velocity gradient), carried to physical space component by
 component through the domain's transform plans, and reduced to ``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle`` (`inner`) and
 ``\\langle\\det\\boldsymbol{S}\\rangle`` (the fused mapped mean over the pointwise determinant, which
-materializes no determinant field); `domain` also sizes the per-call tensor scratch. A field whose
+materializes no determinant field); `domain` also sizes the per-call tensor working storage. A field whose
 strain vanishes identically (``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = 0``) returns zero rather
 than dividing by it.
 
@@ -365,7 +365,7 @@ spectral representation): ``E(\\kappa)\\,\\mathrm{d}\\kappa`` is the turbulent k
 carried by wavenumber magnitudes in ``[\\kappa, \\kappa + \\mathrm{d}\\kappa]``, so
 ``k = \\int_0^\\infty E(\\kappa)\\,\\mathrm{d}\\kappa`` — the object the reference laws are stated
 about, directly comparable to a
-GBGIsotropicTurbulence's `Phenomenology` model spectrum with no conversion. The
+the sibling turbulence package's `Phenomenology` model spectrum with no conversion. The
 `domain` (a [`Domain`](@ref)) supplies the wavenumber multipliers and the shell width.
 
 Returns a named tuple `(; wavenumbers, energy)`: the shell-center wavenumber magnitudes ``\\kappa``
@@ -406,7 +406,7 @@ L_{11} = \\frac{3\\pi}{4} \\frac{\\int_0^\\infty E(\\kappa)/\\kappa\\,\\mathrm{d
 ```
 
 ``L_{11}`` is the large-eddy scale — the one flow parameter a
-GBGIsotropicTurbulence's `Phenomenology` model spectrum needs that the small
+the sibling turbulence package's `Phenomenology` model spectrum needs that the small
 scales do not fix. The `domain` (a [`Domain`](@ref)) supplies the wavenumber multipliers.
 
 The integrals above are the idealized continuous definition, written with the spectral density

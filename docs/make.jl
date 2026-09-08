@@ -25,9 +25,9 @@ copy_rationale_pages()
 using Documenter
 using GBGCloudPhysics
 
-# The modules lifted from GBGIsotropicTurbulence for the DNS keep that package's docstrings for now;
-# their sweep into this package's voice is the documentation stage of the DNS plan, so the
-# vocabulary lint below is not yet applied to them (it is to everything else).
+# The modules lifted from GBGIsotropicTurbulence for the DNS carry that package's docstrings, swept
+# word by word into this package's voice (a "slot" is a cached value, "scratch" is working storage,
+# a "register" a stage array); the vocabulary lint covers them like everything else.
 const LIFTED = [GBGCloudPhysics.FieldDomain, GBGCloudPhysics.FieldObservables, GBGCloudPhysics.FieldState,
                 GBGCloudPhysics.FieldCache, GBGCloudPhysics.FieldForcing, GBGCloudPhysics.FieldGenerator,
                 GBGCloudPhysics.FieldPropagator, GBGCloudPhysics.Particles]
@@ -71,7 +71,7 @@ function lint_in_house_vocabulary(modules)
   end
   isempty(offenders) || error("in-house vocabulary on the user-facing surface (architecture words, borrowed metaphors) in: " * join(offenders, ", "))
 end
-lint_in_house_vocabulary(OWN)
+lint_in_house_vocabulary(MODULES)
 
 # Rendered code boxes scroll, they do not wrap: Documenter's `.content pre` sets `overflow-x: auto`
 # with `white-space: pre`, so a line longer than the box is simply off-screen behind a scrollbar —

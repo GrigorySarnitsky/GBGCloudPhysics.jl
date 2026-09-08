@@ -21,7 +21,7 @@
 """
     FieldPropagator
 
-The interchangeable time-marching schemes of a DNS (lifted from GBGIsotropicTurbulence's
+The interchangeable time-marching schemes of a DNS (lifted from the sibling turbulence package's
 `Propagator`), concrete subtypes of the package's
 [`AbstractIntegrator`](@ref GBGCloudPhysics.Propagator.AbstractIntegrator); a run chooses one as the
 `scheme` of its [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation). All are of the
@@ -30,10 +30,10 @@ explicitly by a Runge–Kutta stage combination.
 
 - [`IFLowStorageRK3`](@ref), [`IFLowStorageRK4`](@ref), [`IFSSPRK3`](@ref), [`IFHeun`](@ref) — the
   schemes (RK3 low-storage, the workhorse; the Carpenter–Kennedy fourth-order sibling at the same
-  two registers, for stability-limited runs; the Shu–Osher SSPRK3 in TurTLE's arrangement, for
-  code-to-code comparison; IFHeun a two-stage Heun — cheaper in transforms, dearer by one register
+  two arrays, for stability-limited runs; the Shu–Osher SSPRK3 in TurTLE's arrangement, for
+  code-to-code comparison; IFHeun a two-stage Heun — cheaper in transforms, dearer by one array
   per field, and imaginary-axis unstable).
-- [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated per-step scratch.
+- [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated per-step working storage.
 - [`step!`](@ref) — advance the coupled velocity and passive scalar one timestep.
 - [`deposit!`](@ref) — close the iteration: recover the observables into the cache at the new epoch.
 - [`recommended_cfl`](@ref) — a scheme's advective-CFL ceiling.
@@ -74,42 +74,42 @@ end
 """
     IntegratorBuffers
 
-The preallocated per-step scratch the scheme writes into, sized so a step allocates no field-sized
+The preallocated per-step working storage the scheme writes into, sized so a step allocates no field-sized
 memory. Built per scheme by [`allocate_buffers`](@ref)`(scheme, domain; scalar)`, which allocates
 **exactly** that scheme's working set: an array another scheme would use is left `nothing`, never
 allocated.
 
-Each such array is a **register**: storage a scheme computes one stage into and overwrites at the
-next, holding nothing a caller should read between steps. The observables cache's slots serve the
+Each such array is a **array**: storage a scheme computes one stage into and overwrites at the
+next, holding nothing a caller should read between steps. The observables cache's cached values serve the
 same purpose mid-iteration — the step computes its stage recoveries into them — which is why a cached
 field is meaningful only between iterations.
 
-There are deliberately **no physical-representation registers** here: the substage velocity,
+There are deliberately **no physical-representation arrays** here: the substage velocity,
 vorticity, and scalar recoveries write into the run's
-[`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache) slots, taken as scratch
-mid-iteration and re-deposited at the iteration's end by [`deposit!`](@ref) — a slot IS its producer's register.
-Likewise there is **no integrating-factor register**: the exact linear subflow is applied by the
+[`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache) cached values, taken as working storage
+mid-iteration and re-deposited at the iteration's end by [`deposit!`](@ref) — a cached value IS its producer's array.
+Likewise there is **no integrating-factor array**: the exact linear subflow is applied by the
 backend's fused exponential convolution
 (`exponential_convolve!`),
 evaluated per mode from the factor's parameters, so no
-kernel field is ever built or stored. The right-hand-side **assembly** scratch (the quadratic
+kernel field is ever built or stored. The right-hand-side **assembly** working storage (the quadratic
 products, the phase-shift buffers, the forcing-rate fields) lives with the generator, on the
 [`ResolvedGenerator`](@ref GBGCloudPhysics.FieldGenerator.ResolvedGenerator) — the buffers here
 are
-only the scheme's own spectral stage registers.
+only the scheme's own spectral stage arrays.
 
 # Fields
-- `stage1` — the first Runge–Kutta stage register, allocated by every scheme (the accumulator for
+- `stage1` — the first Runge–Kutta stage array, allocated by every scheme (the accumulator for
   [`IFLowStorageRK3`](@ref) and [`IFLowStorageRK4`](@ref), the stage state for [`IFSSPRK3`](@ref),
   the first stage for [`IFHeun`](@ref)).
 - `nonlinear` — the assembled right-hand side; every scheme but `IFHeun`, where it is `nothing`.
-- `stage2`, `velocity_predictor_spectral` — the second stage register and the substage velocity predictor
+- `stage2`, `velocity_predictor_spectral` — the second stage array and the substage velocity predictor
   ``\\hat{\\boldsymbol{u}}^{*}`` in spectral representation; `IFHeun` only, else `nothing`.
 - `scalar` — a `ScalarBuffers` (an internal record; this entry is its full description) for the
   passive scalar ``\\varphi`` when `scalar = true`, else `nothing`;
   when `nothing`, the run evolves no scalar and none of its field-sized buffers are allocated. Its
   fields mirror the per-scheme breakdown above, sized to the scalar: `stage1` (every scheme),
-  `stage2` and `predictor_spectral` (`IFHeun`'s corrector register and predictor state ``\\hat\\varphi^*``),
+  `stage2` and `predictor_spectral` (`IFHeun`'s corrector array and predictor state ``\\hat\\varphi^*``),
   and `nonlinear` (every scheme but `IFHeun`).
 
 """
@@ -198,8 +198,8 @@ advanced in lockstep (the same ``A,B,d``), each with its own diffusivity, and an
 is applied after the third stage.
 
 The cost is three nonlinear evaluations per step and — in Williamson's 2N count, where ``N`` counts
-evolved field registers — two registers per field: the state's own array plus one accumulator
-(`stage1`). The [`IntegratorBuffers`](@ref) a run allocates also holds `nonlinear`, the register the
+evolved field arrays — two arrays per field: the state's own array plus one accumulator
+(`stage1`). The [`IntegratorBuffers`](@ref) a run allocates also holds `nonlinear`, the array the
 right-hand-side assembly and its dealiasing pass write through: the 2N count measures the scheme,
 not the solver it is embedded in.
 """
@@ -221,7 +221,7 @@ end
 
 Integrating-factor fourth-order low-storage Runge–Kutta of Carpenter & Kennedy (1994,
 *Fourth-order 2N-storage Runge–Kutta schemes*, NASA TM-109112): five stages in the same
-Williamson 2N form — and therefore the same two registers per field — as
+Williamson 2N form — and therefore the same two arrays per field — as
 [`IFLowStorageRK3`](@ref), advancing the same shared stage loop with Carpenter & Kennedy's
 coefficients (stated in the technical memorandum as exact rationals; abscissae
 ``c \\approx (0, 0.1497, 0.3704, 0.6223, 0.9583)``).
@@ -522,7 +522,7 @@ Integrating-factor strong-stability-preserving third-order Runge–Kutta of Shu 
 *J. Comput. Phys.* **77**, 439–471) — the SSPRK3 tableau, in exactly the stage arrangement of
 TurTLE, the reference pseudospectral solver, so a code-to-code comparison against it shares the time
 discretization. Choose it for that comparison; for everything else it and [`IFLowStorageRK3`](@ref)
-are interchangeable — same order, same three right-hand-side evaluations, same two registers per
+are interchangeable — same order, same three right-hand-side evaluations, same two arrays per
 field, and the **same linear stability** (every three-stage third-order explicit Runge–Kutta has
 stability function ``R(z) = 1 + z + z^2/2 + z^3/6``, imaginary-axis limit ``\\sqrt{3}``), differing
 only in the nonlinear error constants.
@@ -548,8 +548,8 @@ with abscissae ``c = (0, 1, \\tfrac{1}{2})``: the stages step forward to ``t_{n+
 midpoint, forward again. The velocity and scalar are advanced in lockstep, each with its own
 diffusivity, and any post-step forcing is applied after the third stage.
 
-The cost is three nonlinear evaluations per step and two registers per field — the stage state and
-the right-hand-side register — the same count as `IFLowStorageRK3` (one pointwise pass fewer, since
+The cost is three nonlinear evaluations per step and two arrays per field — the stage state and
+the right-hand-side array — the same count as `IFLowStorageRK3` (one pointwise pass fewer, since
 no accumulator is rotated).
 
 !!! note "The midpoint stage transports backward"

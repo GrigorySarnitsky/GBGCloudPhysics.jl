@@ -727,8 +727,8 @@ implemented:
    **Still open after decision 42.** (a) The forcing band is the |κ|-annulus in units of the
    shortest side's fundamental, every lattice mode inside it forced — the isotropic sub-lattice of
    Chouippe & Uhlmann needs a lattice-indicator kernel GBGPeriodicFields does not have; on a cube
-   the two coincide. (b) The lifted docstrings keep GBGIsotropicTurbulence's dialect; the
-   vocabulary lint is applied to this package's own modules, and their sweep is pending. (c) The
+   the two coincide. (b) The lifted docstrings were swept word by word into the house voice and
+   pass the vocabulary lint, but read as a translation: a prose pass is owed. (c) The
    GPU lane is untested from this package (the domain takes an `array_type`; the field library's
    CUDA and ROCm lanes exist); the reference case of the first paper (192³, 138 s) is a GPU job.
    (d) A spin-up: the velocity is seeded at the stated kinetic energy and the particles are present
@@ -1854,8 +1854,9 @@ the fixed phases become first-class (§5).
     the forced-run invariants and allocation bound, the scalar's exact diffusion, coupled order
     and mean conservation, the tracers' exactness, order, wrapping and allocation — and the
     cuboid's own: refusal of an anisotropic cell, the isotropic retained band, a forced cuboid
-    run. The lifted docstrings keep IT's dialect for now; the vocabulary lint is applied to this
-    package's own modules and the sweep is the documentation stage of this plan.
+    run. The lifted docstrings were then swept word by word into this package's voice — a "slot"
+    is a cached value, "scratch" working storage, a "register" a stage array, the sibling package
+    is named as such — and the vocabulary lint covers them like every other module.
 
     **Stages 2–6 — the cloud on the resolved flow** (`src/dns/CloudDNS.jl`, `src/dns/DNSRun.jl`).
     *The scenario* gained two things by decision 40's rule: `PeriodicBox` (the parcel's extent, a

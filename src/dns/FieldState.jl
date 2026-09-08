@@ -9,7 +9,7 @@
 """
     FieldState
 
-The evolving fields a DNS advances, and how they are seeded (lifted from GBGIsotropicTurbulence's
+The evolving fields a DNS advances, and how they are seeded (lifted from the sibling turbulence package's
 `State`):
 - [`ResolvedFields`](@ref) — the evolving velocity and scalar in spectral representation. This is the
   single source of truth: the physical fields are recovered from it and never held in the state.
@@ -22,7 +22,7 @@ The recoveries do not disturb the state. An inverse transform consumes the coeff
 which is a property of the FFT backends rather than a choice, so a naive recovery would destroy the
 state it read. Recovery therefore goes through the four-argument
 `to_physical!`, whose extra
-argument is a scratch field the transform consumes in the state's place; the vorticity comes from
+argument is a working field the transform consumes in the state's place; the vorticity comes from
 [`vorticity_physical!`](@ref GBGCloudPhysics.FieldObservables.vorticity_physical!) instead. The
 recovered values are deposited into the
 [`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache).
@@ -128,7 +128,7 @@ pre-rescale seed into shells the mask holds empty, and the seeder warns when the
 
 Pass `initial_spectrum`, a function ``\\kappa \\mapsto E(\\kappa)`` giving a target radial energy
 spectrum, to seed that shape instead — e.g. a von Kármán or Pope form from the
-GBGIsotropicTurbulence's `Phenomenology` submodule's model spectra, which the run
+the sibling turbulence package's `Phenomenology` submodule's model spectra, which the run
 layer can wire in for you ([`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) forwards its `initial_spectrum` keyword here). Each mode is
 scaled by ``\\sqrt{E(\\kappa)}/\\kappa``, so the shell-summed spectrum is
 ``\\propto \\kappa^{2}(\\sqrt{E}/\\kappa)^{2} = E(\\kappa)`` and the overall amplitude is fixed by
@@ -230,7 +230,7 @@ of the pre-rescale seed into masked shells, and the seeder warns when the peak
 
 Pass `initial_spectrum`, a function ``\\kappa \\mapsto E_\\varphi(\\kappa)`` giving a target radial
 scalar-variance spectrum, to seed that shape instead — e.g. an Obukhov–Corrsin form from
-GBGIsotropicTurbulence's `Phenomenology`. Each mode is scaled by
+the sibling turbulence package's `Phenomenology`. Each mode is scaled by
 ``\\sqrt{E_\\varphi(\\kappa)}/\\kappa`` (the same construction the velocity uses), so the
 shell-summed spectrum is ``\\propto E_\\varphi(\\kappa)`` and the amplitude is fixed by the
 `scalar_variance` rescaling. In this branch `envelope_wavenumber` has no effect: the spectrum

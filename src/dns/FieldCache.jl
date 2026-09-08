@@ -10,15 +10,15 @@
 """
     FieldCache
 
-The observables cache of a DNS (lifted from GBGIsotropicTurbulence's `Cache`) — where the iteration leaves the observables it produces, for the run's own
+The observables cache of a DNS (lifted from the sibling turbulence package's `Cache`) — where the iteration leaves the observables it produces, for the run's own
 components and for any **observation** to read: a measurement the caller makes between iterations,
 from the values the run has already computed.
 
 The cache's operations:
-- [`ObservablesCache`](@ref) — the cache itself: the slots, their epochs, and the two counters.
+- [`ObservablesCache`](@ref) — the cache itself: the cached values, their epochs, and the two counters.
 - [`fields_modified!`](@ref), [`particles_modified!`](@ref) — announce a mutation of the state or
   of the [`Tracers`](@ref GBGCloudPhysics.Particles.Tracers) the run advects
-  made outside the iteration, so the affected slots go stale and reads throw until the next deposit.
+  made outside the iteration, so the affected cached values go stale and reads throw until the next deposit.
 - [`velocity_physical`](@ref), [`vorticity_physical`](@ref), [`scalar_physical`](@ref) — the checked
   reads of the cached fields (the velocity, vorticity, and scalar in physical representation).
 - [`max_speed`](@ref GBGCloudPhysics.FieldObservables.max_speed) — the cached largest flow speed,
@@ -26,20 +26,20 @@ The cache's operations:
   docstring is the home).
 - [`velocity_at_particles`](@ref) — the checked read of the velocity sampled along each trajectory.
 
-The field slots are filled by [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!), which
-`Propagator` owns rather than this module because it needs the scheme's scratch to recover the
-fields. Each slot carries the value **and** the epoch that value belongs to, so a read can be refused
+The field cached values are filled by [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!), which
+`Propagator` owns rather than this module because it needs the scheme's working storage to recover the
+fields. Each cached value carries the value **and** the epoch that value belongs to, so a read can be refused
 rather than served stale.
 
-The solver's side of the contract is that `deposit!` fills every field-derived slot at the
-iteration's end (the velocity-at-particles slot is filled by the same generic's particle form,
+The solver's side of the contract is that `deposit!` fills every field-derived cached value at the
+iteration's end (the velocity-at-particles cached value is filled by the same generic's particle form,
 after the tracer push) and sets
 its epoch. A caller reads through the accessors and deposits only to re-seed the cache after an
 out-of-band mutation it announced (`fields_modified!`); the iteration's own deposits are the
 solver's.
 
 The cache keeps one epoch counter per dynamical factor — the resolved fields, the tracer positions —
-and a slot is readable exactly when its own epoch equals the counter it depends on.
+and a cached value is readable exactly when its own epoch equals the counter it depends on.
 
 An epoch counts *changes to the state*, not advances of the run: a completed
 [`step!`](@ref GBGCloudPhysics.Propagator.step!) advances the fields epoch, but so does any
@@ -78,16 +78,16 @@ reads), and — when the run advects tracers — the flow velocity at the partic
 
 The contents are automatic, derived from the configuration: the cache holds
 exactly what the iteration computes, materializes, and leaves alive at its end, and nothing more.
-The cache allocates and owns every slot, the velocity at the particles included — that sample is an
+The cache allocates and owns every cached value, the velocity at the particles included — that sample is an
 observable of the flow, not particle state (a tracer has no velocity of its own), so its storage
-lives here and the tracer push writes into it exactly as the step writes into the field slots.
+lives here and the tracer push writes into it exactly as the step writes into the field cached values.
 
 Build it on a [`Domain`](@ref) `domain`. [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds, wires,
 and seeds one for you; a hand-assembled run constructs it here.
 
 # Arguments
-- `domain` — the `Domain` the run lives on; it sizes every slot.
-- `scalar = false` — pass `true` when the run evolves a passive scalar, which adds the scalar's slot.
+- `domain` — the `Domain` the run lives on; it sizes every cached value.
+- `scalar = false` — pass `true` when the run evolves a passive scalar, which adds the scalar's cached value.
 - `history_depth = 1` — how many Lagrangian samples the run must be able to look back over,
   including the current one. A hand-assembled run sets it to
   [`history_depth`](@ref GBGCloudPhysics.Particles.history_depth)`(scheme)` for its particle
@@ -96,24 +96,24 @@ and seeds one for you; a hand-assembled run constructs it here.
   ([`allocate_buffers`](@ref GBGCloudPhysics.Propagator.allocate_buffers)) refuses a cache
   whose depth differs from it.
 - `number_of_particles = 0` — the number of tracers the run advects; a positive count allocates
-  the velocity-at-particles slot (an ``M \\times 3`` point-value section) and its sample history.
+  the velocity-at-particles cached value (an ``M \\times 3`` point-value section) and its sample history.
 
 Read through the accessors — [`velocity_physical`](@ref), [`vorticity_physical`](@ref),
 [`scalar_physical`](@ref), and `max_speed` — each of which returns the deposited value or throws.
-Nothing in the cache is ever recomputed: a read that finds a slot stale, **taken** (in use as the
-step's own scratch mid-iteration), or never deposited throws an `ErrorException` naming the slot
+Nothing in the cache is ever recomputed: a read that finds a cached value stale, **taken** (in use as the
+step's own working storage mid-iteration), or never deposited throws an `ErrorException` naming the cached value
 and its state — a scheduling error whose only repair is to fix the schedule that failed to
 deposit.
 
-!!! note "A cached array is the next iteration's scratch"
-    A slot is also the array its producer computes in: between deposits the step writes its own
+!!! note "A cached array is the next iteration's working storage"
+    A cached value is also the array its producer computes in: between deposits the step writes its own
     stage values there, so a cached field is meaningful only between iterations. Treat every
     returned array as read-only — it is the storage the next iteration will work in.
 
 # Fields
 The word *epoch* names two things here, and these fields are of both kinds. The two **counters** tick
-as the state changes; every other `*_epoch` field records the counter's value at the moment its slot
-was filled. A slot is readable exactly while the epoch it records still equals the counter it
+as the state changes; every other `*_epoch` field records the counter's value at the moment its cached value
+was filled. A cached value is readable exactly while the epoch it records still equals the counter it
 depends on.
 
 - `velocity_physical`, `vorticity_physical` — the cached velocity and vorticity in physical
@@ -126,14 +126,14 @@ depends on.
   `history_steps` the step sizes they were taken over; `history_filled` says how many are valid. A
   multistep particle integration scheme integrates over these; an announced reposition invalidates them
   together with the current sample.
-- `velocity_epoch`, `vorticity_epoch`, `scalar_epoch`, `max_speed_epoch` — the epoch each slot's
-  value was deposited at, or a sentinel (never deposited / in use as scratch).
-- `velocity_at_particles_fields_epoch`, `velocity_at_particles_particles_epoch` — the velocity-at-particles slot's two epochs, against
+- `velocity_epoch`, `vorticity_epoch`, `scalar_epoch`, `max_speed_epoch` — the epoch each cached value's
+  value was deposited at, or a sentinel (never deposited / in use as working storage).
+- `velocity_at_particles_fields_epoch`, `velocity_at_particles_particles_epoch` — the velocity-at-particles cached value's two epochs, against
   **both** counters, since that sample is a function of the state and the positions together.
 - `fields_epoch` — the resolved fields' counter: advanced by every completed step and by
   [`fields_modified!`](@ref), so it runs ahead of
   [`current_step`](@ref GBGCloudPhysics.SimulationRun.current_step). A
-  field-derived slot is readable exactly when its epoch equals this.
+  field-derived cached value is readable exactly when its epoch equals this.
 - `particles_epoch` — the tracer positions' counter, advanced by every
   [`advect!`](@ref GBGCloudPhysics.Particles.advect!) push — the push announces itself —
   and by [`particles_modified!`](@ref) for a reposition made outside the push.
@@ -206,9 +206,9 @@ end
     velocity_physical(cache)
 
 The velocity ``\\boldsymbol{u}`` in physical representation at the current epoch — the checked
-read of the [`ObservablesCache`](@ref) `cache`'s velocity slot. Returns the deposited field when its
-epoch is current, and throws otherwise (the slot is mid-iteration scratch, stale, or was never
-deposited): the throw is an `ErrorException` naming the slot and which of the three states it is in,
+read of the [`ObservablesCache`](@ref) `cache`'s velocity cached value. Returns the deposited field when its
+epoch is current, and throws otherwise (the cached value is mid-iteration working storage, stale, or was never
+deposited): the throw is an `ErrorException` naming the cached value and which of the three states it is in,
 and nothing is ever recomputed on a read. Treat the returned field as read-only — it is the
 storage the next iteration works in.
 """
@@ -223,7 +223,7 @@ end
 
 The vorticity in physical representation
 at the current epoch — the checked read of the [`ObservablesCache`](@ref) `cache`'s vorticity
-slot, with exactly [`velocity_physical`](@ref)'s contract (the deposited field or a throw; never a
+cached value, with exactly [`velocity_physical`](@ref)'s contract (the deposited field or a throw; never a
 recomputation; read-only). The deposited value is produced by
 [`vorticity_physical!`](@ref GBGCloudPhysics.FieldObservables.vorticity_physical!) — measure with
 that function, read with this one.
@@ -238,9 +238,9 @@ end
     scalar_physical(cache)
 
 The scalar ``\\varphi`` in physical representation at the current epoch — the checked read of the
-[`ObservablesCache`](@ref) `cache`'s scalar slot, on [`velocity_physical`](@ref)'s terms (the
+[`ObservablesCache`](@ref) `cache`'s scalar cached value, on [`velocity_physical`](@ref)'s terms (the
 deposited field or a throw; never a recomputation; read-only) plus one of its own: it throws an
-`ArgumentError` when the run carries no scalar, so there is no slot to read.
+`ArgumentError` when the run carries no scalar, so there is no cached value to read.
 """
 function scalar_physical(cache::ObservablesCache)
   cache.scalar_physical === nothing &&
@@ -264,8 +264,8 @@ end
 The flow velocity at the particle positions, ``\\boldsymbol{u}(t_n, \\boldsymbol{X}(t_n))``, at the
 current epoch — the ``(M, 3)`` array (``M`` the tracer count) of the velocity sampled at the position each tracer occupies at
 that instant: the genuine Lagrangian velocity the statistics accumulate. Treat the returned array as
-read-only — it is the cache's own slot, and the tracer advance writes into it mid-iteration. The
-checked read of the [`ObservablesCache`](@ref) `cache`'s velocity-at-particles slot: it serves the
+read-only — it is the cache's own cached value, and the tracer advance writes into it mid-iteration. The
+checked read of the [`ObservablesCache`](@ref) `cache`'s velocity-at-particles cached value: it serves the
 deposited values or throws an `ErrorException`, like every cached read — the sample depends on the
 state **and** the positions, so it is current only when both counters match its own. Throws an
 `ArgumentError` when the run advects no tracers.
@@ -403,9 +403,9 @@ A sanctioned push never needs this verb:
 [`advect!`](@ref GBGCloudPhysics.Particles.advect!) moves the particles epoch itself, a
 history-keeping announcement — the push *extends* the history this verb discards.
 
-A hand-run loop that repositions tracers itself calls this and then makes the particle deposit —
+A loop written by hand that repositions tracers itself calls this and then makes the particle deposit —
 `deposit!(cache, tracers, u)` — from the
-deposited velocity, so the slot is refilled at the new positions. A loop
+deposited velocity, so the cached value is refilled at the new positions. A loop
 announcing to a bare cache rather than a `Simulation` must also call
 [`restart!`](@ref GBGCloudPhysics.Particles.restart!) itself, for a scheme carrying per-step
 buffers of its own

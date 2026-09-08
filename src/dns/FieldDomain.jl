@@ -10,11 +10,11 @@
     FieldDomain
 
 The discretized periodic box a DNS lives on — the reusable, read-only frame (lifted from
-GBGIsotropicTurbulence's `SimulationDomain`, with the box a cuboid of cubic cells):
+the sibling turbulence package's `SimulationDomain`, with the box a cuboid of cubic cells):
 - [`Domain`](@ref) — the fixed, unsheared box (grid, transform plans, spectral multipliers,
   and the lazy ``\\lvert\\boldsymbol{\\kappa}\\rvert^2`` and dealias kernels).
 - [`DealiasingStrategy`](@ref) — the aliasing-control strategy, [`TwoThirds`](@ref), [`HouLi`](@ref), or
-  [`PhaseShift`](@ref), and the two band edges it sets, [`max_retained_wavenumber`](@ref) and
+  [`PhaseShift`](@ref), and the two band limits it sets, [`max_retained_wavenumber`](@ref) and
   [`max_resolved_wavenumber`](@ref).
 - [`new_vector_field_spectral`](@ref), [`new_vector_field_physical`](@ref),
   [`new_scalar_field_spectral`](@ref), [`new_scalar_field_physical`](@ref),
@@ -157,7 +157,7 @@ further than the [`TwoThirds`](@ref) rule's ``\\tfrac{2}{3}\\kappa_{\\mathrm{Ny}
 
 Use it when the recovered bulk of that discarded top third — out to
 ``\\approx 0.94\\kappa_{\\mathrm{Ny}}``, never the Nyquist-adjacent remainder — is worth the price: a **second** nonlinear-term transform
-per stage (``2\\times`` the transforms) and the displaced-evaluation scratch (a field-scale
+per stage (``2\\times`` the transforms) and the displaced-evaluation storage (a field-scale
 spectral-representation buffer per phase-shifted term). Because it retains energy out to
 ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` it takes a proportionally smaller advective-CFL step
 than the ``2/3`` rule — handled automatically by
@@ -401,7 +401,7 @@ _real_type(domain::Domain) = eltype(domain.grid.domain_size)
     max_retained_wavenumber(domain)
 
 The highest wavenumber magnitude `domain` (a [`Domain`](@ref)) keeps energetic — the dealiasing
-cutoff, the edge of the **retained** band
+cutoff, the limit of the **retained** band
 
 ```math
 \\kappa_{\\max}^{\\mathrm{ret}} = f_{\\mathrm{ret}} \\frac{\\pi}{\\Delta},
@@ -433,7 +433,7 @@ end
     max_resolved_wavenumber(domain)
 
 The highest wavenumber magnitude whose dynamics `domain` (a [`Domain`](@ref)) resolves as
-genuine Navier–Stokes — the **resolved**-band edge
+genuine Navier–Stokes — the **resolved**-band limit
 
 ```math
 \\kappa_{\\max}^{\\mathrm{res}} = f_{\\mathrm{res}} \\frac{\\pi}{\\Delta},

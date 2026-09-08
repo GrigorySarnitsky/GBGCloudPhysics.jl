@@ -16,7 +16,7 @@
 """
     Particles
 
-Lagrangian particle tracking in the resolved flow (lifted from GBGIsotropicTurbulence's
+Lagrangian particle tracking in the resolved flow (lifted from the sibling turbulence package's
 `Particles`) — the massless tracer, which the cloud particles of the DNS ride on:
 
 - [`Tracers`](@ref) — the tracer set: the positions (a
@@ -183,15 +183,15 @@ end
 The memory-locality order in which a field is gathered at the tracers — a
 `PointTraversalOrder`
 over the tracer set `tracers` on the grid of `domain` (a [`Domain`](@ref)), together with the
-scratch that lets it be rebuilt in place. Tracers seeded at random, or mixed by the flow, visit the
+working storage that lets it be rebuilt in place. Tracers seeded at random, or mixed by the flow, visit the
 grid in no order at all, so each interpolation stencil is a cache miss; visiting them
 tile-by-tile turns the gather into a sweep, and the field library's `interpolate!` accepts such an
 order through its `traversal` keyword. The order only reorders the visits — it changes no value,
-so a run with and without it produces bitwise-identical trajectories and samples.
+so a run with and without it produces to the last bit trajectories and samples.
 
 A run builds one for you: [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation)'s
 `ordered_interpolation` keyword decides whether, and whether the run or the caller rebuilds it.
-Building it by hand belongs with a hand-run loop, where it is passed on to
+Building it by hand belongs with a loop written by hand, where it is passed on to
 [`advect!`](@ref), the particle form of [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!)
 and [`interpolate_at_particles!`](@ref) through their `traversal` keyword.
 
@@ -213,7 +213,7 @@ The arguments are:
 
 # Fields
 - `order` — the `PointTraversalOrder`: one `Int32` index per tracer, a permutation of the visits.
-- `scratch` — the
+- `working storage` — the
   `PointTraversalOrderScratch`
   the in-place rebuild sorts in: the per-tracer tile keys and the per-tile counts and offsets.
 - `automatic` — whether a run rebuilds the order every iteration.
@@ -311,7 +311,7 @@ struct TrajectoryHeun <: AbstractParticleIntegrator end
     restart!(scheme, buffers) -> buffers
 
 Discard whatever history `buffers` holds for the particle integration scheme `scheme`, so the
-next [`advect!`](@ref) starts that scheme from scratch.
+next [`advect!`](@ref) starts that scheme from working storage.
 
 Call it whenever the tracer positions are changed from outside the iteration — a reseed, a
 hand-written correction, any direct write to the tracer storage. A one-step scheme carries no
@@ -323,7 +323,7 @@ is the job of `read_simulation`.
 The [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) form of
 [`particles_modified!`](@ref GBGCloudPhysics.FieldCache.particles_modified!) calls this for you,
 after announcing the reposition to the observables cache. Its bare-cache form clears only the
-sample history the cache itself holds and cannot dispatch here — so a hand-run loop that announces
+sample history the cache itself holds and cannot dispatch here — so a loop written by hand that announces
 to the cache alone must also call this; a scheme's own per-step buffers beyond that history are
 reached only this way.
 """
@@ -361,8 +361,8 @@ history when the tracers are repositioned.
   [`velocity_at_particles`](@ref GBGCloudPhysics.FieldCache.velocity_at_particles) for the Lagrangian
   sample.
 - `cache` — the run's `ObservablesCache`: the start-of-step sample and any multistep history are
-  its slots.
-- `weights`, `nodes` — the `order`-element host scratch of a multistep weight solve; empty for a
+  its cached values.
+- `weights`, `nodes` — the `order`-element host storage of a multistep weight solve; empty for a
   one-step scheme.
 """
 struct ParticleIntegratorBuffers{P, PS, VV, C}
@@ -649,7 +649,7 @@ frozen start-of-step velocity alone would be first order.
 
 Every push also advances the cache's particles counter — the push announces itself — so the
 previously deposited velocity sample reads stale until the closing particle deposit refreshes it
-at the new positions. A hand-run loop therefore gets the same staleness protection as a run.
+at the new positions. A loop written by hand therefore gets the same staleness protection as a run.
 
 Under [`AdamsBashforth`](@ref), the position update integrates over the deposited samples instead
 of interpolating a second time,
@@ -665,10 +665,10 @@ no history yet and are taken under `TrajectoryHeun`; `velocity_end` feeds only t
 pushes.
 
 !!! note "The start-of-step velocity is read, never recomputed"
-    ``\\boldsymbol{v}_1`` is read from the cache's velocity-at-particles slot, not recomputed
+    ``\\boldsymbol{v}_1`` is read from the cache's velocity-at-particles cached value, not recomputed
     here: it must hold ``\\boldsymbol{u}(t_n, \\boldsymbol{X}(t_n))``, deposited by the particle
     form of [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) at the previous
-    iteration's end. The run layer reads it checked before each advance; a hand-run loop must make
+    iteration's end. The run reads it checked before each advance; a loop written by hand must make
     that deposit itself between advances.
 """
 function advect! end

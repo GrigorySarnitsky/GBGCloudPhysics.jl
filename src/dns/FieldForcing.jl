@@ -31,7 +31,7 @@
 """
     FieldForcing
 
-The interchangeable energy-injection strategies of a DNS (lifted from GBGIsotropicTurbulence's
+The interchangeable energy-injection strategies of a DNS (lifted from the sibling turbulence package's
 `Forcing`) — one implementation each serving both the velocity
 and the scalar through tensor-order-generic field operators. A strategy acts on the step through up
 to four hook methods, each defaulting to doing nothing, called in the order listed:
@@ -56,7 +56,7 @@ to four hook methods, each defaulting to doing nothing, called in the order list
 Which keywords carry defaults follows one test: **does the value come from the method, or from this
 run?** A canonical band (`lowest_shell = 1`, `highest_shell = 2`) is the method's and defaults; what
 a run holds fixed — `target`, `rate`, `injection_rate`, `over` — has no canonical value and is
-required. A default at this layer never hides a choice you needed to make; the run layer's
+required. A default at this layer never hides a choice you needed to make; the run's
 convenience default (a controller targeting the initial kinetic energy) is that layer's own,
 documented choice.
 
@@ -110,7 +110,7 @@ random process, say — never the simulation state), [`set_forcing_rate!`](@ref)
 (a rate that is **constant in time**, folded into the integrating factor — a strategy implementing it
 **must** also declare [`uses_steady_linear_rate`](@ref), or it is never given a rate array to fill),
 [`add_forcing_source!`](@ref) (an additive per-stage source), and [`project_forcing!`](@ref) (a
-post-step projection); all default to doing nothing, and a strategy owns whatever scratch its hooks
+post-step projection); all default to doing nothing, and a strategy owns whatever working storage its hooks
 need.
 
 The hooks form **one per-step lifecycle with a fixed order**: `prepare_forcing!` and
@@ -133,7 +133,7 @@ Each mutating hook returns its mutated argument (`set_forcing_rate!` the rate,
 `nothing`.
 
 !!! warning "One instance per forced field, for a strategy that carries state"
-    A strategy holding per-field scratch or a random stream must not drive both fields from one
+    A strategy holding per-field storage or a random stream must not drive both fields from one
     instance, or their bookkeeping is conflated;
     [`FlowConditions`](@ref GBGCloudPhysics.FieldGenerator.FlowConditions) throws an
     `ArgumentError` rather than let that happen. A stateless strategy — one whose whole content is
@@ -245,7 +245,7 @@ project_forcing!(::AbstractForcing, advanced_field, domain::Domain) = advanced_f
 
 Update the strategy `forcing`'s internal state once per step, before the Runge–Kutta stages, from the
 start-of-step `field` (in spectral representation) and the timestep `dt`, on the [`Domain`](@ref)
-`domain`. A stateful forcing owns whatever scratch this needs. The default does nothing.
+`domain`. A stateful forcing owns whatever working storage this needs. The default does nothing.
 """
 prepare_forcing!(::AbstractForcing, field, domain::Domain, dt::Real) = nothing
 
@@ -622,7 +622,7 @@ does not take.
   ``O(1-10)``, and the default sits at that range's gentle end so the controller perturbs the
   dynamics least. `0` is the bare marginal law above.
 - `turnover_time = nothing` — the large-eddy turnover time ``t_\\ell = 2k_\\infty/(3\\varepsilon_\\infty)``
-  (Bassenne's convention: ``\\tfrac{2}{3}`` of the run layer's eddy-turnover unit ``k/\\varepsilon``).
+  (Bassenne's convention: ``\\tfrac{2}{3}`` of the run's eddy-turnover unit ``k/\\varepsilon``).
   Left at `nothing` it is computed for you from that formula, with ``\\varepsilon_\\infty`` the
   stationary estimate for this box — the same estimate the viscosity derivation uses, so a run
   that sets ``\\nu`` explicitly against a very different regime should pass its own value. The
@@ -825,11 +825,11 @@ the random stream, so a forced run is reproducible.
 
 The same type forces either the velocity or the scalar ``\\varphi``: it adapts to the field it is
 given (a vector or scalar state, projected only for the velocity). The forcing owns its state and its
-noise scratch — one field in physical and one in spectral representation, allocated on first use, so a
+noise storage — one field in physical and one in spectral representation, allocated on first use, so a
 velocity-forcing instance holds two resident vector fields beside ``\\hat f``.
 
 # Arguments
-- `domain` — the `Domain` the band and the noise scratch are built on.
+- `domain` — the `Domain` the band and the noise storage are built on.
 - `variance` — the stationary forcing variance ``\\sigma^{2}``.
 - `correlation_time` — the correlation time ``T_L`` of each mode's process.
 - `lowest_shell = 1`, `highest_shell = 2` — the forced band, as integer shells in units of the box's
@@ -846,7 +846,7 @@ velocity-forcing instance holds two resident vector fields beside ``\\hat f``.
 - `seed` — the integer that seeded `rng`: a defining parameter, persisted by the HDF5 layer.
 - `rng` — the random stream, persisting across steps.
 - `state`, `noise_physical`, `noise_spectral` — the evolving force ``\\hat{\\boldsymbol{f}}`` and
-  its noise scratch, each `nothing` until first use.
+  its noise storage, each `nothing` until first use.
 - `lowest_shell`, `highest_shell` — the forced band's shell bounds: the parameters `band` is
   derived from.
 """
