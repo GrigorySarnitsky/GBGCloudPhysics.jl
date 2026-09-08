@@ -11,7 +11,7 @@ arithmetic of its stages.
 
 The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
 [`LangevinGenerator`](@ref); both hold the physical constants and material properties in a
-[`Conditions`](@ref) record.
+[`Conditions`](@ref) struct.
 
 - Growth and its derivatives: [`growth_rates`](@ref), [`stage_growth_rates`](@ref),
   [`growth_jacobian`](@ref), [`growth_rhs!`](@ref).

@@ -4,7 +4,7 @@
 The measured quantities computed from a state. At present these are the parcel-mean
 supersaturations, which are *reconstructed* from a conserved combination of supersaturation and
 condensed water instead of being integrated alongside the radii, and the mean cubed radius they are
-built on. Each observable is a pure function of a state record and of the run's thermodynamic
+built on. Each observable is a pure function of a state and of the run's thermodynamic
 conditions.
 
 - [`mean_s_w`](@ref) — the parcel-mean supersaturation over water, reconstructed from the conserved combination.

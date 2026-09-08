@@ -4,7 +4,7 @@
 GBGCloudPhysics.State
 ```
 
-## The state records
+## The states
 
 ```@docs
 GBGCloudPhysics.State.ParcelState

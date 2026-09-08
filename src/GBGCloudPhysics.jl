@@ -49,7 +49,7 @@ export thermodynamic_parameters,
        StationaryLangevin, NonstationaryLangevin,
        ExponentialHeun, ExponentialEuler, RosenbrockW34,
        Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord,
-       # the hand-run protocol: the state records, the observables, the generators and their verbs,
+       # the hand-run protocol: the state structs, the observables, the generators and their verbs,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as IT exports it
        ParcelState, PhaseSamples, TracerSamples, StochasticModelState,

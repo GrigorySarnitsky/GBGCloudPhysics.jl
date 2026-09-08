@@ -147,7 +147,7 @@ way round, from the scenario to the model to the run, so the names it used appea
 - [`Generator`](api/Generator.md): the right-hand side of a model's equations — a `ParcelGenerator`
   or a `LangevinGenerator`, each holding the thermodynamic coefficients, the number concentrations,
   the growth laws and their scaling factors, the turbulence parameters and the conserved
-  supersaturation invariant in one `Conditions` record — together with the turbulent closures
+  supersaturation invariant in one `Conditions` struct — together with the turbulent closures
   `StationaryFluctuations`, `ConditionalRatesKDE` and `ConditionalRatesLinear`.
 - [`Propagator`](api/Propagator.md): the interchangeable time-stepping schemes and their step-size
   control — `ExponentialHeun` and `ExponentialEuler` for the Langevin models, exact in the
