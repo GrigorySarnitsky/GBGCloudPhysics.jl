@@ -161,6 +161,16 @@ way round, from the scenario to the model to the run, so the names it used appea
   control — `ExponentialHeun` and `ExponentialEuler` for the Langevin models, exact in the
   fluctuations' linear relaxation; `RosenbrockW34` for the parcel, linearly implicit, under the
   embedded-error `StepController`; and `land_on_crossing`, which locates complete evaporation.
+- [`FieldDomain`](api/FieldDomain.md), [`FieldObservables`](api/FieldObservables.md),
+  [`FieldState`](api/FieldState.md), [`FieldCache`](api/FieldCache.md),
+  [`FieldForcing`](api/FieldForcing.md), [`FieldGenerator`](api/FieldGenerator.md),
+  [`FieldPropagator`](api/FieldPropagator.md), [`Particles`](api/Particles.md): the resolved
+  turbulent flow of the direct numerical simulation, lifted from GBGIsotropicTurbulence — the
+  periodic `Domain` on the scenario's `PeriodicBox`, the velocity and scalar fields
+  (`ResolvedFields`) with their seeding, energies and spectra, the observables cache, the forcing
+  strategies (`VarianceController`, `ConstantPower`, …), the pseudospectral right-hand side
+  (`ResolvedGenerator`) and integrating-factor schemes (`IFLowStorageRK3`, …), and Lagrangian
+  `Tracers`.
 - [`ParcelModels`](api/ParcelModels.md): `ParcelModel`, the well-mixed parcel — one droplet radius
   and one ice radius growing in the parcel-mean supersaturations, every particle seeing the same air.
 - [`StochasticModels`](api/StochasticModels.md): the Langevin models, which add turbulent
@@ -198,6 +208,14 @@ Pages = [
   "api/Cache.md",
   "api/Generator.md",
   "api/Propagator.md",
+  "api/FieldDomain.md",
+  "api/FieldObservables.md",
+  "api/FieldState.md",
+  "api/FieldCache.md",
+  "api/FieldForcing.md",
+  "api/FieldGenerator.md",
+  "api/FieldPropagator.md",
+  "api/Particles.md",
   "api/ParcelModels.md",
   "api/StochasticModels.md",
   "api/SimulationRun.md"]

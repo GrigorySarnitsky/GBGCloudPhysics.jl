@@ -16,6 +16,7 @@ its supersaturation fluctuations ([`SupersaturationFluctuations`](@ref)).
 - [`GasPhase`](@ref) — the air: its supersaturation, its updraft and its turbulence.
 - [`CondensedPhase`](@ref) — a population of droplets or of ice particles.
 - [`SupersaturationFluctuations`](@ref) — the turbulent supersaturation fluctuations of the air: their spread and timescales.
+- [`PeriodicBox`](@ref) — the extent of the parcel, for a model that resolves space: a periodic box of given side lengths.
 - [`Process`](@ref) — supertype of the mass-exchange processes.
 - [`Condensation`](@ref) — the exchange of water between vapor and liquid.
 - [`Deposition`](@ref) — the exchange of water between vapor and ice.
@@ -26,7 +27,7 @@ module Systems
 using ..Processes: DiffusionalGrowth
 
 export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
-       SupersaturationFluctuations, Process, Condensation, Deposition, CloudSystem, simulate
+       SupersaturationFluctuations, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
 
 """
     ReferenceThermodynamicState(; p_0, T_0, s_w_0 = 0)
@@ -245,6 +246,45 @@ end
 
 
 #####################################################
+#                   The box                          #
+#####################################################
+
+"""
+    PeriodicBox(L)
+    PeriodicBox(L_1, L_2, L_3)
+
+The extent of the cloud parcel a model that resolves space simulates: a periodic box with side
+lengths `L_1`, `L_2`, `L_3` [m] — a cube of side `L` in the one-argument form. It is a property
+of the cloud, not of a grid: two runs in boxes of different size are two different clouds, with a
+different largest eddy and a different volume for the number concentrations to fill, whereas two
+grids on one box are the same cloud at two resolutions. The models without space — the parcel and
+the Langevin models — take no notice of it.
+
+The arguments are the side lengths [m], each positive and finite.
+
+# Fields
+- `sides`: the triple of side lengths [m].
+"""
+struct PeriodicBox{T}
+  sides :: NTuple{3, T}
+end
+function PeriodicBox(L_1::Real, L_2::Real, L_3::Real)
+  all(L -> isfinite(L) && L > 0, (L_1, L_2, L_3)) ||
+    throw(ArgumentError("the sides of a `PeriodicBox` must be positive, finite lengths [m], got $((L_1, L_2, L_3))"))
+  return PeriodicBox(promote(L_1, L_2, L_3))
+end
+PeriodicBox(L::Real) = PeriodicBox(L, L, L)
+
+# The box a model that resolves space needs, or a refusal that names the remedy.
+function periodic_box(system)
+  system.box === nothing &&
+    throw(ArgumentError("this model resolves the cloud in space, and the system states no extent; " *
+                        "give the CloudSystem `box = PeriodicBox(L)` (a cube of side L [m]) or `PeriodicBox(L_1, L_2, L_3)`"))
+  return system.box
+end
+
+
+#####################################################
 #                 Processes (edges)                 #
 #####################################################
 
@@ -328,6 +368,7 @@ Deposition(edge::Pair{Symbol, Symbol}; law = DiffusionalGrowth(), rate_scale = 1
 
 """
     CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice,
+                box = nothing,
                 processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
 
 The physical scenario every model simulates: the water phases present — the `air`
@@ -335,7 +376,8 @@ The physical scenario every model simulates: the water phases present — the `a
 statistics of its supersaturation fluctuations, together with the `droplets` and `ice`
 [`CondensedPhase`](@ref)s — the `processes` that move water between them ([`Condensation`](@ref)
 and [`Deposition`](@ref), by default the uncorrected exchanges from vapor to droplets and from
-vapor to ice), and a `reference_thermodynamic_state`
+vapor to ice), the `box` — the parcel's extent, a [`PeriodicBox`](@ref), which only a model that
+resolves space reads — and a `reference_thermodynamic_state`
 ([`ReferenceThermodynamicState`](@ref)) giving the pressure, temperature and supersaturation at
 which the thermodynamic coefficients are evaluated. A `CloudSystem` is the cloud at the start and
 the laws it evolves under, in terms no model owns: it says nothing about how it is solved, so the
@@ -350,12 +392,15 @@ The arguments are:
 - `reference_thermodynamic_state` — the [`ReferenceThermodynamicState`](@ref).
 - `air` — the vapor phase, a [`GasPhase`](@ref), turbulent or not.
 - `droplets`, `ice` — the two [`CondensedPhase`](@ref)s.
+- `box` — the [`PeriodicBox`](@ref) the parcel occupies, or `nothing` (the default) when no
+  model resolving space will be run on it.
 - `processes` — the processes joining the phases, by default uncorrected condensation and deposition.
 
 # Fields
 - `reference_thermodynamic_state`: the [`ReferenceThermodynamicState`](@ref) the equations are linearized about.
 - `phases`: the named tuple `(; air, droplets, ice)` of the phases present.
 - `processes`: the tuple of [`Condensation`](@ref) and [`Deposition`](@ref) processes joining them.
+- `box`: the [`PeriodicBox`](@ref), or `nothing`.
 
 # Examples
 The ice grows at the droplets' expense, and the parcel model runs the scenario until the droplets
@@ -378,16 +423,19 @@ parcel_record.t[end]                                     # the glaciation time [
 parcel_record.r_i[end]                                   # the ice radius there [m]
 ```
 """
-struct CloudSystem{T, P, R}
+struct CloudSystem{T, P, R, B}
   reference_thermodynamic_state :: ReferenceThermodynamicState{T}
   phases                        :: P
   processes                     :: R
+  box                           :: B
 end
 
-function CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice,
+function CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice, box = nothing,
                      processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
+  box isa Union{Nothing, PeriodicBox} ||
+    throw(ArgumentError("`box` must be a `PeriodicBox` or `nothing`, got $(typeof(box))"))
   phases = (air = air, droplets = droplets, ice = ice)
-  CloudSystem(reference_thermodynamic_state, phases, processes)
+  CloudSystem(reference_thermodynamic_state, phases, processes, box)
 end
 
 # The process whose `target` is the phase keyed `target` in `system.phases` — the edge that grows that

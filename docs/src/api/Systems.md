@@ -11,6 +11,7 @@ GBGCloudPhysics.Systems.ReferenceThermodynamicState
 GBGCloudPhysics.Systems.CloudSystem
 GBGCloudPhysics.Systems.initial_radii
 GBGCloudPhysics.Systems.SupersaturationFluctuations
+GBGCloudPhysics.Systems.PeriodicBox
 ```
 
 ## Phases

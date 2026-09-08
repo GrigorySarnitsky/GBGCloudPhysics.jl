@@ -44,7 +44,7 @@ module GBGCloudPhysics
 export thermodynamic_parameters,
        DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
        growth_rate, equilibrium_supersaturation, kinetic_factor,
-       ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, SupersaturationFluctuations,
+       ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, SupersaturationFluctuations, PeriodicBox,
        Process, Condensation, Deposition, CloudSystem,
        ParcelModel, simulate,
        StationaryLangevin, NonstationaryLangevin,
@@ -63,7 +63,24 @@ export thermodynamic_parameters,
        deposit!, empty_closure,
        StochasticModelCache, ParcelCache, fluctuation_drift, conditional_rates, tracer_variance, state_modified!,
        AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, propose, order, crosses, land_on_crossing,
-       StepController, error_norm, initial_step
+       StepController, error_norm, initial_step,
+       # the resolved flow of the DNS: the domain, the fields, their forcing, schemes and tracers
+       Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
+       new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
+       new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!,
+       kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
+       scalar_variance, scalar_dissipation, derivative_skewness, energy_spectrum, integral_scale,
+       ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
+       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles,
+       fields_modified!, particles_modified!,
+       AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
+       set_forcing_rate!, uses_steady_linear_rate, project_forcing!, prepare_forcing!, add_forcing_source!,
+       FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
+       velocity_integrating_factor, scalar_integrating_factor, finalize!,
+       IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
+       Tracers, AbstractParticleIntegrator, TrajectoryHeun, AdamsBashforth, ParticleIntegratorBuffers,
+       ParticleTraversal, rebuild_traversal!, advect!, restart!, history_depth, interpolate_at_particles!,
+       unwrapped_positions, new_vector_point_values, new_scalar_point_values
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -74,7 +91,7 @@ using .Processes: DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
 
 include("Systems.jl")
 using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
-                SupersaturationFluctuations, Process, Condensation, Deposition, CloudSystem, simulate
+                SupersaturationFluctuations, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
 
 include("State.jl")
 using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
@@ -95,6 +112,42 @@ using .Generator: Conditions, ParcelGenerator, LangevinGenerator, StationaryFluc
 include("Propagator.jl")
 using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractIntegrator, IntegratorBuffers,
                    allocate_buffers, step!, propose, order, crosses, land_on_crossing, StepController, error_norm, initial_step
+
+# The resolved flow of the DNS, lifted from GBGIsotropicTurbulence onto the package's own generics
+# (`step!`, `allocate_buffers`, `deposit!`, `AbstractIntegrator`), included after `Propagator` so it
+# can extend them; `FieldDomain` reads the scenario's `PeriodicBox`.
+include("dns/FieldDomain.jl")
+using .FieldDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
+                    new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
+                    new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!
+
+include("dns/FieldObservables.jl")
+using .FieldObservables: kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
+                         scalar_variance, scalar_dissipation, derivative_skewness, energy_spectrum, integral_scale
+
+include("dns/FieldState.jl")
+using .FieldState: ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!
+
+include("dns/FieldCache.jl")
+using .FieldCache: ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles,
+                   fields_modified!, particles_modified!
+
+include("dns/FieldForcing.jl")
+using .FieldForcing: AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
+                     set_forcing_rate!, uses_steady_linear_rate, project_forcing!, prepare_forcing!, add_forcing_source!
+
+include("dns/FieldGenerator.jl")
+using .FieldGenerator: FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
+                       velocity_integrating_factor, scalar_integrating_factor, finalize!
+
+include("dns/FieldPropagator.jl")
+using .FieldPropagator: IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, recommended_cfl
+using .FieldPropagator: IntegratorBuffers as FieldIntegratorBuffers
+
+include("dns/Particles.jl")
+using .Particles: Tracers, AbstractParticleIntegrator, TrajectoryHeun, AdamsBashforth, ParticleIntegratorBuffers,
+                  ParticleTraversal, rebuild_traversal!, advect!, restart!, history_depth, interpolate_at_particles!,
+                  unwrapped_positions, new_vector_point_values, new_scalar_point_values
 
 include("ParcelModels.jl")
 using .ParcelModels: ParcelModel

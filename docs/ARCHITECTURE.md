@@ -217,6 +217,7 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable struct: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
+| **`FieldDomain` … `Particles`** (`src/dns/`) | The resolved turbulent flow of the DNS rung, lifted from GBGIsotropicTurbulence with its file-by-file carving intact (decision 42): `Domain` (the discretized `PeriodicBox` of the scenario — a cuboid of cubic cells — with plans, multipliers and the dealias kernel), `FieldObservables`, `FieldState` (`ResolvedFields`: the velocity and scalar in spectral representation), `FieldCache` (`ObservablesCache`), `FieldForcing`, `FieldGenerator` (`ResolvedGenerator` behind IT's six-verb protocol), `FieldPropagator` (the integrating-factor Runge–Kutta schemes, extending this package's `step!`/`allocate_buffers`/`deposit!`/`AbstractIntegrator`) and `Particles` (`Tracers` and their trajectory schemes). Included after `Propagator`, before the model types. |
 | **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS and LES rungs are unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
 | **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `StochasticModelRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). |
 
@@ -1801,6 +1802,35 @@ the fixed phases become first-class (§5).
     scenario runs in `Float32` on request. `element_type(system)` is gone; `test/precision.jl`
     (was `test/element_type.jl`) pins every rung over both types with the scenario held fixed. §8
     and §12 amended. (§8, §12)
+
+42. **The DNS lands in stages; this entry grows with them.** *(2026-09)* The owner: "are you ready
+    to wire in DNS, following IT as an example? … the idea would be to almost copy-paste its
+    code here." The plan, approved: lift GBGIsotropicTurbulence's velocity solver file by file
+    onto this package's generics, add the supersaturation field, the particles with radii and the
+    two-way coupling, then the `DNS` model and its record, verifying each stage before the next.
+
+    **Stage 0 — decision 41** (the precision to the run), so the domain is written once.
+
+    **Stage 1 — the velocity solver, the scalar and the tracers.** `src/dns/` holds IT's
+    `SimulationDomain`, `Observables`, `State`, `Cache`, `Forcing`, `Generator`, `Propagator` and
+    `Particles` as `FieldDomain`, `FieldObservables`, `FieldState`, `FieldCache`, `FieldForcing`,
+    `FieldGenerator`, `FieldPropagator` and `Particles` — the bodies verbatim, the module headers
+    changed, and these named modifications: the domain is `Domain(box::PeriodicBox;
+    grid_points_per_axis, dealiasing, precision, array_type)`, a cuboid of cubic cells whose
+    Nyquist wavenumber $\pi/\Delta$ is the same on every axis (refused otherwise), with the
+    scenario's new `PeriodicBox` (§5, §12) as its extent; the forcing band is in units of the
+    shortest side's fundamental and the spectrum's shells in the longest's; `FlowConditions`
+    takes a `diffusivity` in place of a Schmidt number (the cloud's $\varkappa$ is its own number,
+    not $\nu/\mathrm{Sc}$); the schemes subtype this package's `AbstractIntegrator` and extend
+    its `step!`, `allocate_buffers` and `deposit!`; the particle scheme `Heun` is `TrajectoryHeun`,
+    beside `ExponentialHeun`; the HDF5 pairs, `Phenomenology` and IT's keyword `Simulation` are
+    not lifted (the run layer is this package's, stage 6). `test/dns_fields.jl` runs IT's own
+    oracles under the new names on a hand-assembled run — the temporal order of all four schemes,
+    the forced-run invariants and allocation bound, the scalar's exact diffusion, coupled order
+    and mean conservation, the tracers' exactness, order, wrapping and allocation — and the
+    cuboid's own: refusal of an anisotropic cell, the isotropic retained band, a forced cuboid
+    run. The lifted docstrings keep IT's dialect for now; the vocabulary lint is applied to this
+    package's own modules and the sweep is the documentation stage of this plan. (§4, §12)
 
 ## 14. References
 
