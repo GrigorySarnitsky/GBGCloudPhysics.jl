@@ -9,7 +9,7 @@ supersaturation fluctuations added.
 
 This module defines the two model types. Each is the assumption it makes about the fluctuations and
 nothing else: the turbulence itself — the spread and the timescales of the fluctuations — is a
-property of the cloud and is stated in the `CloudSystem`, and how many particles are sampled is a
+property of the air and is stated on the `GasPhase`, and how many particles are sampled is a
 matter of accuracy and is given to the run. A run is set up with `simulate(model, system; …)` or
 as a `Simulation`, which samples the ensemble, advances it at a fixed timestep and stores a
 snapshot at the requested cadence.
@@ -58,11 +58,11 @@ reference    = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.
 fluctuations = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = reference,        # the base state
-  air        = GasPhase(s_w = 0.0),                 # initial value; no updraft
-  droplets   = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice        = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
-  turbulence = fluctuations)                        # 2 % fluctuations, 60 s
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0,                  # initial value; no updraft
+                      turbulence = fluctuations), # 2 % fluctuations, 60 s
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
 model = StationaryLangevin()
 langevin_record = simulate(model, system; N_w = 10^4, N_i = 10^3,
@@ -208,11 +208,11 @@ reference    = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.
 fluctuations = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = reference,        # the base state
-  air        = GasPhase(s_w = 0.0),                 # initial value; no updraft
-  droplets   = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice        = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
-  turbulence = fluctuations)                        # 2 % fluctuations, 60 s
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0,                  # initial value; no updraft
+                      turbulence = fluctuations), # 2 % fluctuations, 60 s
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
 model = NonstationaryLangevin()                   # closure = ConditionalRatesKDE()
 langevin_record = simulate(model, system; N_w = 10^3, N_i = 10^3, N_tracers = 10^4,

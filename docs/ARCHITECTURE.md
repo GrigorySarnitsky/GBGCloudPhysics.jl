@@ -234,12 +234,13 @@ nodes, and the **processes** that exchange water between phases are its edges.
   representative size (§8). `GasPhase` and a `CondensedPhase` have *disjoint* state (one continuum field
   versus a size-resolved particle ensemble), so they are distinct `Phase` subtypes rather than one type:
   there is exactly one carrier and, today, two particle populations.
-- **The turbulence (a property of the carrier, not a node).** `SupersaturationFluctuations` states
-  the turbulence of the air as a chamber reports it — the standard deviation
-  $\sigma_{s_\mathrm{w}}$ of the supersaturation fluctuations, their Lagrangian autocorrelation
-  time $\tau_{s_\mathrm{w}}$, and the time $\tau_{\varepsilon_{s_\mathrm{w}}}$ over which
-  turbulence dissipates their variance ($\infty$ by default: a forced field). It is given to the
-  `CloudSystem` as `turbulence`, `nothing` for quiescent air, and each model takes from it what its
+- **The turbulence (a property of the carrier).** `SupersaturationFluctuations` states the
+  turbulence of the air as a chamber reports it — the standard deviation $\sigma_{s_\mathrm{w}}$
+  of the supersaturation fluctuations, their Lagrangian autocorrelation time
+  $\tau_{s_\mathrm{w}}$, and the time $\tau_{\varepsilon_{s_\mathrm{w}}}$ over which turbulence
+  dissipates their variance ($\infty$ by default: a forced field). It is given to the `GasPhase`
+  as `turbulence` beside the mean `s_w` it is the spread of and the updraft it is the other motion
+  of the air beside, `nothing` for quiescent air, and each model takes from it what its
   level of description can use: the parcel nothing, the stationary Langevin model $\sigma$ and
   $\tau$, the nonstationary one all three, a DNS (to come) a target its forcing realizes
   (decision 40).
@@ -1436,7 +1437,7 @@ the fixed phases become first-class (§5).
     (a chamber with measured $\sigma$, $\tau$) would argue the other way; if one arrives, a
     `Turbulence` component on the `GasPhase` is the shape, and the Langevin rungs would read it
     instead of their own fields. *(Reversed by decision 40: the chamber is this package's own
-    second reference, and the turbulence is now `SupersaturationFluctuations` on the system.)*
+    second reference, and the turbulence is now `SupersaturationFluctuations` on the `GasPhase`.)*
 
     *A completely evaporated droplet does not re-form.* The guard `r > 0 ? rate : 0` in the growth
     kernel — all that is left of $r_\mathrm{min}$ — says that a phase at zero has nothing to grow
@@ -1756,8 +1757,12 @@ the fixed phases become first-class (§5).
     turbulent one, and the difference sat in the line that chose the model.
 
     *Landed:* `SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w = Inf)` in `Systems`, given to
-    `CloudSystem` as `turbulence` — `nothing`, the default, is quiescent air, which only the parcel
-    can simulate; a Langevin model on it is refused at the front door with the remedy named.
+    the `GasPhase` as `turbulence` — `nothing`, the default, is quiescent air, which only the parcel
+    can simulate; a Langevin model on it is refused at the front door with the remedy named. (It
+    landed first as a top-level field of `CloudSystem`, for a future DNS forcing to share; the
+    owner asked why the fluctuations of the air's supersaturation were not the air's, and they
+    are: the spread belongs beside the mean it is the spread of, and the turbulent motion beside
+    the updraft, the air's other motion — which is where decision 31 had already said it would go.)
     `Conditions(system)` takes no keywords and holds no turbulence; `LangevinGenerator(system,
     closure, r_w, r_i)` reads the system's and keeps it, in the run's element type, as its own
     field `turbulence` beside `s_w_inv` — no `NaN` anywhere, and the stationary rung's

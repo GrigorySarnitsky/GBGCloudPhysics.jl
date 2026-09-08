@@ -17,10 +17,9 @@ using Test
 
 scenario(; σ_s_w = 0.02, turbulent = true) = CloudSystem(
   reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(s_w = 0.0),
+  air                           = GasPhase(s_w = 0.0, turbulence = turbulent ? SupersaturationFluctuations(; σ_s_w, τ_s_w = 60.0, τ_ε_s_w = 60.0) : nothing),
   droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6),
-  turbulence                    = turbulent ? SupersaturationFluctuations(; σ_s_w, τ_s_w = 60.0, τ_ε_s_w = 60.0) : nothing)
+  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
 const system = scenario()
 const still  = scenario(σ_s_w = 0.0)           # the fluctuations switched off
 const quiet  = scenario(turbulent = false)     # no turbulence stated at all
@@ -134,8 +133,7 @@ const quiet  = scenario(turbulent = false)     # no turbulence stated at all
     @test_throws ArgumentError GasPhase(s_w = NaN)
     @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = -0.02, τ_s_w = 60.0)
     @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 0.0)
-    @test_throws ArgumentError CloudSystem(reference_thermodynamic_state = system.reference_thermodynamic_state,
-                                           droplets = system.phases.droplets, ice = system.phases.ice, turbulence = 0.02)
+    @test_throws ArgumentError GasPhase(s_w = 0.0, turbulence = 0.02)
     @test_throws ArgumentError Simulation(StationaryLangevin(), system; N_w = 0, N_i = 1, dt = 0.05)
     @test_throws ArgumentError Simulation(StationaryLangevin(), system; N_w = 1.5, N_i = 1, dt = 0.05)
     @test_throws ArgumentError Simulation(NonstationaryLangevin(), system; N_w = 1, N_i = 1, N_tracers = 1, dt = 0.05)

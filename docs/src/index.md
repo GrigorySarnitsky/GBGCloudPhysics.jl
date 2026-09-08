@@ -43,8 +43,8 @@ using GBGCloudPhysics
 ## Running a simulation
 
 A `CloudSystem` is one physical scenario: the water phases present — vapor, liquid droplets and ice
-particles — the condensation and deposition processes that move water between them, the turbulence
-of the air, stated as the spread and the timescales of its supersaturation fluctuations, and the
+particles, the air stating the spread and the timescales of its turbulent supersaturation
+fluctuations — the condensation and deposition processes that move water between them, and the
 reference pressure, temperature and supersaturation at which the thermodynamic coefficients are
 evaluated. The same scenario can then be simulated at any level of description: as a well-mixed
 parcel, in which every particle sees the same air and the turbulence goes unused, or with the
@@ -61,11 +61,11 @@ reference    = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.
 fluctuations = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = reference,        # the base state
-  air        = GasPhase(s_w = 0.0),                 # initial value; no updraft
-  droplets   = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice        = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
-  turbulence = fluctuations)                        # 2 % fluctuations, 60 s
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0,                  # initial value; no updraft
+                      turbulence = fluctuations), # 2 % fluctuations, 60 s
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
 parcel_record = simulate(ParcelModel(), system)
 parcel_record.t[end]                                     # the glaciation time [s]
@@ -139,9 +139,9 @@ way round, from the scenario to the model to the run, so the names it used appea
 - [`Systems`](api/Systems.md): the scenario, independent of how it is afterwards simulated — the
   `CloudSystem`, built from a `ReferenceThermodynamicState`, the vapor-carrying `GasPhase`, the
   droplet and ice `CondensedPhase` populations — each with a single radius or its radii one per
-  particle — the `Condensation` and `Deposition` processes that move water between them, and the
-  `SupersaturationFluctuations` of turbulent air; `element_type`, the floating-point type of a run;
-  and `simulate`.
+  particle — and the `Condensation` and `Deposition` processes that move water between them, the
+  air carrying the `SupersaturationFluctuations` of turbulence; `element_type`, the floating-point
+  type of a run; and `simulate`.
 - [`State`](api/State.md): the variables a model integrates — the parcel's two mean radii
   (`ParcelState`), or a sampled ensemble (`StochasticModelState`) of `PhaseSamples`, each particle's
   radius and the supersaturation fluctuation it sees, and `TracerSamples` for particles carrying no

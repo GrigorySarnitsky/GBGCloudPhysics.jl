@@ -75,7 +75,7 @@ The keywords follow the model:
   `rng = Random.default_rng()` (the random stream both the initial ensemble and the noise are drawn
   from, so seeding it reproduces a run). The initial state is the ensemble sampled from the
   populations, with the supersaturation fluctuations drawn Gaussian with the
-  ``\\sigma_{s_\\text{w}}`` of the system's turbulence; a system that states no turbulence is
+  ``\\sigma_{s_\\text{w}}`` of the air's turbulence; an air that states no turbulence is
   refused. The nonstationary model brings its own closure.
 
 Read the state through `sim.state` and the observables through `sim.cache`, each with its accessor
@@ -118,7 +118,7 @@ supersaturation. The parcel model reduces each population to one radius — the 
 radius of the same water content, ``\\langle r^3 \\rangle^{1/3}``, when the radii are given one by
 one. A Langevin model takes the radii as given, or samples `N_w` and `N_i` copies of the single
 radius, and draws each particle's supersaturation fluctuation from `rng` with the
-``\\sigma_{s_\\text{w}}`` of the system's turbulence
+``\\sigma_{s_\\text{w}}`` of the air's turbulence
 ([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations)); the
 nonstationary model draws its `N_tracers` tracers' fluctuations as well, centred on zero.
 [`Simulation`](@ref) calls this; call it yourself for the starting state alone.

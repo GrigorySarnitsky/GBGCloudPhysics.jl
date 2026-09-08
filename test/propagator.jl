@@ -24,10 +24,9 @@ const σ, τ = 0.02, 60.0
 # `still` is the same cloud with the fluctuations switched off, `quiet` one that states no turbulence.
 scenario(; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ, n_w = 20e6, n_i = 0.1e6, s_w = 0.0, turbulent = true) = CloudSystem(
   reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(; s_w),
+  air                           = GasPhase(; s_w, turbulence = turbulent ? SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w) : nothing),
   droplets                      = CondensedPhase(n = n_w, r = 5e-6),
-  ice                           = CondensedPhase(n = n_i, r = 1e-6),
-  turbulence                    = turbulent ? SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w) : nothing)
+  ice                           = CondensedPhase(n = n_i, r = 1e-6))
 const system = scenario()
 const still  = scenario(σ_s_w = 0.0)
 const quiet  = scenario(turbulent = false)
@@ -77,7 +76,7 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   # The conditions are one typed, validated struct — the analogue of IT's FlowConditions — built
   # from the scenario alone: the fact a run fixes from its initial state (the invariant) is the
-  # generator's own named field (decision 32), and the turbulence, which is the cloud's, is the
+  # generator's own named field (decision 32), and the turbulence, which is the air's, is the
   # Langevin generator's own field, read off the system (decision 40) — nothing NaN-padded.
   @testset "the conditions are a typed struct of the scenario; the invariant and the turbulence are the generator's" begin
     C = GBGCloudPhysics.Generator.Conditions
@@ -89,7 +88,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test g.conditions isa C && g.s_w_inv isa Float64 && !hasproperty(g, :turbulence) && !hasproperty(g, :r_w_initial)
     @test ParcelGenerator(quiet).s_w_inv == g.s_w_inv                            # the parcel ignores the turbulence
     lg = LangevinGenerator(system, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4))
-    @test lg.turbulence == system.turbulence && lg.turbulence.τ_ε_s_w == τ
+    @test lg.turbulence == system.phases.air.turbulence && lg.turbulence.τ_ε_s_w == τ
     @test GBGCloudPhysics.Generator.relaxation_rate(lg) == -1 / τ               # the stationary closure reads no τ_ε
     @test_throws ArgumentError LangevinGenerator(quiet, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4))   # no turbulence stated
     @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = -0.02, τ_s_w = 60.0)

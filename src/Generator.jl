@@ -159,7 +159,7 @@ The right-hand side of the parcel model for `system` (a
 [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)), under the well-mixed, monodisperse
 assumptions of a parcel. Besides the coefficients and material properties of the system, it holds
 the one number the initial state fixes: the conserved combination of the mean supersaturation and
-the condensed water and ice. The turbulence the system may state is not read: in a parcel every
+the condensed water and ice. The turbulence the air may state is not read: in a parcel every
 particle sees the same air.
 
 # Fields
@@ -420,18 +420,18 @@ The right-hand side of a Langevin model for `system` (a
 droplet and ice radii are the vectors `r_w`, `r_i` [m], under the fluctuation `closure`
 ([`StationaryFluctuations`](@ref), [`ConditionalRatesKDE`](@ref) or
 [`ConditionalRatesLinear`](@ref)). The turbulence it evolves the fluctuations with is the
-system's ([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations));
-a system that states none is refused.
+system's air's ([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations));
+an air that states none is refused.
 
 The arguments are:
-- `system` — the scenario, turbulence included.
+- `system` — the scenario, whose air states its turbulence.
 - `closure` — the closure for the supersaturation fluctuations.
 - `r_w`, `r_i` — the initial radii [m] of the droplets and of the ice particles; their mean cubes
   fix the field `s_w_inv` below.
 
 # Fields
 - `conditions`: the [`Conditions`](@ref) evaluated from the system.
-- `turbulence`: the system's
+- `turbulence`: the air's
   [`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations), in the
   run's element type. Under [`StationaryFluctuations`](@ref) the variance is held at
   ``\\sigma_{s_\\text{w}}^2`` and the dissipation time is not read; under the nonstationary

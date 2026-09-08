@@ -10,10 +10,10 @@ continuous, vapor-carrying air ([`GasPhase`](@ref)) and the dispersed particle p
 ([`Condensation`](@ref), [`Deposition`](@ref)), and, when the air is turbulent, the statistics of
 its supersaturation fluctuations ([`SupersaturationFluctuations`](@ref)).
 
-- [`CloudSystem`](@ref) — the scenario: a reference state, the phases, the processes joining them, and the turbulence.
+- [`CloudSystem`](@ref) — the scenario: a reference state, the phases, and the processes joining them.
 - [`ReferenceThermodynamicState`](@ref) — the reference thermodynamic state, which also fixes a run's floating-point type.
 - [`Phase`](@ref) — supertype of the phases.
-- [`GasPhase`](@ref) — the air and its supersaturation.
+- [`GasPhase`](@ref) — the air: its supersaturation, its updraft and its turbulence.
 - [`CondensedPhase`](@ref) — a population of droplets or of ice particles.
 - [`SupersaturationFluctuations`](@ref) — the turbulent supersaturation fluctuations of the air: their spread and timescales.
 - [`Process`](@ref) — supertype of the mass-exchange processes.
@@ -63,6 +63,70 @@ end
 
 
 #####################################################
+#                    Turbulence                     #
+#####################################################
+
+"""
+    SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w = Inf)
+
+The turbulent supersaturation fluctuations of the air, as a cloud chamber or a field campaign
+reports them: their standard deviation ``\\sigma_{s_\\text{w}}``, the Lagrangian autocorrelation
+time ``\\tau_{s_\\text{w}}`` [s] over which a fluctuation persists along a particle's path, and the
+time ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] over which turbulence dissipates their variance.
+Given to the [`GasPhase`](@ref) as its `turbulence`, they are what a model that follows particles
+through turbulent air starts from and evolves with; the parcel model, in which every particle
+sees the same air, takes no notice of them.
+
+The arguments are:
+- `σ_s_w` — the standard deviation ``\\sigma_{s_\\text{w}}`` of the fluctuations, a dimensionless
+  fraction like the supersaturation itself; also the spread of the initial fluctuations a model
+  draws. It must be non-negative and finite.
+- `τ_s_w` — the autocorrelation time ``\\tau_{s_\\text{w}}`` [s],
+  ``\\tau_{s_\\text{w}} = \\sigma_{s_\\text{w}}^{-2} \\int_0^\\infty \\langle s_\\text{w}'(t) s_\\text{w}'(0) \\rangle \\, \\mathrm{d}t``.
+  It must be positive and finite.
+- `τ_ε_s_w` — the dissipation time ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] of the variance
+  ``\\langle s_\\text{w}'^2 \\rangle``; it must be positive. The default `Inf` is a forced field,
+  whose variance turbulence does not dissipate — the growing particles then deplete it and
+  nothing else does. Only a model in which the variance evolves reads it: the stationary Langevin
+  model holds the variance fixed at ``\\sigma_{s_\\text{w}}^2`` whatever this is.
+
+# Fields
+- `σ_s_w`: the standard deviation of the fluctuations.
+- `τ_s_w`: their autocorrelation time [s].
+- `τ_ε_s_w`: the dissipation time [s] of their variance.
+
+The three are promoted to a common floating-point type; a run converts them to the element type of
+the [`CloudSystem`](@ref) the air belongs to.
+"""
+struct SupersaturationFluctuations{T}
+  σ_s_w   :: T
+  τ_s_w   :: T
+  τ_ε_s_w :: T
+end
+function SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w = Inf)
+  isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
+  isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
+  τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive time [s] (`Inf` for a forced field, whose variance turbulence does not dissipate), got $τ_ε_s_w"))
+  return SupersaturationFluctuations(promote(σ_s_w, τ_s_w, τ_ε_s_w)...)
+end
+
+# The same fluctuations in the run's element type. (A constructor method for this would be
+# ambiguous with Base's identity constructor `T(x::T)`.)
+in_element_type(f::SupersaturationFluctuations, ::Type{T}) where {T} =
+  SupersaturationFluctuations{T}(T(f.σ_s_w), T(f.τ_s_w), T(f.τ_ε_s_w))
+
+# The fluctuations a model that follows particles through turbulent air needs, or a refusal that
+# names the remedy: a scenario whose air states no turbulence cannot be run by such a model.
+function supersaturation_fluctuations(system)
+  turbulence = system.phases.air.turbulence
+  turbulence === nothing &&
+    throw(ArgumentError("this model follows particles through turbulent air, and the air states no turbulence; " *
+                        "give the GasPhase `turbulence = SupersaturationFluctuations(σ_s_w = …, τ_s_w = …)`"))
+  return turbulence
+end
+
+
+#####################################################
 #                   Phases (nodes)                  #
 #####################################################
 
@@ -77,13 +141,15 @@ populations of droplets or of ice).
 abstract type Phase end
 
 """
-    GasPhase(; s_w = 0, u_vert = 0)
+    GasPhase(; s_w = 0, u_vert = 0, turbulence = nothing)
 
-The vapor phase — the continuous carrier the condensed phases exchange water with. It carries the
-initial parcel-mean supersaturation over water `s_w` and the updraft velocity `u_vert` [m/s] that
-forces the supersaturation equation. How strongly each condensed phase depletes the supersaturation
-is set by the `sink_scale` of the [`Condensation`](@ref)/[`Deposition`](@ref) process concerned, not
-here.
+The air — the continuous carrier the condensed phases exchange water with. It carries the initial
+parcel-mean supersaturation over water `s_w`, the updraft velocity `u_vert` [m/s] that forces the
+supersaturation equation, and, when the air is turbulent, the statistics of its supersaturation
+fluctuations ([`SupersaturationFluctuations`](@ref)): the spread about the mean `s_w` and the
+timescales over which a fluctuation persists and its variance is dissipated. How strongly each
+condensed phase depletes the supersaturation is set by the `sink_scale` of the
+[`Condensation`](@ref)/[`Deposition`](@ref) process concerned, not here.
 
 `s_w` here is the *initial* supersaturation, an initial condition that evolves — distinct from the
 [`ReferenceThermodynamicState`](@ref)'s `s_w_0`, the fixed base state the governing equations are linearized about.
@@ -93,19 +159,25 @@ The arguments are:
   be finite.
 - `u_vert` — the updraft velocity [m/s] forcing the supersaturation (default `0`, no updraft);
   must be finite.
+- `turbulence` — the [`SupersaturationFluctuations`](@ref) of the air, or `nothing` (the default)
+  for quiescent air, which only the parcel model can simulate.
 
 # Fields
 - `s_w`: the initial parcel-mean supersaturation over water.
 - `u_vert`: the updraft velocity [m/s].
+- `turbulence`: the [`SupersaturationFluctuations`](@ref), or `nothing`.
 """
-struct GasPhase{T} <: Phase
-  s_w    :: T
-  u_vert :: T
+struct GasPhase{T, U} <: Phase
+  s_w        :: T
+  u_vert     :: T
+  turbulence :: U
 end
-function GasPhase(; s_w = 0, u_vert = 0)
+function GasPhase(; s_w = 0, u_vert = 0, turbulence = nothing)
   isfinite(s_w) || throw(ArgumentError("`s_w` must be finite, got $s_w"))
   isfinite(u_vert) || throw(ArgumentError("`u_vert` must be a finite velocity [m/s], got $u_vert"))
-  return GasPhase(promote(s_w, u_vert)...)
+  turbulence isa Union{Nothing, SupersaturationFluctuations} ||
+    throw(ArgumentError("`turbulence` must be a `SupersaturationFluctuations` or `nothing`, got $(typeof(turbulence))"))
+  return GasPhase(promote(s_w, u_vert)..., turbulence)
 end
 
 """
@@ -171,69 +243,6 @@ function initial_radii(phase::CondensedPhase, ::Type{T}; count = nothing) where 
   count === nothing &&
     throw(ArgumentError("the phase gives one radius for every particle, so the run must say how many to sample (`N_w`, `N_i`)"))
   return fill(T(r), count)
-end
-
-
-#####################################################
-#                    Turbulence                     #
-#####################################################
-
-"""
-    SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w = Inf)
-
-The turbulent supersaturation fluctuations of the air, as a cloud chamber or a field campaign
-reports them: their standard deviation ``\\sigma_{s_\\text{w}}``, the Lagrangian autocorrelation
-time ``\\tau_{s_\\text{w}}`` [s] over which a fluctuation persists along a particle's path, and the
-time ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] over which turbulence dissipates their variance.
-Given to a [`CloudSystem`](@ref) as its `turbulence`, they are what a model that follows particles
-through turbulent air starts from and evolves with; the parcel model, in which every particle
-sees the same air, takes no notice of them.
-
-The arguments are:
-- `σ_s_w` — the standard deviation ``\\sigma_{s_\\text{w}}`` of the fluctuations, a dimensionless
-  fraction like the supersaturation itself; also the spread of the initial fluctuations a model
-  draws. It must be non-negative and finite.
-- `τ_s_w` — the autocorrelation time ``\\tau_{s_\\text{w}}`` [s],
-  ``\\tau_{s_\\text{w}} = \\sigma_{s_\\text{w}}^{-2} \\int_0^\\infty \\langle s_\\text{w}'(t) s_\\text{w}'(0) \\rangle \\, \\mathrm{d}t``.
-  It must be positive and finite.
-- `τ_ε_s_w` — the dissipation time ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] of the variance
-  ``\\langle s_\\text{w}'^2 \\rangle``; it must be positive. The default `Inf` is a forced field,
-  whose variance turbulence does not dissipate — the growing particles then deplete it and
-  nothing else does. Only a model in which the variance evolves reads it: the stationary Langevin
-  model holds the variance fixed at ``\\sigma_{s_\\text{w}}^2`` whatever this is.
-
-# Fields
-- `σ_s_w`: the standard deviation of the fluctuations.
-- `τ_s_w`: their autocorrelation time [s].
-- `τ_ε_s_w`: the dissipation time [s] of their variance.
-
-The three are promoted to a common floating-point type; a run converts them to the element type of
-the [`CloudSystem`](@ref) they belong to.
-"""
-struct SupersaturationFluctuations{T}
-  σ_s_w   :: T
-  τ_s_w   :: T
-  τ_ε_s_w :: T
-end
-function SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w = Inf)
-  isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
-  isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
-  τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive time [s] (`Inf` for a forced field, whose variance turbulence does not dissipate), got $τ_ε_s_w"))
-  return SupersaturationFluctuations(promote(σ_s_w, τ_s_w, τ_ε_s_w)...)
-end
-
-# The same fluctuations in the run's element type. (A constructor method for this would be
-# ambiguous with Base's identity constructor `T(x::T)`.)
-in_element_type(f::SupersaturationFluctuations, ::Type{T}) where {T} =
-  SupersaturationFluctuations{T}(T(f.σ_s_w), T(f.τ_s_w), T(f.τ_ε_s_w))
-
-# The fluctuations a model that follows particles through turbulent air needs, or a refusal that
-# names the remedy: a scenario that states no turbulence cannot be run by such a model.
-function supersaturation_fluctuations(system)
-  system.turbulence === nothing &&
-    throw(ArgumentError("this model follows particles through turbulent air, and the system states no turbulence; " *
-                        "give the CloudSystem `turbulence = SupersaturationFluctuations(σ_s_w = …, τ_s_w = …)`"))
-  return system.turbulence
 end
 
 
@@ -321,15 +330,14 @@ Deposition(edge::Pair{Symbol, Symbol}; law = DiffusionalGrowth(), rate_scale = 1
 
 """
     CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice,
-                turbulence = nothing,
                 processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
 
 The physical scenario every model simulates: the water phases present — the `air`
-([`GasPhase`](@ref)) that carries the vapor, together with the `droplets` and `ice`
+([`GasPhase`](@ref)) that carries the vapor, with its updraft and, if it is turbulent, the
+statistics of its supersaturation fluctuations, together with the `droplets` and `ice`
 [`CondensedPhase`](@ref)s — the `processes` that move water between them ([`Condensation`](@ref)
 and [`Deposition`](@ref), by default the uncorrected exchanges from vapor to droplets and from
-vapor to ice), the `turbulence` of the air, if any, as the statistics of its supersaturation
-fluctuations ([`SupersaturationFluctuations`](@ref)), and a `reference_thermodynamic_state`
+vapor to ice), and a `reference_thermodynamic_state`
 ([`ReferenceThermodynamicState`](@ref)) giving the pressure, temperature and supersaturation at
 which the thermodynamic coefficients are evaluated. A `CloudSystem` is the cloud at the start and
 the laws it evolves under, in terms no model owns: it says nothing about how it is solved, so the
@@ -342,17 +350,14 @@ enters the scenario.
 
 The arguments are:
 - `reference_thermodynamic_state` — the [`ReferenceThermodynamicState`](@ref); its floating-point type is the run's.
-- `air` — the vapor phase, a [`GasPhase`](@ref).
+- `air` — the vapor phase, a [`GasPhase`](@ref), turbulent or not.
 - `droplets`, `ice` — the two [`CondensedPhase`](@ref)s.
-- `turbulence` — the [`SupersaturationFluctuations`](@ref) of the air, or `nothing` (the default)
-  for quiescent air, which only the parcel model can simulate.
 - `processes` — the processes joining the phases, by default uncorrected condensation and deposition.
 
 # Fields
 - `reference_thermodynamic_state`: the [`ReferenceThermodynamicState`](@ref) the equations are linearized about.
 - `phases`: the named tuple `(; air, droplets, ice)` of the phases present.
 - `processes`: the tuple of [`Condensation`](@ref) and [`Deposition`](@ref) processes joining them.
-- `turbulence`: the [`SupersaturationFluctuations`](@ref), or `nothing`.
 
 # Examples
 The ice grows at the droplets' expense, and the parcel model runs the scenario until the droplets
@@ -364,30 +369,27 @@ reference    = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.
 fluctuations = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = reference,        # the base state
-  air        = GasPhase(s_w = 0.0),                 # initial value; no updraft
-  droplets   = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice        = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
-  turbulence = fluctuations)                        # 2 % fluctuations, 60 s
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0,                  # initial value; no updraft
+                      turbulence = fluctuations), # 2 % fluctuations, 60 s
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
 parcel_record = simulate(ParcelModel(), system)
 parcel_record.t[end]                                     # the glaciation time [s]
 parcel_record.r_i[end]                                   # the ice radius there [m]
 ```
 """
-struct CloudSystem{T, P, R, U}
+struct CloudSystem{T, P, R}
   reference_thermodynamic_state :: ReferenceThermodynamicState{T}
   phases                        :: P
   processes                     :: R
-  turbulence                    :: U
 end
 
-function CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice, turbulence = nothing,
+function CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets, ice,
                      processes = (Condensation(:air => :droplets), Deposition(:air => :ice)))
-  turbulence isa Union{Nothing, SupersaturationFluctuations} ||
-    throw(ArgumentError("`turbulence` must be a `SupersaturationFluctuations` or `nothing`, got $(typeof(turbulence))"))
   phases = (air = air, droplets = droplets, ice = ice)
-  CloudSystem(reference_thermodynamic_state, phases, processes, turbulence)
+  CloudSystem(reference_thermodynamic_state, phases, processes)
 end
 
 """

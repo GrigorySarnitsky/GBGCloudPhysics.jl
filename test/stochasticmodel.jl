@@ -18,10 +18,9 @@ using Statistics
   # fluctuations off, empty the cloud of particles, or leave the variance undissipated.
   scenario(; σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, n_w = 20e6, n_i = 0.1e6) = CloudSystem(
     reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air                           = GasPhase(s_w = 0.0),
+    air                           = GasPhase(s_w = 0.0, turbulence = SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w)),
     droplets                      = CondensedPhase(n = n_w, r = 5e-6),
-    ice                           = CondensedPhase(n = n_i, r = 1e-6),
-    turbulence                    = SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w))
+    ice                           = CondensedPhase(n = n_i, r = 1e-6))
   system = scenario()
 
   @testset "Stationary Langevin (SLM)" begin
@@ -155,7 +154,7 @@ using Statistics
   @testset "nSLM at τ_ε_s_w = Inf: a forced field conserves the tracer variance (analytic oracle)" begin
     σ = 0.02
     forced = scenario(σ_s_w = σ, τ_ε_s_w = Inf, n_w = 0.0, n_i = 0.0)   # τ_ε_s_w = Inf is also the default
-    @test forced.turbulence.τ_ε_s_w == Inf                          # the constructor accepts it
+    @test forced.phases.air.turbulence.τ_ε_s_w == Inf                          # the constructor accepts it
     model = NonstationaryLangevin(closure = ConditionalRatesLinear())
     Random.seed!(13)
     c = simulate(model, forced; N_w = 10, N_i = 10, N_tracers = 4000, t_stop = 60.0, dt_save = 30.0, dt = 0.05)

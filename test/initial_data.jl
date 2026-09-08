@@ -14,8 +14,9 @@ using Statistics
 @testset "InitialData" begin
   reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
   turbulence = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0)
-  mono = CloudSystem(reference_thermodynamic_state = reference, air = GasPhase(s_w = 0.0),
-                     droplets = CondensedPhase(n = 20e6, r = 5e-6), ice = CondensedPhase(n = 0.1e6, r = 1e-6), turbulence = turbulence)
+  air = GasPhase(s_w = 0.0, turbulence = turbulence)
+  mono = CloudSystem(reference_thermodynamic_state = reference, air = air,
+                     droplets = CondensedPhase(n = 20e6, r = 5e-6), ice = CondensedPhase(n = 0.1e6, r = 1e-6))
 
   @testset "the monodisperse specification is unchanged" begin
     @test mono.phases.droplets.r === 5e-6
@@ -27,8 +28,8 @@ using Statistics
 
   @testset "the radii given one per particle" begin
     radii = [4e-6, 5e-6, 6e-6, 5e-6]
-    poly = CloudSystem(reference_thermodynamic_state = reference, air = GasPhase(s_w = 0.0),
-                       droplets = CondensedPhase(n = 20e6, r = radii), ice = CondensedPhase(n = 0.1e6, r = 1e-6), turbulence = turbulence)
+    poly = CloudSystem(reference_thermodynamic_state = reference, air = air,
+                       droplets = CondensedPhase(n = 20e6, r = radii), ice = CondensedPhase(n = 0.1e6, r = 1e-6))
     @test poly.phases.droplets.r == radii && eltype(poly.phases.droplets.r) === Float64
     Random.seed!(1)
     state = initial_state(StationaryLangevin(), poly; N_i = 3)
@@ -46,7 +47,7 @@ using Statistics
   end
 
   @testset "a uniform vector is the single radius, to the last bit of the run" begin
-    uniform = CloudSystem(reference_thermodynamic_state = reference, air = GasPhase(s_w = 0.0), turbulence = turbulence,
+    uniform = CloudSystem(reference_thermodynamic_state = reference, air = air,
                           droplets = CondensedPhase(n = 20e6, r = fill(5e-6, 40)), ice = CondensedPhase(n = 0.1e6, r = fill(1e-6, 10)))
     Random.seed!(3); a = simulate(StationaryLangevin(), mono;    N_w = 40, N_i = 10, t_stop = 1.0, dt = 0.05, dt_save = 0.5)
     Random.seed!(3); b = simulate(StationaryLangevin(), uniform; t_stop = 1.0, dt = 0.05, dt_save = 0.5)
@@ -60,8 +61,8 @@ using Statistics
     @test_throws ArgumentError CondensedPhase(n = 1e6, r = [1e-6, NaN])
     @test_throws ArgumentError initial_state(StationaryLangevin(), mono; N_w = 0, N_i = 1)
     f32 = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700f2, T_0 = 258.15f0, s_w_0 = 0f0),
-                      air = GasPhase(s_w = 0f0), droplets = CondensedPhase(n = 20f6, r = Float32[4e-6, 6e-6]), ice = CondensedPhase(n = 0.1f6, r = 1f-6),
-                      turbulence = turbulence)                                   # Float64 turbulence, converted in
+                      air = GasPhase(s_w = 0f0, turbulence = turbulence),      # Float64 turbulence, converted in
+                      droplets = CondensedPhase(n = 20f6, r = Float32[4e-6, 6e-6]), ice = CondensedPhase(n = 0.1f6, r = 1f-6))
     s = initial_state(StationaryLangevin(), f32; N_i = 2)
     @test eltype(s.droplets.r) === Float32 && eltype(s.droplets.fluct_s_w) === Float32
     @test typeof(initial_state(ParcelModel(), f32).r_w) === Float32
