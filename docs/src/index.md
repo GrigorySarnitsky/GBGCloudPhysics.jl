@@ -82,32 +82,36 @@ particle_ensemble(45.0).mean_s_w  # the mean supersaturation there
 particle_ensemble.r_w[:, end]     # every droplet's radius [m]
 ```
 
-`simulate` stores the whole ensemble at a chosen cadence and hands it back. Driving the run
-yourself decides what is computed and kept instead: one number reduced from the state at each step,
-rather than a matrix to reduce afterwards; or a quantity the cache holds and no recorder keeps, such
-as the per-particle growth rates. Build a `Simulation` and give `run!` a function as its first
-argument: it is called at the initial instant and after every step, so `n` steps make `n + 1` calls,
-and it reads the state (`sim.state`) and the observables computed there (`sim.cache`).
+`simulate` stores the radius and the supersaturation fluctuation of every sampled particle at a
+chosen cadence and hands them back. Driving the run yourself decides what is computed and kept
+instead: a statistic of the population at every step — a moment, a fraction, a quantile — rather
+than every particle's radius to reduce afterwards; or a quantity the cache holds and no recorder
+keeps, such as the growth rate of each particle. Build a `Simulation` and give `run!` a function as
+its first argument: it is called at the initial instant and after every step, so `n` steps make
+`n + 1` calls, and it reads the state (`sim.state`) and the observables computed there (`sim.cache`).
 
 A `do` block is that function written inline: the name after `do` is its argument, and the `return`
 — here on its last line — hands back the value the run reads, `true` to continue or `false` to
-stop. The loop below keeps one integer per step, the count of droplets that have evaporated
-completely, where the recorder would hand back the whole radius matrix. Passing
-`GlaciationCriterion()` in place of a `do` block is that same first argument, ready made; `?run!`
-covers the rest.
+stop. The loop below keeps, at every step, the fraction of the droplets that are growing.
 
 ```julia
 sim = Simulation(model, system; dt = 0.05)
-evaporated = Int[]                                # one integer per step
+growing = Float64[]                               # one fraction per step
 
 run!(sim; t_stop = 100.0) do sim                  # the block is that function
-  push!(evaporated, count(iszero, sim.state.droplets.r))
+  push!(growing, count(>(0), growth_rates(sim.cache).droplets) / model.N_w)
   return true                                     # its value: false would stop
 end
 
-evaporated[end]                                   # droplets gone by t = 100 s
+growing[1], growing[end]                          # at the start, and at 100 s
 run!(GlaciationCriterion(), sim)                  # resume it, to glaciation
 ```
+
+The mean supersaturation falls below zero as the ice grows at the droplets' expense, yet about half
+the droplets are growing at first and one in eight still is at 100 s: turbulent fluctuations keep
+them in locally supersaturated air. The parcel model, in which every droplet sees the same air, has
+no such fraction — it is what the stochastic model adds. Passing `GlaciationCriterion()` in place of
+a `do` block is that same first argument, ready made; `?run!` covers the rest.
 
 ## Main components
 
