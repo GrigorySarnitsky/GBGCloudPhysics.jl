@@ -3,11 +3,11 @@
 
 The right-hand side of a model's equations, evaluated at a state and a time. A generator holds
 everything a simulation needs that does not change with the state — the thermodynamic
-coefficients, the number concentrations, the growth laws and their scaling factors, the turbulence
-parameters and the conserved supersaturation invariant fixed by the initial state — and computes
-from them the growth of every particle, the mean supersaturations, the turbulent closure and the
-sink on the fluctuations. A time-stepping scheme asks for these numbers and does only the
-arithmetic of its stages.
+coefficients, the number concentrations, the growth laws and their scaling factors, the
+turbulence of the air a Langevin model evolves the fluctuations with, and the conserved
+supersaturation invariant fixed by the initial state — and computes from them the growth of every
+particle, the mean supersaturations, the turbulent closure and the sink on the fluctuations. A
+time-stepping scheme asks for these numbers and does only the arithmetic of its stages.
 
 The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
 [`LangevinGenerator`](@ref); both hold the physical constants and material properties in a
@@ -30,7 +30,7 @@ using GBGStreamingStatistics: Histogram1D, Histogram2D, observe!, observe_pairs!
 
 using ..Thermodynamics: thermodynamic_parameters
 using ..Processes: DiffusionalGrowth, growth_rate
-using ..Systems: CloudSystem, process_onto, CondensedPhase
+using ..Systems: CloudSystem, process_onto, CondensedPhase, SupersaturationFluctuations, supersaturation_fluctuations, in_element_type
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii
 import ..Cache: growth_rates, growth_jacobian
@@ -50,14 +50,15 @@ export Conditions, ParcelGenerator, LangevinGenerator,
 #####################################################
 
 """
-    Conditions(system; σ_s_w = NaN, τ_s_w = NaN, τ_ε_s_w = NaN)
+    Conditions(system)
 
 The coefficients and material properties a simulation computes with, evaluated once from `system`
 (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) at its reference state: the
 thermodynamic coefficients, in the floating-point type of the reference state, the number
-concentrations of the condensed phases, the growth laws of the condensation and deposition
-processes with their dimensionless scaling factors, and the turbulence parameters a Langevin model
-assumes. Nothing stored here depends on the state.
+concentrations of the condensed phases, and the growth laws of the condensation and deposition
+processes with their dimensionless scaling factors. Nothing stored here depends on the state, and
+nothing on the model: the turbulence of the air, which only a Langevin model consumes, is that
+model's generator's own.
 
 Two of the thermodynamic coefficients carry the phase change and are worth naming: ``A_3`` [m²/s]
 sets how fast a particle grows by vapor diffusion, and ``A_2`` the rate at which the growing
@@ -65,15 +66,8 @@ particles deplete the supersaturation. Each process's `sink_scale`, which multip
 supersaturation sink, is already folded into the ``A_2`` stored here; its `rate_scale` is kept
 separately, in `rate_scale_w` and `rate_scale_i`.
 
-The arguments are:
-- `system` — the scenario; its reference state fixes the floating-point type of every field.
-- `σ_s_w`, `τ_s_w`, `τ_ε_s_w` — the turbulence parameters of a Langevin model. The parcel model
-  has no turbulence and leaves them `NaN`; the stationary Langevin model takes `τ_ε_s_w = Inf`,
-  meaning that the variance of the fluctuations is never dissipated.
-
-The constructor rejects a non-finite updraft, a negative or non-finite concentration or scaling
-factor, a negative standard deviation, and a non-positive correlation or dissipation time, naming
-the field and the value in the error.
+The constructor rejects a non-finite updraft and a negative or non-finite concentration or scaling
+factor, naming the field and the value in the error.
 
 # Fields
 - `p_0`, `T_0`, `s_w_0`, `q_v_0`, `ρ_0`, `ρ_w`, `ρ_i`, `A_1`, `A_2_w`, `A_2_i`, `A_3_w`, `A_3_i`,
@@ -91,8 +85,6 @@ the field and the value in the error.
 - `droplet_growth`, `ice_growth` — the growth laws of the condensation and deposition processes.
 - `rate_scale_w`, `rate_scale_i` — the dimensionless factors multiplying ``A_{3,\\text{w}}`` and
   ``A_{3,\\text{i}}``, and with them the growth rate of the droplets and of the ice.
-- `σ_s_w`, `τ_s_w`, `τ_ε_s_w` — the fluctuations' standard deviation, correlation time [s] and
-  dissipation time [s].
 """
 struct Conditions{T, LW, LI}
   p_0   :: T
@@ -120,26 +112,20 @@ struct Conditions{T, LW, LI}
   ice_growth     :: LI
   rate_scale_w :: T
   rate_scale_i :: T
-  σ_s_w   :: T
-  τ_s_w   :: T
-  τ_ε_s_w :: T
   function Conditions(p_0::T, T_0::T, s_w_0::T, q_v_0::T, ρ_0::T, ρ_w::T, ρ_i::T, A_1::T, A_2_w::T, A_2_i::T, A_3_w::T, A_3_i::T, A_4::T,
                       ν::T, ϰ::T, R_a::T, R_v::T, g::T, u_vert::T, n_w::T, n_i::T, droplet_growth::LW, ice_growth::LI,
-                      rate_scale_w::T, rate_scale_i::T, σ_s_w::T, τ_s_w::T, τ_ε_s_w::T) where {T, LW, LI}
+                      rate_scale_w::T, rate_scale_i::T) where {T, LW, LI}
     isfinite(u_vert) || throw(ArgumentError("`u_vert` must be finite, got $u_vert"))
     isfinite(n_w) && n_w ≥ 0 || throw(ArgumentError("`n_w` must be a non-negative, finite concentration, got $n_w"))
     isfinite(n_i) && n_i ≥ 0 || throw(ArgumentError("`n_i` must be a non-negative, finite concentration, got $n_i"))
     isfinite(rate_scale_w) && rate_scale_w ≥ 0 || throw(ArgumentError("`rate_scale_w` must be a non-negative, finite scaling factor, got $rate_scale_w"))
     isfinite(rate_scale_i) && rate_scale_i ≥ 0 || throw(ArgumentError("`rate_scale_i` must be a non-negative, finite scaling factor, got $rate_scale_i"))
-    isnan(σ_s_w) || σ_s_w ≥ 0 && isfinite(σ_s_w) || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
-    isnan(τ_s_w) || τ_s_w > 0 && isfinite(τ_s_w) || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
-    isnan(τ_ε_s_w) || τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive time [s] (`Inf` for no dissipation), got $τ_ε_s_w"))
     new{T, LW, LI}(p_0, T_0, s_w_0, q_v_0, ρ_0, ρ_w, ρ_i, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4, ν, ϰ, R_a, R_v, g,
-                   u_vert, n_w, n_i, droplet_growth, ice_growth, rate_scale_w, rate_scale_i, σ_s_w, τ_s_w, τ_ε_s_w)
+                   u_vert, n_w, n_i, droplet_growth, ice_growth, rate_scale_w, rate_scale_i)
   end
 end
 
-function Conditions(system::CloudSystem; σ_s_w = NaN, τ_s_w = NaN, τ_ε_s_w = NaN)
+function Conditions(system::CloudSystem)
   ref = system.reference_thermodynamic_state
   p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
   T = typeof(p.A_3_w)                       # the run's element type: the reference state's
@@ -150,7 +136,7 @@ function Conditions(system::CloudSystem; σ_s_w = NaN, τ_s_w = NaN, τ_ε_s_w =
                     T(cond.sink_scale * p.A_2_w), T(dep.sink_scale * p.A_2_i),   # the supersaturation-sink Damköhler knobs, folded in
                     p.A_3_w, p.A_3_i, p.A_4, p.ν, p.ϰ, p.R_a, p.R_v, p.g,
                     T(air.u_vert), T(system.phases.droplets.n), T(system.phases.ice.n), cond.law, dep.law,
-                    T(cond.rate_scale), T(dep.rate_scale), T(σ_s_w), T(τ_s_w), T(τ_ε_s_w))
+                    T(cond.rate_scale), T(dep.rate_scale))
 end
 
 # The conserved supersaturation invariant s_w_inv = s_w(0) + Σ_phase A_2 (4/3)π (ρ/ρ_0) n ⟨r³⟩(0):
@@ -172,22 +158,21 @@ supersaturation_invariant(p, s_w_0, r_w_cubed, r_i_cubed) = s_w_0 +
 The right-hand side of the parcel model for `system` (a
 [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)), under the well-mixed, monodisperse
 assumptions of a parcel. Besides the coefficients and material properties of the system, it holds
-the three numbers the initial state fixes: the conserved combination of the mean supersaturation
-and the condensed water and ice, and the initial radii of the two phases.
+the one number the initial state fixes: the conserved combination of the mean supersaturation and
+the condensed water and ice. The turbulence the system may state is not read: in a parcel every
+particle sees the same air.
 
 # Fields
 - `conditions`: the [`Conditions`](@ref) evaluated from the system.
 - `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``, evaluated at
-  the initial radii of the two phases. The mean supersaturation at any later time is reconstructed
-  from it, so it is the argument of that name taken by
+  the initial radii of the two phases — the radius each population gives, or
+  ``\\langle r^3 \\rangle^{1/3}`` of the radii it gives. The mean supersaturation at any later time
+  is reconstructed from it, so it is the argument of that name taken by
   [`mean_s_w`](@ref GBGCloudPhysics.Observables.mean_s_w).
-- `r_w_initial`, `r_i_initial` — the parcel's one radius per population, the radius given or ``\\langle r^3 \\rangle^{1/3}`` of the radii given: the initial radii [m] of the droplets and of the ice.
 """
 struct ParcelGenerator{C, T}
-  conditions  :: C
-  s_w_inv     :: T
-  r_w_initial :: T
-  r_i_initial :: T
+  conditions :: C
+  s_w_inv    :: T
 end
 
 function ParcelGenerator(system::CloudSystem)
@@ -195,8 +180,7 @@ function ParcelGenerator(system::CloudSystem)
   T = typeof(p.A_3_w)
   r_w = parcel_radius(system.phases.droplets, T)
   r_i = parcel_radius(system.phases.ice, T)
-  s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), r_w^3, r_i^3)
-  return ParcelGenerator(p, s_w_inv, r_w, r_i)
+  return ParcelGenerator(p, supersaturation_invariant(p, T(system.phases.air.s_w), r_w^3, r_i^3))
 end
 
 # The one radius the parcel model gives a population: the radius itself when every particle has it
@@ -429,28 +413,30 @@ estimate at a given state is a [`LinearConditionalRates`](@ref).
 struct ConditionalRatesLinear end
 
 """
-    LangevinGenerator(system, closure, r_w, r_i; σ_s_w, τ_s_w, τ_ε_s_w = nothing)
+    LangevinGenerator(system, closure, r_w, r_i)
 
 The right-hand side of a Langevin model for `system` (a
 [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) and a sampled ensemble whose initial
 droplet and ice radii are the vectors `r_w`, `r_i` [m], under the fluctuation `closure`
 ([`StationaryFluctuations`](@ref), [`ConditionalRatesKDE`](@ref) or
-[`ConditionalRatesLinear`](@ref)).
+[`ConditionalRatesLinear`](@ref)). The turbulence it evolves the fluctuations with is the
+system's ([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations));
+a system that states none is refused.
 
 The arguments are:
-- `system` — the scenario.
+- `system` — the scenario, turbulence included.
 - `closure` — the closure for the supersaturation fluctuations.
 - `r_w`, `r_i` — the initial radii [m] of the droplets and of the ice particles; their mean cubes
   fix the field `s_w_inv` below.
-- `σ_s_w`, `τ_s_w` — the standard deviation and the correlation time [s] of the fluctuations.
-- `τ_ε_s_w` — the dissipation time [s] of the variance of the fluctuations, for the nonstationary
-  model. Omitting it, or passing `nothing`, means that the variance is never dissipated, and is
-  recorded as `τ_ε_s_w = Inf`; the two are the same thing, and it is what the stationary model
-  uses.
 
 # Fields
-- `conditions`: the [`Conditions`](@ref) evaluated from the system, holding both its coefficients
-  and the turbulence parameters.
+- `conditions`: the [`Conditions`](@ref) evaluated from the system.
+- `turbulence`: the system's
+  [`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations), in the
+  run's element type. Under [`StationaryFluctuations`](@ref) the variance is held at
+  ``\\sigma_{s_\\text{w}}^2`` and the dissipation time is not read; under the nonstationary
+  closures the variance is read off the tracers and ``\\sigma_{s_\\text{w}}`` only sets the initial
+  draw.
 - `closure`: the closure for the supersaturation fluctuations, as given.
 - `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``, fixed by the
   initial mean cubed radii of the two populations; the mean supersaturation at any later time is
@@ -458,17 +444,20 @@ The arguments are:
 """
 struct LangevinGenerator{C, K, T}
   conditions :: C
+  turbulence :: SupersaturationFluctuations{T}
   closure    :: K
   s_w_inv    :: T
+  # Typed so that the field constructor cannot be confused with the one taking a system.
+  LangevinGenerator(conditions::Conditions, turbulence::SupersaturationFluctuations{T}, closure, s_w_inv::T) where {T} =
+    new{typeof(conditions), typeof(closure), T}(conditions, turbulence, closure, s_w_inv)
 end
 
-function LangevinGenerator(system::CloudSystem, closure, r_w, r_i; σ_s_w, τ_s_w, τ_ε_s_w = nothing)
-  # The turbulence parameters are named, not splatted: a misspelt keyword is refused here, by the
-  # language, rather than accepted into the conditions and missed later as an absent field.
-  p = Conditions(system; σ_s_w, τ_s_w, τ_ε_s_w = τ_ε_s_w === nothing ? Inf : τ_ε_s_w)   # Inf: the stationary rung dissipates nothing
+function LangevinGenerator(system::CloudSystem, closure, r_w, r_i)
+  p = Conditions(system)
   T = typeof(p.A_3_w)
+  turbulence = in_element_type(supersaturation_fluctuations(system), T)
   s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), T(mean(r_w .^ 3)), T(mean(r_i .^ 3)))
-  return LangevinGenerator(p, closure, s_w_inv)
+  return LangevinGenerator(p, turbulence, closure, s_w_inv)
 end
 
 """
@@ -511,8 +500,8 @@ under the nonstationary closures. This is the exactly integrable part of the dyn
 fluctuations: over a step ``\\Delta t`` it multiplies a fluctuation by
 ``\\mathrm{e}^{\\lambda \\Delta t}``.
 """
-relaxation_rate(generator::LangevinGenerator{<:Any, StationaryFluctuations}) = -1 / generator.conditions.τ_s_w
-relaxation_rate(generator::LangevinGenerator) = -(1 / generator.conditions.τ_s_w + 1 / generator.conditions.τ_ε_s_w)
+relaxation_rate(generator::LangevinGenerator{<:Any, StationaryFluctuations}) = -1 / generator.turbulence.τ_s_w
+relaxation_rate(generator::LangevinGenerator) = -(1 / generator.turbulence.τ_s_w + 1 / generator.turbulence.τ_ε_s_w)
 
 """
     noise_amplitude(generator, tracer_variance)
@@ -531,9 +520,9 @@ and under the nonstationary closures is instead the scale that carries the varia
 exactly, and which differs from ``b \\sqrt{\\Delta t}`` at first order in ``\\Delta t``.
 """
 noise_amplitude(generator::LangevinGenerator{<:Any, StationaryFluctuations}, tracer_variance) =
-  √(2 * generator.conditions.σ_s_w^2 / generator.conditions.τ_s_w)
+  √(2 * generator.turbulence.σ_s_w^2 / generator.turbulence.τ_s_w)
 noise_amplitude(generator::LangevinGenerator, tracer_variance) =
-  √(2 * tracer_variance / generator.conditions.τ_s_w)
+  √(2 * tracer_variance / generator.turbulence.τ_s_w)
 
 
 
@@ -616,7 +605,7 @@ end
 
 function fluctuation_transition(generator::LangevinGenerator, tracer_variance, dt)
   decay = exp(relaxation_rate(generator) * dt)
-  carried = exp(-2 * dt / generator.conditions.τ_ε_s_w)               # the variance's own decay over the step
+  carried = exp(-2 * dt / generator.turbulence.τ_ε_s_w)               # the variance's own decay over the step
   return (decay = decay, noise = sqrt(tracer_variance * max(carried - decay^2, zero(carried))))
 end
 

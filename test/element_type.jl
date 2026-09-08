@@ -18,7 +18,8 @@ system_of(T) = CloudSystem(
   reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = T(700e2), T_0 = T(258.15), s_w_0 = T(0)),
   air                           = GasPhase(s_w = T(0)),
   droplets                      = CondensedPhase(n = T(20e6),  r = T(5e-6)),
-  ice                           = CondensedPhase(n = T(0.1e6), r = T(1e-6)))
+  ice                           = CondensedPhase(n = T(0.1e6), r = T(1e-6)),
+  turbulence                    = SupersaturationFluctuations(σ_s_w = T(0.02), τ_s_w = T(60), τ_ε_s_w = T(60)))
 
 @testset "element type is preserved end to end" begin
   results = Dict{DataType, Any}()
@@ -46,22 +47,21 @@ system_of(T) = CloudSystem(
 
     @testset "$T: the Langevin rungs" begin
       Random.seed!(1)
-      a = simulate(StationaryLangevin(N_w = 300, N_i = 30, σ_s_w = 0.02, τ_s_w = 60.0), system;
+      a = simulate(StationaryLangevin(), system; N_w = 300, N_i = 30,
                    t_stop = 20.0, dt_save = 10.0, dt = 0.05)
       @test eltype(a.r_w) === T && eltype(a.fluct_s_w_w) === T && eltype(a.mean_s_w) === T && eltype(a.t) === Float64
       @test typeof(a(10.0).mean_s_w) === T && eltype(a(10.0).r_w) === T
-      @test typeof(a.generator.conditions.σ_s_w) === T && typeof(a.generator.conditions.τ_s_w) === T   # the model's parameters converted in
-      sim = Simulation(StationaryLangevin(N_w = 10, N_i = 10, σ_s_w = 0.02, τ_s_w = 60.0), system; dt = 0.05)
+      @test typeof(a.generator.turbulence.σ_s_w) === T && typeof(a.generator.turbulence.τ_s_w) === T   # the turbulence converted in
+      sim = Simulation(StationaryLangevin(), system; N_w = 10, N_i = 10, dt = 0.05)
       τ = fluctuation_transition(sim.generator, nothing, T(0.05))
       @test typeof(τ.decay) === T && typeof(τ.noise) === T
       for fast in (true, false)
         Random.seed!(2)
         closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()
-        b = simulate(NonstationaryLangevin(N_w = 100, N_i = 100, N = 200, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = closure),
-                     system; t_stop = 5.0, dt_save = 5.0, dt = 0.05)
+        b = simulate(NonstationaryLangevin(closure = closure), system;
+                     N_w = 100, N_i = 100, N_tracers = 200, t_stop = 5.0, dt_save = 5.0, dt = 0.05)
         @test eltype(b.r_w) === T && eltype(b.fluct_s_w) === T && eltype(b.mean_s_w) === T
-        nsim = Simulation(NonstationaryLangevin(N_w = 20, N_i = 20, N = 40, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = closure),
-                          system; dt = 0.05)
+        nsim = Simulation(NonstationaryLangevin(closure = closure), system; N_w = 20, N_i = 20, N_tracers = 40, dt = 0.05)
         closure = conditional_rates(nsim.cache)
         @test typeof(closure.A_2_w) === T                                    # the closure estimate's numbers
         fast || @test eltype(closure.C_w) === T                              # and the KDE tables

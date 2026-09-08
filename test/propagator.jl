@@ -20,17 +20,23 @@ using Test
 # under noise), the registers are per scheme, and the cache refuses stale and mid-iteration reads.
 
 const σ, τ = 0.02, 60.0
-const system = CloudSystem(
+# The scenario, its turbulence stated as the cloud's own (τ_ε_s_w for the nonstationary closures);
+# `still` is the same cloud with the fluctuations switched off, `quiet` one that states no turbulence.
+scenario(; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ, n_w = 20e6, n_i = 0.1e6, s_w = 0.0, turbulent = true) = CloudSystem(
   reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(s_w = 0.0),
-  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
+  air                           = GasPhase(; s_w),
+  droplets                      = CondensedPhase(n = n_w, r = 5e-6),
+  ice                           = CondensedPhase(n = n_i, r = 1e-6),
+  turbulence                    = turbulent ? SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w) : nothing)
+const system = scenario()
+const still  = scenario(σ_s_w = 0.0)
+const quiet  = scenario(turbulent = false)
 
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
-function assemble(scheme; N = 1000, σ_s_w = σ, rng = MersenneTwister(1))
+function assemble(scheme; N = 1000, rng = MersenneTwister(1))
   r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
-  state = StochasticModelState(PhaseSamples(r_w, σ_s_w * randn(rng, N)), PhaseSamples(r_i, σ_s_w * randn(rng, N)), nothing)
-  generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i; σ_s_w, τ_s_w = τ)
+  state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), nothing)
+  generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i)
   cache = deposit!(StochasticModelCache(state), state, generator, 0.0)          # the run's seeding deposit
   return state, generator, cache, allocate_buffers(scheme, state)
 end
@@ -69,23 +75,27 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test τ.decay ≈ exp(-0.5 / 60.0) && τ.noise ≈ 0.02 * sqrt(1 - τ.decay^2)   # the exact OU transition, σ = 0.02, τ = 60
   end
 
-  # The conditions are one typed, validated record — the analogue of IT's FlowConditions — and the
-  # facts a run fixes from its initial state (the invariant, the initial radii) are the generator's
-  # own named fields, not conditions (decision 32).
-  @testset "the conditions are a typed struct; the invariant is the generator's" begin
+  # The conditions are one typed, validated struct — the analogue of IT's FlowConditions — built
+  # from the scenario alone: the fact a run fixes from its initial state (the invariant) is the
+  # generator's own named field (decision 32), and the turbulence, which is the cloud's, is the
+  # Langevin generator's own field, read off the system (decision 40) — nothing NaN-padded.
+  @testset "the conditions are a typed struct of the scenario; the invariant and the turbulence are the generator's" begin
     C = GBGCloudPhysics.Generator.Conditions
     p = C(system)
-    @test p isa C{Float64} && isnan(p.σ_s_w) && isnan(p.τ_ε_s_w)                 # the parcel assumes no turbulence
-    q = C(system; σ_s_w = 0.02, τ_s_w = 60.0)
-    @test q.σ_s_w == 0.02 && q.τ_s_w == 60.0 && isnan(q.τ_ε_s_w)                 # the record takes what it is given
-    @test_throws ArgumentError C(system; σ_s_w = -0.02, τ_s_w = 60.0)
-    @test_throws ArgumentError C(system; σ_s_w = 0.02, τ_s_w = 0.0)
-    @test_throws ArgumentError C(system; σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = -1.0)
-    @test !hasproperty(p, :s_w_inv)                                              # not a condition
+    @test p isa C{Float64} && !hasproperty(p, :σ_s_w) && !hasproperty(p, :τ_s_w) && !hasproperty(p, :τ_ε_s_w)
+    @test C(quiet) == p                                                          # the turbulence is no condition
+    @test !hasproperty(p, :s_w_inv)                                              # nor is the invariant
     g = ParcelGenerator(system)
-    @test g.conditions isa C && g.s_w_inv isa Float64 && g.r_w_initial == 5e-6
-    lg = LangevinGenerator(system, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4); σ_s_w = 0.02, τ_s_w = 60.0)
-    @test lg.conditions.τ_ε_s_w == Inf && GBGCloudPhysics.Generator.relaxation_rate(lg) == -1 / 60.0
+    @test g.conditions isa C && g.s_w_inv isa Float64 && !hasproperty(g, :turbulence) && !hasproperty(g, :r_w_initial)
+    @test ParcelGenerator(quiet).s_w_inv == g.s_w_inv                            # the parcel ignores the turbulence
+    lg = LangevinGenerator(system, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4))
+    @test lg.turbulence == system.turbulence && lg.turbulence.τ_ε_s_w == τ
+    @test GBGCloudPhysics.Generator.relaxation_rate(lg) == -1 / τ               # the stationary closure reads no τ_ε
+    @test_throws ArgumentError LangevinGenerator(quiet, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4))   # no turbulence stated
+    @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = -0.02, τ_s_w = 60.0)
+    @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 0.0)
+    @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = -1.0)
+    @test SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0).τ_ε_s_w == Inf   # undissipated by default
   end
 
   @testset "registers are per scheme, with no fallback" begin
@@ -116,14 +126,10 @@ struct NoSuchScheme <: AbstractIntegrator end
   # exact for ANY step — the property the state's move out of log-space bought (decision 22). With
   # n_w = n_i = 0 there is no supersaturation sink and no updraft, so ⟨s_w⟩ is exactly constant.
   @testset "the growth is exact at any step (r² law, σ = 0)" begin
-    free = CloudSystem(
-      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air                           = GasPhase(s_w = 0.01),
-      droplets                      = CondensedPhase(n = 0.0, r = 5e-6),
-      ice                           = CondensedPhase(n = 0.0, r = 1e-6))
+    free = scenario(s_w = 0.01, n_w = 0.0, n_i = 0.0, σ_s_w = 0.0)
     for scheme in (ExponentialHeun(), ExponentialEuler()), dt in (0.05, 5.0, 50.0)
       Random.seed!(3)
-      a = simulate(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.0, τ_s_w = 60.0), free;
+      a = simulate(StationaryLangevin(), free; N_w = 4, N_i = 4,
                    t_stop = 100.0, dt_save = 100.0, dt, scheme)
       q = a.generator.conditions
       s_w = a.generator.s_w_inv; s_i = q.A_4 * (s_w + 1) - 1
@@ -140,7 +146,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "an evaporating droplet lands on zero at any step" begin
     for dt in (0.01, 0.1, 1.0, 5.0)
       Random.seed!(4)
-      a = simulate(StationaryLangevin(N_w = 200, N_i = 20, σ_s_w = 0.02, τ_s_w = 60.0), system;
+      a = simulate(StationaryLangevin(), system; N_w = 200, N_i = 20,
                    t_stop = 350.0, dt_save = 350.0, dt)
       @test all(isfinite, a.r_w[:, end])
       @test minimum(a.r_w[:, end]) ≥ 0                        # never negative
@@ -155,10 +161,9 @@ struct NoSuchScheme <: AbstractIntegrator end
   # first order, measured at ratio 2.0 per halving (decision 29).
   @testset "the fluctuation transition is exact in the mean-field variance at any step" begin
     σ, τ, τε, T = 0.02, 60.0, 60.0, 60.0
-    empty = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                        air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 0.0, r = 5e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
-    gen = Simulation(NonstationaryLangevin(N_w = 2, N_i = 2, N = 4, σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τε, closure = ConditionalRatesLinear()), empty;
-                     dt = 0.05).generator
+    empty = scenario(n_w = 0.0, n_i = 0.0, σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τε)
+    gen = Simulation(NonstationaryLangevin(closure = ConditionalRatesLinear()), empty;
+                     N_w = 2, N_i = 2, N_tracers = 4, dt = 0.05).generator
     for dt in (0.8, 0.05)
       v = σ^2
       for _ in 1:round(Int, T / dt)
@@ -176,7 +181,7 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "temporal order of the explicit part (σ = 0, Cauchy ratios)" begin
     function integrate(scheme, dt)
-      sol = simulate(StationaryLangevin(N_w = 2, N_i = 2, σ_s_w = 0.0, τ_s_w = τ), system;
+      sol = simulate(StationaryLangevin(), still; N_w = 2, N_i = 2,
                      t_stop = 40.0, dt_save = 40.0, dt, scheme)
       return vcat(sol.r_w[:, end], sol.r_i[:, end])
     end
@@ -221,7 +226,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     tracers = σ * randn(rng, 2N); tracers .-= mean(tracers)
     state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), TracerSamples(tracers))
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
-      generator = LangevinGenerator(system, closure, r_w, r_i; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ)
+      generator = LangevinGenerator(system, closure, r_w, r_i)
       cache = StochasticModelCache(state; closure = empty_closure(generator, state))
       @test_throws ErrorException conditional_rates(cache)     # a fresh cache is unseeded: never deposited
       @test_throws ErrorException mean_s_w(cache)

@@ -43,25 +43,29 @@ using GBGCloudPhysics
 ## Running a simulation
 
 A `CloudSystem` is one physical scenario: the water phases present — vapor, liquid droplets and ice
-particles — the condensation and deposition processes that move water between them, and the
+particles — the condensation and deposition processes that move water between them, the turbulence
+of the air, stated as the spread and the timescales of its supersaturation fluctuations, and the
 reference pressure, temperature and supersaturation at which the thermodynamic coefficients are
 evaluated. The same scenario can then be simulated at any level of description: as a well-mixed
-parcel, or with turbulent supersaturation fluctuations along particle paths. In the one below the
-air starts saturated over water, so the ice grows at the droplets' expense, and
+parcel, in which every particle sees the same air and the turbulence goes unused, or with the
+turbulent supersaturation fluctuations followed along particle paths. In the one below the air
+starts saturated over water, so the ice grows at the droplets' expense, and
 `simulate(ParcelModel(), system)` runs it to glaciation — the instant the mean droplet radius
 reaches zero, which the run locates and stops on.
 
 ```julia
 using GBGCloudPhysics
 
-# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
-reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water, in turbulent air
+reference    = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+fluctuations = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = reference,      # the base state
-  air      = GasPhase(s_w = 0.0),                 # initial value; no updraft
-  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
+  reference_thermodynamic_state = reference,        # the base state
+  air        = GasPhase(s_w = 0.0),                 # initial value; no updraft
+  droplets   = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice        = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
+  turbulence = fluctuations)                        # 2 % fluctuations, 60 s
 
 parcel_record = simulate(ParcelModel(), system)
 parcel_record.t[end]                                     # the glaciation time [s]
@@ -69,15 +73,17 @@ parcel_record.r_i[end]                                   # the ice radius there 
 ```
 
 The same `system` also drives a stochastic model, which follows an ensemble of droplets and ice
-particles through turbulent supersaturation fluctuations. There the time budget `t_stop`, the step
-`dt` and the interval `dt_save` between recorded instants are given explicitly, and the cadence has
-to divide the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a whole multiple
-of `dt_save`. Either model returns a record — a `ParcelRecord` above, a `StochasticModelRecord`
-here — which holds the run's time series and is callable at any time within the run.
+particles through the supersaturation fluctuations the scenario states. There the numbers `N_w` and
+`N_i` of droplets and ice particles to sample, the time budget `t_stop`, the step `dt` and the
+interval `dt_save` between recorded instants are given explicitly, and the cadence has to divide
+the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a whole multiple of
+`dt_save`. Either model returns a record — a `ParcelRecord` above, a `StochasticModelRecord` here —
+which holds the run's time series and is callable at any time within the run.
 
 ```julia
-model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
-langevin_record = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+model = StationaryLangevin()
+langevin_record = simulate(model, system; N_w = 1000, N_i = 1000,
+                           t_stop = 100.0, dt = 0.05, dt_save = 10.0)
 langevin_record(45.0).mean_s_w  # the mean supersaturation there
 langevin_record.r_w[:, end]     # every droplet's radius [m]
 ```
@@ -96,11 +102,12 @@ A `do` block is that function written inline: the name after `do` is its argumen
 stop. The loop below keeps, at every iteration, the fraction of the droplets that are growing.
 
 ```julia
-sim = Simulation(model, system; dt = 0.05)
+sim = Simulation(model, system; N_w = 1000, N_i = 1000, dt = 0.05)
 growing = Float64[]                               # one fraction per iteration
 
 run!(sim; t_stop = 100.0) do sim                  # the block is that function
-  push!(growing, count(>(0), growth_rates(sim.cache).droplets) / model.N_w)
+  rates = growth_rates(sim.cache).droplets        # d r²/dt of every droplet
+  push!(growing, count(>(0), rates) / length(rates))
   return true                                     # its value: false would stop
 end
 
@@ -132,8 +139,9 @@ way round, from the scenario to the model to the run, so the names it used appea
 - [`Systems`](api/Systems.md): the scenario, independent of how it is afterwards simulated — the
   `CloudSystem`, built from a `ReferenceThermodynamicState`, the vapor-carrying `GasPhase`, the
   droplet and ice `CondensedPhase` populations — each with a single radius or its radii one per
-  particle — and the `Condensation` and `Deposition` processes that move water between them;
-  `element_type`, the floating-point type of a run; and `simulate`.
+  particle — the `Condensation` and `Deposition` processes that move water between them, and the
+  `SupersaturationFluctuations` of turbulent air; `element_type`, the floating-point type of a run;
+  and `simulate`.
 - [`State`](api/State.md): the variables a model integrates — the parcel's two mean radii
   (`ParcelState`), or a sampled ensemble (`StochasticModelState`) of `PhaseSamples`, each particle's
   radius and the supersaturation fluctuation it sees, and `TracerSamples` for particles carrying no
@@ -147,9 +155,9 @@ way round, from the scenario to the model to the run, so the names it used appea
   fluctuations. `growth_rates`, `conditional_rates` and `tracer_variance` read them.
 - [`Generator`](api/Generator.md): the right-hand side of a model's equations — a `ParcelGenerator`
   or a `LangevinGenerator`, each holding the thermodynamic coefficients, the number concentrations,
-  the growth laws and their scaling factors, the turbulence parameters and the conserved
-  supersaturation invariant in one `Conditions` struct — together with the turbulent closures
-  `StationaryFluctuations`, `ConditionalRatesKDE` and `ConditionalRatesLinear`.
+  the growth laws and their scaling factors in one `Conditions` struct, beside the conserved
+  supersaturation invariant and, for a Langevin model, the turbulence — together with the
+  turbulent closures `StationaryFluctuations`, `ConditionalRatesKDE` and `ConditionalRatesLinear`.
 - [`Propagator`](api/Propagator.md): the interchangeable time-stepping schemes and their step-size
   control — `ExponentialHeun` and `ExponentialEuler` for the Langevin models, exact in the
   fluctuations' linear relaxation; `RosenbrockW34` for the parcel, linearly implicit, under the
@@ -162,7 +170,9 @@ way round, from the scenario to the model to the run, so the names it used appea
   variance of those fluctuations held fixed, and `NonstationaryLangevin`, with the variance evolving
   with the phase change. Direct numerical simulation and large-eddy simulation are to come.
 - [`SimulationRun`](api/SimulationRun.md): running a model — `initial_state`, each model's starting
-  state built from a `CloudSystem`; `Simulation`, which assembles a run; `advance!` and `run!`, the time loop and its callback;
+  state built from a `CloudSystem`; `Simulation`, which assembles a run and takes its numerical
+  settings — tolerances, the step, the numbers of sampled particles; `advance!` and `run!`, the
+  time loop and its callback;
   `GlaciationCriterion`, the ready-made stopping rule; `current_time` and `current_step`; the records
   `ParcelRecord` and `StochasticModelRecord`, a run's time series and its interpolant; and `simulate`,
   the shorthand for all of it.

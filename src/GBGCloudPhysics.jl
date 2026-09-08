@@ -11,7 +11,8 @@ and `σ_s_w = 0.02` is 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is
 `n = 20e6` is 20 cm⁻³ and `r = 5e-6` is a droplet of 5 μm radius.
 
 A study is set up in two parts. The physical scenario is a `CloudSystem`: the reference pressure,
-temperature and supersaturation, the air with its updraft velocity, the droplet and ice populations
+temperature and supersaturation, the air with its updraft velocity and, if it is turbulent, the
+statistics of its supersaturation fluctuations, the droplet and ice populations
 with their number concentrations and initial radii, and the condensation and deposition processes
 that move water between them. That one scenario can then be simulated at several levels of
 description — `ParcelModel`, the well-mixed parcel, in which every particle sees the parcel-mean
@@ -43,7 +44,7 @@ module GBGCloudPhysics
 export thermodynamic_parameters,
        DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
        growth_rate, equilibrium_supersaturation, kinetic_factor,
-       ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_type,
+       ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, SupersaturationFluctuations, element_type,
        Process, Condensation, Deposition, CloudSystem,
        ParcelModel, simulate,
        StationaryLangevin, NonstationaryLangevin,
@@ -73,7 +74,7 @@ using .Processes: DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
 
 include("Systems.jl")
 using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_type, initial_radii,
-                Process, Condensation, Deposition, CloudSystem, simulate
+                SupersaturationFluctuations, Process, Condensation, Deposition, CloudSystem, simulate
 
 include("State.jl")
 using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState

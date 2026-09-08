@@ -27,7 +27,7 @@ module SimulationRun
 using Random: AbstractRNG, default_rng, randn
 using Statistics: mean
 
-using ..Systems: CloudSystem, element_type, initial_radii
+using ..Systems: CloudSystem, element_type, initial_radii, supersaturation_fluctuations
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius
@@ -68,11 +68,15 @@ The keywords follow the model:
 - **Parcel** — `scheme = RosenbrockW34()`, `reltol = 1e-6`, `abstol = 1e-12` [m]: the integration
   scheme, and the relative and absolute tolerances its embedded error estimate is judged against.
   The initial state is the parcel means at the populations' initial radii.
-- **Langevin** — `dt` (required, the fixed timestep [s]), `scheme = ExponentialHeun()`,
+- **Langevin** — `dt` (required, the fixed timestep [s]); `N_w`, `N_i`, the numbers of droplets
+  and ice particles to sample when a population gives one radius for every particle (omitted when
+  it gives the radii themselves, which fix the number); on the nonstationary model `N_tracers`
+  (required, at least 2), the number of empty tracers sampling the air; `scheme = ExponentialHeun()`;
   `rng = Random.default_rng()` (the random stream both the initial ensemble and the noise are drawn
   from, so seeding it reproduces a run). The initial state is the ensemble sampled from the
-  monodisperse populations, with the supersaturation fluctuations drawn Gaussian with the model's
-  ``\\sigma_{s_\\text{w}}``; the nonstationary model brings its own closure.
+  populations, with the supersaturation fluctuations drawn Gaussian with the
+  ``\\sigma_{s_\\text{w}}`` of the system's turbulence; a system that states no turbulence is
+  refused. The nonstationary model brings its own closure.
 
 Read the state through `sim.state` and the observables through `sim.cache`, each with its accessor
 — `mean_s_w(sim.cache)`, `growth_rates(sim.cache)`, `sim.state.droplets.r`, … — and the clock
@@ -105,46 +109,64 @@ mutable struct Simulation{M, S, G, C, B, I, K, R}
 end
 
 """
-    initial_state(model, system; rng = Random.default_rng())
+    initial_state(model, system; N_w = nothing, N_i = nothing, N_tracers = nothing,
+                  rng = Random.default_rng())
 
 The state a run of `model` starts from, built from the initial data `system` gives: the populations'
 radii, stated either as one radius for every particle or as the radii themselves, and the initial
 supersaturation. The parcel model reduces each population to one radius — the radius given, or the
 radius of the same water content, ``\\langle r^3 \\rangle^{1/3}``, when the radii are given one by
-one. A Langevin model takes the radii as given, or samples the model's `N_w` and `N_i` copies of the
-single radius, and draws each particle's supersaturation fluctuation from `rng` with the model's
-``\\sigma_{s_\\text{w}}``; the nonstationary model draws its `N` tracers' fluctuations as well,
-centred on zero. [`Simulation`](@ref) calls this; call it yourself for the starting state alone.
+one. A Langevin model takes the radii as given, or samples `N_w` and `N_i` copies of the single
+radius, and draws each particle's supersaturation fluctuation from `rng` with the
+``\\sigma_{s_\\text{w}}`` of the system's turbulence
+([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations)); the
+nonstationary model draws its `N_tracers` tracers' fluctuations as well, centred on zero.
+[`Simulation`](@ref) calls this; call it yourself for the starting state alone.
 
 The arguments are:
 - `model` — the model whose variables the state is written in.
 - `system` — the [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) giving the initial data.
+- `N_w`, `N_i` — how many droplets and ice particles a Langevin model samples from a population
+  that gives one radius for every particle; omitted, or equal to their number, when it gives the
+  radii themselves. Ignored by the parcel model.
+- `N_tracers` — how many empty tracers the nonstationary model samples the air with; at least 2,
+  since a variance needs two. Ignored by the other models.
 - `rng` — the random stream the fluctuations are drawn from (ignored by the parcel model).
 """
-function initial_state(model::ParcelModel, system::CloudSystem; rng = nothing)
+function initial_state(model::ParcelModel, system::CloudSystem; N_w = nothing, N_i = nothing, N_tracers = nothing, rng = nothing)
   T = element_type(system)
   return ParcelState(parcel_radius(system.phases.droplets, T), parcel_radius(system.phases.ice, T))
 end
 
-function initial_state(model::StationaryLangevin, system::CloudSystem; rng::AbstractRNG = default_rng())
+function initial_state(model::StationaryLangevin, system::CloudSystem;
+                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng::AbstractRNG = default_rng())
   T = element_type(system)
-  r_w = initial_radii(system.phases.droplets, T; count = model.N_w)
-  r_i = initial_radii(system.phases.ice,      T; count = model.N_i)
-  return StochasticModelState(PhaseSamples(r_w, T(model.σ_s_w) * randn(rng, T, length(r_w))),
-                              PhaseSamples(r_i, T(model.σ_s_w) * randn(rng, T, length(r_i))), nothing)
+  σ = T(supersaturation_fluctuations(system).σ_s_w)
+  r_w = initial_radii(system.phases.droplets, T; count = _sample_count(N_w, "N_w"))
+  r_i = initial_radii(system.phases.ice,      T; count = _sample_count(N_i, "N_i"))
+  return StochasticModelState(PhaseSamples(r_w, σ * randn(rng, T, length(r_w))),
+                              PhaseSamples(r_i, σ * randn(rng, T, length(r_i))), nothing)
 end
 
-function initial_state(model::NonstationaryLangevin, system::CloudSystem; rng::AbstractRNG = default_rng())
+function initial_state(model::NonstationaryLangevin, system::CloudSystem;
+                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng::AbstractRNG = default_rng())
   T = element_type(system)
-  r_w = initial_radii(system.phases.droplets, T; count = model.N_w)
-  r_i = initial_radii(system.phases.ice,      T; count = model.N_i)
-  fluct_s_w_w = T(model.σ_s_w) * randn(rng, T, length(r_w))
-  fluct_s_w_i = T(model.σ_s_w) * randn(rng, T, length(r_i))
-  fluct_s_w   = T(model.σ_s_w) * randn(rng, T, model.N)
+  σ = T(supersaturation_fluctuations(system).σ_s_w)
+  N_tracers isa Integer && N_tracers ≥ 2 ||
+    throw(ArgumentError("the nonstationary model samples the air with empty tracers: give `N_tracers`, at least 2 (a variance needs two), got $N_tracers"))
+  r_w = initial_radii(system.phases.droplets, T; count = _sample_count(N_w, "N_w"))
+  r_i = initial_radii(system.phases.ice,      T; count = _sample_count(N_i, "N_i"))
+  fluct_s_w_w = σ * randn(rng, T, length(r_w))
+  fluct_s_w_i = σ * randn(rng, T, length(r_i))
+  fluct_s_w   = σ * randn(rng, T, N_tracers)
   fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
   return StochasticModelState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
                               TracerSamples(fluct_s_w))
 end
+
+# A sample count is a positive integer, or `nothing` — then the phase must give the radii themselves.
+_sample_count(N, name) = (N === nothing || (N isa Integer && N ≥ 1)) ? N :
+  throw(ArgumentError("`$name` must be a whole number of at least 1, or omitted when the phase gives the radii one per particle, got $N"))
 
 function Simulation(model::ParcelModel, system::CloudSystem;
                     scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
@@ -159,24 +181,22 @@ function Simulation(model::ParcelModel, system::CloudSystem;
                     nothing, Float64(dt), Clock(0.0, 0))
 end
 
-function Simulation(model::StationaryLangevin, system::CloudSystem;
-                    dt, scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
+function Simulation(model::StationaryLangevin, system::CloudSystem; dt, N_w = nothing, N_i = nothing,
+                    scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
-  state = initial_state(model, system; rng)
-  generator = LangevinGenerator(system, StationaryFluctuations(), state.droplets.r, state.ice.r;
-                                σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w)
+  state = initial_state(model, system; N_w, N_i, rng)
+  generator = LangevinGenerator(system, StationaryFluctuations(), state.droplets.r, state.ice.r)
   cache = deposit!(StochasticModelCache(state), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end
 
-function Simulation(model::NonstationaryLangevin, system::CloudSystem;
-                    dt, scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
+function Simulation(model::NonstationaryLangevin, system::CloudSystem; dt, N_w = nothing, N_i = nothing, N_tracers = nothing,
+                    scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
-  state = initial_state(model, system; rng)
+  state = initial_state(model, system; N_w, N_i, N_tracers, rng)
   closure = model.closure
-  generator = LangevinGenerator(system, closure, state.droplets.r, state.ice.r;
-                                σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w, τ_ε_s_w = model.τ_ε_s_w)
+  generator = LangevinGenerator(system, closure, state.droplets.r, state.ice.r)
   cache = deposit!(StochasticModelCache(state; closure = empty_closure(generator, state)), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
@@ -360,8 +380,8 @@ any other criterion; a step budget compares [`current_step`](@ref); glaciation i
 sim = Simulation(ParcelModel(), system)
 run!(GlaciationCriterion(), sim)                  # to glaciation
 
-model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
-sim = Simulation(model, system; dt = 0.05)
+model = StationaryLangevin()
+sim = Simulation(model, system; N_w = 1000, N_i = 1000, dt = 0.05)
 radii = Float64[]
 
 run!(sim) do sim
@@ -569,8 +589,8 @@ The arguments are:
 
 # Examples
 ```julia
-model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
-sim = Simulation(model, system; dt = 0.05)
+model = StationaryLangevin()
+sim = Simulation(model, system; N_w = 1000, N_i = 1000, dt = 0.05)
 record = StochasticModelRecord(sim; t_stop = 100.0, dt_save = 10.0)
 run!(record, sim)
 
@@ -663,15 +683,16 @@ The arguments are:
   whole multiple of `dt_save`, or the call throws an `ArgumentError`. With `t_stop = 350` and
   `dt = 0.03`, for instance, no `dt_save` will do; `dt = 0.05` and `dt_save = 1.0` will.
 - `kwargs` — forwarded to [`Simulation`](@ref): `scheme`, `reltol`, `abstol` on the parcel;
-  `scheme`, `rng` on a Langevin model.
+  `N_w`, `N_i` (and `N_tracers` on the nonstationary model), `scheme`, `rng` on a Langevin model.
 
 # Examples
 ```julia
 parcel_record = simulate(ParcelModel(), system)          # to glaciation
 parcel_record.t[end]                                     # the glaciation time [s]
 
-model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
-langevin_record = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+model = StationaryLangevin()
+langevin_record = simulate(model, system; N_w = 1000, N_i = 1000,
+                           t_stop = 100.0, dt = 0.05, dt_save = 10.0)
 langevin_record(45.0).mean_s_w  # the mean supersaturation there
 ```
 """

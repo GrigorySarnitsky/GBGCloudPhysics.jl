@@ -7,16 +7,19 @@ fluctuation it sees along its own trajectory, which follows a Langevin equation;
 grow by the same growth law the parcel model uses. They are the parcel-mean picture with turbulent
 supersaturation fluctuations added.
 
-This module defines the two model types. A run is set up with `simulate(model, system)` or as a
-`Simulation`, which samples the ensemble, advances it at a fixed timestep and stores a snapshot at
-the requested cadence.
+This module defines the two model types. Each is the assumption it makes about the fluctuations and
+nothing else: the turbulence itself — the spread and the timescales of the fluctuations — is a
+property of the cloud and is stated in the `CloudSystem`, and how many particles are sampled is a
+matter of accuracy and is given to the run. A run is set up with `simulate(model, system; …)` or
+as a `Simulation`, which samples the ensemble, advances it at a fixed timestep and stores a
+snapshot at the requested cadence.
 
 - [`StationaryLangevin`](@ref) — the Stationary Langevin Model (SLM), for fluctuations of fixed variance.
 - [`NonstationaryLangevin`](@ref) — the Nonstationary Langevin Model (nSLM), whose fluctuation variance evolves with the phase change.
 """
 module StochasticModels
 
-using ..Systems: CloudSystem, simulate           # referenced by the docstrings
+using ..Systems: CloudSystem, SupersaturationFluctuations, simulate   # referenced by the docstrings
 using ..Generator: ConditionalRatesKDE, ConditionalRatesLinear
 
 export StationaryLangevin, NonstationaryLangevin
@@ -26,60 +29,44 @@ export StationaryLangevin, NonstationaryLangevin
 #             Stationary Langevin Model             #
 #####################################################
 
-# A sample count is a positive integer, or `nothing` — then the phase must give the radii themselves.
-_sample_count(N, name) = N === nothing || N ≥ 1 ||
-  throw(ArgumentError("`$name` must be at least 1, or omitted when the phase gives the radii one per particle, got $N"))
-
 """
-    StationaryLangevin(; σ_s_w, τ_s_w, N_w = nothing, N_i = nothing)
+    StationaryLangevin()
 
 The Stationary Langevin Model (SLM), in which the turbulent supersaturation fluctuations are
 statistically stationary — of fixed variance, unaffected by the phase change. Simulate a
-[`CloudSystem`](@ref) with `simulate(StationaryLangevin(...), system)`: the model samples
-``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles from the system's (monodisperse)
-populations and evolves each particle's radius together with the supersaturation fluctuation along
-its trajectory.
-
-The arguments are:
-- `N_w`: number of sampled droplets ``N_\text{w}`` when the droplet population gives one radius for
-  every particle; omit it when the population gives the radii themselves, which fix the number.
-- `N_i`: number of sampled ice particles ``N_\text{i}``; likewise optional.
-- `σ_s_w`: standard deviation ``\\sigma_{s_\\text{w}}`` of the (stationary) supersaturation
-  fluctuations; also sets the spread of the sampled initial fluctuations. It must be non-negative
-  and finite.
-- `τ_s_w`: Lagrangian autocorrelation time ``\\tau_{s_\\text{w}}`` [s] of the fluctuations. It must
-  be positive and finite.
+[`CloudSystem`](@ref) with `simulate(StationaryLangevin(), system; N_w, N_i, …)`: the model samples
+``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles from the system's populations and
+evolves each particle's radius together with the supersaturation fluctuation along its trajectory.
+The fluctuations' standard deviation ``\\sigma_{s_\\text{w}}`` and autocorrelation time
+``\\tau_{s_\\text{w}}`` are the system's
+([`SupersaturationFluctuations`](@ref)); ``N_\\text{w}`` and ``N_\\text{i}`` are keywords of the
+run, needed when a population gives one radius for every particle and omitted when it gives the
+radii themselves, which fix the number.
 
 ``N_\\text{w}`` and ``N_\\text{i}`` need not be the physical particle numbers — only the mean cubed
 radii and the concentrations ``n_\\text{w}``, ``n_\\text{i}`` (from the [`CloudSystem`](@ref)) enter
 the model equations; ``N_\\text{w}`` and ``N_\\text{i}`` only set how well the droplet and ice size
 distributions are sampled.
 
-# Fields
-- `N_w`, `N_i` — the numbers of sampled droplets and ice particles, or `nothing` when the
-  populations give their radii one per particle.
-- `σ_s_w` — the standard deviation of the supersaturation fluctuations.
-- `τ_s_w` — their Lagrangian autocorrelation time [s].
-
-`σ_s_w` and `τ_s_w` are promoted to a common floating-point type; a run converts them to the
-element type of the [`CloudSystem`](@ref) it simulates.
-
 # Examples
 
 ```julia
 using GBGCloudPhysics, Statistics
 
-# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
-reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water, in turbulent air
+reference    = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+fluctuations = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = reference,      # the base state
-  air      = GasPhase(s_w = 0.0),                 # initial value; no updraft
-  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
+  reference_thermodynamic_state = reference,        # the base state
+  air        = GasPhase(s_w = 0.0),                 # initial value; no updraft
+  droplets   = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice        = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
+  turbulence = fluctuations)                        # 2 % fluctuations, 60 s
 
-model = StationaryLangevin(N_w = 10^4, N_i = 10^3, σ_s_w = 0.02, τ_s_w = 60.0)
-langevin_record = simulate(model, system; t_stop = 350.0, dt = 0.01, dt_save = 1.0)
+model = StationaryLangevin()
+langevin_record = simulate(model, system; N_w = 10^4, N_i = 10^3,
+                           t_stop = 350.0, dt = 0.01, dt_save = 1.0)
 
 r_w = vec(mean(langevin_record.r_w, dims = 1)) / 1e-6 # ⟨r_w⟩ [μm] per snapshot
 r_i = vec(mean(langevin_record.r_i, dims = 1)) / 1e-6 # ⟨r_i⟩ [μm] per snapshot
@@ -171,20 +158,9 @@ Here ``W(t)`` is a Wiener process with independent realizations for each particl
 \\tau_{s_\\text{w}} = \\frac{1}{\\sigma_{s_\\text{w}}^2} \\int_0^{\\infty} \\langle s_\\text{w}'(t) s_\\text{w}'(0) \\rangle \\, \\mathrm{d} t.
 ```
 
-Both ``\\sigma_{s_\\text{w}}`` and ``\\tau_{s_\\text{w}}`` are treated as constant in time and must be supplied to run the model.
+Both ``\\sigma_{s_\\text{w}}`` and ``\\tau_{s_\\text{w}}`` are treated as constant in time; the model reads them from the system's [`SupersaturationFluctuations`](@ref).
 """
-struct StationaryLangevin{T}
-  N_w   :: Union{Int, Nothing}
-  N_i   :: Union{Int, Nothing}
-  σ_s_w :: T
-  τ_s_w :: T
-end
-function StationaryLangevin(; N_w = nothing, N_i = nothing, σ_s_w, τ_s_w)
-  _sample_count(N_w, "N_w"); _sample_count(N_i, "N_i")
-  isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
-  isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
-  return StationaryLangevin(N_w, N_i, promote(σ_s_w, τ_s_w)...)
-end
+struct StationaryLangevin end
 
 
 ########################################################
@@ -192,70 +168,55 @@ end
 ########################################################
 
 """
-    NonstationaryLangevin(; N, σ_s_w, τ_s_w, τ_ε_s_w, N_w = nothing, N_i = nothing,
-                          closure = ConditionalRatesKDE())
+    NonstationaryLangevin(; closure = ConditionalRatesKDE())
 
 The Nonstationary Langevin Model (nSLM). Like [`StationaryLangevin`](@ref), but the
 supersaturation variance evolves dynamically — depleted by the phase change and by dissipation —
-and is sampled by `N` *empty tracers*, Lagrangian particles without a condensed phase that follow
-the parcel's supersaturation field. Simulate a [`CloudSystem`](@ref) with
-`simulate(NonstationaryLangevin(...), system)`.
+and is sampled by *empty tracers*, Lagrangian particles without a condensed phase that follow the
+parcel's supersaturation field. Simulate a [`CloudSystem`](@ref) with
+`simulate(NonstationaryLangevin(), system; N_w, N_i, N_tracers, …)`: the numbers of sampled
+droplets, ice particles and tracers are keywords of the run, and the turbulence — the spread
+``\\sigma_{s_\\text{w}}`` of the initial fluctuations, the decorrelation time
+``\\tau_{s_\\text{w}}`` along a trajectory and the dissipation time
+``\\tau_{\\varepsilon_{s_\\text{w}}}`` of the variance — is the system's
+([`SupersaturationFluctuations`](@ref)).
 
-The arguments are:
-- `N_w`: number of sampled droplets ``N_\text{w}`` when the droplet population gives one radius for
-  every particle; omit it when the population gives the radii themselves, which fix the number.
-- `N_i`: number of sampled ice particles ``N_\text{i}``; likewise optional.
-- `N`: number of empty tracers ``N`` sampling the Eulerian supersaturation distribution; at least
-  two are needed for a variance.
-- `σ_s_w`: standard deviation of the sampled *initial* supersaturation fluctuations (the variance
-  evolves thereafter and is read off the tracers). It must be non-negative and finite.
-- `τ_s_w`: timescale ``\\tau_{s_\\text{w}}`` [s] of fluctuation decorrelation along trajectories. It
-  must be positive and finite.
-- `τ_ε_s_w`: dissipation timescale ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] of the fluctuation
-  variance; it must be positive. Pass `Inf` for a forced field, whose variance turbulence does not
-  dissipate — the particles then deplete it and nothing else does, which is not the stationary
-  model, where the variance is held fixed altogether.
-- `closure`: how the conditional condensation and deposition rates that appear in the fluctuation
-  equation below — the mean rates among the particles that currently see a given fluctuation
-  ``s_\\text{w}'`` — are estimated from the langevin_record.
-  [`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE) (the default)
-  estimates them by kernel density estimation, so the fluctuation distributions of droplets, ice
-  particles and tracers may take any shape;
-  [`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear) replaces them by
-  their linear (Gaussian-closure) approximation, in which each conditional rate is proportional to
-  ``s_\\text{w}'`` — cheaper, and exact when those distributions are jointly Gaussian.
+The one argument is `closure`: how the conditional condensation and deposition rates that appear
+in the fluctuation equation below — the mean rates among the particles that currently see a given
+fluctuation ``s_\\text{w}'`` — are estimated from the particle ensemble.
+[`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE) (the default)
+estimates them by kernel density estimation, so the fluctuation distributions of droplets, ice
+particles and tracers may take any shape;
+[`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear) replaces them by
+their linear (Gaussian-closure) approximation, in which each conditional rate is proportional to
+``s_\\text{w}'`` — cheaper, and exact when those distributions are jointly Gaussian.
 
-As for the SLM, ``N_\\text{w}``, ``N_\\text{i}`` and ``N`` only control sampling quality, not the
-physical particle numbers, which enter through the concentrations ``n_\\text{w}``, ``n_\\text{i}``.
+As for the SLM, ``N_\\text{w}``, ``N_\\text{i}`` and the number of tracers ``N`` only control
+sampling quality, not the physical particle numbers, which enter through the concentrations
+``n_\\text{w}``, ``n_\\text{i}``; at least two tracers are needed for a variance.
 
 # Fields
-- `N_w`, `N_i`, `N` — the numbers of sampled droplets and ice particles (`nothing` when the
-  populations give their radii one per particle) and of empty tracers.
-- `σ_s_w` — the standard deviation of the initial supersaturation fluctuations.
-- `τ_s_w` — the decorrelation time [s] of the fluctuations along a trajectory.
-- `τ_ε_s_w` — the dissipation time [s] of the fluctuation variance.
 - `closure` — how the conditional condensation and deposition rates are estimated.
-
-`σ_s_w`, `τ_s_w` and `τ_ε_s_w` are promoted to a common floating-point type; a run converts them to
-the element type of the [`CloudSystem`](@ref) it simulates.
 
 # Examples
 
 ```julia
 using GBGCloudPhysics, Statistics
 
-# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
-reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water, in turbulent air
+reference    = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+fluctuations = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0)
 
 system = CloudSystem(
-  reference_thermodynamic_state = reference,      # the base state
-  air      = GasPhase(s_w = 0.0),                 # initial value; no updraft
-  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
+  reference_thermodynamic_state = reference,        # the base state
+  air        = GasPhase(s_w = 0.0),                 # initial value; no updraft
+  droplets   = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice        = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
+  turbulence = fluctuations)                        # 2 % fluctuations, 60 s
 
-model = NonstationaryLangevin(N_w = 10^3, N_i = 10^3, N = 10^4,
-                              σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0)
-langevin_record = simulate(model, system; t_stop = 350.0, dt = 0.01, dt_save = 1.0)
+model = NonstationaryLangevin()                   # closure = ConditionalRatesKDE()
+langevin_record = simulate(model, system; N_w = 10^3, N_i = 10^3, N_tracers = 10^4,
+                           t_stop = 350.0, dt = 0.01, dt_save = 1.0)
 
 r_w = vec(mean(langevin_record.r_w, dims = 1)) / 1e-6 # ⟨r_w⟩ [μm] per snapshot
 r_i = vec(mean(langevin_record.r_i, dims = 1)) / 1e-6 # ⟨r_i⟩ [μm] per snapshot
@@ -343,7 +304,7 @@ Here ``W(t)`` is a Wiener process with independent realizations for each particl
 	= -2 A_{2,\\text{w}} \\langle C_\\text{w}' s_\\text{w}' \\rangle - 2 A_{2,\\text{i}} \\langle C_\\text{i}' s_\\text{w}' \\rangle - \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{\\varepsilon_{s_\\text{w}}}}.
 ```
 
-The last term is the dissipation of the variance; the longer ``\\tau_{\\varepsilon_{s_\\text{w}}}``, the weaker it is. In the limit ``\\tau_{\\varepsilon_{s_\\text{w}}} \\to \\infty`` the term vanishes and the equations describe a forced supersaturation field, in which dissipation is perfectly countered by the forcing — reached by passing `τ_ε_s_w = Inf`. The variance is then still depleted by the growing particles through the term before it, so this is not the stationary model, in which the variance never changes at all.
+The last term is the dissipation of the variance; the longer ``\\tau_{\\varepsilon_{s_\\text{w}}}``, the weaker it is. In the limit ``\\tau_{\\varepsilon_{s_\\text{w}}} \\to \\infty`` the term vanishes and the equations describe a forced supersaturation field, in which dissipation is perfectly countered by the forcing — reached by giving the system's `SupersaturationFluctuations` `τ_ε_s_w = Inf`, its default. The variance is then still depleted by the growing particles through the term before it, so this is not the stationary model, in which the variance never changes at all.
 
 The fluctuating conditional condensation and deposition rates are
 
@@ -356,26 +317,15 @@ The fluctuating conditional condensation and deposition rates are
 \\end{aligned}
 ```
 
-Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the langevin_record. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
+Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the particle ensemble. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
 """
-struct NonstationaryLangevin{T, C}
-  N_w     :: Union{Int, Nothing}
-  N_i     :: Union{Int, Nothing}
-  N       :: Int
-  σ_s_w   :: T
-  τ_s_w   :: T
-  τ_ε_s_w :: T
+struct NonstationaryLangevin{C}
   closure :: C
 end
-function NonstationaryLangevin(; N_w = nothing, N_i = nothing, N, σ_s_w, τ_s_w, τ_ε_s_w, closure = ConditionalRatesKDE())
-  _sample_count(N_w, "N_w"); _sample_count(N_i, "N_i")
-  N ≥ 2 || throw(ArgumentError("`N` must be at least 2 (a variance needs two tracers), got $N"))
-  isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
-  isfinite(τ_s_w) && τ_s_w > 0 || throw(ArgumentError("`τ_s_w` must be a positive, finite time [s], got $τ_s_w"))
-  τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive time [s] (`Inf` for a forced field, whose variance turbulence does not dissipate), got $τ_ε_s_w"))
+function NonstationaryLangevin(; closure = ConditionalRatesKDE())
   closure isa Union{ConditionalRatesKDE, ConditionalRatesLinear} ||
     throw(ArgumentError("`closure` must be a `ConditionalRatesKDE` or a `ConditionalRatesLinear`, got $(typeof(closure))"))
-  return NonstationaryLangevin(N_w, N_i, N, promote(σ_s_w, τ_s_w, τ_ε_s_w)..., closure)
+  return NonstationaryLangevin(closure)
 end
 
 end # module StochasticModels

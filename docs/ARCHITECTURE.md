@@ -89,8 +89,9 @@ this per-particle law is identical on every rung — what differs is only the su
 This gives the organizing split:
 
 - A **`System`** is the representation-independent physical truth: the phases present, their growth
-  laws, the reference thermodynamic state, and the environment (e.g. the parcel's vertical motion). It
-  is what the user specifies. Structurally it is a small **graph** — the phases, joined by the processes
+  laws, the reference thermodynamic state, and the environment — the parcel's vertical motion, and
+  the turbulence of the air stated as the statistics of its supersaturation fluctuations (decision
+  40). It is what the user specifies. Structurally it is a small **graph** — the phases, joined by the processes
   that exchange water between them — an *open reaction network* in the sense of §5.
 - A **`Model`** is a lens that realizes a `System` at a chosen level of description.
 - Both reuse a **shared constitutive core** of pure, representation-independent physical laws (§6).
@@ -233,6 +234,15 @@ nodes, and the **processes** that exchange water between phases are its edges.
   representative size (§8). `GasPhase` and a `CondensedPhase` have *disjoint* state (one continuum field
   versus a size-resolved particle ensemble), so they are distinct `Phase` subtypes rather than one type:
   there is exactly one carrier and, today, two particle populations.
+- **The turbulence (a property of the carrier, not a node).** `SupersaturationFluctuations` states
+  the turbulence of the air as a chamber reports it — the standard deviation
+  $\sigma_{s_\mathrm{w}}$ of the supersaturation fluctuations, their Lagrangian autocorrelation
+  time $\tau_{s_\mathrm{w}}$, and the time $\tau_{\varepsilon_{s_\mathrm{w}}}$ over which
+  turbulence dissipates their variance ($\infty$ by default: a forced field). It is given to the
+  `CloudSystem` as `turbulence`, `nothing` for quiescent air, and each model takes from it what its
+  level of description can use: the parcel nothing, the stationary Langevin model $\sigma$ and
+  $\tau$, the nonstationary one all three, a DNS (to come) a target its forcing realizes
+  (decision 40).
 - **Processes (edges).** A `Process` joins two phases and carries the constitutive rate law of §6 that
   moves water along the edge, together with the two dimensionless Damköhler knobs that scale it —
   `rate_scale` (the particle-growth side) and `sink_scale` (the supersaturation-sink side), co-located
@@ -411,7 +421,7 @@ Single precision (`Float32`) matters for GPU throughput and memory; double (`Flo
 reference accuracy on the CPU. Concretely: `T` enters once, as the element type of the
 `ReferenceThermodynamicState` (`element_type(system)`) — IT's `FixedDomain` role, until the DNS rung brings a
 frame of its own — and flows from there: `thermodynamic_parameters` returns its numbers in the type
-of its arguments, the compiled `conditions` and the turbulence parameters are converted to it, the
+of its arguments, the compiled `conditions` and the system's turbulence are converted to it, the
 ensemble is sampled in it, the ROS34PW1a tableau is converted to it in the step, the run's clock
 (`Float64`) meets a state quantity at exactly one point (the forcing term of the reconstruction,
 cast there), and the records and their interpolants are parametric in it. State containers
@@ -445,7 +455,7 @@ not thin glue:
   $\langle C_\phi' \mid s_\mathrm{w}'\rangle$ — the average rate at which phase $\phi$ exchanges vapor,
   among the particles currently seeing fluctuation $s_\mathrm{w}'$ — is a *separate* ingredient,
   estimated from the particle ensemble (a kernel-density estimate of the size-versus-supersaturation
-  statistics, or a Gaussian-linear simplification in the `fast` variant). It is **not** part of the
+  statistics, or a Gaussian-linear simplification, `ConditionalRatesLinear`). It is **not** part of the
   mixing model. The fluctuation variance is read from the ensemble, not integrated, to keep it
   non-negative. (The full *mapping closure* — a more elaborate model of turbulent scalar mixing in our
   notes — is a candidate future closure, not yet implemented.)
@@ -467,11 +477,12 @@ A run — `Simulation(model, system; …)` driven by `run!`, or its sugar `simul
 proceeds in three stages, and the three are three modules' business, not one function's.
 
 1. **Compile.** `Simulation` lowers `(System, Model)` to a `State` struct — the concrete SoA
-   containers of the rung's initial condition, sampled from the monodisperse populations with the
-   run's random stream — and a **generator** (`Generator`): the `System` compiled into the rung's
-   `conditions` — one typed, validated `Conditions` struct: the precomputed coefficients, the growth
-   laws and knobs read off the process edges, the turbulence parameters — with the conserved
-   invariant the run fixes from its initial state as the generator's own field behind the verb protocol of §4 — on the Langevin rungs `rhs!(d, generator,
+   containers of the rung's initial condition, sampled from the populations at the run's sample
+   sizes with the run's random stream — and a **generator** (`Generator`): the `System` compiled
+   into the rung's `conditions` — one typed, validated `Conditions` struct of the scenario alone:
+   the precomputed coefficients, the growth laws and knobs read off the process edges — with the
+   conserved invariant the run fixes from its initial state and, on the Langevin rungs, the
+   system's turbulence as the generator's own fields behind the verb protocol of §4 — on the Langevin rungs `rhs!(d, generator,
    state, t)`, the whole right-hand side at a stage, and `fluctuation_transition`; on the parcel
    `growth_rates`, `stage_growth_rates` and `growth_jacobian`, each of `(generator, state, t)`. The
    user never writes either. The generator is reified so that a scheme can only *consume* the
@@ -631,13 +642,21 @@ implemented:
    storage family, reusable and read-only, as `SimulationDomain` is in GBGIsotropicTurbulence.
    Three things about it are settled in advance, because each is cheaper to decide now than during.
 
-   **It belongs to the Model axis, not the System.** Two DNS runs of one scenario at different
-   resolutions are the same physics at different fidelity, so a domain is a numerical parameter of
-   the run — `Simulation(DNS(; domain), system)` — exactly as $\Delta t$ is for the Langevin rungs
-   and the tolerances for the parcel. A `CloudSystem` carries no notion of fidelity (§5), and a grid
-   is nothing else. It has no place on the 0-D rungs at all: a model with no space has nothing for a
-   domain to describe, and giving it one would be imitation of GBGIsotropicTurbulence rather than
-   fidelity to it — that package can make the domain universal because it has exactly one level of
+   **The grid is the run's; the box is the scenario's.** Two DNS runs of one scenario at different
+   resolutions are the same physics at different accuracy, so the grid, the transform plans, the
+   dealias kernel and the storage backend are numerical settings of the run —
+   `Simulation(DNS(), system; domain, dt)` — exactly as $\Delta t$ is for the Langevin rungs, the
+   sample sizes are since decision 40, and the tolerances are for the parcel. The box is not: two
+   runs in boxes of different size or shape are two different clouds — the largest eddy, the
+   Lagrangian decorrelation, every two-point statistic and the volume in which $n$ means something
+   all follow from the box — so its size and shape belong to the `CloudSystem`, beside the
+   turbulence whose stated $\sigma$ and $\tau$ a DNS realizes through its forcing *and* its box,
+   and the resolution is checked against it: the integer constraint below becomes a compatibility
+   check of the same shape as `initial_radii` checking a sample count against given radii. A
+   `CloudSystem` carries no notion of fidelity (§5), and a grid is nothing else; a box is not
+   fidelity. Neither has a place on the 0-D rungs: a model with no space has nothing for a grid to
+   describe, and giving it one would be imitation of GBGIsotropicTurbulence rather than fidelity to
+   it — that package can make the domain universal because it has exactly one level of
    description.
 
    **Element type from the system; storage family from the domain.** GBGIsotropicTurbulence lets
@@ -646,7 +665,9 @@ implemented:
    is a property of the scenario, and pointing the parcel and a DNS at the *same* system to compare
    them requires both to run in the same type. A domain therefore takes its element type from the
    system it is run against, or is refused for disagreeing — two sources of truth for one invariant
-   is how the invariant dies. The backend is the mirror image: which array family the fields live in
+   is how the invariant dies. (Decision 40's rule reads the precision as a run setting — refining
+   it converges the answer — and records moving it to the run as the review's one open item, to be
+   done before the DNS lands; until then this paragraph stands.) The backend is the mirror image: which array family the fields live in
    is a discretization concern with no meaning for a 0-D rung, and it belongs to the domain alone.
 
    **The box is a cuboid of cubic cells.** GBGIsotropicTurbulence's `FixedDomain` collapses to
@@ -1414,7 +1435,8 @@ the fixed phases become first-class (§5).
     environment every rung sees". A scenario that *prescribes* turbulence statistics as physics
     (a chamber with measured $\sigma$, $\tau$) would argue the other way; if one arrives, a
     `Turbulence` component on the `GasPhase` is the shape, and the Langevin rungs would read it
-    instead of their own fields.
+    instead of their own fields. *(Reversed by decision 40: the chamber is this package's own
+    second reference, and the turbulence is now `SupersaturationFluctuations` on the system.)*
 
     *A completely evaporated droplet does not re-form.* The guard `r > 0 ? rate : 0` in the growth
     kernel — all that is left of $r_\mathrm{min}$ — says that a phase at zero has nothing to grow
@@ -1451,12 +1473,14 @@ the fixed phases become first-class (§5).
     run's element type, the phases' numbers, the edges' laws and knobs with the sink knobs folded
     into $A_2$, and the turbulence parameters ($\sigma$, $\tau$, $\tau_\varepsilon$; `NaN` where a
     rung has none, $\tau_\varepsilon = \infty$ on the stationary rung, which lets one relaxation
-    formula serve both) — with an inner constructor that refuses a non-finite or negative number,
+    formula serve both — *the turbulence left the struct with decision 40; the relaxation formula
+    had a separate stationary method all along*) — with an inner constructor that refuses a non-finite or negative number,
     naming the field and the value, so a hand-built generator is guarded at its own boundary, not
     only at the front door. `Conditions(system; …)` is the compiler; `compile_conditions` and the
     tuple merges are gone. The generators keep the record as a field, as `ResolvedGenerator` keeps
     `FlowConditions`, and carry the facts a run fixes from its initial state as **named fields of
-    their own** — `s_w_inv` on both, `r_w_initial` / `r_i_initial` on the parcel's. The observables
+    their own** — `s_w_inv` on both, `r_w_initial` / `r_i_initial` on the parcel's (*the latter two,
+    read by nothing, deleted by decision 40*). The observables
     take the invariant as an explicit argument, `mean_s_w(state, t, conditions, s_w_inv)`: nothing
     state-derived hides in a condition any more, and the generator's state-dependence is written
     where it can be seen — which is what an injection door would have to rebuild. Every verb still
@@ -1682,7 +1706,9 @@ the fixed phases become first-class (§5).
     random phases). What the system never holds is a realization in a model's variables: a
     `StochasticModelState` with its particular draw is a checkpoint, restored through a different
     door. The turbulence parameters stay on the models by the same test — an input at one level
-    and an outcome at the next is a closure parameter, not scenario data.
+    and an outcome at the next is a closure parameter, not scenario data. *(Reversed by decision
+    40: that test detects level of detail, which this very rule answers by lowering, not closure
+    parameters.)*
 
     **What landed.** `CondensedPhase.r` accepts the radii themselves, one per particle, beside the
     single radius it always took (the monodisperse form is unchanged and remains the default way to
@@ -1691,13 +1717,74 @@ the fixed phases become first-class (§5).
     reduces a population to the radius of the same water content, $\langle r^3\rangle^{1/3}$ (the
     single-radius path is kept bitwise — `parcel_radius`); a Langevin model takes the radii as given
     or draws `N_w` copies of the one radius, so `N_w`/`N_i` are optional and consulted only for a
-    single radius, and a count that disagrees with the data is refused (`initial_radii`). A uniform
+    single radius, and a count that disagrees with the data is refused (`initial_radii`) — the
+    counts moved from the models to the run with decision 40. A uniform
     vector reproduces the single radius to the last bit of a run — tested. **Reserved:** a
     supersaturation *field* as initial data, which lowers to every model (its mean for the parcel,
     sampled at random positions for the Langevin models, interpolated to the domain for a DNS) —
     when GBGPeriodicFields arrives with the DNS rung, since a field is its type; and a size
     *distribution*, which needs a stated third moment for the parcel's reduction, not a draw.
     (§5, §9, §12)
+
+40. **The turbulence is the cloud's; the sample sizes are the run's.** *(2026-09)* "Still
+    something is off with the whole organization and what goes where." Three adversarial
+    redesigners — one arguing from the physics alone, one auditing the two axes, one walking the
+    user's path — converged on one principle and two misplacements. The principle sorts every
+    number a simulation takes by three questions, in order. *Could an instrument in the cloud
+    measure it?* Then it is scenario data and belongs to the `System`. *Does the answer stop
+    depending on it as it is refined?* Then it is an accuracy setting and belongs to the run,
+    beside $\Delta t$. Neither? Then it is an assumption about how the cloud is described, and
+    belongs to the `Model`. The rule decides the DNS case as well (§12).
+
+    **The turbulence.** $\sigma_{s_\mathrm{w}}$, $\tau_{s_\mathrm{w}}$ and
+    $\tau_{\varepsilon_{s_\mathrm{w}}}$ are what a chamber reports — this package's own second
+    reference is a chamber intercomparison — and they sat on `StationaryLangevin` and
+    `NonstationaryLangevin`. Decision 39's defence, "an input at one level and an outcome at the
+    next is a closure parameter", does not survive its own examples: by that test the initial mean
+    supersaturation is a closure parameter of the parcel, since a DNS computes it as the mean of a
+    field — and decision 39 rules the other way, reserving the field for the system and lowering
+    it. The test detects *level of detail*, and the answer to level of detail is decision 39's own:
+    state the datum in the system and let each model lower it. The parcel discards the turbulence
+    (well mixed *is* the closure that throws it away); the stationary model consumes $\sigma$ and
+    $\tau$; the nonstationary one $\tau$ and $\tau_\varepsilon$, with $\sigma$ as the initial
+    draw; a DNS will realize a stated $\sigma$, $\tau$ through its forcing, or refuse. Three
+    symptoms in the code said the same. `Conditions` was `NaN`-padded for the parcel, its
+    validation weakened to let `NaN` through; it was the one object compiled from *both* axes; and
+    on the nonstationary model `σ_s_w` was read nowhere but the initial draw — an initial condition
+    of the air, which decision 39 places in the system. The front page's "the same `system` at two
+    levels of description" was, moreover, false: one run was a quiescent cloud, the other a
+    turbulent one, and the difference sat in the line that chose the model.
+
+    *Landed:* `SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w = Inf)` in `Systems`, given to
+    `CloudSystem` as `turbulence` — `nothing`, the default, is quiescent air, which only the parcel
+    can simulate; a Langevin model on it is refused at the front door with the remedy named.
+    `Conditions(system)` takes no keywords and holds no turbulence; `LangevinGenerator(system,
+    closure, r_w, r_i)` reads the system's and keeps it, in the run's element type, as its own
+    field `turbulence` beside `s_w_inv` — no `NaN` anywhere, and the stationary rung's
+    $\tau_\varepsilon = \infty$ is gone with it, its `relaxation_rate` method never having read
+    $\tau_\varepsilon$. The parcel generator's `r_w_initial`/`r_i_initial`, read by nothing but
+    two tests, are deleted. The model types are now exactly their assumptions and nothing else:
+    `ParcelModel()`, `StationaryLangevin()`, `NonstationaryLangevin(; closure)`.
+
+    **The sample sizes.** `N_w`, `N_i` and the tracer count were on the models, and the docstring
+    said what they are: "`N_w` and `N_i` only set how well the size distributions are sampled" —
+    the convergence test passing out loud. Since decision 39 the model types even changed shape
+    (`Union{Int, Nothing}`) with the *format* of the initial data. They are run keywords now —
+    `Simulation(model, system; dt, N_w, N_i[, N_tracers])`, forwarded by `simulate` — and
+    `initial_state(model, system; N_w, N_i, N_tracers, rng)` reads the data from the system and
+    the resolution from the run, which is what lowering is. The tracer count is `N_tracers`: a
+    bare `N` beside `N_w` and `N_i` named nothing.
+
+    **Knowing exceptions.** `bins` and `query_points` on `ConditionalRatesKDE` are accuracy numbers
+    that parameterize one estimator rather than the run; they stay on the closure type and are not
+    the precedent the DNS grid follows. The floating-point type stays on
+    `ReferenceThermodynamicState` (decision 27): by the rule it is a run setting, and moving it is
+    the review's one open item — large, since `element_type(system)` is consulted everywhere, and
+    to be done before the DNS lands rather than after. Agreed sound and untouched: the two
+    supersaturations of the scenario (the linearization point and the initial condition are
+    different physical objects), the invariant on the generator, the closure choice on the model,
+    the tracers in the state, and $\Delta t$, the tolerances and the random stream on the run.
+    (§2, §5, §9, §12)
 
 ## 14. References
 

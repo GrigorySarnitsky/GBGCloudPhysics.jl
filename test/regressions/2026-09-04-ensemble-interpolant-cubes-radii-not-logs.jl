@@ -23,9 +23,10 @@ using Random
     reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
     air                           = GasPhase(s_w = 0.0),
     droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-    ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
+    ice                           = CondensedPhase(n = 0.1e6, r = 1e-6),
+    turbulence                    = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0))
   Random.seed!(42)
-  a = simulate(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0), system;
+  a = simulate(StationaryLangevin(), system; N_w = 1000, N_i = 1000,
                t_stop = 50.0, dt_save = 10.0, dt = 0.05)
   k = 3
   at = a(a.t[k])

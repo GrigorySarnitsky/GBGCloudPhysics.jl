@@ -14,17 +14,20 @@ using Statistics
 # test/regressions/; shapes, positivity and seed reproducibility are checked here.
 
 @testset "StochasticModel" begin
-  system = CloudSystem(
+  # One scenario, with the turbulence stated as the cloud's own; the variants below switch the
+  # fluctuations off, empty the cloud of particles, or leave the variance undissipated.
+  scenario(; σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, n_w = 20e6, n_i = 0.1e6) = CloudSystem(
     reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
     air                           = GasPhase(s_w = 0.0),
-    droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-    ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
+    droplets                      = CondensedPhase(n = n_w, r = 5e-6),
+    ice                           = CondensedPhase(n = n_i, r = 1e-6),
+    turbulence                    = SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w))
+  system = scenario()
 
   @testset "Stationary Langevin (SLM)" begin
     function run_slm(seed)
       Random.seed!(seed)
-      simulate(StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0),
-        system; t_stop = 50.0, dt_save = 10.0, dt = 0.05)
+      simulate(StationaryLangevin(), system; N_w = 1000, N_i = 1000, t_stop = 50.0, dt_save = 10.0, dt = 0.05)
     end
 
     a = run_slm(42)
@@ -37,9 +40,8 @@ using Statistics
   @testset "Nonstationary Langevin (nSLM)" begin
     function run_nslm(seed; fast = false)
       Random.seed!(seed)
-      simulate(NonstationaryLangevin(N_w = 500, N_i = 500, N = 1000, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0,
-        closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()), system;
-        t_stop = 20.0, dt_save = 10.0, dt = 0.05)
+      simulate(NonstationaryLangevin(closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()), system;
+        N_w = 500, N_i = 500, N_tracers = 1000, t_stop = 20.0, dt_save = 10.0, dt = 0.05)
     end
 
     a = run_nslm(7)
@@ -65,7 +67,7 @@ using Statistics
   @testset "SLM fluctuations are a stationary OU process (analytic oracle)" begin
     σ, τ, N = 0.02, 60.0, 2000
     Random.seed!(11)
-    a = simulate(StationaryLangevin(N_w = N, N_i = 10, σ_s_w = σ, τ_s_w = τ), system;
+    a = simulate(StationaryLangevin(), scenario(σ_s_w = σ, τ_s_w = τ); N_w = N, N_i = 10,
                  t_stop = 240.0, dt_save = 10.0, dt = 0.05)
     v = [var(a.fluct_s_w_w[:, k]) for k in eachindex(a.t)]
     @test all(0.85 .< v ./ σ^2 .< 1.15)                     # every save: ⟨s'²⟩ = σ² to sampling noise
@@ -83,7 +85,7 @@ using Statistics
   # dt = 0.05 (measured ~1e-5 for r_w, ~2e-4 for the fast-growing ice at early times).
   @testset "σ → 0: the SLM reduces to the parcel model (cross-model oracle)" begin
     Random.seed!(12)
-    b = simulate(StationaryLangevin(N_w = 4, N_i = 4, σ_s_w = 0.0, τ_s_w = 60.0), system;
+    b = simulate(StationaryLangevin(), scenario(σ_s_w = 0.0); N_w = 4, N_i = 4,
                  t_stop = 60.0, dt_save = 10.0, dt = 0.05)
     ps = simulate(ParcelModel(), system; stop = nothing, t_stop = 60.0)
     for (k, t) in enumerate(b.t)
@@ -102,7 +104,7 @@ using Statistics
     se(x) = std(x) / sqrt(length(x))
     z(x, ref, se_ref) = abs(mean(x) - ref) / sqrt(se(x)^2 + se_ref^2)
     Random.seed!(201)
-    a = simulate(StationaryLangevin(N_w = 20000, N_i = 20000, σ_s_w = 0.02, τ_s_w = 60.0), system;
+    a = simulate(StationaryLangevin(), system; N_w = 20000, N_i = 20000,
                  t_stop = 50.0, dt_save = 10.0, dt = 0.05)
     reference = ((10.0, 4.7481625020e-06, 1.06e-08, 9.7992256230e-06, 4.87e-09),
                  (30.0, 4.0425308239e-06, 2.25e-08, 1.6785570617e-05, 8.12e-09),
@@ -115,9 +117,8 @@ using Statistics
     for (fast, r_w, se_w, r_i, se_i) in ((false, 4.5700318360e-06, 4.17e-08, 1.3815861559e-05, 1.33e-08),
                                          (true,  4.5944898934e-06, 4.19e-08, 1.3829449585e-05, 1.35e-08))
       Random.seed!(202)
-      b = simulate(NonstationaryLangevin(N_w = 2000, N_i = 2000, N = 4000, σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0,
-                                         closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),
-                   system; t_stop = 20.0, dt_save = 10.0, dt = 0.05)
+      b = simulate(NonstationaryLangevin(closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),
+                   system; N_w = 2000, N_i = 2000, N_tracers = 4000, t_stop = 20.0, dt_save = 10.0, dt = 0.05)
       @test z(b.r_w[:, end], r_w, se_w) < 4
       @test z(b.r_i[:, end], r_i, se_i) < 4
     end
@@ -131,15 +132,10 @@ using Statistics
   # the full and the fast run coincide bitwise on the same seed.
   @testset "nSLM tracer variance decays as σ² e^{-2t/τ_ε} without particles (analytic oracle)" begin
     σ, τ_ε = 0.02, 60.0
-    empty = CloudSystem(
-      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air                           = GasPhase(s_w = 0.0),
-      droplets                      = CondensedPhase(n = 0.0, r = 5e-6),
-      ice                           = CondensedPhase(n = 0.0, r = 1e-6))
+    empty = scenario(σ_s_w = σ, τ_ε_s_w = τ_ε, n_w = 0.0, n_i = 0.0)
     run_empty(fast; dt = 0.05) = (Random.seed!(13);
-      simulate(NonstationaryLangevin(N_w = 10, N_i = 10, N = 4000, σ_s_w = σ, τ_s_w = 60.0, τ_ε_s_w = τ_ε,
-                                     closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),
-               empty; t_stop = 60.0, dt_save = 30.0, dt))
+      simulate(NonstationaryLangevin(closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),
+               empty; N_w = 10, N_i = 10, N_tracers = 4000, t_stop = 60.0, dt_save = 30.0, dt))
     c = run_empty(true)
     for (k, t) in enumerate(c.t)
       @test var(c.fluct_s_w[:, k]) / σ^2 ≈ exp(-2t / τ_ε) rtol = 0.1
@@ -158,22 +154,17 @@ using Statistics
   # simply has nothing moving it.
   @testset "nSLM at τ_ε_s_w = Inf: a forced field conserves the tracer variance (analytic oracle)" begin
     σ = 0.02
-    empty = CloudSystem(
-      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air                           = GasPhase(s_w = 0.0),
-      droplets                      = CondensedPhase(n = 0.0, r = 5e-6),
-      ice                           = CondensedPhase(n = 0.0, r = 1e-6))
-    forced = NonstationaryLangevin(N_w = 10, N_i = 10, N = 4000, σ_s_w = σ, τ_s_w = 60.0, τ_ε_s_w = Inf,
-                                   closure = ConditionalRatesLinear())
-    @test forced.τ_ε_s_w == Inf                                     # the constructor accepts it
+    forced = scenario(σ_s_w = σ, τ_ε_s_w = Inf, n_w = 0.0, n_i = 0.0)   # τ_ε_s_w = Inf is also the default
+    @test forced.turbulence.τ_ε_s_w == Inf                          # the constructor accepts it
+    model = NonstationaryLangevin(closure = ConditionalRatesLinear())
     Random.seed!(13)
-    c = simulate(forced, empty; t_stop = 60.0, dt_save = 30.0, dt = 0.05)
+    c = simulate(model, forced; N_w = 10, N_i = 10, N_tracers = 4000, t_stop = 60.0, dt_save = 30.0, dt = 0.05)
     for k in eachindex(c.t)
       @test var(c.fluct_s_w[:, k]) / σ^2 ≈ 1 rtol = 0.1             # conserved, not decaying
     end
     @test all(isfinite, c.fluct_s_w)
     # The fluctuations still decorrelate along trajectories at τ_s_w: only the *variance* is undrained.
-    sim = Simulation(forced, empty; dt = 0.05)
+    sim = Simulation(model, forced; N_w = 10, N_i = 10, N_tracers = 4000, dt = 0.05)
     @test relaxation_rate(sim.generator) ≈ -1 / 60.0                # 1/τ_s_w + 1/∞
     @test all(isfinite, values(fluctuation_transition(sim.generator, σ^2, 0.05)))
   end
