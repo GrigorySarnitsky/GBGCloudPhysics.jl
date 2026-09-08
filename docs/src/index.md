@@ -122,8 +122,8 @@ way round, from the scenario to the model to the run, so the names it used appea
 - [`Thermodynamics`](api/Thermodynamics.md): the moist-air thermodynamics the models are written in —
   the physical constants, the saturation vapor pressures and latent heats over liquid water and over
   ice, the transport coefficients of air, and the coefficients ``A_1`` to ``A_4`` of the
-  supersaturation and growth equations. Each is a plain function of pressure and temperature and
-  carries no state; `thermodynamic_parameters` evaluates the whole set once at a reference state.
+  supersaturation and growth equations. Each is a plain function of pressure and temperature;
+  `thermodynamic_parameters` evaluates the whole set once at a reference state.
   These names are reached qualified, as `GBGCloudPhysics.Thermodynamics.p_v_w`, so that short ones
   like `g` and `ν` stay out of your namespace.
 - [`Processes`](api/Processes.md): the rate laws by which water moves between the phases — today
