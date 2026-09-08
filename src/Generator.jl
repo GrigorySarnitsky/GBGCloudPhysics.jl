@@ -30,7 +30,7 @@ using GBGStreamingStatistics: Histogram1D, Histogram2D, observe!, observe_pairs!
 
 using ..Thermodynamics: thermodynamic_parameters
 using ..Processes: DiffusionalGrowth, growth_rate
-using ..Systems: CloudSystem, process_onto, CondensedPhase, SupersaturationFluctuations, supersaturation_fluctuations, in_element_type
+using ..Systems: CloudSystem, process_onto, CondensedPhase, SupersaturationFluctuations, supersaturation_fluctuations, in_precision
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii
 import ..Cache: growth_rates, growth_jacobian
@@ -50,11 +50,12 @@ export Conditions, ParcelGenerator, LangevinGenerator,
 #####################################################
 
 """
-    Conditions(system)
+    Conditions(system; precision = Float64)
 
 The coefficients and material properties a simulation computes with, evaluated once from `system`
 (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) at its reference state: the
-thermodynamic coefficients, in the floating-point type of the reference state, the number
+thermodynamic coefficients, in the floating-point type `precision` the run is carried out in
+(`Float64`, or `Float32`), the number
 concentrations of the condensed phases, and the growth laws of the condensation and deposition
 processes with their dimensionless scaling factors. Nothing stored here depends on the state, and
 nothing on the model: the turbulence of the air, which only a Langevin model consumes, is that
@@ -125,10 +126,9 @@ struct Conditions{T, LW, LI}
   end
 end
 
-function Conditions(system::CloudSystem)
+function Conditions(system::CloudSystem; precision::Type{T} = Float64) where {T <: AbstractFloat}
   ref = system.reference_thermodynamic_state
-  p = thermodynamic_parameters(ref.p_0, ref.T_0, ref.s_w_0)
-  T = typeof(p.A_3_w)                       # the run's element type: the reference state's
+  p = thermodynamic_parameters(T(ref.p_0), T(ref.T_0), T(ref.s_w_0))   # every coefficient in the run's precision
   air  = system.phases.air
   cond = process_onto(system, :droplets)   # the condensation edge (vapor → droplets)
   dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
@@ -153,14 +153,14 @@ supersaturation_invariant(p, s_w_0, r_w_cubed, r_i_cubed) = s_w_0 +
 #####################################################
 
 """
-    ParcelGenerator(system)
+    ParcelGenerator(system; precision = Float64)
 
 The right-hand side of the parcel model for `system` (a
 [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)), under the well-mixed, monodisperse
 assumptions of a parcel. Besides the coefficients and material properties of the system, it holds
 the one number the initial state fixes: the conserved combination of the mean supersaturation and
 the condensed water and ice. The turbulence the air may state is not read: in a parcel every
-particle sees the same air.
+particle sees the same air. Every number is in the floating-point type `precision`.
 
 # Fields
 - `conditions`: the [`Conditions`](@ref) evaluated from the system.
@@ -175,9 +175,8 @@ struct ParcelGenerator{C, T}
   s_w_inv    :: T
 end
 
-function ParcelGenerator(system::CloudSystem)
-  p = Conditions(system)
-  T = typeof(p.A_3_w)
+function ParcelGenerator(system::CloudSystem; precision::Type{T} = Float64) where {T <: AbstractFloat}
+  p = Conditions(system; precision)
   r_w = parcel_radius(system.phases.droplets, T)
   r_i = parcel_radius(system.phases.ice, T)
   return ParcelGenerator(p, supersaturation_invariant(p, T(system.phases.air.s_w), r_w^3, r_i^3))
@@ -421,19 +420,20 @@ droplet and ice radii are the vectors `r_w`, `r_i` [m], under the fluctuation `c
 ([`StationaryFluctuations`](@ref), [`ConditionalRatesKDE`](@ref) or
 [`ConditionalRatesLinear`](@ref)). The turbulence it evolves the fluctuations with is the
 system's air's ([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations));
-an air that states none is refused.
+an air that states none is refused. The floating-point type of the radii is the run's precision,
+and every number here is in it.
 
 The arguments are:
 - `system` — the scenario, whose air states its turbulence.
 - `closure` — the closure for the supersaturation fluctuations.
-- `r_w`, `r_i` — the initial radii [m] of the droplets and of the ice particles; their mean cubes
-  fix the field `s_w_inv` below.
+- `r_w`, `r_i` — the initial radii [m] of the droplets and of the ice particles, in the run's
+  precision; their mean cubes fix the field `s_w_inv` below.
 
 # Fields
 - `conditions`: the [`Conditions`](@ref) evaluated from the system.
 - `turbulence`: the air's
   [`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations), in the
-  run's element type. Under [`StationaryFluctuations`](@ref) the variance is held at
+  run's precision. Under [`StationaryFluctuations`](@ref) the variance is held at
   ``\\sigma_{s_\\text{w}}^2`` and the dissipation time is not read; under the nonstationary
   closures the variance is read off the tracers and ``\\sigma_{s_\\text{w}}`` only sets the initial
   draw.
@@ -453,9 +453,9 @@ struct LangevinGenerator{C, K, T}
 end
 
 function LangevinGenerator(system::CloudSystem, closure, r_w, r_i)
-  p = Conditions(system)
-  T = typeof(p.A_3_w)
-  turbulence = in_element_type(supersaturation_fluctuations(system), T)
+  T = promote_type(eltype(r_w), eltype(r_i))
+  p = Conditions(system; precision = T)
+  turbulence = in_precision(supersaturation_fluctuations(system), T)
   s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), T(mean(r_w .^ 3)), T(mean(r_i .^ 3)))
   return LangevinGenerator(p, turbulence, closure, s_w_inv)
 end

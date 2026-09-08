@@ -11,7 +11,7 @@ continuous, vapor-carrying air ([`GasPhase`](@ref)) and the dispersed particle p
 its supersaturation fluctuations ([`SupersaturationFluctuations`](@ref)).
 
 - [`CloudSystem`](@ref) — the scenario: a reference state, the phases, and the processes joining them.
-- [`ReferenceThermodynamicState`](@ref) — the reference thermodynamic state, which also fixes a run's floating-point type.
+- [`ReferenceThermodynamicState`](@ref) — the reference thermodynamic state.
 - [`Phase`](@ref) — supertype of the phases.
 - [`GasPhase`](@ref) — the air: its supersaturation, its updraft and its turbulence.
 - [`CondensedPhase`](@ref) — a population of droplets or of ice particles.
@@ -19,14 +19,13 @@ its supersaturation fluctuations ([`SupersaturationFluctuations`](@ref)).
 - [`Process`](@ref) — supertype of the mass-exchange processes.
 - [`Condensation`](@ref) — the exchange of water between vapor and liquid.
 - [`Deposition`](@ref) — the exchange of water between vapor and ice.
-- [`element_type`](@ref) — the floating-point type a run of the system is carried out in.
 - [`simulate`](@ref) — run a model on a system.
 """
 module Systems
 
 using ..Processes: DiffusionalGrowth
 
-export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_type, initial_radii,
+export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
        SupersaturationFluctuations, Process, Condensation, Deposition, CloudSystem, simulate
 
 """
@@ -34,7 +33,7 @@ export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, element_typ
 
 Reference thermodynamic state about which the governing equations are linearized: pressure `p_0`
 [Pa], temperature `T_0` [K], and reference supersaturation over water `s_w_0` (default `0`, i.e.
-saturation). Its floating-point type is the type the whole run is carried out in.
+saturation).
 
 The arguments are:
 - `p_0` — the reference pressure [Pa]; must be positive and finite.
@@ -46,7 +45,7 @@ The arguments are:
 - `T_0`: the reference temperature [K].
 - `s_w_0`: the reference supersaturation over water.
 
-The three are promoted to a common floating-point type, which is then the type of the whole run."""
+The three are promoted to a common floating-point type; a run converts them to its `precision`."""
 struct ReferenceThermodynamicState{T}
   p_0   :: T
   T_0   :: T
@@ -95,8 +94,7 @@ The arguments are:
 - `τ_s_w`: their autocorrelation time [s].
 - `τ_ε_s_w`: the dissipation time [s] of their variance.
 
-The three are promoted to a common floating-point type; a run converts them to the element type of
-the [`CloudSystem`](@ref) the air belongs to.
+The three are promoted to a common floating-point type; a run converts them to its `precision`.
 """
 struct SupersaturationFluctuations{T}
   σ_s_w   :: T
@@ -110,9 +108,9 @@ function SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w = Inf)
   return SupersaturationFluctuations(promote(σ_s_w, τ_s_w, τ_ε_s_w)...)
 end
 
-# The same fluctuations in the run's element type. (A constructor method for this would be
+# The same fluctuations in the run's precision. (A constructor method for this would be
 # ambiguous with Base's identity constructor `T(x::T)`.)
-in_element_type(f::SupersaturationFluctuations, ::Type{T}) where {T} =
+in_precision(f::SupersaturationFluctuations, ::Type{T}) where {T} =
   SupersaturationFluctuations{T}(T(f.σ_s_w), T(f.τ_s_w), T(f.τ_ε_s_w))
 
 # The fluctuations a model that follows particles through turbulent air needs, or a refusal that
@@ -221,7 +219,7 @@ end
 """
     initial_radii(phase, T; count = nothing)
 
-The radii a model that follows individual particles starts from, in the element type `T`: the
+The radii a model that follows individual particles starts from, in the run's precision `T`: the
 radii the [`CondensedPhase`](@ref) `phase` gives one per particle, as they are — or, when it gives
 one radius for every particle, `count` copies of it. The two are the same population stated at
 different levels of detail, so a count given alongside the radii themselves must agree with their
@@ -229,7 +227,7 @@ number.
 
 The arguments are:
 - `phase` — the population.
-- `T` — the run's element type.
+- `T` — the run's precision, a floating-point type.
 - `count` — how many particles to sample when the phase gives a single radius; must be omitted or
   equal to their number when it gives the radii.
 """
@@ -349,7 +347,7 @@ particle that evaporates completely reaches radius zero and stays there; no nume
 enters the scenario.
 
 The arguments are:
-- `reference_thermodynamic_state` — the [`ReferenceThermodynamicState`](@ref); its floating-point type is the run's.
+- `reference_thermodynamic_state` — the [`ReferenceThermodynamicState`](@ref).
 - `air` — the vapor phase, a [`GasPhase`](@ref), turbulent or not.
 - `droplets`, `ice` — the two [`CondensedPhase`](@ref)s.
 - `processes` — the processes joining the phases, by default uncorrected condensation and deposition.
@@ -391,16 +389,6 @@ function CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets
   phases = (air = air, droplets = droplets, ice = ice)
   CloudSystem(reference_thermodynamic_state, phases, processes)
 end
-
-"""
-    element_type(system)
-
-The floating-point type a run of `system` (a [`CloudSystem`](@ref)) is carried out in — that of its
-reference state — and which every state, coefficient, observable and recorded series then shares
-(`Float32` in, `Float32` throughout); only the run's clock stays `Float64`. Phases given in another
-type are converted to it when the run is set up.
-"""
-element_type(::CloudSystem{T}) where {T} = T
 
 # The process whose `target` is the phase keyed `target` in `system.phases` — the edge that grows that
 # phase. Each rung's `compile` reads the growth law and Damköhler knobs off it. Runs once per

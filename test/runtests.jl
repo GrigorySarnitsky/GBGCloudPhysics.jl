@@ -16,7 +16,7 @@ using Test
   include("propagator.jl")
   include("simulation_run.jl")
   include("processes.jl")
-  include("element_type.jl")
+  include("precision.jl")
   include("initial_data.jl")
   include("aqua.jl")
   # The regression witnesses, in order of the defects' discovery; each file is its own module.

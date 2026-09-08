@@ -55,17 +55,14 @@ using Statistics
     @test initial_state(ParcelModel(), uniform).r_w ≈ 5e-6 rtol = 1e-15
   end
 
-  @testset "validation and element type" begin
+  @testset "validation and precision" begin
     @test_throws ArgumentError CondensedPhase(n = 1e6, r = Float64[])
     @test_throws ArgumentError CondensedPhase(n = 1e6, r = [1e-6, -1e-6])
     @test_throws ArgumentError CondensedPhase(n = 1e6, r = [1e-6, NaN])
     @test_throws ArgumentError initial_state(StationaryLangevin(), mono; N_w = 0, N_i = 1)
-    f32 = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700f2, T_0 = 258.15f0, s_w_0 = 0f0),
-                      air = GasPhase(s_w = 0f0, turbulence = turbulence),      # Float64 turbulence, converted in
-                      droplets = CondensedPhase(n = 20f6, r = Float32[4e-6, 6e-6]), ice = CondensedPhase(n = 0.1f6, r = 1f-6))
-    s = initial_state(StationaryLangevin(), f32; N_i = 2)
+    s = initial_state(StationaryLangevin(), mono; N_w = 4, N_i = 2, precision = Float32)   # Float64 data, converted in
     @test eltype(s.droplets.r) === Float32 && eltype(s.droplets.fluct_s_w) === Float32
-    @test typeof(initial_state(ParcelModel(), f32).r_w) === Float32
+    @test typeof(initial_state(ParcelModel(), mono; precision = Float32).r_w) === Float32
   end
 end
 

@@ -27,7 +27,7 @@ module SimulationRun
 using Random: AbstractRNG, default_rng, randn
 using Statistics: mean
 
-using ..Systems: CloudSystem, element_type, initial_radii, supersaturation_fluctuations
+using ..Systems: CloudSystem, initial_radii, supersaturation_fluctuations
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius
@@ -63,7 +63,9 @@ simulation is built, so a callback called before the first step already finds th
 `ParcelModel`, a `StationaryLangevin` or a `NonstationaryLangevin`; advance the result with
 [`advance!`](@ref) or [`run!`](@ref).
 
-The keywords follow the model:
+The keyword `precision = Float64` is every model's: the floating-point type the run is carried out
+in — every state, coefficient, observable and recorded series is in it (`Float32` for a single
+precision run); only the clock stays `Float64`. The others follow the model:
 
 - **Parcel** — `scheme = RosenbrockW34()`, `reltol = 1e-6`, `abstol = 1e-12` [m]: the integration
   scheme, and the relative and absolute tolerances its embedded error estimate is judged against.
@@ -109,8 +111,8 @@ mutable struct Simulation{M, S, G, C, B, I, K, R}
 end
 
 """
-    initial_state(model, system; N_w = nothing, N_i = nothing, N_tracers = nothing,
-                  rng = Random.default_rng())
+    initial_state(model, system; precision = Float64, N_w = nothing, N_i = nothing,
+                  N_tracers = nothing, rng = Random.default_rng())
 
 The state a run of `model` starts from, built from the initial data `system` gives: the populations'
 radii, stated either as one radius for every particle or as the radii themselves, and the initial
@@ -126,6 +128,7 @@ nonstationary model draws its `N_tracers` tracers' fluctuations as well, centred
 The arguments are:
 - `model` — the model whose variables the state is written in.
 - `system` — the [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) giving the initial data.
+- `precision` — the floating-point type the state is written in, the run's.
 - `N_w`, `N_i` — how many droplets and ice particles a Langevin model samples from a population
   that gives one radius for every particle; omitted, or equal to their number, when it gives the
   radii themselves. Ignored by the parcel model.
@@ -133,14 +136,13 @@ The arguments are:
   since a variance needs two. Ignored by the other models.
 - `rng` — the random stream the fluctuations are drawn from (ignored by the parcel model).
 """
-function initial_state(model::ParcelModel, system::CloudSystem; N_w = nothing, N_i = nothing, N_tracers = nothing, rng = nothing)
-  T = element_type(system)
+function initial_state(model::ParcelModel, system::CloudSystem; precision::Type{T} = Float64,
+                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng = nothing) where {T <: AbstractFloat}
   return ParcelState(parcel_radius(system.phases.droplets, T), parcel_radius(system.phases.ice, T))
 end
 
-function initial_state(model::StationaryLangevin, system::CloudSystem;
-                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng::AbstractRNG = default_rng())
-  T = element_type(system)
+function initial_state(model::StationaryLangevin, system::CloudSystem; precision::Type{T} = Float64,
+                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng::AbstractRNG = default_rng()) where {T <: AbstractFloat}
   σ = T(supersaturation_fluctuations(system).σ_s_w)
   r_w = initial_radii(system.phases.droplets, T; count = _sample_count(N_w, "N_w"))
   r_i = initial_radii(system.phases.ice,      T; count = _sample_count(N_i, "N_i"))
@@ -148,9 +150,8 @@ function initial_state(model::StationaryLangevin, system::CloudSystem;
                               PhaseSamples(r_i, σ * randn(rng, T, length(r_i))), nothing)
 end
 
-function initial_state(model::NonstationaryLangevin, system::CloudSystem;
-                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng::AbstractRNG = default_rng())
-  T = element_type(system)
+function initial_state(model::NonstationaryLangevin, system::CloudSystem; precision::Type{T} = Float64,
+                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng::AbstractRNG = default_rng()) where {T <: AbstractFloat}
   σ = T(supersaturation_fluctuations(system).σ_s_w)
   N_tracers isa Integer && N_tracers ≥ 2 ||
     throw(ArgumentError("the nonstationary model samples the air with empty tracers: give `N_tracers`, at least 2 (a variance needs two), got $N_tracers"))
@@ -168,12 +169,12 @@ end
 _sample_count(N, name) = (N === nothing || (N isa Integer && N ≥ 1)) ? N :
   throw(ArgumentError("`$name` must be a whole number of at least 1, or omitted when the phase gives the radii one per particle, got $N"))
 
-function Simulation(model::ParcelModel, system::CloudSystem;
+function Simulation(model::ParcelModel, system::CloudSystem; precision::Type = Float64,
                     scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
   isfinite(reltol) && reltol > 0 || throw(ArgumentError("`reltol` must be a positive, finite tolerance, got $reltol"))
   isfinite(abstol) && abstol > 0 || throw(ArgumentError("`abstol` must be a positive, finite tolerance [m], got $abstol"))
-  generator = ParcelGenerator(system)
-  state = initial_state(model, system)
+  generator = ParcelGenerator(system; precision)
+  state = initial_state(model, system; precision)
   cache = deposit!(ParcelCache(state), state, generator, 0.0)     # the seeding deposit
   controller = StepController(; reltol, abstol, order = order(scheme))   # the scheme declares its order
   dt = initial_step(generator, state, cache, 0.0; abstol, reltol, order = order(scheme))
@@ -181,20 +182,21 @@ function Simulation(model::ParcelModel, system::CloudSystem;
                     nothing, Float64(dt), Clock(0.0, 0))
 end
 
-function Simulation(model::StationaryLangevin, system::CloudSystem; dt, N_w = nothing, N_i = nothing,
+function Simulation(model::StationaryLangevin, system::CloudSystem; dt, precision::Type = Float64, N_w = nothing, N_i = nothing,
                     scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
-  state = initial_state(model, system; N_w, N_i, rng)
+  state = initial_state(model, system; precision, N_w, N_i, rng)
   generator = LangevinGenerator(system, StationaryFluctuations(), state.droplets.r, state.ice.r)
   cache = deposit!(StochasticModelCache(state), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end
 
-function Simulation(model::NonstationaryLangevin, system::CloudSystem; dt, N_w = nothing, N_i = nothing, N_tracers = nothing,
+function Simulation(model::NonstationaryLangevin, system::CloudSystem; dt, precision::Type = Float64,
+                    N_w = nothing, N_i = nothing, N_tracers = nothing,
                     scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
-  state = initial_state(model, system; N_w, N_i, N_tracers, rng)
+  state = initial_state(model, system; precision, N_w, N_i, N_tracers, rng)
   closure = model.closure
   generator = LangevinGenerator(system, closure, state.droplets.r, state.ice.r)
   cache = deposit!(StochasticModelCache(state; closure = empty_closure(generator, state)), state, generator, 0.0)   # the seeding deposit
@@ -682,8 +684,9 @@ The arguments are:
   cadence must divide the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a
   whole multiple of `dt_save`, or the call throws an `ArgumentError`. With `t_stop = 350` and
   `dt = 0.03`, for instance, no `dt_save` will do; `dt = 0.05` and `dt_save = 1.0` will.
-- `kwargs` — forwarded to [`Simulation`](@ref): `scheme`, `reltol`, `abstol` on the parcel;
-  `N_w`, `N_i` (and `N_tracers` on the nonstationary model), `scheme`, `rng` on a Langevin model.
+- `kwargs` — forwarded to [`Simulation`](@ref): `precision` on every model; `scheme`, `reltol`,
+  `abstol` on the parcel; `N_w`, `N_i` (and `N_tracers` on the nonstationary model), `scheme`,
+  `rng` on a Langevin model.
 
 # Examples
 ```julia

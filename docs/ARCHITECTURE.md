@@ -416,20 +416,21 @@ distribution); the bulky SoA lives in the **Model's state container**, built at 
 Array-of-Structures *ergonomics* over SoA *storage*, `StructArrays.jl` is available; on the DNS rung we
 use GBGPeriodicFields' `PointSet`/`PointValues` directly.
 
-**Element type is parametric — `Float32` and `Float64`.** All state arrays *and* the constitutive laws
+**The precision is a setting of the run — `Float32` or `Float64`.** All state arrays *and* the constitutive laws
 are generic in the floating-point type `T <: AbstractFloat`, chosen per run and preserved end to end.
 Single precision (`Float32`) matters for GPU throughput and memory; double (`Float64`) is the
-reference accuracy on the CPU. Concretely: `T` enters once, as the element type of the
-`ReferenceThermodynamicState` (`element_type(system)`) — IT's `FixedDomain` role, until the DNS rung brings a
-frame of its own — and flows from there: `thermodynamic_parameters` returns its numbers in the type
-of its arguments, the compiled `conditions` and the system's turbulence are converted to it, the
+reference accuracy on the CPU. Concretely: `T` enters once, as the keyword `precision` of
+`Simulation`/`simulate`/`initial_state` (decision 41; the scenario is written once, in whatever
+type its numbers come in) — IT's `FixedDomain` role, which the DNS rung's domain will share by
+taking its element type from the run — and flows from there: `thermodynamic_parameters` returns its numbers in the type
+of its arguments, which `Conditions(system; precision)` converts first, the system's turbulence is converted with them, the
 ensemble is sampled in it, the ROS34PW1a tableau is converted to it in the step, the run's clock
 (`Float64`) meets a state quantity at exactly one point (the forcing term of the reconstruction,
 cast there), and the records and their interpolants are parametric in it. State containers
 match the GBGPeriodicFields field / `PointValues` types, which are likewise `T`-parametric. Two rules
 the code follows because `Float64` literals and `Int * π` promote silently: multiply `π` onto a
 value of the conditions' type, never onto an integer; and never hold a state quantity in a
-`Float64`-typed field. **Element-type preservation is a tested invariant** (`test/element_type.jl`:
+`Float64`-typed field. **Precision preservation is a tested invariant** (`test/precision.jl`:
 every rung over both types, the two precisions agreeing to Float32's accuracy). A run is single- or
 double-precision throughout — precisions are never mixed within a run.
 
@@ -660,16 +661,12 @@ implemented:
    it — that package can make the domain universal because it has exactly one level of
    description.
 
-   **Element type from the system; storage family from the domain.** GBGIsotropicTurbulence lets
-   both enter through the domain ("precision and backend enter here and flow everywhere from here").
-   Here the element type is the reference thermodynamic state's (decision 27) and must stay there: it
-   is a property of the scenario, and pointing the parcel and a DNS at the *same* system to compare
-   them requires both to run in the same type. A domain therefore takes its element type from the
-   system it is run against, or is refused for disagreeing — two sources of truth for one invariant
-   is how the invariant dies. (Decision 40's rule reads the precision as a run setting — refining
-   it converges the answer — and records moving it to the run as the review's one open item, to be
-   done before the DNS lands; until then this paragraph stands.) The backend is the mirror image: which array family the fields live in
-   is a discretization concern with no meaning for a 0-D rung, and it belongs to the domain alone.
+   **Precision and storage family are the run's, and enter through the domain.** GBGIsotropicTurbulence lets
+   both enter through the domain ("precision and backend enter here and flow everywhere from here"),
+   and since decision 41 so does this package: the precision is the run's `precision` keyword on
+   every model, and on the DNS the domain is built in it — one source of truth, the run. The backend
+   is the same kind of thing: which array family the fields live in is a discretization concern with
+   no meaning for a 0-D rung, and it belongs to the domain alone.
 
    **The box is a cuboid of cubic cells.** GBGIsotropicTurbulence's `FixedDomain` collapses to
    $(N,N,N)$ and $(L,L,L)$, which is right for isotropic turbulence in a cube; ours takes the grid
@@ -1785,11 +1782,25 @@ the fixed phases become first-class (§5).
     the precedent the DNS grid follows. The floating-point type stays on
     `ReferenceThermodynamicState` (decision 27): by the rule it is a run setting, and moving it is
     the review's one open item — large, since `element_type(system)` is consulted everywhere, and
-    to be done before the DNS lands rather than after. Agreed sound and untouched: the two
+    to be done before the DNS lands rather than after *(done: decision 41)*. Agreed sound and untouched: the two
     supersaturations of the scenario (the linearization point and the initial condition are
     different physical objects), the invariant on the generator, the closure choice on the model,
     the tracers in the state, and $\Delta t$, the tolerances and the random stream on the run.
     (§2, §5, §9, §12)
+
+41. **The precision is the run's.** *(2026-09)* Decision 40's rule sorted the floating-point type as
+    an accuracy setting — refine it and the answer stops depending on it — and left it on
+    `ReferenceThermodynamicState` as the one open item, to be moved before the DNS lands because
+    the DNS domain would otherwise be written twice (once taking its element type from the system,
+    once from the run). Moved, as stage 0 of the DNS plan: `precision = Float64` is a keyword of
+    `Simulation`, `simulate` and `initial_state` on every model, `Conditions(system; precision)`
+    converts the reference state before `thermodynamic_parameters` evaluates it, and
+    `ParcelGenerator(system; precision)` follows; `LangevinGenerator` reads the precision off the
+    radii it is handed. The scenario is written once, in whatever type its numbers come in — a
+    scenario given in `Float32` runs in `Float64` unless the run says otherwise, and a `Float64`
+    scenario runs in `Float32` on request. `element_type(system)` is gone; `test/precision.jl`
+    (was `test/element_type.jl`) pins every rung over both types with the scenario held fixed. §8
+    and §12 amended. (§8, §12)
 
 ## 14. References
 
