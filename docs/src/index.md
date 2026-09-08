@@ -84,19 +84,20 @@ langevin_record.r_w[:, end]     # every droplet's radius [m]
 
 `simulate` stores the radius and the supersaturation fluctuation of every sampled particle at a
 chosen cadence and hands them back. Driving the run yourself decides what is computed and kept
-instead: a statistic of the population at every step — a moment, a fraction, a quantile — rather
+instead: a statistic of the population at every iteration — a moment, a fraction, a quantile — rather
 than every particle's radius to reduce afterwards; or a quantity the cache holds and no record
 keeps, such as the growth rate of each particle. Build a `Simulation` and give `run!` a function as
-its first argument: it is called at the initial instant and after every step, so `n` steps make
-`n + 1` calls, and it reads the state (`sim.state`) and the observables computed there (`sim.cache`).
+its first argument: it is called at the initial instant and after every iteration, so `n`
+iterations make `n + 1` calls, and it reads the state (`sim.state`) and the observables computed
+there (`sim.cache`).
 
 A `do` block is that function written inline: the name after `do` is its argument, and the `return`
 — here on its last line — hands back the value the run reads, `true` to continue or `false` to
-stop. The loop below keeps, at every step, the fraction of the droplets that are growing.
+stop. The loop below keeps, at every iteration, the fraction of the droplets that are growing.
 
 ```julia
 sim = Simulation(model, system; dt = 0.05)
-growing = Float64[]                               # one fraction per step
+growing = Float64[]                               # one fraction per iteration
 
 run!(sim; t_stop = 100.0) do sim                  # the block is that function
   push!(growing, count(>(0), growth_rates(sim.cache).droplets) / model.N_w)
