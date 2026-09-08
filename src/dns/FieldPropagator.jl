@@ -264,6 +264,29 @@ function step!(::IFLowStorageRK4, state::ResolvedFields, generator::ResolvedGene
 end
 
 
+# The tableaux of the two low-storage schemes, in the element type T, for a step written outside this
+# module (the cloud DNS rides its radii on the same stages): the same coefficients the `step!`
+# methods above spell.
+function _tableau(::IFLowStorageRK3, ::Type{T}) where {T}
+  a = (zero(T), T(-5 // 9), T(-153 // 128))
+  b = (T(1 // 3), T(15 // 16), T(8 // 15))
+  d = (T(1 // 3), T(5 // 12), T(1 // 4))
+  return a, b, d
+end
+function _tableau(::IFLowStorageRK4, ::Type{T}) where {T}
+  a = (zero(T), T(-567301805773 // 1357537059087), T(-2404267990393 // 2016746695238),
+       T(-3550918686646 // 2091501179385), T(-1275806237668 // 842570457699))
+  b = (T(1432997174477 // 9575080441755), T(5161836677717 // 13612068292357),
+       T(1720146321549 // 2090206949498), T(3134564353537 // 4481467310338),
+       T(2277821191437 // 14882151754819))
+  c₂ = T(1432997174477 // 9575080441755)
+  c₃ = T(2526269341429 // 6820363962896)
+  c₄ = T(2006345519317 // 3224310063776)
+  c₅ = T(2802321613138 // 2924317926251)
+  d = (c₂, c₃ - c₂, c₄ - c₃, c₅ - c₄, one(T) - c₅)
+  return a, b, d
+end
+
 # The shared 2N (Williamson-form) loop both low-storage schemes instantiate: S stages over one
 # accumulator, the per-stage integrating-factor rotation skipped at the last stage. The op
 # sequence for S = 3 is bit-identical to the pre-refactor IFLowStorageRK3 body.

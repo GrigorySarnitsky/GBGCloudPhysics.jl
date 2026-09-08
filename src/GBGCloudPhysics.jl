@@ -44,10 +44,11 @@ module GBGCloudPhysics
 export thermodynamic_parameters,
        DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
        growth_rate, equilibrium_supersaturation, kinetic_factor,
-       ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, SupersaturationFluctuations, PeriodicBox,
+       ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, SupersaturationFluctuations, ForcedTurbulence, PeriodicBox,
        Process, Condensation, Deposition, CloudSystem,
        ParcelModel, simulate,
        StationaryLangevin, NonstationaryLangevin,
+       DNS, DNSRecord,
        ExponentialHeun, ExponentialEuler, RosenbrockW34,
        Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord,
        initial_state, initial_radii,
@@ -80,7 +81,8 @@ export thermodynamic_parameters,
        IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
        Tracers, AbstractParticleIntegrator, TrajectoryHeun, AdamsBashforth, ParticleIntegratorBuffers,
        ParticleTraversal, rebuild_traversal!, advect!, restart!, history_depth, interpolate_at_particles!,
-       unwrapped_positions, new_vector_point_values, new_scalar_point_values
+       unwrapped_positions, new_vector_point_values, new_scalar_point_values,
+       CloudParticles, DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -91,7 +93,7 @@ using .Processes: DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
 
 include("Systems.jl")
 using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
-                SupersaturationFluctuations, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
+                SupersaturationFluctuations, ForcedTurbulence, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
 
 include("State.jl")
 using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
@@ -149,6 +151,9 @@ using .Particles: Tracers, AbstractParticleIntegrator, TrajectoryHeun, AdamsBash
                   ParticleTraversal, rebuild_traversal!, advect!, restart!, history_depth, interpolate_at_particles!,
                   unwrapped_positions, new_vector_point_values, new_scalar_point_values
 
+include("dns/CloudDNS.jl")
+using .CloudDNS: DNS, CloudParticles, DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles
+
 include("ParcelModels.jl")
 using .ParcelModels: ParcelModel
 
@@ -157,7 +162,7 @@ using .StochasticModels: StationaryLangevin, NonstationaryLangevin
 
 include("SimulationRun.jl")
 using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord,
-                      initial_state
+                      initial_state, DNSRecord
 
 
 end # module GBGCloudPhysics

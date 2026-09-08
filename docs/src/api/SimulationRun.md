@@ -23,5 +23,6 @@ GBGCloudPhysics.SimulationRun.state_modified!(::GBGCloudPhysics.SimulationRun.Si
 ```@docs
 GBGCloudPhysics.SimulationRun.ParcelRecord
 GBGCloudPhysics.SimulationRun.StochasticModelRecord
+GBGCloudPhysics.SimulationRun.DNSRecord
 GBGCloudPhysics.SimulationRun.simulate
 ```

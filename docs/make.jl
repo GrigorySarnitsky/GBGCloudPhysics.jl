@@ -33,7 +33,7 @@ const LIFTED = [GBGCloudPhysics.FieldDomain, GBGCloudPhysics.FieldObservables, G
                 GBGCloudPhysics.FieldPropagator, GBGCloudPhysics.Particles]
 const OWN = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysics.Processes, GBGCloudPhysics.Systems,
              GBGCloudPhysics.State, GBGCloudPhysics.Observables, GBGCloudPhysics.Cache, GBGCloudPhysics.Generator,
-             GBGCloudPhysics.Propagator, GBGCloudPhysics.ParcelModels, GBGCloudPhysics.StochasticModels,
+             GBGCloudPhysics.Propagator, GBGCloudPhysics.CloudDNS, GBGCloudPhysics.ParcelModels, GBGCloudPhysics.StochasticModels,
              GBGCloudPhysics.SimulationRun]
 const MODULES = vcat(OWN, LIFTED)
 
@@ -180,6 +180,7 @@ makedocs(
       "FieldGenerator"   => "api/FieldGenerator.md",
       "FieldPropagator"  => "api/FieldPropagator.md",
       "Particles"        => "api/Particles.md",
+      "CloudDNS"         => "api/CloudDNS.md",
       "ParcelModels"      => "api/ParcelModels.md",
       "StochasticModels" => "api/StochasticModels.md",
       "SimulationRun"    => "api/SimulationRun.md",

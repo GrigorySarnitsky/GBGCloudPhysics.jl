@@ -16,6 +16,7 @@ its supersaturation fluctuations ([`SupersaturationFluctuations`](@ref)).
 - [`GasPhase`](@ref) — the air: its supersaturation, its updraft and its turbulence.
 - [`CondensedPhase`](@ref) — a population of droplets or of ice particles.
 - [`SupersaturationFluctuations`](@ref) — the turbulent supersaturation fluctuations of the air: their spread and timescales.
+- [`ForcedTurbulence`](@ref) — the air's turbulence as a direct numerical simulation states it: sustained by forcing at a given kinetic energy.
 - [`PeriodicBox`](@ref) — the extent of the parcel, for a model that resolves space: a periodic box of given side lengths.
 - [`Process`](@ref) — supertype of the mass-exchange processes.
 - [`Condensation`](@ref) — the exchange of water between vapor and liquid.
@@ -27,7 +28,7 @@ module Systems
 using ..Processes: DiffusionalGrowth
 
 export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
-       SupersaturationFluctuations, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
+       SupersaturationFluctuations, ForcedTurbulence, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
 
 """
     ReferenceThermodynamicState(; p_0, T_0, s_w_0 = 0)
@@ -114,13 +115,71 @@ end
 in_precision(f::SupersaturationFluctuations, ::Type{T}) where {T} =
   SupersaturationFluctuations{T}(T(f.σ_s_w), T(f.τ_s_w), T(f.τ_ε_s_w))
 
+"""
+    ForcedTurbulence(; kinetic_energy, σ_s_w = 0, gain = 1)
+
+The turbulence of the air as a direct numerical simulation states it: a turbulent velocity field
+sustained by a forcing at the largest scales of the box, holding the turbulent kinetic energy
+``k = \\tfrac{1}{2}\\langle \\lvert \\boldsymbol{u}' \\rvert^2 \\rangle`` [m²/s²] at
+`kinetic_energy`, and — when `σ_s_w` is positive — a forcing of the supersaturation field holding
+the standard deviation of its fluctuations at ``\\sigma_{s_\\text{w}}``. Both forcings are the
+feedback controllers of the resolved flow ([`VarianceController`](@ref GBGCloudPhysics.FieldForcing.VarianceController)),
+with the dimensionless `gain` setting how fast each restores its target. Everything else about
+the fluctuations — their autocorrelation time, the dissipation of their variance — is an outcome
+of the simulation, measured from its record rather than stated.
+
+This is the representation a [`DNS`](@ref GBGCloudPhysics.CloudDNS.DNS) consumes. The Langevin
+models consume the other, [`SupersaturationFluctuations`](@ref), and each refuses the other's
+with the remedy named; the bridge from one to the other is measurement — a DNS record yields the
+fluctuation statistics a Langevin model starts from.
+
+The arguments are:
+- `kinetic_energy` — the turbulent kinetic energy ``k`` [m²/s²] the velocity forcing holds; positive and finite.
+- `σ_s_w` — the standard deviation of the supersaturation fluctuations held by the scalar forcing;
+  non-negative and finite, `0` (the default) for an unforced supersaturation field.
+- `gain` — the controllers' dimensionless gain; non-negative and finite.
+
+# Fields
+- `kinetic_energy`: ``k`` [m²/s²].
+- `σ_s_w`: the held standard deviation of the supersaturation fluctuations, or `0`.
+- `gain`: the controllers' gain.
+"""
+struct ForcedTurbulence{T}
+  kinetic_energy :: T
+  σ_s_w          :: T
+  gain           :: T
+end
+function ForcedTurbulence(; kinetic_energy, σ_s_w = 0, gain = 1)
+  isfinite(kinetic_energy) && kinetic_energy > 0 || throw(ArgumentError("`kinetic_energy` must be a positive, finite energy [m²/s²], got $kinetic_energy"))
+  isfinite(σ_s_w) && σ_s_w ≥ 0 || throw(ArgumentError("`σ_s_w` must be a non-negative, finite standard deviation, got $σ_s_w"))
+  isfinite(gain) && gain ≥ 0 || throw(ArgumentError("`gain` must be a non-negative, finite number, got $gain"))
+  return ForcedTurbulence(promote(float(kinetic_energy), float(σ_s_w), float(gain))...)
+end
+
 # The fluctuations a model that follows particles through turbulent air needs, or a refusal that
-# names the remedy: a scenario whose air states no turbulence cannot be run by such a model.
+# names the remedy: a scenario whose air states no turbulence — or states it as a forcing, which
+# fixes the fluctuations' statistics only through a simulation — cannot be run by such a model.
 function supersaturation_fluctuations(system)
   turbulence = system.phases.air.turbulence
   turbulence === nothing &&
     throw(ArgumentError("this model follows particles through turbulent air, and the air states no turbulence; " *
                         "give the GasPhase `turbulence = SupersaturationFluctuations(σ_s_w = …, τ_s_w = …)`"))
+  turbulence isa ForcedTurbulence &&
+    throw(ArgumentError("this model needs the statistics of the supersaturation fluctuations, and the air states its turbulence " *
+                        "as a forcing; give the GasPhase `turbulence = SupersaturationFluctuations(σ_s_w = …, τ_s_w = …)` — " *
+                        "measured from a DNS record with `SupersaturationFluctuations(record)`, or stated"))
+  return turbulence
+end
+
+# The forcing a DNS realizes the air's turbulence with: a `ForcedTurbulence`, or `nothing` for
+# still air; the fluctuation statistics of a Langevin model are refused, since a DNS cannot impose
+# an autocorrelation time.
+function forced_turbulence(system)
+  turbulence = system.phases.air.turbulence
+  turbulence isa SupersaturationFluctuations &&
+    throw(ArgumentError("a DNS realizes the air's turbulence through a forcing, and the air states it as the statistics " *
+                        "of the supersaturation fluctuations, which a DNS cannot impose; give the GasPhase " *
+                        "`turbulence = ForcedTurbulence(kinetic_energy = …, σ_s_w = …)`, or `nothing` for still air"))
   return turbulence
 end
 
@@ -158,8 +217,9 @@ The arguments are:
   be finite.
 - `u_vert` — the updraft velocity [m/s] forcing the supersaturation (default `0`, no updraft);
   must be finite.
-- `turbulence` — the [`SupersaturationFluctuations`](@ref) of the air, or `nothing` (the default)
-  for quiescent air, which only the parcel model can simulate.
+- `turbulence` — the air's turbulence: the [`SupersaturationFluctuations`](@ref) a Langevin
+  model consumes, the [`ForcedTurbulence`](@ref) a direct numerical simulation realizes, or
+  `nothing` (the default) for quiescent air, which the parcel model and a DNS of still air simulate.
 
 # Fields
 - `s_w`: the initial parcel-mean supersaturation over water.
@@ -174,8 +234,8 @@ end
 function GasPhase(; s_w = 0, u_vert = 0, turbulence = nothing)
   isfinite(s_w) || throw(ArgumentError("`s_w` must be finite, got $s_w"))
   isfinite(u_vert) || throw(ArgumentError("`u_vert` must be a finite velocity [m/s], got $u_vert"))
-  turbulence isa Union{Nothing, SupersaturationFluctuations} ||
-    throw(ArgumentError("`turbulence` must be a `SupersaturationFluctuations` or `nothing`, got $(typeof(turbulence))"))
+  turbulence isa Union{Nothing, SupersaturationFluctuations, ForcedTurbulence} ||
+    throw(ArgumentError("`turbulence` must be a `SupersaturationFluctuations`, a `ForcedTurbulence` or `nothing`, got $(typeof(turbulence))"))
   return GasPhase(promote(s_w, u_vert)..., turbulence)
 end
 

@@ -41,7 +41,7 @@ using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
 import ..Systems: simulate
 
 export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, deposit!, state_modified!, initial_state,
-       ParcelRecord, StochasticModelRecord, simulate
+       ParcelRecord, StochasticModelRecord, DNSRecord, simulate
 
 const LangevinModel = Union{StationaryLangevin, NonstationaryLangevin}
 
@@ -719,5 +719,9 @@ function _record!(record, criterion, sim, t_stop)
   end
   return record
 end
+
+# The DNS's run layer — its initial state, Simulation, advance!, record and simulate — in this
+# module, beside the 0-D models', since the Simulation container and the loop are one.
+include("dns/DNSRun.jl")
 
 end # module SimulationRun

@@ -12,6 +12,7 @@ GBGCloudPhysics.Systems.CloudSystem
 GBGCloudPhysics.Systems.initial_radii
 GBGCloudPhysics.Systems.SupersaturationFluctuations
 GBGCloudPhysics.Systems.PeriodicBox
+GBGCloudPhysics.Systems.ForcedTurbulence
 ```
 
 ## Phases

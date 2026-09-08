@@ -44,8 +44,9 @@ particles, the air stating the spread and the timescales of its turbulent supers
 fluctuations — the condensation and deposition processes that move water between them, and the
 reference pressure, temperature and supersaturation at which the thermodynamic coefficients are
 evaluated. The same scenario can then be simulated at any level of description: as a well-mixed
-parcel, in which every particle sees the same air and the turbulence goes unused, or with the
-turbulent supersaturation fluctuations followed along particle paths. In the one below the air
+parcel, in which every particle sees the same air and the turbulence goes unused, with the
+turbulent supersaturation fluctuations followed along particle paths, or with the turbulence
+itself resolved in a periodic box. In the one below the air
 starts saturated over water, so the ice grows at the droplets' expense, and
 `simulate(ParcelModel(), system)` runs it to glaciation — the instant the mean droplet radius
 reaches zero, which the run locates and stops on.
@@ -117,6 +118,34 @@ the droplets are growing at first and one in eight still is at 100 s: turbulent 
 them in locally supersaturated air. The parcel model, in which every droplet sees the same air, has
 no such fraction — it is what the stochastic model adds. Passing `GlaciationCriterion()` in place of
 a `do` block is that same first argument, ready made; `?run!` covers the rest.
+
+A direct numerical simulation resolves the turbulence itself. The cloud is then a periodic box, and
+its turbulence is stated as what the simulation sustains — the turbulent kinetic energy `k`, held
+by a forcing at the largest scales of the box — while the spread and the timescales of the
+supersaturation fluctuations, which the stochastic models assume, are outcomes: measured along
+empty tracers with `SupersaturationFluctuations(dns_record)`, and ready to feed a stochastic model
+of the same cloud. The grid is the run's: a `Domain` discretizes the scenario's box, and the
+particle numbers default to the physical ones, the concentrations times the box's volume. The run
+below is the reference case of the first paper, and on a laptop it is a long one — a 16³ grid on a
+2 cm box runs in seconds.
+
+```julia
+box  = PeriodicBox(0.512)                         # a 51.2 cm cube of turbulent air
+flow = ForcedTurbulence(kinetic_energy = 6.3e-3)  # k [m²/s²]; σ_s_w, τ_s_w are outcomes
+
+resolved = CloudSystem(
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0, turbulence = flow),
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
+  box      = box)
+
+domain = Domain(box; grid_points_per_axis = 192)  # 2.7 mm cells
+dns_record = simulate(DNS(), resolved; domain, N_tracers = 1000,
+                      t_stop = 100.0, dt_save = 1.0)
+dns_record.mean_s_w[end]                          # the mean supersaturation at 100 s
+SupersaturationFluctuations(dns_record)           # σ_s_w, τ_s_w along the tracers
+```
 
 ## Documentation
 

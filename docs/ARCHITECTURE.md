@@ -462,12 +462,22 @@ not thin glue:
   mixing model. The fluctuation variance is read from the ensemble, not integrated, to keep it
   non-negative. (The full *mapping closure* — a more elaborate model of turbulent scalar mixing in our
   notes — is a candidate future closure, not yet implemented.)
-- **`DNS` / `LES`** → a field + particle system on GBGPeriodicFields: the incompressible Navier–Stokes
-  equations for the turbulent velocity (using the projection that enforces incompressibility, spectral
-  derivatives, FFTs, a band-limited forcing to sustain turbulence, and a spectral cutoff for
-  de-aliasing), an advection–diffusion–reaction equation for the supersaturation field, and droplets/ice
-  carried as point sets. The exchange of vapor between particles and fields is the
-  interpolate/anterpolate pair of §11.
+- **`DNS`** (decision 42) → a field + particle system on GBGPeriodicFields: the incompressible
+  Navier–Stokes equations for the turbulent velocity (the Leray projection enforcing
+  incompressibility, spectral derivatives, FFTs, a band-limited forcing holding the kinetic energy
+  the scenario's `ForcedTurbulence` states, and the dealiasing of the `Domain`), the
+  advection–diffusion–reaction equation for the supersaturation field with the updraft drive on its
+  mean and the condensation sinks scattered from the particles, and every droplet and ice particle
+  followed as a Lagrangian point carrying a radius — grown by the same `growth_rate` as the other
+  rungs at the supersaturation interpolated to its position, on the field scheme's own Runge–Kutta
+  stages, so the two-way coupling is of the scheme's order. Its state is `DNSState` (the
+  `ResolvedFields` and the `CloudParticles`: one point set for droplets, ice and empty tracers, one
+  radius array), its generator `DNSGenerator` (the resolved flow's `ResolvedGenerator` beside the
+  cloud's `Conditions` and the coupling's working storage), its step the lifted low-storage
+  Runge–Kutta with the radii riding along. The exchange of vapor between particles and fields is
+  the interpolate/anterpolate pair of §11, with the conserved supersaturation combination of the
+  whole box (the mean-field invariant) holding exactly through it — the DNS's first oracle.
+- **`LES`** → unbuilt: the DNS's fields filtered, with a model for the subgrid fluctuations.
 
 The contract a Model needs from a System is small: the per-particle `growth_rate`, the thermodynamic
 coefficients, and the environmental forcing. Naming the models after the rungs keeps the abstraction
@@ -637,13 +647,14 @@ implemented:
    convergence study against $\tau_{s_\mathrm{w}}$ and $\tau_\mathrm{phase}$ can now set a new
    default — worth doing before the nonstationary closure's cost is optimised, since it multiplies
    every step. (The other loose end — the crossing located by bisection — closed with decision 26.)
-1. DNS on GBGPeriodicFields (when it lands): turbulent velocity + supersaturation field + Lagrangian
-   droplets/ice + two-way vapor exchange, lifting GBGIsotropicTurbulence's `Propagator` designs onto
-   this package's `State` / `Generator` / `Cache` carving. It brings the one structural object the
-   0-D rungs have no use for — a **`Domain`**: the discretized periodic box, carrying the grid, the
-   real–Fourier layout, the transform plans, the spectral multipliers, the dealias kernel and the
-   storage family, reusable and read-only, as `SimulationDomain` is in GBGIsotropicTurbulence.
-   Three things about it are settled in advance, because each is cheaper to decide now than during.
+1. DNS on GBGPeriodicFields — **landed, decision 42**: turbulent velocity + supersaturation field
+   + Lagrangian droplets/ice + two-way vapor exchange, GBGIsotropicTurbulence's solver lifted file
+   by file into `src/dns/` and the cloud's coupling written on it. It brought the one structural
+   object the 0-D rungs have no use for — the **`Domain`**: the discretized periodic box, carrying
+   the grid, the real–Fourier layout, the transform plans, the spectral multipliers, the dealias
+   kernel and the storage family, reusable and read-only, as `SimulationDomain` is in
+   GBGIsotropicTurbulence. Three things about it were settled in advance, and held; what remains
+   open is listed at the end of this item.
 
    **The grid is the run's; the box is the scenario's.** Two DNS runs of one scenario at different
    resolutions are the same physics at different accuracy, so the grid, the transform plans, the
@@ -712,6 +723,20 @@ implemented:
    and the field machinery is GBGPeriodicFields'. An additive stochastic forcing remains the one
    that would genuinely inject into modes the dealias mask holds empty, so the existing
    inert-band warning must be kept in front of it.
+
+   **Still open after decision 42.** (a) The forcing band is the |κ|-annulus in units of the
+   shortest side's fundamental, every lattice mode inside it forced — the isotropic sub-lattice of
+   Chouippe & Uhlmann needs a lattice-indicator kernel GBGPeriodicFields does not have; on a cube
+   the two coincide. (b) The lifted docstrings keep GBGIsotropicTurbulence's dialect; the
+   vocabulary lint is applied to this package's own modules, and their sweep is pending. (c) The
+   GPU lane is untested from this package (the domain takes an `array_type`; the field library's
+   CUDA and ROCm lanes exist); the reference case of the first paper (192³, 138 s) is a GPU job.
+   (d) A spin-up: the velocity is seeded at the stated kinetic energy and the particles are present
+   from the start; a run in developed turbulence adopts a velocity field through `velocity`
+   (`Simulation(DNS(), …; velocity)`), from a run of a particle-free scenario. (e) The
+   variance-dissipation time $\tau_{\varepsilon_{s_\mathrm{w}}}$ is not measured from a record.
+   (f) Checkpointing (the HDF5 pairs) and the phase-shift and Hou–Li dealiasing on the DNS step,
+   which takes the two low-storage schemes only.
 2. The two-field air representation — vapor mixing ratio $q_\mathrm{v}$ and temperature $T$ — making
    latent-heat feedback explicit.
 3. Ice **habit** (crystal shape): capacitance-based growth and shape evolution.
@@ -1830,7 +1855,52 @@ the fixed phases become first-class (§5).
     and mean conservation, the tracers' exactness, order, wrapping and allocation — and the
     cuboid's own: refusal of an anisotropic cell, the isotropic retained band, a forced cuboid
     run. The lifted docstrings keep IT's dialect for now; the vocabulary lint is applied to this
-    package's own modules and the sweep is the documentation stage of this plan. (§4, §12)
+    package's own modules and the sweep is the documentation stage of this plan.
+
+    **Stages 2–6 — the cloud on the resolved flow** (`src/dns/CloudDNS.jl`, `src/dns/DNSRun.jl`).
+    *The scenario* gained two things by decision 40's rule: `PeriodicBox` (the parcel's extent, a
+    property of the cloud — §5, §12) and a second representation of the air's turbulence,
+    `ForcedTurbulence(; kinetic_energy, σ_s_w = 0, gain = 1)` — what a DNS sustains: the kinetic
+    energy held by `VarianceController` on the lowest shells, and, when $\sigma_{s_\mathrm{w}}$ is
+    stated, the supersaturation variance held likewise (the paper's "forced $\sigma$" runs). A DNS
+    refuses `SupersaturationFluctuations` (it cannot impose an autocorrelation time) and a Langevin
+    model refuses `ForcedTurbulence`, each naming the remedy; `nothing` is still air, which the DNS
+    simulates with a zero velocity and no forcing. The bridge is measurement:
+    `SupersaturationFluctuations(record::DNSRecord)` gives $\sigma_{s_\mathrm{w}}$ from the
+    field's variance and $\tau_{s_\mathrm{w}}$ from the Lagrangian autocorrelation along the empty
+    tracers, integrated to its first zero crossing — the paper's own workflow, in one line.
+    *The particles* are one set: droplets, ice and empty tracers share one `Tracers` (one point set,
+    one interpolation scheme, one advection) and one radius array, indexed by population, each
+    computational particle carrying a multiplicity $n V / M$ so that a subsample depletes the
+    supersaturation as the whole population would; the numbers default to the physical $n V$.
+    *The step* is the lifted low-storage Runge–Kutta with the radii riding its stages: at every
+    stage the supersaturation is interpolated to the particles, each radius takes its growth
+    (`dr²dt`, the one growth kernel, landing on zero), and the condensation
+    $-A_2 (4/3)\pi (\rho_\phi/\rho_0) \cdot \mathrm{multiplicity} \cdot \mathrm{d}r^3/\mathrm{d}t / V_\mathrm{cell}$
+    is scattered (`anterpolate!`, the adjoint of the gather, weights summing to one) with the
+    uniform updraft drive $A_1 g u_\mathrm{vert}$, transformed, dealiased and added to the
+    scalar's right-hand side at that stage — in-stage coupling, the alternative (pushed after the
+    step) being first order, which IT measured and rejected for its scalar. The positions move
+    after the step on the two endpoint velocities, as IT's tracers do. *The run* is this package's
+    `Simulation`: `state` a `DNSState`, `generator` a `DNSGenerator` holding the domain, `buffers`
+    a `DNSBuffers`, `controller` the advective-CFL step (bounded also by the longest mode's
+    diffusive time and by the fastest growth: no squared radius changes by more than half in a
+    step), `rng`; `advance!` steps, deposits the fields, advects, deposits the velocity at the
+    particles; `initial_state(DNS(), system; domain, …)` lowers the scenario (velocity seeded at
+    the stated $k$ or adopted, supersaturation uniform at the air's `s_w` with fluctuations of the
+    stated spread, particles uniform in the box at the radii the populations give); `DNSRecord`
+    stores a snapshot at every multiple of `dt_save` the adaptive step crosses (the field means,
+    the mean cubed radii, $k$, $\varepsilon$, the supersaturation variance, the supersaturation at
+    the tracers, and optionally every particle's radius); `GlaciationCriterion` works unchanged.
+    *The oracles* (`test/dns.jl`): the conserved supersaturation combination of the whole box holds
+    to $10^{-7}$ through the coupling (the scatter's weights sum to one and the mean sink is exactly
+    the mean-field one; the residual is the $r^2$-versus-$r^3$ nonlinearity across a stage); in
+    still uniform air the DNS reduces to the parcel model (droplet radius to $10^{-4}$, the ice's
+    within a few percent while the field is inhomogeneous around the few ice particles); a forced
+    run holds $k$ to 5 % and $\sigma_{s_\mathrm{w}}$ to 10 % and yields measured statistics of the
+    right magnitude, which then drive a stationary Langevin run of the same cloud; a subsample's
+    multiplicity, the updraft drive, the landing on zero and glaciation, a cuboid, `Float32`, and
+    every refusal. Suite 531/531; the parcel is untouched (297 steps, 0.053 ms). (§5, §9, §12)
 
 ## 14. References
 

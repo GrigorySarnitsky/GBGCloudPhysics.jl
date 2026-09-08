@@ -47,8 +47,9 @@ particles, the air stating the spread and the timescales of its turbulent supers
 fluctuations — the condensation and deposition processes that move water between them, and the
 reference pressure, temperature and supersaturation at which the thermodynamic coefficients are
 evaluated. The same scenario can then be simulated at any level of description: as a well-mixed
-parcel, in which every particle sees the same air and the turbulence goes unused, or with the
-turbulent supersaturation fluctuations followed along particle paths. In the one below the air
+parcel, in which every particle sees the same air and the turbulence goes unused, with the
+turbulent supersaturation fluctuations followed along particle paths, or with the turbulence
+itself resolved in a periodic box. In the one below the air
 starts saturated over water, so the ice grows at the droplets' expense, and
 `simulate(ParcelModel(), system)` runs it to glaciation — the instant the mean droplet radius
 reaches zero, which the run locates and stops on.
@@ -121,6 +122,34 @@ them in locally supersaturated air. The parcel model, in which every droplet see
 no such fraction — it is what the stochastic model adds. Passing `GlaciationCriterion()` in place of
 a `do` block is that same first argument, ready made; `?run!` covers the rest.
 
+A direct numerical simulation resolves the turbulence itself. The cloud is then a periodic box, and
+its turbulence is stated as what the simulation sustains — the turbulent kinetic energy `k`, held
+by a forcing at the largest scales of the box — while the spread and the timescales of the
+supersaturation fluctuations, which the stochastic models assume, are outcomes: measured along
+empty tracers with `SupersaturationFluctuations(dns_record)`, and ready to feed a stochastic model
+of the same cloud. The grid is the run's: a `Domain` discretizes the scenario's box, and the
+particle numbers default to the physical ones, the concentrations times the box's volume. The run
+below is the reference case of the first paper, and on a laptop it is a long one — a 16³ grid on a
+2 cm box runs in seconds.
+
+```julia
+box  = PeriodicBox(0.512)                         # a 51.2 cm cube of turbulent air
+flow = ForcedTurbulence(kinetic_energy = 6.3e-3)  # k [m²/s²]; σ_s_w, τ_s_w are outcomes
+
+resolved = CloudSystem(
+  reference_thermodynamic_state = reference,      # the base state
+  air      = GasPhase(s_w = 0.0, turbulence = flow),
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
+  box      = box)
+
+domain = Domain(box; grid_points_per_axis = 192)  # 2.7 mm cells
+dns_record = simulate(DNS(), resolved; domain, N_tracers = 1000,
+                      t_stop = 100.0, dt_save = 1.0)
+dns_record.mean_s_w[end]                          # the mean supersaturation at 100 s
+SupersaturationFluctuations(dns_record)           # σ_s_w, τ_s_w along the tracers
+```
+
 ## Main components
 
 Listed in order of dependence — each module uses the ones before it. The example above ran the other
@@ -139,8 +168,9 @@ way round, from the scenario to the model to the run, so the names it used appea
 - [`Systems`](api/Systems.md): the scenario, independent of how it is afterwards simulated — the
   `CloudSystem`, built from a `ReferenceThermodynamicState`, the vapor-carrying `GasPhase`, the
   droplet and ice `CondensedPhase` populations — each with a single radius or its radii one per
-  particle — and the `Condensation` and `Deposition` processes that move water between them, the
-  air carrying the `SupersaturationFluctuations` of turbulence; and `simulate`.
+  particle — the `Condensation` and `Deposition` processes that move water between them, the air
+  carrying its turbulence as `SupersaturationFluctuations` or as `ForcedTurbulence`, and the
+  `PeriodicBox` a simulation that resolves space needs; and `simulate`.
 - [`State`](api/State.md): the variables a model integrates — the parcel's two mean radii
   (`ParcelState`), or a sampled ensemble (`StochasticModelState`) of `PhaseSamples`, each particle's
   radius and the supersaturation fluctuation it sees, and `TracerSamples` for particles carrying no
@@ -177,13 +207,18 @@ way round, from the scenario to the model to the run, so the names it used appea
   supersaturation fluctuations to that picture by following an ensemble of Lagrangian particles, each
   carrying the fluctuation it sees along its own trajectory — `StationaryLangevin`, with the
   variance of those fluctuations held fixed, and `NonstationaryLangevin`, with the variance evolving
-  with the phase change. Direct numerical simulation and large-eddy simulation are to come.
+  with the phase change.
+- [`CloudDNS`](api/CloudDNS.md): `DNS`, the direct numerical simulation — the resolved velocity
+  and supersaturation fields with every droplet and ice particle followed through them
+  (`CloudParticles`, `DNSState`), growing on the supersaturation interpolated to its position and
+  returning its condensation to the field (`DNSGenerator`); the radii ride the field scheme's
+  stages. Large-eddy simulation is to come.
 - [`SimulationRun`](api/SimulationRun.md): running a model — `initial_state`, each model's starting
   state built from a `CloudSystem`; `Simulation`, which assembles a run and takes its numerical
   settings — the precision, tolerances, the step, the numbers of sampled particles; `advance!` and
   `run!`, the time loop and its callback;
   `GlaciationCriterion`, the ready-made stopping rule; `current_time` and `current_step`; the records
-  `ParcelRecord` and `StochasticModelRecord`, a run's time series and its interpolant; and `simulate`,
+  `ParcelRecord`, `StochasticModelRecord` and `DNSRecord`, a run's time series and its interpolant; and `simulate`,
   the shorthand for all of it.
 
 ## Documentation structure
@@ -216,6 +251,7 @@ Pages = [
   "api/FieldGenerator.md",
   "api/FieldPropagator.md",
   "api/Particles.md",
+  "api/CloudDNS.md",
   "api/ParcelModels.md",
   "api/StochasticModels.md",
   "api/SimulationRun.md"]

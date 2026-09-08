@@ -30,6 +30,7 @@ Pages = [
   "api/FieldGenerator.md",
   "api/FieldPropagator.md",
   "api/Particles.md",
+  "api/CloudDNS.md",
   "api/ParcelModels.md",
   "api/StochasticModels.md",
   "api/SimulationRun.md",

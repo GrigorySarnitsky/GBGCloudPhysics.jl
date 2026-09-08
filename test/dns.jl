@@ -1,0 +1,178 @@
+# Standalone: `julia --project=. -e 'include("test/dns.jl")'` runs this file alone; the suite includes it.
+module TestDNS
+
+using GBGCloudPhysics
+using GBGCloudPhysics.Observables: mean_s_w_from_cubed_radii
+using GBGPeriodicFields: point_values, point_positions, npoints
+using Random
+using Statistics
+using Test
+
+# The DNS model (decision 42, stages 2–6): the supersaturation field with the condensation sinks
+# scattered from the particles and the updraft drive, the radii riding the field scheme's stages,
+# the two-way coupling, and the run layer with its record. The oracles: the conserved
+# supersaturation combination of the whole box (the scatter is the adjoint of the gather with the
+# same weights, and the mean sink is exactly the mean-field one); the reduction to the parcel model
+# in still, uniform air; a forced run holding its kinetic energy and fluctuation spread, and the
+# statistics measured from its record; the refusals of every mismatched representation.
+
+const reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+const box = PeriodicBox(0.02)                    # 2 cm: 160 droplets at 20 cm⁻³, ice sampled explicitly
+const domain = Domain(box; grid_points_per_axis = 16)
+
+scenario(; s_w = 0.0, r_w = 5e-6, turbulence = nothing, n_w = 20e6, u_vert = 0.0) = CloudSystem(
+  reference_thermodynamic_state = reference,
+  air      = GasPhase(; s_w, u_vert, turbulence),
+  droplets = CondensedPhase(n = n_w, r = r_w),
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6),
+  box      = box)
+
+# The mean supersaturation the invariant predicts from the recorded mean cubed radii.
+reconstructed(record, k) = mean_s_w_from_cubed_radii(record.mean_r_w_cubed[k], record.mean_r_i_cubed[k], record.t[k],
+                                                     record.generator.conditions, record.generator.s_w_inv)
+
+@testset "DNS" begin
+  @testset "still, uniform air: the invariant holds and the run reduces to the parcel" begin
+    still = scenario()
+    Random.seed!(1)
+    record = simulate(DNS(), still; domain, N_i = 4, t_stop = 2.0, dt_save = 0.5)
+    @test length(record.t) == 5 && record.t[end] == 2.0 && record.t[1] == 0.0
+    @test all(isfinite, record.mean_s_w) && all(record.mean_s_w[2:end] .< 0)   # the ice takes the vapor
+    @test record.mean_r_i_cubed[end] > record.mean_r_i_cubed[1]               # and grows
+    @test record.mean_r_w_cubed[end] < record.mean_r_w_cubed[1]               # at the droplets' expense
+    @test all(record.kinetic_energy .== 0)                                    # still air stays still
+    for k in eachindex(record.t)                                              # the box conserves the invariant
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-7
+    end
+    parcel = simulate(ParcelModel(), still; stop = nothing, t_stop = 2.0)
+    for t in (0.5, 1.0, 2.0)
+      @test cbrt(record(t).mean_r_w_cubed) ≈ parcel(t).r_w rtol = 1e-4
+      @test cbrt(record(t).mean_r_i_cubed) ≈ parcel(t).r_i rtol = 0.05
+      @test record(t).mean_s_w ≈ parcel(t).mean_s_w rtol = 0.1
+    end
+    @test record(1.0).mean_s_i ≈ mean_s_i(record(1.0).mean_s_w, record.generator.conditions)
+    @test_throws ArgumentError record(3.0)                                    # outside the record
+    @test all(isempty, record.s_w_tracers) && isempty(record.r_w)             # no tracers, no particle columns
+
+    # The physical particle numbers: n·V droplets, and the multiplicity is one.
+    sim = Simulation(DNS(), still; domain, N_i = 4)
+    cp = sim.state.particles
+    @test length(cp.droplets) == round(Int, 20e6 * 0.02^3) && length(cp.ice) == 4 && isempty(cp.empty)
+    @test cp.multiplicity_w ≈ 1 && cp.multiplicity_i ≈ 0.1e6 * 0.02^3 / 4
+    @test all(point_values(cp.radii)[cp.droplets] .== 5e-6) && all(point_values(cp.radii)[cp.ice] .== 1e-6)
+    @test all(0 .<= point_positions(cp.tracers.positions) .< 0.02)
+  end
+
+  @testset "a subsample carries its multiplicity, and the invariant still holds" begin
+    still = scenario()
+    Random.seed!(2)
+    record = simulate(DNS(), still; domain, N_w = 40, N_i = 4, t_stop = 1.0, dt_save = 0.5, particles = true)
+    @test record.generator.s_w_inv ≈ simulate(DNS(), still; domain, N_i = 4, t_stop = 0.01, dt_save = 0.01).generator.s_w_inv rtol = 1e-12
+    for k in eachindex(record.t)
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-7
+    end
+    @test length(record.r_w[end]) == 40 && length(record.r_i[end]) == 4
+    @test all(record.r_w[end] .< 5e-6) && all(record.r_i[end] .> 1e-6)
+    @test length(record.s_w_w[end]) == 40
+  end
+
+  @testset "the updraft drives the mean; the growth law's landing on zero and glaciation" begin
+    rising = scenario(; u_vert = 1.0)
+    Random.seed!(3)
+    record = simulate(DNS(), rising; domain, N_i = 4, t_stop = 0.5, dt_save = 0.25)
+    @test record.mean_s_w[end] > 0                                            # the parcel rises into supersaturation
+    for k in eachindex(record.t)
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-7          # the drive rides the invariant
+    end
+    dry = scenario(; s_w = -0.2, r_w = 0.3e-6)                                # tiny droplets in dry air evaporate
+    Random.seed!(4)
+    sim = Simulation(DNS(), dry; domain, N_i = 4)
+    run!(GlaciationCriterion(; t_max = 20.0), sim)
+    r = point_values(sim.state.particles.radii)
+    @test all(==(0), r[sim.state.particles.droplets])                          # landed on zero exactly
+    @test all(r[sim.state.particles.ice] .> 0) && current_time(sim) < 20.0
+  end
+
+  @testset "forced turbulence: the targets are held, the fluctuations are measured" begin
+    turbulent = scenario(; turbulence = ForcedTurbulence(kinetic_energy = 4e-3, σ_s_w = 0.02))
+    Random.seed!(5)
+    sim = Simulation(DNS(), turbulent; domain, N_i = 4, N_tracers = 200)
+    @test length(sim.state.particles.empty) == 200
+    @test sim.dt > 0 && isfinite(sim.dt)
+    record = DNSRecord(sim; t_stop = 3.0, dt_save = 0.1)
+    run!(record, sim; t_stop = 3.0)
+    @test current_time(sim) == 3.0 && length(record.t) == 31
+    @test all(isfinite, record.kinetic_energy) && all(isfinite, record.dissipation) && all(record.dissipation .> 0)
+    @test all(≈(4e-3; rtol = 0.05), record.kinetic_energy[10:end])           # held by the controller
+    @test all(≈(0.02; rtol = 0.1), sqrt.(record.s_w_variance[10:end]))        # and the fluctuations' spread
+    @test all(length(v) == 200 for v in record.s_w_tracers)
+    @test all(v -> all(isfinite, v), record.s_w_tracers)
+    for k in eachindex(record.t)                                              # the invariant survives forcing of the fluctuations (its band excludes the mean)
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-6
+    end
+    fluctuations = SupersaturationFluctuations(record; t_start = 1.0)
+    @test fluctuations.σ_s_w ≈ 0.02 rtol = 0.1
+    @test 0.02 < fluctuations.τ_s_w < 2.0                                     # an autocorrelation time of the order of L/u'
+    @test fluctuations.τ_ε_s_w == Inf
+    # The measured statistics feed a Langevin model of the same cloud (the bridge of decision 40).
+    langevin = CloudSystem(reference_thermodynamic_state = reference, air = GasPhase(s_w = 0.0, turbulence = fluctuations),
+                           droplets = turbulent.phases.droplets, ice = turbulent.phases.ice)
+    Random.seed!(6)
+    slm = simulate(StationaryLangevin(), langevin; N_w = 100, N_i = 100, t_stop = 1.0, dt = 0.01, dt_save = 0.5)
+    @test slm isa StochasticModelRecord
+    # The velocity at the particles and the supersaturation they see are readable between steps.
+    @test all(isfinite, velocity_at_particles(sim.cache))
+    @test length(supersaturation_at_particles(sim.generator)) == npoints(sim.state.particles.tracers.positions)
+    @test string(record) == "DNSRecord: 31 snapshots from t = 0.0 to 3.0 s"
+    # A run continues after an announced change of state.
+    steps = current_step(sim)
+    state_modified!(sim)
+    advance!(sim)
+    @test current_step(sim) == steps + 1 && current_time(sim) > 3.0
+  end
+
+  @testset "the representations refuse each other, and the box is checked" begin
+    still = scenario()
+    statistics = scenario(; turbulence = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0))
+    forced = scenario(; turbulence = ForcedTurbulence(kinetic_energy = 4e-3))
+    @test_throws ArgumentError Simulation(DNS(), statistics; domain)          # a DNS cannot impose τ
+    @test_throws ArgumentError Simulation(StationaryLangevin(), forced; N_w = 4, N_i = 4, dt = 0.05)   # the SLM needs the statistics
+    noboxed = CloudSystem(reference_thermodynamic_state = reference, air = GasPhase(),
+                          droplets = still.phases.droplets, ice = still.phases.ice)
+    @test_throws ArgumentError Simulation(DNS(), noboxed; domain)              # no extent stated
+    other = Domain(PeriodicBox(0.04); grid_points_per_axis = 16)
+    @test_throws ArgumentError Simulation(DNS(), still; domain = other)       # the domain's box is not the scenario's
+    @test_throws ArgumentError Simulation(DNS(), still; domain, precision = Float32)
+    @test_throws ArgumentError Simulation(DNS(), still; domain, scheme = IFHeun())
+    @test_throws ArgumentError Simulation(DNS(), still; domain, cfl = 0.0)
+    @test_throws ArgumentError Simulation(DNS(), still; domain, N_w = 0)
+    @test_throws ArgumentError ForcedTurbulence(kinetic_energy = 0.0)
+    @test_throws ArgumentError ForcedTurbulence(kinetic_energy = 1.0, σ_s_w = -0.1)
+    @test_throws ArgumentError GasPhase(turbulence = 1.0)
+    @test_throws ArgumentError CloudSystem(reference_thermodynamic_state = reference, droplets = still.phases.droplets,
+                                           ice = still.phases.ice, box = 0.02)
+    # The parcel and the Langevin models ignore the box.
+    @test simulate(ParcelModel(), still).t[end] > 0
+  end
+
+  @testset "the run on a cuboid, and in Float32" begin
+    tall_box = PeriodicBox(0.02, 0.02, 0.04)
+    tall = Domain(tall_box; grid_points_per_axis = (16, 16, 32))
+    system = CloudSystem(reference_thermodynamic_state = reference,
+                         air = GasPhase(turbulence = ForcedTurbulence(kinetic_energy = 4e-3)),
+                         droplets = CondensedPhase(n = 20e6, r = 5e-6), ice = CondensedPhase(n = 0.1e6, r = 1e-6), box = tall_box)
+    Random.seed!(7)
+    record = simulate(DNS(), system; domain = tall, N_i = 4, N_tracers = 20, t_stop = 0.2, dt_save = 0.1)
+    @test all(isfinite, record.mean_s_w) && all(isfinite, record.kinetic_energy)
+    for k in eachindex(record.t)
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-6
+    end
+    d32 = Domain(box; grid_points_per_axis = 16, precision = Float32)
+    Random.seed!(8)
+    r32 = simulate(DNS(), scenario(); domain = d32, N_i = 4, t_stop = 0.1, dt_save = 0.05)
+    @test eltype(r32.mean_s_w) === Float32 && eltype(r32.mean_r_w_cubed) === Float32
+    @test all(isfinite, r32.mean_s_w)
+  end
+end
+
+end # module TestDNS
