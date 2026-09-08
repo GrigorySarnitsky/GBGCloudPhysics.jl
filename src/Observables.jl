@@ -14,7 +14,7 @@ conditions.
 """
 module Observables
 
-using ..State: ParcelState, EnsembleState
+using ..State: ParcelState, StochasticModelState
 
 export mean_cubed_radius, mean_s_w, mean_s_i, mean_s_w_from_cubed_radii
 
@@ -49,14 +49,14 @@ initial supersaturation and the initial radii, and passed in here as `s_w_inv`. 
 to be advanced in time; the mean supersaturation follows from them at any instant.
 
 The arguments are:
-- `state` — a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState), supplying the mean cubed radii.
+- `state` — a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState), supplying the mean cubed radii.
 - `t` — the time [s], converted here to the element type of the conditions.
 - `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): thermodynamic coefficients, densities and number concentrations.
 - `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}`` fixed by the run's initial state.
 """
 mean_s_w(state::ParcelState, t, p, s_w_inv) =
   mean_s_w_from_cubed_radii(mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i), t, p, s_w_inv)
-mean_s_w(state::EnsembleState, t, p, s_w_inv) =
+mean_s_w(state::StochasticModelState, t, p, s_w_inv) =
   mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r), t, p, s_w_inv)
 
 """

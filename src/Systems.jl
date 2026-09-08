@@ -254,9 +254,9 @@ system = CloudSystem(
   droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
   ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
-parcel = simulate(ParcelModel(), system)
-parcel.t[end]                                     # the glaciation time [s]
-parcel.r_i[end]                                   # the ice radius there [m]
+parcel_record = simulate(ParcelModel(), system)
+parcel_record.t[end]                                     # the glaciation time [s]
+parcel_record.r_i[end]                                   # the ice radius there [m]
 ```
 """
 struct CloudSystem{T, P, R}

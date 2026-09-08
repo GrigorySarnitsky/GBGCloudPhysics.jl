@@ -211,13 +211,13 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Thermodynamics`** | Physical constants, thermodynamic relations, and the reference-state coefficients — a small set of constants (the $A$-parameters $A_1,\dots,A_4$, including the growth coefficient $A_3$ above) obtained by linearizing the governing equations about the reference state. |
 | **`Processes`** (constitutive) | The representation-independent physical laws, as composable types — diffusional growth plus optional curvature/solute/kinetic corrections; later sedimentation, collisions. Pure, broadcastable rate functions. |
 | **`Systems`** | The declarative physical scenario: the phases and the processes that exchange water between them, the reference state, the environment. Representation-independent — what the user specifies. |
-| **`State`** | The evolving state a rung advances, as a bare record with every operation external: `ParcelState` (the parcel means) and `EnsembleState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). |
+| **`State`** | The evolving state a rung advances, as a bare struct with every operation external: `ParcelState` (the parcel means) and `StochasticModelState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). |
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). |
-| **`Cache`** | The observables cache of a run (`EnsembleCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
+| **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable record: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
 | **`ParcelModels`, `StatisticalModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS and LES rungs are unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
-| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecorder` / `EnsembleRecorder` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). |
+| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `StochasticModelRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). |
 
 Cross-module access is through explicit `using ..Module: name` lists.
 
@@ -414,7 +414,7 @@ frame of its own — and flows from there: `thermodynamic_parameters` returns it
 of its arguments, the compiled `conditions` and the turbulence parameters are converted to it, the
 ensemble is sampled in it, the ROS34PW1a tableau is converted to it in the step, the run's clock
 (`Float64`) meets a state quantity at exactly one point (the forcing term of the reconstruction,
-cast there), and the recorders, solutions and interpolants are parametric in it. State containers
+cast there), and the records and their interpolants are parametric in it. State containers
 match the GBGPeriodicFields field / `PointValues` types, which are likewise `T`-parametric. Two rules
 the code follows because `Float64` literals and `Int * π` promote silently: multiply `π` onto a
 value of the conditions' type, never onto an integer; and never hold a state quantity in a
@@ -438,7 +438,7 @@ not thin glue:
   stiff. The implicit scheme below is kept for the stiffness the Kelvin term brings near activation,
   which is physical and survives any change of variable (decision 22).
 - **`StationaryLangevin` / `NonstationaryLangevin`** → an ensemble of stochastic differential
-  equations, one particle each (the `EnsembleState`, §8). The supersaturation fluctuation $s_\mathrm{w}'$ along each particle's path follows a
+  equations, one particle each (the `StochasticModelState`, §8). The supersaturation fluctuation $s_\mathrm{w}'$ along each particle's path follows a
   **Langevin (Ornstein–Uhlenbeck) equation** — relaxation toward the mean plus white-noise forcing — with
   a constant fluctuation variance in the SLM and an extra dissipation timescale $\tau_\varepsilon$ (how
   fast fluctuations decay) in the nSLM. The **conditional condensation rate**
@@ -528,10 +528,10 @@ proceeds in three stages, and the three are three modules' business, not one fun
    a target (and `t_stop` lands the run on it exactly), a step budget compares `current_step`,
    glaciation is the packaged `GlaciationCriterion`, the *same* criterion on every rung, read off
    each rung's own state (the parcel's mean droplet, or every sampled droplet, at zero). The
-   packaged recorders — `ParcelRecorder`, `EnsembleRecorder` — are recording observations that
+   packaged records — `ParcelRecord`, `StochasticModelRecord` — are recording observations that
    afterwards *are* the result: the series, and callable at a time for the interpolated state
    (there is no solution object; the 0-D rungs' `simulate` is one line of sugar handing the
-   recorder back). The *same* observation — mean radius, the
+   record back). The *same* observation — mean radius, the
    **glaciation time** $\tau_\mathrm{gl}$ (when the parcel finishes freezing), and later the
    turbulent energy spectrum, the mean supersaturation at a given distance from an ice particle,
    the radial distribution function — runs on every rung, so cross-model outputs are directly
@@ -786,7 +786,7 @@ the fixed phases become first-class (§5).
 15. **Re-carve the numerics on GBGIsotropicTurbulence's pattern and retire the SciML solvers.** *(2026-09)* The
     sibling package GBGIsotropicTurbulence (IT) — thin fixed physics over rich, interchangeable numerics,
     the inverse of this package's rich physics over a thin numerical core — carries a numerics discipline
-    worth having here too: the Mori–Zwanzig roles **State** (a bare record, every operation external),
+    worth having here too: the Mori–Zwanzig roles **State** (a bare struct, every operation external),
     **Generator** (the right-hand side reified with its conditions and scratch behind a fixed verb
     protocol, so a scheme can only consume the physics), **Observables** (pure functions of the state)
     and **Propagator** (stateless scheme tags; per-scheme registers allocated exactly, with no abstract
@@ -903,7 +903,7 @@ the fixed phases become first-class (§5).
     difference under corrections — a W-method keeps its order with an inexact Jacobian. The parcel
     gets a `ParcelCache` (means, growth rates — the FSAL first stage and the interpolation
     derivatives — and the Jacobian, all deposited at the close) and a pure `step` on its immutable
-    two-number record, the run loop advancing the epoch on acceptance so a rejected step leaves the
+    two-number struct, the run loop advancing the epoch on acceptance so a rejected step leaves the
     cache current at $t_n$. A cutoff crossing is located by bisecting the crossing step (a few dozen
     $2\times2$ solves once per crossing); `stop_condition = :glaciation` stops there, `:t_max` lands
     and continues with the phase's growth frozen; both are bounded by `t_max`. Measured: glaciation
@@ -1129,7 +1129,7 @@ the fixed phases become first-class (§5).
 
     **The change.** `Cache` is included before `Generator` and names nothing of it — the include
     order itself now makes a cache that computes unwritable, and a test pins it. `ParcelCache(state)`
-    and `EnsembleCache(state; closure)` allocate every slot at "never deposited"; `closure` is a
+    and `StochasticModelCache(state; closure)` allocate every slot at "never deposited"; `closure` is a
     prototype value that types the closure slot (`empty_closure(generator, state)` builds an empty
     estimate of exactly the type `estimate_closure` returns — unit boxes, zero tables, computed from
     nothing). Producers fill slots through unexported stampers — `take_growth!` / `deposit_growth!`,
@@ -1139,7 +1139,7 @@ the fixed phases become first-class (§5).
     of everything deposited (the means through `Observables`, the rates, the Jacobian, the closure,
     the sink). It needs no scheme scratch here, so it sits one module below IT's home for it, with
     the same rationale: with the producer, never in the store. `Simulation` makes the seeding
-    deposit (`deposit!(EnsembleCache(state; closure = empty_closure(…)), state, generator, 0.0)`); a
+    deposit (`deposit!(StochasticModelCache(state; closure = empty_closure(…)), state, generator, 0.0)`); a
     read before it throws "never deposited", which is now a state a cache can actually be in. The
     shared generics `growth_rates` / `growth_jacobian` — one name reading the deposited value off a
     cache or evaluating it on a state through a generator — are homed in `Cache`, the lower module,
@@ -1249,8 +1249,8 @@ the fixed phases become first-class (§5).
     to it and `LangevinGenerator` the turbulence parameters; the ensemble is sampled with
     `randn(rng, T, N)`; the step converts the tableau to `T` (`_tableau(T)`, the identity for
     `Float64`); the clock — `Float64` on every rung, as IT keeps time — meets a state quantity at
-    exactly one point, the forcing term of the reconstruction, and is cast there; `ParcelRecorder`,
-    `EnsembleRecorder`, `ParcelSolution` and both Langevin solutions are parametric in `T`, their `t`
+    exactly one point, the forcing term of the reconstruction, and is cast there; `ParcelRecord`,
+    `StochasticModelRecord`, `ParcelSolution` and both Langevin solutions are parametric in `T`, their `t`
     series `Float64`, their interpolants formed in `T`. Three prefactors of the form `2π · …` /
     `4π · …` were `Float64` before meeting anything (`Int * π` promotes) — the linear closure's was
     the one that broke a `Float32` run outright, returning `LinearConditionalRates{Float64}` into a
@@ -1299,7 +1299,7 @@ the fixed phases become first-class (§5).
     loop, and a hand-run `advance!` at the budget still refuses. `GlaciationCriterion` **warns**
     when it gives up at `t_max` with droplets still present, as IT's `StationarityCriterion` does at
     its cap. A hand-fixed `dt` on the parcel takes the step as given and touches no controller memory
-    (`step_factor!` used to run anyway). `EnsembleRecorder` records the clock as it ran, not a nominal
+    (`step_factor!` used to run anyway). `StochasticModelRecord` records the clock as it ran, not a nominal
     $j \cdot \Delta t_\mathrm{save}$ — the stored `t` is now the instant the stored mean was
     reconstructed at. Two run-level forms IT has and CP lacked: `deposit!(sim)` and
     `state_modified!(sim)`, the latter re-depositing and, on the parcel, forgetting the controller's
@@ -1435,7 +1435,7 @@ the fixed phases become first-class (§5).
     — except the audit's H8 (the closure estimate as a register the producer computes into), which
     waits on resettable summaries in GBGStreamingStatistics. (§2, §5, §6, §9)
 
-32. **The conditions are one typed record; a run's facts are the generator's own fields.** *(2026-09)*
+32. **The conditions are one typed struct; a run's facts are the generator's own fields.** *(2026-09)*
     Asked what this package's analogue of IT's `FlowConditions` was, the honest answer was
     "`generator.conditions`, a `NamedTuple`, and it is the least IT-shaped object in the package":
     untyped and unnamed, validated only upstream, and mixing three kinds of numbers — the conditions
@@ -1475,8 +1475,8 @@ the fixed phases become first-class (§5).
     with a docstring per rung — a second front door beside `Simulation` + `run!`.
 
     **The change.** The three solution types are gone; `ParcelModels` and `StatisticalModels`
-    hold the rung types only. The recorders are public and are the result: `ParcelRecorder(sim)`
-    and `EnsembleRecorder(sim; t_stop, dt_save)` are the packaged recording observations —
+    hold the rung types only. The recorders are public and are the result: `ParcelRecord(sim)`
+    and `StochasticModelRecord(sim; t_stop, dt_save)` are the packaged recording observations —
     callbacks of `run!` that write the series from the cache and the state (the parcel's every
     accepted instant with its deposited means and growth rates; a Langevin snapshot every `dt_save`,
     the tracers' column `nothing` on the stationary rung, as the cache's slots follow the
@@ -1628,6 +1628,35 @@ the fixed phases become first-class (§5).
     and list continuations are four-space indented too) and carried a false claim that Documenter
     clips; the scenario lint compared only the first copy per file and passed silently on a deleted
     or malformed one, which a mutation test now pins. (§3)
+
+38. **The records are named for the level of description they record: `ParcelRecord`, `StochasticModelRecord`.** *(2026-09)*
+    `ParcelRecorder` and `EnsembleRecorder` were not a pair — one named a model, the other a data
+    structure — and the second was the wrong data structure: in this package's own papers an
+    *ensemble* is the ensemble of flow realizations ("a single realization of a statistical
+    ensemble of similar flows"), and in the Julia ecosystem every `Ensemble*` type means many
+    repeated solves. Both reader communities arrived at the same wrong reading. The REPL printed
+    the contradiction on every result, `EnsembleRecorder{…, LangevinGenerator{…}}`. And
+    `Recorder` named only the first of the object's two roles: it is the callback while the run
+    proceeds and the result afterwards, and *record* is the one word that is a verb in the first
+    role and a noun in the second — `record(sim)` records the run, `record(t)` is the record at `t`.
+
+    **The stem.** Three naming studies converged on the model axis: the system is shared across
+    rungs by design, so it cannot distinguish result types, and the model is the only free
+    variable — which is what makes the axis total as the ladder grows (`DNSRecord`, `LESRecord`).
+    Between `Langevin`, the papers' word for the two present models, and `StochasticModel`, the
+    level of description, the owner chose the level: a mapping-closure model would be a stochastic
+    model that is not a Langevin equation and yet yields the same record. `StatisticalModel` was
+    the closer contender — the intercomparison's own table row — and lost as vaguer. The state and
+    the cache follow, `StochasticModelState` and `StochasticModelCache`, so a level reads the same
+    at every layer; `LangevinGenerator` and the `LangevinModel` union keep their name, being
+    genuinely Langevin-specific. `PhaseSamples` and `TracerSamples` stay: they name parts of a
+    state, where contents is the right axis. The example variables became `parcel_record` and
+    `langevin_record` — the type names the level, the variable the model actually run.
+
+    **Two riders.** The word *record* had been this document's word for a plain struct ("a bare
+    record", "one typed record"); those became *struct*, so `ParcelRecord` does not compete with
+    `ParcelState`. And both records gained a `Base.show`: the name had been the first token of a
+    47,005-character dump at the REPL. (§4, §9)
 
 ## 14. References
 

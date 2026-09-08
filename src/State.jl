@@ -2,7 +2,7 @@
     State
 
 The evolving state a model advances. There are two representations: [`ParcelState`](@ref), the
-parcel-mean radii, and [`EnsembleState`](@ref), the particle ensemble of the Langevin models,
+parcel-mean radii, and [`StochasticModelState`](@ref), the particle ensemble of the Langevin models,
 assembled from one [`PhaseSamples`](@ref) per condensed phase together with the optional
 [`TracerSamples`](@ref). A state holds only what is integrated, in the variable the physics is
 written in — the radius ``r`` [m] itself, not some numerically convenient function of it. The mean
@@ -10,13 +10,13 @@ supersaturation is *not* part of the state: it is reconstructed at any instant f
 combination of supersaturation and condensed water (`mean_s_w`).
 
 - [`ParcelState`](@ref) — the parcel means, two radii.
-- [`EnsembleState`](@ref) — the particle ensemble of a Langevin model.
+- [`StochasticModelState`](@ref) — the particle ensemble of a Langevin model.
 - [`PhaseSamples`](@ref) — one condensed phase's samples: radii and supersaturation fluctuations.
 - [`TracerSamples`](@ref) — the empty tracers' fluctuations (nonstationary Langevin model).
 """
 module State
 
-export ParcelState, PhaseSamples, TracerSamples, EnsembleState
+export ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 
 # The state stores the radius; an integration scheme is free to advance whatever function of it its
 # own arithmetic prefers (`Propagator` works in r², in which diffusional growth is non-stiff).
@@ -56,13 +56,13 @@ struct TracerSamples{S}
 end
 
 """
-    EnsembleState(droplets, ice, tracers)
+    StochasticModelState(droplets, ice, tracers)
 
 The state of a Langevin model: the [`PhaseSamples`](@ref) of the `droplets` and of the `ice`, and
 the [`TracerSamples`](@ref) `tracers` — or `nothing` for the stationary model, which carries no
 tracers. An absent field has type `Nothing`, so a tracer-free run costs nothing at runtime.
 """
-struct EnsembleState{W, I, T}
+struct StochasticModelState{W, I, T}
   droplets :: W
   ice      :: I
   tracers  :: T

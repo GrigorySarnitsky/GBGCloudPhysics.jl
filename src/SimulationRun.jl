@@ -11,15 +11,15 @@ again after every step, and continues for as long as that callback returns `true
 stops is decided from what it shows rather than by a preset option. [`GlaciationCriterion`](@ref) is
 a ready-made callback that stops a run when the liquid is gone, and works with every model.
 
-The recorders [`ParcelRecorder`](@ref) and [`EnsembleRecorder`](@ref) are callbacks that write the
+The records [`ParcelRecord`](@ref) and [`StochasticModelRecord`](@ref) are callbacks that write the
 run's time series as it proceeds and afterwards **are** the result — readable as series, and
 callable at a time for the interpolated state. [`simulate`](@ref) is the shorthand that assembles a
-run, records it and returns the recorder.
+run, records it and returns the record.
 
 - [`Simulation`](@ref) — assemble a run from a model and a `CloudSystem`, with defaults.
 - [`advance!`](@ref), [`run!`](@ref) — one step; and the loop that observes and advances until the callback stops it.
 - [`GlaciationCriterion`](@ref) — a ready-made callback that stops a run at glaciation.
-- [`ParcelRecorder`](@ref), [`EnsembleRecorder`](@ref) — record a run; [`simulate`](@ref) — the shorthand.
+- [`ParcelRecord`](@ref), [`StochasticModelRecord`](@ref) — record a run; [`simulate`](@ref) — the shorthand.
 - [`current_time`](@ref), [`current_step`](@ref) — the clock.
 """
 module SimulationRun
@@ -28,10 +28,10 @@ using Random: AbstractRNG, default_rng, randn
 using Statistics: mean
 
 using ..Systems: CloudSystem, element_type
-using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
+using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure
-using ..Cache: ParcelCache, EnsembleCache, check_deposits, advance_epoch!, growth_rates
+using ..Cache: ParcelCache, StochasticModelCache, check_deposits, advance_epoch!, growth_rates
 import ..Cache: state_modified!
 import ..Generator: deposit!
 using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, propose, crosses, land_on_crossing,
@@ -41,7 +41,7 @@ using ..StatisticalModels: StationaryLangevin, NonstationaryLangevin
 import ..Systems: simulate
 
 export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, deposit!, state_modified!,
-       ParcelRecorder, EnsembleRecorder, simulate
+       ParcelRecord, StochasticModelRecord, simulate
 
 const LangevinModel = Union{StationaryLangevin, NonstationaryLangevin}
 
@@ -81,8 +81,8 @@ through [`current_time`](@ref) / [`current_step`](@ref).
 # Fields
 - `model` — the model being run.
 - `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) (replaced by every
-  accepted step, the record being immutable) or the
-  [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState) (advanced in place).
+  accepted step, the struct being immutable) or the
+  [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState) (advanced in place).
 - `generator`, `cache`, `buffers`, `scheme` — the run's right-hand sides, the observables at the
   current state, the scheme's workspace arrays, and the scheme itself.
 - `controller` — the [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) of a parcel
@@ -123,11 +123,11 @@ function Simulation(model::StationaryLangevin, system::CloudSystem;
   T = element_type(system)
   r_w = fill(T(system.phases.droplets.r), model.N_w)
   r_i = fill(T(system.phases.ice.r),      model.N_i)
-  state = EnsembleState(PhaseSamples(r_w, T(model.σ_s_w) * randn(rng, T, model.N_w)),
+  state = StochasticModelState(PhaseSamples(r_w, T(model.σ_s_w) * randn(rng, T, model.N_w)),
                         PhaseSamples(r_i, T(model.σ_s_w) * randn(rng, T, model.N_i)), nothing)
   generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w)
-  cache = deposit!(EnsembleCache(state), state, generator, 0.0)   # the seeding deposit
+  cache = deposit!(StochasticModelCache(state), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end
@@ -142,12 +142,12 @@ function Simulation(model::NonstationaryLangevin, system::CloudSystem;
   fluct_s_w_i = T(model.σ_s_w) * randn(rng, T, model.N_i)
   fluct_s_w   = T(model.σ_s_w) * randn(rng, T, model.N)
   fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
-  state = EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
+  state = StochasticModelState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
                         TracerSamples(fluct_s_w))
   closure = model.closure
   generator = LangevinGenerator(system, closure, r_w, r_i;
                                 σ_s_w = model.σ_s_w, τ_s_w = model.τ_s_w, τ_ε_s_w = model.τ_ε_s_w)
-  cache = deposit!(EnsembleCache(state; closure = empty_closure(generator, state)), state, generator, 0.0)   # the seeding deposit
+  cache = deposit!(StochasticModelCache(state; closure = empty_closure(generator, state)), state, generator, 0.0)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end
@@ -394,7 +394,7 @@ glaciated(sim::Simulation{<:LangevinModel}) = all(≤(0), sim.state.droplets.r)
 
 
 #####################################################
-#     The recorders, and `simulate` as sugar        #
+#     The records, and `simulate` as sugar          #
 #####################################################
 
 # The bracket [t_k, t_{k+1}] of a recorded time series containing `t`, and the interpolation weight.
@@ -406,7 +406,7 @@ function _bracket(ts, t)
 end
 
 """
-    ParcelRecorder(sim)
+    ParcelRecord(sim)
 
 Records a parcel run, and is its result afterwards. As the callback of [`run!`](@ref) it stores
 every accepted instant — the time `t` [s], the mean supersaturations over water and over ice
@@ -414,7 +414,7 @@ every accepted instant — the time `t` [s], the mean supersaturations over wate
 rates `dr²_w`, `dr²_i` [m²/s] of their squared radii — and never stops the run itself (it always
 returns `true`; combine it with a stopping criterion, as `simulate` does).
 
-Afterwards read the series, or call the recorder at a time, `record(t)`, for
+Afterwards read the series, or call the record at a time, `record(t)`, for
 `(; mean_s_w, mean_s_i, r_w, r_i)` there: the **squared** radii are interpolated by the cubic
 Hermite polynomial through the two bracketing instants and the growth rates recorded at them, and
 the supersaturations are reconstructed from the result. The interpolation is in ``r^2``, the
@@ -422,7 +422,7 @@ variable the scheme itself steps in, so for the uncorrected growth law at consta
 where ``r^2`` is linear in ``t`` — it is exact rather than merely fourth-order accurate.
 
 The arguments are:
-- `sim` — the parcel [`Simulation`](@ref) to record; the recorder keeps its generator, from which
+- `sim` — the parcel [`Simulation`](@ref) to record; the record keeps its generator, from which
   it reconstructs the supersaturations.
 
 # Fields
@@ -433,7 +433,7 @@ The arguments are:
 # Examples
 ```julia
 sim = Simulation(ParcelModel(), system)
-record = ParcelRecorder(sim)
+record = ParcelRecord(sim)
 
 run!(sim) do sim
   record(sim)
@@ -444,7 +444,7 @@ record.t[end]                                     # the glaciation time [s]
 record(record.t[end] / 2).r_w                     # the mean droplet radius halfway [m]
 ```
 """
-struct ParcelRecorder{T, G}
+struct ParcelRecord{T, G}
   generator :: G
   t         :: Vector{Float64}
   mean_s_w  :: Vector{T}
@@ -455,14 +455,14 @@ struct ParcelRecorder{T, G}
   dr²_i     :: Vector{T}
 end
 
-function ParcelRecorder(sim::Simulation{<:ParcelModel})
+function ParcelRecord(sim::Simulation{<:ParcelModel})
   T = typeof(sim.state.r_w)
-  return ParcelRecorder(sim.generator, Float64[], T[], T[], T[], T[], T[], T[])
+  return ParcelRecord(sim.generator, Float64[], T[], T[], T[], T[], T[], T[])
 end
 
 # A plain callable, not a closure over loop locals — the loop is `run!`'s, and a boxed capture
 # once cost the parcel 12× (decision 18).
-function (record::ParcelRecorder)(sim::Simulation{<:ParcelModel})
+function (record::ParcelRecord)(sim::Simulation{<:ParcelModel})
   rates = growth_rates(sim.cache)
   push!(record.t, current_time(sim))
   push!(record.mean_s_w, mean_s_w(sim.cache)); push!(record.mean_s_i, mean_s_i(sim.cache))
@@ -471,7 +471,7 @@ function (record::ParcelRecorder)(sim::Simulation{<:ParcelModel})
   return true
 end
 
-function (record::ParcelRecorder{T})(t::Real) where {T}
+function (record::ParcelRecord{T})(t::Real) where {T}
   k, θ = _bracket(record.t, t)
   ts = record.t
   h = T(ts[k + 1] - ts[k])                                       # the interpolant in the run's element type
@@ -484,6 +484,13 @@ function (record::ParcelRecorder{T})(t::Real) where {T}
   p = record.generator.conditions
   s_w = mean_s_w(state, t, p, record.generator.s_w_inv)
   return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, p), r_w = state.r_w, r_i = state.r_i)
+end
+
+# One line at the REPL, not the whole series: what was recorded, how much, and over which times.
+function Base.show(io::IO, record::ParcelRecord)
+  n = length(record.t)
+  n == 0 && return print(io, "ParcelRecord: nothing recorded yet")
+  print(io, "ParcelRecord: ", n, " instants from t = ", first(record.t), " to ", last(record.t), " s")
 end
 
 
@@ -499,7 +506,7 @@ function _cadence(t_stop, dt, dt_save)
 end
 
 """
-    EnsembleRecorder(sim; t_stop, dt_save = sim.dt)
+    StochasticModelRecord(sim; t_stop, dt_save = sim.dt)
 
 Records a Langevin run, and is its result afterwards. As the callback of [`run!`](@ref) it stores a
 snapshot of the run every `dt_save` [s] — which must be a multiple of the run's `dt`, as `t_stop`
@@ -511,13 +518,13 @@ model, which has no tracers). It stops the run itself: having taken the snapshot
 returns `false`, and returns `true` at every earlier instant. Compose it with a criterion of your
 own by returning the conjunction of the two, since [`run!`](@ref) requires a `Bool`.
 
-Afterwards read the series, or call the recorder at a time, `record(t)`, for the state **linearly
+Afterwards read the series, or call the record at a time, `record(t)`, for the state **linearly
 interpolated** between the two snapshots bracketing `t` (the run keeps nothing between them), as
 `(; mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w)`, the mean supersaturations
 reconstructed from the interpolated radii.
 
 The arguments are:
-- `sim` — the Langevin [`Simulation`](@ref) to record; the recorder is sized to its ensemble and
+- `sim` — the Langevin [`Simulation`](@ref) to record; the record is sized to the sampled ensemble and
   keeps its generator, from which it reconstructs the supersaturations.
 - `t_stop`, `dt_save` — the recording's length and cadence [s].
 
@@ -534,14 +541,14 @@ The arguments are:
 ```julia
 model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
 sim = Simulation(model, system; dt = 0.05)
-record = EnsembleRecorder(sim; t_stop = 100.0, dt_save = 10.0)
+record = StochasticModelRecord(sim; t_stop = 100.0, dt_save = 10.0)
 run!(record, sim)
 
 record.r_w[:, end]                                # every droplet's radius at 100 s
 record(45.0).mean_s_w                             # the mean supersaturation there
 ```
 """
-struct EnsembleRecorder{T, G, S}
+struct StochasticModelRecord{T, G, S}
   generator   :: G
   save_every  :: Int
   n_steps     :: Int
@@ -555,20 +562,20 @@ struct EnsembleRecorder{T, G, S}
   fluct_s_w   :: S               # the tracers' columns, or `nothing` on the stationary rung
 end
 
-function EnsembleRecorder(sim::Simulation{<:LangevinModel}; t_stop, dt_save = sim.dt)
+function StochasticModelRecord(sim::Simulation{<:LangevinModel}; t_stop, dt_save = sim.dt)
   save_every, n_saves = _cadence(t_stop, sim.dt, dt_save)
   x = sim.state
   T = eltype(x.droplets.r)
   N_t = n_saves + 1
   columns(v) = Matrix{T}(undef, length(v), N_t)
   tracers = x.tracers === nothing ? nothing : columns(x.tracers.fluct_s_w)
-  return EnsembleRecorder(sim.generator, save_every, save_every * n_saves, zeros(N_t), zeros(T, N_t), zeros(T, N_t),
+  return StochasticModelRecord(sim.generator, save_every, save_every * n_saves, zeros(N_t), zeros(T, N_t), zeros(T, N_t),
                           columns(x.droplets.r), columns(x.ice.r), columns(x.droplets.fluct_s_w), columns(x.ice.fluct_s_w), tracers)
 end
 
 # A snapshot at every `save_every`-th iteration into column k ÷ save_every + 1 (the initial
 # instant included), stopping after n_saves · save_every.
-function (record::EnsembleRecorder)(sim::Simulation{<:LangevinModel})
+function (record::StochasticModelRecord)(sim::Simulation{<:LangevinModel})
   k = current_step(sim)
   if k % record.save_every == 0
     j = k ÷ record.save_every + 1
@@ -582,7 +589,7 @@ function (record::EnsembleRecorder)(sim::Simulation{<:LangevinModel})
   return k < record.n_steps
 end
 
-function (record::EnsembleRecorder{T})(t::Real) where {T}
+function (record::StochasticModelRecord{T})(t::Real) where {T}
   k, θ = _bracket(record.t, t)
   θ = T(θ)                                                       # the interpolant in the run's element type
   lerp(A) = @views (1 - θ) .* A[:, k] .+ θ .* A[:, k + 1]
@@ -590,11 +597,17 @@ function (record::EnsembleRecorder{T})(t::Real) where {T}
   fluct_s_w_w, fluct_s_w_i = lerp(record.fluct_s_w_w), lerp(record.fluct_s_w_i)
   fluct_s_w = record.fluct_s_w === nothing ? nothing : lerp(record.fluct_s_w)
   tracers = fluct_s_w === nothing ? nothing : TracerSamples(fluct_s_w)
-  state = EnsembleState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i), tracers)
+  state = StochasticModelState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i), tracers)
   p = record.generator.conditions
   s_w = mean_s_w(state, t, p, record.generator.s_w_inv)
   return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, p), r_w = r_w, r_i = r_i,
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
+end
+
+function Base.show(io::IO, record::StochasticModelRecord)
+  print(io, "StochasticModelRecord: ", size(record.r_w, 1), " droplets, ", size(record.r_i, 1), " ice particles",
+        record.fluct_s_w === nothing ? "" : ", $(size(record.fluct_s_w, 1)) tracers",
+        "; ", size(record.r_w, 2), " snapshots to t = ", last(record.t), " s")
 end
 
 
@@ -606,10 +619,10 @@ end
 
 Simulate `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) with the given
 model and return what was recorded: the shorthand for assembling a [`Simulation`](@ref), driving it
-with [`run!`](@ref), and handing back the recorder that did the recording. For the parcel model that
-is a [`ParcelRecorder`](@ref), holding every accepted step; the run stops at the criterion `stop`
+with [`run!`](@ref), and handing back the record. For the parcel model that
+is a [`ParcelRecord`](@ref), holding every accepted step; the run stops at the criterion `stop`
 (any callback on the run; `nothing` for none) and lands on `t_stop` [s] if it gets there. For a
-Langevin model it is an [`EnsembleRecorder`](@ref), holding a snapshot every `dt_save` [s], and the
+Langevin model it is an [`StochasticModelRecord`](@ref), holding a snapshot every `dt_save` [s], and the
 run ends at `t_stop`. The result is exactly what a loop you write yourself produces.
 
 The arguments are:
@@ -624,22 +637,22 @@ The arguments are:
 
 # Examples
 ```julia
-parcel = simulate(ParcelModel(), system)          # to glaciation
-parcel.t[end]                                     # the glaciation time [s]
+parcel_record = simulate(ParcelModel(), system)          # to glaciation
+parcel_record.t[end]                                     # the glaciation time [s]
 
 model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
-particle_ensemble = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
-particle_ensemble(45.0).mean_s_w  # the mean supersaturation there
+langevin_record = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+langevin_record(45.0).mean_s_w  # the mean supersaturation there
 ```
 """
 function simulate(model::ParcelModel, system::CloudSystem; stop = GlaciationCriterion(), t_stop = Inf, kwargs...)
   sim = Simulation(model, system; kwargs...)
-  return _record!(ParcelRecorder(sim), stop === nothing ? Returns(true) : stop, sim, t_stop)
+  return _record!(ParcelRecord(sim), stop === nothing ? Returns(true) : stop, sim, t_stop)
 end
 
 function simulate(model::LangevinModel, system::CloudSystem; t_stop, dt, dt_save = dt, kwargs...)
   sim = Simulation(model, system; dt, kwargs...)
-  record = EnsembleRecorder(sim; t_stop, dt_save)
+  record = StochasticModelRecord(sim; t_stop, dt_save)
   run!(record, sim)
   return record
 end

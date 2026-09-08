@@ -2,10 +2,10 @@
 module TestPropagator
 
 using GBGCloudPhysics
-using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
+using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
                                  KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
-using GBGCloudPhysics.Cache: EnsembleCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
+using GBGCloudPhysics.Cache: StochasticModelCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance, state_modified!
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, propose,
@@ -29,9 +29,9 @@ const system = CloudSystem(
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
 function assemble(scheme; N = 1000, σ_s_w = σ, rng = MersenneTwister(1))
   r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
-  state = EnsembleState(PhaseSamples(r_w, σ_s_w * randn(rng, N)), PhaseSamples(r_i, σ_s_w * randn(rng, N)), nothing)
+  state = StochasticModelState(PhaseSamples(r_w, σ_s_w * randn(rng, N)), PhaseSamples(r_i, σ_s_w * randn(rng, N)), nothing)
   generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i; σ_s_w, τ_s_w = τ)
-  cache = deposit!(EnsembleCache(state), state, generator, 0.0)          # the run's seeding deposit
+  cache = deposit!(StochasticModelCache(state), state, generator, 0.0)          # the run's seeding deposit
   return state, generator, cache, allocate_buffers(scheme, state)
 end
 
@@ -61,7 +61,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     # rhs! returns the reconstruction the observables would make, and fills the registers the
     # part-verbs would fill.
     state, generator, cache, _ = assemble(ExponentialHeun(); N = 50)
-    d = EnsembleState(PhaseSamples(similar(state.droplets.r), nothing), PhaseSamples(similar(state.ice.r), nothing), nothing)
+    d = StochasticModelState(PhaseSamples(similar(state.droplets.r), nothing), PhaseSamples(similar(state.ice.r), nothing), nothing)
     r = GBGCloudPhysics.Generator.rhs!(d, generator, state, 0.0)
     @test r.mean_s_w == mean_s_w(state, 0.0, generator.conditions, generator.s_w_inv) && r.closure === nothing
     @test d.droplets.r == growth_rates(cache).droplets && d.ice.r == growth_rates(cache).ice
@@ -72,7 +72,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   # The conditions are one typed, validated record — the analogue of IT's FlowConditions — and the
   # facts a run fixes from its initial state (the invariant, the initial radii) are the generator's
   # own named fields, not conditions (decision 32).
-  @testset "the conditions are a typed record; the invariant is the generator's" begin
+  @testset "the conditions are a typed struct; the invariant is the generator's" begin
     C = GBGCloudPhysics.Generator.Conditions
     p = C(system)
     @test p isa C{Float64} && isnan(p.σ_s_w) && isnan(p.τ_ε_s_w)                 # the parcel assumes no turbulence
@@ -90,7 +90,7 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "registers are per scheme, with no fallback" begin
     state, _, _, heun = assemble(ExponentialHeun())
-    @test heun.predictor isa EnsembleState && heun.noise === nothing && length(heun.rhs.droplets) == 1000
+    @test heun.predictor isa StochasticModelState && heun.noise === nothing && length(heun.rhs.droplets) == 1000
     @test size(heun.predictor.droplets.r) == size(state.droplets.r)
     euler = allocate_buffers(ExponentialEuler(), state)
     @test euler.predictor === nothing && euler.noise.tracers === nothing && length(euler.noise.droplets) == 1000
@@ -219,10 +219,10 @@ struct NoSuchScheme <: AbstractIntegrator end
     rng = MersenneTwister(2)
     r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
     tracers = σ * randn(rng, 2N); tracers .-= mean(tracers)
-    state = EnsembleState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), TracerSamples(tracers))
+    state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), TracerSamples(tracers))
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
       generator = LangevinGenerator(system, closure, r_w, r_i; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ)
-      cache = EnsembleCache(state; closure = empty_closure(generator, state))
+      cache = StochasticModelCache(state; closure = empty_closure(generator, state))
       @test_throws ErrorException conditional_rates(cache)     # a fresh cache is unseeded: never deposited
       @test_throws ErrorException mean_s_w(cache)
       deposit!(cache, state, generator, 0.0)                    # the run's seeding deposit

@@ -11,7 +11,7 @@ the scheme advances as ``r^2``.
 This module defines the model type. A run is set up with `simulate(ParcelModel(), system)` or as a
 [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation), uses a linearly implicit scheme under
 embedded-error step-size control, and locates the instant a phase evaporates completely; the result
-is a [`ParcelRecorder`](@ref GBGCloudPhysics.SimulationRun.ParcelRecorder), callable at any time
+is a [`ParcelRecord`](@ref GBGCloudPhysics.SimulationRun.ParcelRecord), callable at any time
 within the recorded interval.
 
 - [`ParcelModel`](@ref) — the model.
@@ -30,7 +30,7 @@ run is set up.
 
 `simulate(ParcelModel(), system)` simulates a
 [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) and returns a
-[`ParcelRecorder`](@ref GBGCloudPhysics.SimulationRun.ParcelRecorder): the time series of every
+[`ParcelRecord`](@ref GBGCloudPhysics.SimulationRun.ParcelRecord): the time series of every
 accepted step, readable as vectors and callable at a time within them for the interpolated state. By
 default the run stops at glaciation — the instant the mean droplet radius reaches zero, located to a
 tight bracket — so `record.t[end]` is the glaciation time [s]; pass `stop = nothing` and a `t_stop`

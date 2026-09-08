@@ -60,29 +60,29 @@ system = CloudSystem(
   droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
   ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
 
-parcel = simulate(ParcelModel(), system)
-parcel.t[end]                                     # the glaciation time [s]
-parcel.r_i[end]                                   # the ice radius there [m]
+parcel_record = simulate(ParcelModel(), system)
+parcel_record.t[end]                                     # the glaciation time [s]
+parcel_record.r_i[end]                                   # the ice radius there [m]
 ```
 
 The same `system` also drives a statistical model, which follows an ensemble of droplets and ice
 particles through turbulent supersaturation fluctuations. There the time budget `t_stop`, the step
 `dt` and the interval `dt_save` between recorded instants are given explicitly, and the cadence has
 to divide the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a whole multiple
-of `dt_save`. Either model returns a recorder — a `ParcelRecorder` above, an `EnsembleRecorder`
+of `dt_save`. Either model returns a record — a `ParcelRecord` above, a `StochasticModelRecord`
 here — which holds the run's time series and is callable at any time within the run.
 
 ```julia
 model = StationaryLangevin(N_w = 1000, N_i = 1000, σ_s_w = 0.02, τ_s_w = 60.0)
-particle_ensemble = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
-particle_ensemble(45.0).mean_s_w  # the mean supersaturation there
-particle_ensemble.r_w[:, end]     # every droplet's radius [m]
+langevin_record = simulate(model, system; t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+langevin_record(45.0).mean_s_w  # the mean supersaturation there
+langevin_record.r_w[:, end]     # every droplet's radius [m]
 ```
 
 `simulate` stores the radius and the supersaturation fluctuation of every sampled particle at a
 chosen cadence and hands them back. Driving the run yourself decides what is computed and kept
 instead: a statistic of the population at every step — a moment, a fraction, a quantile — rather
-than every particle's radius to reduce afterwards; or a quantity the cache holds and no recorder
+than every particle's radius to reduce afterwards; or a quantity the cache holds and no record
 keeps, such as the growth rate of each particle. Build a `Simulation` and give `run!` a function as
 its first argument: it is called at the initial instant and after every step, so `n` steps make
 `n + 1` calls, and it reads the state (`sim.state`) and the observables computed there (`sim.cache`).

@@ -17,10 +17,10 @@ GBGCloudPhysics.SimulationRun.deposit!(::GBGCloudPhysics.SimulationRun.Simulatio
 GBGCloudPhysics.SimulationRun.state_modified!(::GBGCloudPhysics.SimulationRun.Simulation)
 ```
 
-## The recorders, and `simulate`
+## The records, and `simulate`
 
 ```@docs
-GBGCloudPhysics.SimulationRun.ParcelRecorder
-GBGCloudPhysics.SimulationRun.EnsembleRecorder
+GBGCloudPhysics.SimulationRun.ParcelRecord
+GBGCloudPhysics.SimulationRun.StochasticModelRecord
 GBGCloudPhysics.SimulationRun.simulate
 ```

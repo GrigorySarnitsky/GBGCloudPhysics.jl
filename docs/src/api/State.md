@@ -8,7 +8,7 @@ GBGCloudPhysics.State
 
 ```@docs
 GBGCloudPhysics.State.ParcelState
-GBGCloudPhysics.State.EnsembleState
+GBGCloudPhysics.State.StochasticModelState
 GBGCloudPhysics.State.PhaseSamples
 GBGCloudPhysics.State.TracerSamples
 ```

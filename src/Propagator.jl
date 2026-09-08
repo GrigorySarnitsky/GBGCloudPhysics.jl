@@ -40,9 +40,9 @@ module Propagator
 
 using Random: randn!, AbstractRNG, default_rng
 
-using ..State: ParcelState, PhaseSamples, TracerSamples, EnsembleState
+using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition
-using ..Cache: EnsembleCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
+using ..Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
                tracer_variance, take_closure!, take_drift!, advance_epoch!
 
 export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
@@ -135,7 +135,7 @@ overwrites it, so the workspace holds nothing you should read between steps.
 
 # Fields
 - `predictor` — the predictor state ``(r^{*}, s^{*})``, an
-  [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState) of arrays shaped like the state;
+  [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState) of arrays shaped like the state;
   [`ExponentialHeun`](@ref) only, else `nothing`.
 - `noise` — the named tuple `(; droplets, ice, tracers)` of arrays the Gaussian increments are
   drawn into (`tracers` is `nothing` in the stationary model); [`ExponentialEuler`](@ref) only, else
@@ -167,12 +167,12 @@ _similar_samples(x::PhaseSamples) = PhaseSamples(similar(x.r), similar(x.fluct_s
 _similar_tracers(::Nothing) = nothing
 _similar_tracers(x::TracerSamples) = TracerSamples(similar(x.fluct_s_w))
 
-allocate_buffers(::ExponentialHeun, state::EnsembleState) =
-  IntegratorBuffers(EnsembleState(_similar_samples(state.droplets), _similar_samples(state.ice),
+allocate_buffers(::ExponentialHeun, state::StochasticModelState) =
+  IntegratorBuffers(StochasticModelState(_similar_samples(state.droplets), _similar_samples(state.ice),
                                   _similar_tracers(state.tracers)),
                     nothing, (droplets = similar(state.droplets.r), ice = similar(state.ice.r)))
 
-allocate_buffers(::ExponentialEuler, state::EnsembleState) =
+allocate_buffers(::ExponentialEuler, state::StochasticModelState) =
   IntegratorBuffers(nothing, (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
                               tracers = state.tracers === nothing ? nothing : similar(state.tracers.fluct_s_w)), nothing)
 
@@ -188,14 +188,14 @@ _advance_radius(r, Δy) = (y = muladd(r, r, Δy); y > 0 ? sqrt(y) : zero(y))
 # The fluctuations' transition over this step, from the generator: its decay factor and noise scale
 # (the exact Ornstein–Uhlenbeck transition), at the deposited tracer variance when the run carries
 # tracers. A branch on the state's shape, never on the generator's type.
-_transition(generator, x::EnsembleState, cache, Δt) =
+_transition(generator, x::StochasticModelState, cache, Δt) =
   fluctuation_transition(generator, x.tracers === nothing ? nothing : tracer_variance(cache), Δt)
 
 
 """
     step!(scheme, state, generator, buffers, cache, t, dt; rng = Random.default_rng())
 
-Advance the ensemble `state` (an [`EnsembleState`](@ref GBGCloudPhysics.State.EnsembleState)) from
+Advance the ensemble `state` (an [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState)) from
 time `t` by one timestep `dt` [s] in place, under the concrete `scheme` (see
 [`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref)).
 
@@ -205,7 +205,7 @@ The arguments are:
 - `generator` — the [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator): the
   equations of motion, their conditions, and the closure.
 - `buffers` — the scheme's [`IntegratorBuffers`](@ref).
-- `cache` — the run's [`EnsembleCache`](@ref GBGCloudPhysics.Cache.EnsembleCache).
+- `cache` — the run's [`StochasticModelCache`](@ref GBGCloudPhysics.Cache.StochasticModelCache).
 - `t`, `dt` — the current time and the timestep.
 - `rng` — the random stream the Gaussian increments are drawn from.
 
@@ -220,8 +220,8 @@ Returns `state`.
 """
 function step! end
 
-function step!(::ExponentialHeun, state::EnsembleState, generator::LangevinGenerator,
-               buffers::IntegratorBuffers, cache::EnsembleCache, t, dt; rng::AbstractRNG = default_rng())
+function step!(::ExponentialHeun, state::StochasticModelState, generator::LangevinGenerator,
+               buffers::IntegratorBuffers, cache::StochasticModelCache, t, dt; rng::AbstractRNG = default_rng())
   buffers.predictor === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no predictor: they were not built for `ExponentialHeun` (use `allocate_buffers(ExponentialHeun(), state)`)"))
   x, x★ = state, buffers.predictor
   T = eltype(x.droplets.r)
@@ -261,7 +261,7 @@ function step!(::ExponentialHeun, state::EnsembleState, generator::LangevinGener
     G★ = nothing
   end
   R = buffers.rhs
-  d★ = EnsembleState(PhaseSamples(R.droplets, nonstationary ? G★.droplets : nothing),
+  d★ = StochasticModelState(PhaseSamples(R.droplets, nonstationary ? G★.droplets : nothing),
                      PhaseSamples(R.ice,      nonstationary ? G★.ice      : nothing),
                      nonstationary ? TracerSamples(G★.tracers) : nothing)
   rhs!(d★, generator, x★, t + Δt)
@@ -278,8 +278,8 @@ function step!(::ExponentialHeun, state::EnsembleState, generator::LangevinGener
   return state
 end
 
-function step!(::ExponentialEuler, state::EnsembleState, generator::LangevinGenerator,
-               buffers::IntegratorBuffers, cache::EnsembleCache, t, dt; rng::AbstractRNG = default_rng())
+function step!(::ExponentialEuler, state::StochasticModelState, generator::LangevinGenerator,
+               buffers::IntegratorBuffers, cache::StochasticModelCache, t, dt; rng::AbstractRNG = default_rng())
   buffers.noise === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no arrays for the Gaussian increments: they were not built for `ExponentialEuler` (use `allocate_buffers(ExponentialEuler(), state)`)"))
   x, ξ = state, buffers.noise
   T = eltype(x.droplets.r)
