@@ -140,7 +140,7 @@ way round, from the scenario to the model to the run, so the names it used appea
   `mean_s_w` and `mean_s_i`, the parcel-mean supersaturations over water and over ice, reconstructed
   from a conserved combination of supersaturation and condensed water, and `mean_cubed_radius`.
 - [`Cache`](api/Cache.md): `ParcelCache` and `StochasticModelCache` — the observables computed at
-  the latest step, kept for the next step and for your callback to read: the mean supersaturations,
+  the latest iteration, kept for the next one and for your callback to read: the mean supersaturations,
   the growth rates and, on the nonstationary model, the closure estimate and the variance of the
   fluctuations. `growth_rates`, `conditional_rates` and `tracer_variance` read them.
 - [`Generator`](api/Generator.md): the right-hand side of a model's equations — a `ParcelGenerator`
