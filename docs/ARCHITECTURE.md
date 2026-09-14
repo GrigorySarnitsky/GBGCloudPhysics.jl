@@ -750,6 +750,26 @@ implemented:
 7. Initial data beyond a single radius (decision 39): a supersaturation *field*, lowered to every
    model, once GBGPeriodicFields arrives with the DNS rung; a size *distribution*, once its third
    moment is stated rather than drawn.
+8. Rethink `thermodynamic_parameters` — **how it is called, what it returns, and what it takes**.
+   It waits on no physics and could be done at any time; it is listed last only to leave the
+   numbering above untouched. What is true of it today, and prompts the question: it has exactly
+   **one** call site in the package, `Conditions(system; precision)`, which immediately unpacks its
+   result field by field into a typed struct; it returns a flat `NamedTuple` of eighteen numbers,
+   the shape the retired two-step API consumed (decision 32 removed the merges, not the tuple); it
+   takes three bare positional numbers, untyped and unvalidated, where the same three arrive at
+   every other front door inside a `ReferenceThermodynamicState` that has already checked them; the
+   run's precision reaches it only because its caller converts the arguments first, so "the
+   precision is a keyword of the run" (decision 41) holds here by convention rather than by
+   signature; and nothing in `test/` calls it, although §10 and `CLAUDE.md` both call it the oracle
+   for the constitutive numbers — it is exercised solely through whatever `Conditions` does with
+   it. The questions to settle together, since the answers constrain each other: does it take the
+   reference state rather than three loose numbers, and a `precision` keyword rather than
+   pre-converted arguments? Does it return the typed record the caller wants, leaving `Conditions`
+   to add only what the scenario contributes, or does the flat tuple earn its place as the one
+   surface where every coefficient is visible at once? Is it public API at all — it is exported,
+   documented and on an API page — or an internal of the compilation step, with the *relations*
+   (`p_v_w`, `A_3_w`, …) remaining the public surface they already are? And whichever way those go,
+   what pins its numbers directly rather than through a run.
 
 Discipline: **wide interfaces, narrow implementations** — introduce an interface seam only where at
 least two concrete implementations are actually named (decision 6). Water and ice stay explicit; there
