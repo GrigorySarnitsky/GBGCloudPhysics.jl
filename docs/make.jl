@@ -153,6 +153,57 @@ const SCENARIO_SOURCES = vcat([joinpath(@__DIR__, "src", "index.md"), joinpath(@
 lint_one_scenario(SCENARIO_SOURCES, [joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md"),
                                      joinpath(@__DIR__, "..", "src", "Systems.jl")])
 
+# The install instructions are the one surface a `[sources]` entry does not reach. A package's
+# `[sources]` is honoured only while that package is the ACTIVE project — a local suite, a docs
+# build, a `develop`ed checkout — so every way this repository is exercised takes that path. Added
+# as a dependency by URL instead, its sources are ignored, Pkg consults the registries alone, and
+# an unregistered dependency comes back as "has no known versions!". The reader's path is therefore
+# the only one nothing here tests, and it broke the moment the DNS rung added GBGPeriodicFields
+# (decision 42) without touching the two install blocks. So: every unregistered dependency is
+# named in both, and named before the package that needs it.
+function unregistered_dependencies(project)
+  names, in_sources = String[], false
+  for line in eachline(project)
+    text = strip(line)
+    if startswith(text, "[")
+      in_sources = text == "[sources]"
+    elseif in_sources && !isempty(text)
+      push!(names, strip(first(split(text, "="))))
+    end
+  end
+  return names
+end
+
+function lint_install_instructions(project, pages)
+  dependencies = unregistered_dependencies(project)
+  # A check that passes by reading nothing is a wish: if the parse comes back empty, say so rather
+  # than certify every page clean.
+  isempty(dependencies) &&
+    error("no `[sources]` entries were read from $project, so the install instructions cannot be checked against them")
+  offenders = String[]
+  for page in pages
+    installs = [line for line in fenced_julia_lines(read(page, String))
+                     if occursin("github.com/GrigorySarnitsky/", line)]
+    position(name) = findfirst(line -> occursin("$name.jl", line), installs)
+    package = position("GBGCloudPhysics")
+    if package === nothing
+      push!(offenders, "$(basename(page)): the install instructions have vanished")
+      continue
+    end
+    for name in dependencies
+      at = position(name)
+      at === nothing ?
+        push!(offenders, "$(basename(page)): the unregistered dependency $name is never installed") :
+        at > package &&
+          push!(offenders, "$(basename(page)): $name is installed after the package that depends on it")
+    end
+  end
+  isempty(offenders) ||
+    error("the install instructions do not add every unregistered dependency first:\n  " * join(offenders, "\n  "))
+end
+lint_install_instructions(joinpath(@__DIR__, "..", "Project.toml"),
+                          [joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md")])
+
 makedocs(
   sitename  = "GBGCloudPhysics.jl",
   modules   = MODULES,

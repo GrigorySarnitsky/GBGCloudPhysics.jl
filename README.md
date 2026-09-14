@@ -15,10 +15,13 @@ This is an unregistered package, so it is not listed in the `General` Julia regi
 
 ```julia
 ]add https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl
+]add https://github.com/GrigorySarnitsky/GBGPeriodicFields.jl
 ]add https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl
 ```
 
-(the sibling statistics package first — both are unregistered — and Julia ≥ 1.12)
+(the two sibling packages first — the streaming statistics behind the stochastic models, the
+periodic fields behind the direct numerical simulation. All three are unregistered, and an
+unregistered dependency must be added before the package that needs it; Julia ≥ 1.12)
 
 or
 
@@ -26,6 +29,7 @@ or
 using Pkg
 
 Pkg.add(url="https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl")
+Pkg.add(url="https://github.com/GrigorySarnitsky/GBGPeriodicFields.jl")
 Pkg.add(url="https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl")
 ```
 

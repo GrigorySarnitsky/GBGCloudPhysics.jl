@@ -1901,7 +1901,18 @@ the fixed phases become first-class (§5).
     run holds $k$ to 5 % and $\sigma_{s_\mathrm{w}}$ to 10 % and yields measured statistics of the
     right magnitude, which then drive a stationary Langevin run of the same cloud; a subsample's
     multiplicity, the updraft drive, the landing on zero and glaciation, a cuboid, `Float32`, and
-    every refusal. Suite 531/531; the parcel is untouched (297 steps, 0.053 ms). (§5, §9, §12)
+    every refusal. Suite 531/531; the parcel is untouched (297 steps, 0.053 ms).
+
+    **The one defect this shipped, and its check.** `GBGPeriodicFields` reached `Project.toml`'s
+    `[sources]` and the docs environment, but not the install instructions — and `[sources]` is
+    honoured only for the *active* project, which the local suite, the docs build and CI all are.
+    The reader's path is the single one none of them takes, so `]add GBGCloudPhysics` failed for
+    six days with "`GBGPeriodicFields` has no known versions!" while everything here stayed green.
+    Fixed by naming both sibling packages in the front page's and the README's install blocks,
+    before the package itself, and pinned by `lint_install_instructions` in `docs/make.jl`: it
+    reads `[sources]` and refuses a build whose install blocks omit a dependency or add one after
+    the package that needs it (mutation-tested both ways, and refusing to pass on an empty parse).
+    (§5, §9, §12)
 
 ## 14. References
 
