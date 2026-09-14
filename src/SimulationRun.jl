@@ -29,7 +29,7 @@ using Statistics: mean
 
 using ..Systems: CloudSystem, initial_radii, supersaturation_fluctuations
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
-using ..Observables: mean_s_w, mean_s_i
+using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, liquid_water_content, ice_water_content, ice_fraction
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius
 using ..Cache: ParcelCache, StochasticModelCache, check_deposits, advance_epoch!, growth_rates
 import ..Cache: state_modified!
@@ -462,14 +462,16 @@ end
 
 Records a parcel run, and is its result afterwards. As the callback of [`run!`](@ref) it stores
 every accepted instant — the time `t` [s], the mean supersaturations over water and over ice
-`mean_s_w`, `mean_s_i`, the mean radii `r_w`, `r_i` [m] of the droplets and the ice, and the growth
-rates `dr²_w`, `dr²_i` [m²/s] of their squared radii — and never stops the run itself (it always
-returns `true`; combine it with a stopping criterion, as `simulate` does).
+`mean_s_w`, `mean_s_i`, the mean radii `r_w`, `r_i` [m] of the droplets and the ice, the water the
+cloud holds in each phase as the liquid and ice water contents `LWC`, `IWC` [kg/m³] with the
+`ice_fraction` they give, and the growth rates `dr²_w`, `dr²_i` [m²/s] of the squared radii — and
+never stops the run itself (it always returns `true`; combine it with a stopping criterion, as
+`simulate` does).
 
 Afterwards read the series, or call the record at a time, `record(t)`, for
-`(; mean_s_w, mean_s_i, r_w, r_i)` there: the **squared** radii are interpolated by the cubic
+`(; mean_s_w, mean_s_i, r_w, r_i, LWC, IWC, ice_fraction)` there: the **squared** radii are interpolated by the cubic
 Hermite polynomial through the two bracketing instants and the growth rates recorded at them, and
-the supersaturations are reconstructed from the result. The interpolation is in ``r^2``, the
+the supersaturations and water contents are reconstructed from the result. The interpolation is in ``r^2``, the
 variable the scheme itself steps in, so for the uncorrected growth law at constant supersaturation —
 where ``r^2`` is linear in ``t`` — it is exact rather than merely fourth-order accurate.
 
@@ -478,8 +480,9 @@ The arguments are:
   it reconstructs the supersaturations.
 
 # Fields
-- `t` — the recorded instants [s] (`Float64`, the clock); every other series is in the run's element type.
-- `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `dr²_w`, `dr²_i` — the series, one entry per recorded instant.
+- `t` — the recorded instants [s] (`Float64`, the clock); every other series is in the run's precision.
+- `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `LWC`, `IWC`, `ice_fraction`, `dr²_w`, `dr²_i` — the series,
+  one entry per recorded instant.
 - `generator` — the run's [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator).
 
 # Examples
@@ -497,28 +500,36 @@ record(record.t[end] / 2).r_w                     # the mean droplet radius half
 ```
 """
 struct ParcelRecord{T, G}
-  generator :: G
-  t         :: Vector{Float64}
-  mean_s_w  :: Vector{T}
-  mean_s_i  :: Vector{T}
-  r_w       :: Vector{T}
-  r_i       :: Vector{T}
-  dr²_w     :: Vector{T}
-  dr²_i     :: Vector{T}
+  generator    :: G
+  t            :: Vector{Float64}
+  mean_s_w     :: Vector{T}
+  mean_s_i     :: Vector{T}
+  r_w          :: Vector{T}
+  r_i          :: Vector{T}
+  LWC          :: Vector{T}
+  IWC          :: Vector{T}
+  ice_fraction :: Vector{T}
+  dr²_w        :: Vector{T}
+  dr²_i        :: Vector{T}
 end
 
 function ParcelRecord(sim::Simulation{<:ParcelModel})
   T = typeof(sim.state.r_w)
-  return ParcelRecord(sim.generator, Float64[], T[], T[], T[], T[], T[], T[])
+  return ParcelRecord(sim.generator, Float64[], T[], T[], T[], T[], T[], T[], T[], T[], T[])
 end
 
 # A plain callable, not a closure over loop locals — the loop is `run!`'s, and a boxed capture
 # once cost the parcel 12× (decision 18).
 function (record::ParcelRecord)(sim::Simulation{<:ParcelModel})
   rates = growth_rates(sim.cache)
+  p = sim.generator.conditions
+  # The parcel is monodisperse, so its one radius per phase is already the mean: ⟨r³⟩ = r³.
+  r_w_cubed, r_i_cubed = mean_cubed_radius(sim.state.r_w), mean_cubed_radius(sim.state.r_i)
   push!(record.t, current_time(sim))
   push!(record.mean_s_w, mean_s_w(sim.cache)); push!(record.mean_s_i, mean_s_i(sim.cache))
   push!(record.r_w, sim.state.r_w); push!(record.r_i, sim.state.r_i)
+  push!(record.LWC, liquid_water_content(r_w_cubed, p)); push!(record.IWC, ice_water_content(r_i_cubed, p))
+  push!(record.ice_fraction, ice_fraction(r_w_cubed, r_i_cubed, p))
   push!(record.dr²_w, rates.droplets); push!(record.dr²_i, rates.ice)
   return true
 end
@@ -535,7 +546,12 @@ function (record::ParcelRecord{T})(t::Real) where {T}
   state = ParcelState(root(hermite(record.r_w, record.dr²_w)), root(hermite(record.r_i, record.dr²_i)))
   p = record.generator.conditions
   s_w = mean_s_w(state, t, p, record.generator.s_w_inv)
-  return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, p), r_w = state.r_w, r_i = state.r_i)
+  # From the interpolated radii, as the supersaturation is, rather than from the stored series: the
+  # water contents follow the cubes of radii the interpolant carries in their squares.
+  r_w_cubed, r_i_cubed = mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i)
+  return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, p), r_w = state.r_w, r_i = state.r_i,
+          LWC = liquid_water_content(r_w_cubed, p), IWC = ice_water_content(r_i_cubed, p),
+          ice_fraction = ice_fraction(r_w_cubed, r_i_cubed, p))
 end
 
 # One line at the REPL, not the whole series: what was recorded, how much, and over which times.
@@ -563,17 +579,18 @@ end
 Records a Langevin run, and is its result afterwards. As the callback of [`run!`](@ref) it stores a
 snapshot of the run every `dt_save` [s] — which must be a multiple of the run's `dt`, as `t_stop`
 [s] must be of `dt_save` — the initial instant included, and stops the run at `t_stop`. A snapshot
-holds the time `t` [s], the mean supersaturations `mean_s_w`, `mean_s_i`, and one column each of
-the radii `r_w`, `r_i` [m] and of the supersaturation fluctuations carried by the droplets and the
-ice, `fluct_s_w_w`, `fluct_s_w_i`, and by the tracers, `fluct_s_w` (`nothing` for the stationary
-model, which has no tracers). It stops the run itself: having taken the snapshot at `t_stop` it
+holds the time `t` [s], the mean supersaturations `mean_s_w`, `mean_s_i`, the liquid and ice water
+contents `LWC`, `IWC` [kg/m³] of the sampled populations with the `ice_fraction` they give, and one
+column each of the radii `r_w`, `r_i` [m] and of the supersaturation fluctuations carried by the
+droplets and the ice, `fluct_s_w_w`, `fluct_s_w_i`, and by the tracers, `fluct_s_w` (`nothing` for
+the stationary model, which has no tracers). It stops the run itself: having taken the snapshot at `t_stop` it
 returns `false`, and returns `true` at every earlier instant. Compose it with a criterion of your
 own by returning the conjunction of the two, since [`run!`](@ref) requires a `Bool`.
 
 Afterwards read the series, or call the record at a time, `record(t)`, for the state **linearly
 interpolated** between the two snapshots bracketing `t` (the run keeps nothing between them), as
-`(; mean_s_w, mean_s_i, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w)`, the mean supersaturations
-reconstructed from the interpolated radii.
+`(; mean_s_w, mean_s_i, r_w, r_i, LWC, IWC, ice_fraction, fluct_s_w_w, fluct_s_w_i, fluct_s_w)`,
+the mean supersaturations and the water contents reconstructed from the interpolated radii.
 
 The arguments are:
 - `sim` — the Langevin [`Simulation`](@ref) to record; the record is sized to the sampled ensemble and
@@ -581,8 +598,8 @@ The arguments are:
 - `t_stop`, `dt_save` — the recording's length and cadence [s].
 
 # Fields
-- `t` — the snapshots' instants [s] (`Float64`, the clock); everything else is in the run's element type.
-- `mean_s_w`, `mean_s_i` — the mean supersaturations, one entry per snapshot.
+- `t` — the snapshots' instants [s] (`Float64`, the clock); everything else is in the run's precision.
+- `mean_s_w`, `mean_s_i`, `LWC`, `IWC`, `ice_fraction` — one entry per snapshot.
 - `r_w`, `r_i`, `fluct_s_w_w`, `fluct_s_w_i`, `fluct_s_w` — the ensemble, one column per snapshot:
   `r_w` and `fluct_s_w_w` are ``N_\\text{w} \\times N_t`` matrices, `r_i` and `fluct_s_w_i` are
   ``N_\\text{i} \\times N_t``, and `fluct_s_w` is ``N \\times N_t``, with ``N_t`` the number of
@@ -601,17 +618,20 @@ record(45.0).mean_s_w                             # the mean supersaturation the
 ```
 """
 struct StochasticModelRecord{T, G, S}
-  generator   :: G
-  save_every  :: Int
-  n_steps     :: Int
-  t           :: Vector{Float64}
-  mean_s_w    :: Vector{T}
-  mean_s_i    :: Vector{T}
-  r_w         :: Matrix{T}
-  r_i         :: Matrix{T}
-  fluct_s_w_w :: Matrix{T}
-  fluct_s_w_i :: Matrix{T}
-  fluct_s_w   :: S               # the tracers' columns, or `nothing` on the stationary rung
+  generator    :: G
+  save_every   :: Int
+  n_steps      :: Int
+  t            :: Vector{Float64}
+  mean_s_w     :: Vector{T}
+  mean_s_i     :: Vector{T}
+  LWC          :: Vector{T}
+  IWC          :: Vector{T}
+  ice_fraction :: Vector{T}
+  r_w          :: Matrix{T}
+  r_i          :: Matrix{T}
+  fluct_s_w_w  :: Matrix{T}
+  fluct_s_w_i  :: Matrix{T}
+  fluct_s_w    :: S              # the tracers' columns, or `nothing` on the stationary rung
 end
 
 function StochasticModelRecord(sim::Simulation{<:LangevinModel}; t_stop, dt_save = sim.dt)
@@ -622,6 +642,7 @@ function StochasticModelRecord(sim::Simulation{<:LangevinModel}; t_stop, dt_save
   columns(v) = Matrix{T}(undef, length(v), N_t)
   tracers = x.tracers === nothing ? nothing : columns(x.tracers.fluct_s_w)
   return StochasticModelRecord(sim.generator, save_every, save_every * n_saves, zeros(N_t), zeros(T, N_t), zeros(T, N_t),
+                          zeros(T, N_t), zeros(T, N_t), zeros(T, N_t),
                           columns(x.droplets.r), columns(x.ice.r), columns(x.droplets.fluct_s_w), columns(x.ice.fluct_s_w), tracers)
 end
 
@@ -634,6 +655,11 @@ function (record::StochasticModelRecord)(sim::Simulation{<:LangevinModel})
     x = sim.state
     record.t[j] = current_time(sim)                                 # the clock, not a nominal j·dt_save
     record.mean_s_w[j] = mean_s_w(sim.cache); record.mean_s_i[j] = mean_s_i(sim.cache)
+    # The mean cubed radii are the ones the iteration already deposited — no second pass over the ensemble.
+    p = sim.generator.conditions
+    r_w_cubed, r_i_cubed = mean_cubed_radius(sim.cache, :droplets), mean_cubed_radius(sim.cache, :ice)
+    record.LWC[j] = liquid_water_content(r_w_cubed, p); record.IWC[j] = ice_water_content(r_i_cubed, p)
+    record.ice_fraction[j] = ice_fraction(r_w_cubed, r_i_cubed, p)
     record.r_w[:, j] .= x.droplets.r; record.r_i[:, j] .= x.ice.r
     record.fluct_s_w_w[:, j] .= x.droplets.fluct_s_w; record.fluct_s_w_i[:, j] .= x.ice.fluct_s_w
     record.fluct_s_w === nothing || (record.fluct_s_w[:, j] .= x.tracers.fluct_s_w)
@@ -652,7 +678,10 @@ function (record::StochasticModelRecord{T})(t::Real) where {T}
   state = StochasticModelState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i), tracers)
   p = record.generator.conditions
   s_w = mean_s_w(state, t, p, record.generator.s_w_inv)
+  r_w_cubed, r_i_cubed = mean_cubed_radius(r_w), mean_cubed_radius(r_i)
   return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, p), r_w = r_w, r_i = r_i,
+          LWC = liquid_water_content(r_w_cubed, p), IWC = ice_water_content(r_i_cubed, p),
+          ice_fraction = ice_fraction(r_w_cubed, r_i_cubed, p),
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
 end
 

@@ -57,6 +57,7 @@ export thermodynamic_parameters,
        # step control — everything a hand-written loop needs, as IT exports it
        ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
        mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii,
+       liquid_water_content, ice_water_content, ice_fraction,
        Conditions, ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
@@ -99,7 +100,8 @@ include("State.jl")
 using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 
 include("Observables.jl")
-using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii
+using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii,
+                    liquid_water_content, ice_water_content, ice_fraction
 
 include("Cache.jl")
 using .Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,

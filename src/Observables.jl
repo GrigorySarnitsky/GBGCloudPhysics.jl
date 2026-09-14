@@ -1,23 +1,26 @@
 """
     Observables
 
-The measured quantities computed from a state. At present these are the parcel-mean
-supersaturations, which are *reconstructed* from a conserved combination of supersaturation and
-condensed water instead of being integrated alongside the radii, and the mean cubed radius they are
-built on. Each observable is a pure function of a state and of the run's thermodynamic
-conditions.
+The measured quantities computed from a state: the parcel-mean supersaturations, which are
+*reconstructed* from a conserved combination of supersaturation and condensed water instead of
+being integrated alongside the radii, the mean cubed radius they are built on, and how much water
+the cloud holds in each phase. Each observable is a pure function of a state and of the run's
+thermodynamic conditions.
 
 - [`mean_s_w`](@ref) — the parcel-mean supersaturation over water, reconstructed from the conserved combination.
 - [`mean_s_i`](@ref) — the one over ice, obtained from it.
 - [`mean_cubed_radius`](@ref) — the mean cubed radius ``\\langle r^3 \\rangle`` of a phase.
 - [`mean_s_w_from_cubed_radii`](@ref) — the same reconstruction from already-averaged ``\\langle r^3 \\rangle`` values.
+- [`liquid_water_content`](@ref), [`ice_water_content`](@ref) — the mass of each condensed phase per volume of air.
+- [`ice_fraction`](@ref) — the share of the condensed water that is ice.
 """
 module Observables
 
 using ..State: ParcelState, StochasticModelState
 using ..Systems: CondensedPhase
 
-export mean_cubed_radius, mean_s_w, mean_s_i, mean_s_w_from_cubed_radii
+export mean_cubed_radius, mean_s_w, mean_s_i, mean_s_w_from_cubed_radii,
+       liquid_water_content, ice_water_content, ice_fraction
 
 """
     mean_cubed_radius(r)
@@ -88,5 +91,61 @@ related by ``A_4``, the ratio of the saturation vapor pressures over water and o
 `conditions`.
 """
 mean_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
+
+"""
+    liquid_water_content(r_w_cubed, conditions)
+
+The liquid water content ``\\mathrm{LWC}`` [kg/m³] — the mass of liquid water the cloud carries per
+volume of air — of a droplet population whose mean cubed radius is `r_w_cubed`
+``\\langle r_\\text{w}^3 \\rangle`` [m³]:
+
+```math
+\\mathrm{LWC} = \\frac{4}{3} \\pi \\rho_\\text{w} \\langle n_\\text{w} \\rangle \\langle r_\\text{w}^3 \\rangle,
+```
+
+with the density of liquid water ``\\rho_\\text{w}`` [kg/m³] and the droplet number concentration
+``\\langle n_\\text{w} \\rangle`` [m⁻³] taken from `conditions`. The mean cubed radius is what
+[`mean_cubed_radius`](@ref) returns, and every run's record carries the resulting series as `LWC`.
+
+Divide by a thousand for the grams per cubic metre clouds are usually quoted in.
+"""
+liquid_water_content(r_w_cubed, p) = p.ρ_w * p.n_w * r_w_cubed * 4/3 * π
+
+"""
+    ice_water_content(r_i_cubed, conditions)
+
+The ice water content ``\\mathrm{IWC}`` [kg/m³] of an ice population whose mean cubed radius is
+`r_i_cubed` ``\\langle r_\\text{i}^3 \\rangle`` [m³] — [`liquid_water_content`](@ref) for the other
+phase,
+
+```math
+\\mathrm{IWC} = \\frac{4}{3} \\pi \\rho_\\text{i} \\langle n_\\text{i} \\rangle \\langle r_\\text{i}^3 \\rangle,
+```
+
+with the density of ice ``\\rho_\\text{i}`` [kg/m³] and the concentration
+``\\langle n_\\text{i} \\rangle`` [m⁻³] from `conditions`. Ice particles are counted as spheres of
+that density, the same approximation their growth law makes.
+"""
+ice_water_content(r_i_cubed, p) = p.ρ_i * p.n_i * r_i_cubed * 4/3 * π
+
+"""
+    ice_fraction(r_w_cubed, r_i_cubed, conditions)
+
+The share of the cloud's condensed water that is ice,
+
+```math
+f_\\text{i} = \\frac{\\mathrm{IWC}}{\\mathrm{LWC} + \\mathrm{IWC}},
+```
+
+from the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle``
+[m³] of the two populations and the densities and concentrations in `conditions`. It runs from
+zero in a cloud of droplets alone to one the instant the last droplet has evaporated, which is the
+glaciation a mixed-phase run ends at; a threshold on it — nine tenths, say — is the usual practical
+definition of a glaciated cloud.
+
+Air holding no condensed water at all has no such share, and the value is `NaN` there.
+"""
+ice_fraction(r_w_cubed, r_i_cubed, p) =
+  (ice = ice_water_content(r_i_cubed, p); ice / (liquid_water_content(r_w_cubed, p) + ice))
 
 end # module Observables

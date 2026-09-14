@@ -1914,6 +1914,46 @@ the fixed phases become first-class (§5).
     the package that needs it (mutation-tested both ways, and refusing to pass on an empty parse).
     (§5, §9, §12)
 
+43. **Every record carries the water the cloud holds.** *(2026-09)* A run's result told how large
+    the particles were and how supersaturated the air was, but not the quantity the measurements
+    and the figures are stated in: how much water the cloud holds in each phase. The three records
+    now carry `LWC`, `IWC` and `ice_fraction` beside their radii,
+
+    ```math
+    \mathrm{LWC} = \tfrac{4}{3}\pi \rho_\mathrm{w} \langle n_\mathrm{w}\rangle \langle r_\mathrm{w}^3\rangle,
+    \qquad
+    \mathrm{IWC} = \tfrac{4}{3}\pi \rho_\mathrm{i} \langle n_\mathrm{i}\rangle \langle r_\mathrm{i}^3\rangle,
+    \qquad
+    f_\mathrm{i} = \frac{\mathrm{IWC}}{\mathrm{LWC} + \mathrm{IWC}},
+    ```
+
+    in kilograms per cubic metre, SI as everything else is, where the figures of the papers are
+    drawn in grams per cubic metre. Ice is counted as spheres of density $\rho_\mathrm{i}$, the
+    approximation its growth law already makes. Four choices worth recording. The formulas live in
+    `Observables` as pure functions of a mean cubed radius and the conditions, one home for three
+    records rather than three copies. The records *store* the series rather than computing them on
+    read: on the Langevin models the mean cubed radius is the one the iteration already deposited,
+    so a stored series costs nothing and a computed one would sweep the ensemble again. A record's
+    interpolant `record(t)` recomputes them from the interpolated radii, as it already does the
+    supersaturations, rather than interpolating the stored series — the contents follow the cube of
+    a radius the parcel's interpolant carries in its square. And air with nothing condensed in it
+    has no ice fraction: the plain formula yields `NaN` there, which is the truth, where a zero
+    would assert "no ice" of a cloud that has no water either.
+
+    **The oracle is the package's own conservation law.** The combination the supersaturation
+    equation conserves counts exactly this water, so at every recorded instant of every model
+
+    ```math
+    \langle s_\mathrm{w}\rangle + A_{2,\mathrm{w}} \frac{\mathrm{LWC}}{\rho_0}
+      + A_{2,\mathrm{i}} \frac{\mathrm{IWC}}{\rho_0}
+      = s_{\mathrm{w},\mathrm{inv}} + A_1 g u_\mathrm{vert} t,
+    ```
+
+    which `test/water_content.jl` checks to $10^{-12}$ on the parcel and the Langevin models and to
+    $10^{-6}$ on the DNS, alongside the two contents against numbers formed by hand from the
+    densities of water and ice. A missing $\tfrac{4}{3}\pi$, a radius read as a diameter, or the
+    wrong density breaks it at once. The parcel's cost is unchanged at its benchmark. (§9)
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).

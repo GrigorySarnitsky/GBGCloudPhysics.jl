@@ -17,6 +17,7 @@ using ..FieldForcing: NoForcing, VarianceController
 using ..FieldGenerator: FlowConditions, ResolvedGenerator
 using ..FieldPropagator: IFLowStorageRK3, IFLowStorageRK4, recommended_cfl
 using ..FieldObservables: max_speed, kinetic_energy, dissipation, scalar_variance
+using ..Observables: liquid_water_content, ice_water_content, ice_fraction
 using ..Particles: Tracers, TrajectoryHeun, AbstractParticleIntegrator, ParticleTraversal, rebuild_traversal!, advect!, restart! as restart_particles!,
                    history_depth
 using ..CloudDNS: DNS, CloudParticles, DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles,
@@ -191,7 +192,8 @@ snapshot at the first instant at or past every multiple of `dt_save` [s] — the
 so the instants are not exact multiples; the run lands exactly on `t_stop`, where the record
 stops it. A snapshot holds the time `t`, the mean supersaturations over water and ice `mean_s_w`,
 `mean_s_i` (the field's means), the mean cubed radii `mean_r_w_cubed`, `mean_r_i_cubed` [m³] of
-the droplets and of the ice, the turbulent kinetic energy `kinetic_energy` [m²/s²] and dissipation
+the droplets and of the ice with the liquid and ice water contents `LWC`, `IWC` [kg/m³] and the
+`ice_fraction` they give, the turbulent kinetic energy `kinetic_energy` [m²/s²] and dissipation
 rate `dissipation` [m²/s³], the variance `s_w_variance` of the supersaturation field, and one
 column of `s_w_tracers`, the supersaturation each empty tracer sees; with `particles = true` also
 a column each of the radii `r_w`, `r_i` [m] and of the supersaturations `s_w_w`, `s_w_i` at the
@@ -207,7 +209,8 @@ The arguments are:
 
 # Fields
 - `t` — the snapshots' instants [s]; every other series is in the run's precision.
-- `mean_s_w`, `mean_s_i`, `mean_r_w_cubed`, `mean_r_i_cubed`, `kinetic_energy`, `dissipation`, `s_w_variance` — one entry per snapshot.
+- `mean_s_w`, `mean_s_i`, `mean_r_w_cubed`, `mean_r_i_cubed`, `LWC`, `IWC`, `ice_fraction`,
+  `kinetic_energy`, `dissipation`, `s_w_variance` — one entry per snapshot.
 - `s_w_tracers`, `r_w`, `r_i`, `s_w_w`, `s_w_i` — one vector per snapshot (the last four empty unless `particles = true`).
 - `generator` — the run's [`DNSGenerator`](@ref GBGCloudPhysics.CloudDNS.DNSGenerator).
 """
@@ -222,6 +225,9 @@ mutable struct DNSRecord{T, G}
   const mean_s_i       :: Vector{T}
   const mean_r_w_cubed :: Vector{T}
   const mean_r_i_cubed :: Vector{T}
+  const LWC            :: Vector{T}
+  const IWC            :: Vector{T}
+  const ice_fraction   :: Vector{T}
   const kinetic_energy :: Vector{T}
   const dissipation    :: Vector{T}
   const s_w_variance   :: Vector{T}
@@ -237,7 +243,8 @@ function DNSRecord(sim::Simulation{<:DNS}; t_stop, dt_save, particles::Bool = fa
   isfinite(dt_save) && dt_save > 0 || throw(ArgumentError("`dt_save` must be a positive, finite time [s], got $dt_save"))
   T = eltype(point_values(sim.state.particles.radii))
   return DNSRecord(sim.generator, Float64(dt_save), Float64(t_stop), particles, 0.0, Float64[],
-                   T[], T[], T[], T[], T[], T[], T[], Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[])
+                   T[], T[], T[], T[], T[], T[], T[], T[], T[], T[],
+                   Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[])
 end
 
 # The supersaturation every particle sees at the recorded instant, gathered from the deposited field
@@ -260,8 +267,11 @@ function (record::DNSRecord{T})(sim::Simulation{<:DNS}) where {T}
     s_w = T(field_mean(scalar_physical(sim.cache)))
     push!(record.t, t)
     push!(record.mean_s_w, s_w); push!(record.mean_s_i, mean_s_i(s_w, p))
-    push!(record.mean_r_w_cubed, T(particles_mean_cubed_radius(particles, :droplets)))
-    push!(record.mean_r_i_cubed, T(particles_mean_cubed_radius(particles, :ice)))
+    r_w_cubed = T(particles_mean_cubed_radius(particles, :droplets))
+    r_i_cubed = T(particles_mean_cubed_radius(particles, :ice))
+    push!(record.mean_r_w_cubed, r_w_cubed); push!(record.mean_r_i_cubed, r_i_cubed)
+    push!(record.LWC, liquid_water_content(r_w_cubed, p)); push!(record.IWC, ice_water_content(r_i_cubed, p))
+    push!(record.ice_fraction, ice_fraction(r_w_cubed, r_i_cubed, p))
     push!(record.kinetic_energy, T(kinetic_energy(sim.state.fields.velocity_spectral)))
     push!(record.dissipation, T(dissipation(sim.state.fields.velocity_spectral, sim.generator.domain, p.ν)))
     push!(record.s_w_variance, T(scalar_variance(sim.state.fields.scalar_spectral) - s_w^2))
@@ -279,8 +289,12 @@ function (record::DNSRecord{T})(t::Real) where {T}
   k, θ = _bracket(record.t, t)
   θ = T(θ)
   lerp(v) = (1 - θ) * v[k] + θ * v[k + 1]
+  p = record.generator.conditions
+  r_w_cubed, r_i_cubed = lerp(record.mean_r_w_cubed), lerp(record.mean_r_i_cubed)
   return (mean_s_w = lerp(record.mean_s_w), mean_s_i = lerp(record.mean_s_i),
-          mean_r_w_cubed = lerp(record.mean_r_w_cubed), mean_r_i_cubed = lerp(record.mean_r_i_cubed),
+          mean_r_w_cubed = r_w_cubed, mean_r_i_cubed = r_i_cubed,
+          LWC = liquid_water_content(r_w_cubed, p), IWC = ice_water_content(r_i_cubed, p),
+          ice_fraction = ice_fraction(r_w_cubed, r_i_cubed, p),
           kinetic_energy = lerp(record.kinetic_energy), dissipation = lerp(record.dissipation),
           s_w_variance = lerp(record.s_w_variance))
 end

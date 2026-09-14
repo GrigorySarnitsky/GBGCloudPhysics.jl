@@ -181,7 +181,9 @@ way round, from the scenario to the model to the run, so the names it used appea
   condensed phase.
 - [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —
   `mean_s_w` and `mean_s_i`, the parcel-mean supersaturations over water and over ice, reconstructed
-  from a conserved combination of supersaturation and condensed water, and `mean_cubed_radius`.
+  from a conserved combination of supersaturation and condensed water, `mean_cubed_radius`, and the
+  water the cloud holds in each phase: `liquid_water_content`, `ice_water_content` and the
+  `ice_fraction` they give.
 - [`Cache`](api/Cache.md): `ParcelCache` and `StochasticModelCache` — the observables computed at
   the latest iteration, kept for the next one and for your callback to read: the mean supersaturations,
   the growth rates and, on the nonstationary model, the closure estimate and the variance of the
@@ -222,7 +224,8 @@ way round, from the scenario to the model to the run, so the names it used appea
   settings — the precision, tolerances, the step, the numbers of sampled particles; `advance!` and
   `run!`, the time loop and its callback;
   `GlaciationCriterion`, the ready-made stopping rule; `current_time` and `current_step`; the records
-  `ParcelRecord`, `StochasticModelRecord` and `DNSRecord`, a run's time series and its interpolant; and `simulate`,
+  `ParcelRecord`, `StochasticModelRecord` and `DNSRecord`, a run's time series — the radii, the mean
+  supersaturations, the water contents and the ice fraction — and its interpolant; and `simulate`,
   the shorthand for all of it.
 
 ## Documentation structure

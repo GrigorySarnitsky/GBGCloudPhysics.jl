@@ -209,7 +209,12 @@ makedocs(
   modules   = MODULES,
   checkdocs = :exports,                  # every exported name is documented, or the build fails
   doctest   = false,                     # the docstring examples are illustrations (some need Plots)
-  format    = Documenter.HTML(),
+  # The spec is one long page by design — fourteen sections and forty-odd decision-log entries,
+  # cross-linked throughout — and it crossed Documenter's default 200 KiB ceiling with decision 43.
+  # That ceiling guards against a page slow to load; this one is text, it compresses to a fraction
+  # of its size, and splitting it would break the cross-references that make the log usable. The
+  # warning threshold stays where it is, so the page's growth keeps showing up in the build log.
+  format    = Documenter.HTML(size_threshold = 500 * 2^10),
   pages    = [
     "Home" => "index.md",
     "API"  => Any[
