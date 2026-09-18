@@ -8,7 +8,7 @@ using GBGPeriodicFields: divergence, l2norm, field_data, gradient!, to_physical!
 using Random
 using Test
 
-# The resolved flow lifted from GBGIsotropicTurbulence (stage 1 of the DNS plan): IT's own oracles
+# The resolved flow lifted from GBGHomogeneousTurbulence (stage 1 of the DNS plan): HT's own oracles
 # under the new names, on a hand-assembled run — the temporal order of every scheme (Cauchy
 # self-convergence), the forced-run invariants and the allocation bound, the scalar's exact diffusion,
 # coupled order and mean conservation, the tracers' exactness, order, wrapping and allocation — and

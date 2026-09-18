@@ -54,7 +54,7 @@ export thermodynamic_parameters,
        initial_state, initial_radii,
        # the hand-run protocol: the state structs, the observables, the generators and their verbs,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
-       # step control — everything a hand-written loop needs, as IT exports it
+       # step control — everything a hand-written loop needs, as HT exports it
        ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
        mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii,
        liquid_water_content, ice_water_content, ice_fraction,
@@ -117,7 +117,7 @@ include("Propagator.jl")
 using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractIntegrator, IntegratorBuffers,
                    allocate_buffers, step!, propose, order, crosses, land_on_crossing, StepController, error_norm, initial_step
 
-# The resolved flow of the DNS, lifted from GBGIsotropicTurbulence onto the package's own generics
+# The resolved flow of the DNS, lifted from GBGHomogeneousTurbulence onto the package's own generics
 # (`step!`, `allocate_buffers`, `deposit!`, `AbstractIntegrator`), included after `Propagator` so it
 # can extend them; `FieldDomain` reads the scenario's `PeriodicBox`.
 include("dns/FieldDomain.jl")

@@ -74,7 +74,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test τ.decay ≈ exp(-0.5 / 60.0) && τ.noise ≈ 0.02 * sqrt(1 - τ.decay^2)   # the exact OU transition, σ = 0.02, τ = 60
   end
 
-  # The conditions are one typed, validated struct — the analogue of IT's FlowConditions — built
+  # The conditions are one typed, validated struct — the analogue of HT's FlowConditions — built
   # from the scenario alone: the fact a run fixes from its initial state (the invariant) is the
   # generator's own named field (decision 32), and the turbulence, which is the air's, is the
   # Langevin generator's own field, read off the system (decision 40) — nothing NaN-padded.

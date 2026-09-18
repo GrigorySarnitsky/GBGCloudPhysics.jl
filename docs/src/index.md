@@ -201,7 +201,7 @@ way round, from the scenario to the model to the run, so the names it used appea
   [`FieldState`](api/FieldState.md), [`FieldCache`](api/FieldCache.md),
   [`FieldForcing`](api/FieldForcing.md), [`FieldGenerator`](api/FieldGenerator.md),
   [`FieldPropagator`](api/FieldPropagator.md), [`Particles`](api/Particles.md): the resolved
-  turbulent flow of the direct numerical simulation, lifted from GBGIsotropicTurbulence — the
+  turbulent flow of the direct numerical simulation, lifted from GBGHomogeneousTurbulence — the
   periodic `Domain` on the scenario's `PeriodicBox`, the velocity and scalar fields
   (`ResolvedFields`) with their seeding, energies and spectra, the observables cache, the forcing
   strategies (`VarianceController`, `ConstantPower`, …), the pseudospectral right-hand side

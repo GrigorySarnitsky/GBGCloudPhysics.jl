@@ -11,7 +11,7 @@ using Test
 # The precision is a setting of the run (decision 41): `precision = Float32` or `Float64` on
 # `Simulation`/`simulate`/`initial_state`, and the run is in that type throughout — the state, the
 # compiled conditions, the turbulence, every cached observable, every recorded series and every
-# interpolated value — with the clock in `Float64`, as IT keeps time. The scenario is written once,
+# interpolated value — with the clock in `Float64`, as HT keeps time. The scenario is written once,
 # in whatever type its numbers come in. Pinned over both types on every rung, and the two precisions
 # must agree to Float32's own accuracy.
 

@@ -25,7 +25,7 @@ copy_rationale_pages()
 using Documenter
 using GBGCloudPhysics
 
-# The modules lifted from GBGIsotropicTurbulence for the DNS carry that package's docstrings, swept
+# The modules lifted from GBGHomogeneousTurbulence for the DNS carry that package's docstrings, swept
 # word by word into this package's voice (a "slot" is a cached value, "scratch" is working storage,
 # a "register" a stage array); the vocabulary lint covers them like everything else.
 const LIFTED = [GBGCloudPhysics.FieldDomain, GBGCloudPhysics.FieldObservables, GBGCloudPhysics.FieldState,
@@ -39,7 +39,7 @@ const MODULES = vcat(OWN, LIFTED)
 
 # No dead references on the user-facing surface: a docstring is read at the REPL, where "§9" and
 # "decision 22" point at nothing. Pointers into ARCHITECTURE.md belong in `#` comments. The build
-# refuses a docstring that carries one (the rule-plus-check pairing GBGIsotropicTurbulence uses).
+# refuses a docstring that carries one (the rule-plus-check pairing GBGHomogeneousTurbulence uses).
 function lint_dead_references(modules)
   offenders = String[]
   for m in modules, (binding, multidoc) in Docs.meta(m)
@@ -59,7 +59,7 @@ lint_dead_references(MODULES)
 # in ARCHITECTURE.md and in `#` comments, which is where they belong. The list is deliberately
 # narrow — terms with a legitimate use are left to review ("bin edges" is carved out here;
 # `deposit!` and `advance_epoch!` are names, not prose).
-const IN_HOUSE_VOCABULARY = r"\brungs?\b|\bknobs?\b|front[- ]door|\bsugar\b|\bstampers?\b|\brun layer\b|\bhand-run\b|\bobservation-first\b|\breified\b|\bbitwise\b|\bledgers?\b|\bwitness(es)?\b|\bregisters?\b|\bladder\b|GBGIsotropicTurbulence|\bSoA\b|\bFSAL\b|(?<!bin )\bedges?\b|\bslots?\b|\bscratch\b|\bstamps?\b|\bfooting\b|frozen supersaturation|observation callback"i
+const IN_HOUSE_VOCABULARY = r"\brungs?\b|\bknobs?\b|front[- ]door|\bsugar\b|\bstampers?\b|\brun layer\b|\bhand-run\b|\bobservation-first\b|\breified\b|\bbitwise\b|\bledgers?\b|\bwitness(es)?\b|\bregisters?\b|\bladder\b|GBGHomogeneousTurbulence|\bSoA\b|\bFSAL\b|(?<!bin )\bedges?\b|\bslots?\b|\bscratch\b|\bstamps?\b|\bfooting\b|frozen supersaturation|observation callback"i
 
 function lint_in_house_vocabulary(modules)
   offenders = String[]

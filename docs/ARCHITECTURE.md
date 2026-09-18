@@ -8,7 +8,7 @@ the terse operational summary; this file carries the reasoning and an append-onl
 
 > **Status.** The 0-D rungs — `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — are realized
 > on this architecture, on the package's own numerics: the state, generator, observables, cache and
-> propagator are separate roles (the carving of the sibling package GBGIsotropicTurbulence, decisions
+> propagator are separate roles (the carving of the sibling package GBGHomogeneousTurbulence, decisions
 > 15–19), the schemes are the package's own (`ExponentialHeun` / `ExponentialEuler` for the Langevin
 > rungs, `RosenbrockW34` under step control for the parcel), and the only dependencies are
 > `GBGStreamingStatistics`, `Random` and `Statistics`. **DNS** and **LES** remain to be built (§12). Sections
@@ -126,7 +126,7 @@ them. Change one only deliberately, with the user.
   physics or as a recorded change of scheme, never tolerated as drift.
 - **Element type is preserved end to end** — a run is `Float32` or `Float64` throughout, never mixed:
   the element type of the system's reference state is the element type of every state, condition,
-  cached observable, recorded series and interpolated value; only the clock is `Float64`, as IT
+  cached observable, recorded series and interpolated value; only the clock is `Float64`, as HT
   keeps time. Tested on every rung over both types (§8; decision 27).
 - **Water and ice stay explicit** — there is no framework for an arbitrary number of phases; only the
   *processes* between the fixed phases are first-class (§5; decision 6).
@@ -166,7 +166,7 @@ implements — **these docstrings are the published API reference**. Across docs
 the full reference lives once in §14. **Never cite an inaccessible source** — our gitignored notes and
 any unpublished result stay private and out of every committed surface.
 
-**Docstrings are the published API reference, and they follow one template** (GBGIsotropicTurbulence's,
+**Docstrings are the published API reference, and they follow one template** (GBGHomogeneousTurbulence's,
 adopted in decision 30; the build checks what it can):
 
 - the first line is the signature, indented; the first paragraph says *what* and *how to call*,
@@ -199,7 +199,7 @@ adopted in decision 30; the build checks what it can):
   pages are hand-written `@docs` lists, never `@autodocs` — a page says what it presents;
 - a module docstring is its name as the signature, an identity paragraph, and a linked contents list.
 
-Two IT pages this package does not have yet — a notation glossary and a validation page against an
+Two HT pages this package does not have yet — a notation glossary and a validation page against an
 external code — are deferred, not omitted by oversight: the notation is the papers', and there is
 no second implementation of the Langevin models to validate against.
 
@@ -217,7 +217,7 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable struct: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
-| **`FieldDomain` … `Particles`** (`src/dns/`) | The resolved turbulent flow of the DNS rung, lifted from GBGIsotropicTurbulence with its file-by-file carving intact (decision 42): `Domain` (the discretized `PeriodicBox` of the scenario — a cuboid of cubic cells — with plans, multipliers and the dealias kernel), `FieldObservables`, `FieldState` (`ResolvedFields`: the velocity and scalar in spectral representation), `FieldCache` (`ObservablesCache`), `FieldForcing`, `FieldGenerator` (`ResolvedGenerator` behind IT's six-verb protocol), `FieldPropagator` (the integrating-factor Runge–Kutta schemes, extending this package's `step!`/`allocate_buffers`/`deposit!`/`AbstractIntegrator`) and `Particles` (`Tracers` and their trajectory schemes). Included after `Propagator`, before the model types. |
+| **`FieldDomain` … `Particles`** (`src/dns/`) | The resolved turbulent flow of the DNS rung, lifted from GBGHomogeneousTurbulence with its file-by-file carving intact (decision 42): `Domain` (the discretized `PeriodicBox` of the scenario — a cuboid of cubic cells — with plans, multipliers and the dealias kernel), `FieldObservables`, `FieldState` (`ResolvedFields`: the velocity and scalar in spectral representation), `FieldCache` (`ObservablesCache`), `FieldForcing`, `FieldGenerator` (`ResolvedGenerator` behind HT's six-verb protocol), `FieldPropagator` (the integrating-factor Runge–Kutta schemes, extending this package's `step!`/`allocate_buffers`/`deposit!`/`AbstractIntegrator`) and `Particles` (`Tracers` and their trajectory schemes). Included after `Propagator`, before the model types. |
 | **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS and LES rungs are unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
 | **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `StochasticModelRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). |
 
@@ -422,7 +422,7 @@ are generic in the floating-point type `T <: AbstractFloat`, chosen per run and 
 Single precision (`Float32`) matters for GPU throughput and memory; double (`Float64`) is the
 reference accuracy on the CPU. Concretely: `T` enters once, as the keyword `precision` of
 `Simulation`/`simulate`/`initial_state` (decision 41; the scenario is written once, in whatever
-type its numbers come in) — IT's `FixedDomain` role, which the DNS rung's domain will share by
+type its numbers come in) — HT's `FixedDomain` role, which the DNS rung's domain will share by
 taking its element type from the run — and flows from there: `thermodynamic_parameters` returns its numbers in the type
 of its arguments, which `Conditions(system; precision)` converts first, the system's turbulence is converted with them, the
 ensemble is sampled in it, the ROS34PW1a tableau is converted to it in the step, the run's clock
@@ -538,7 +538,7 @@ proceeds in three stages, and the three are three modules' business, not one fun
      viscosity, $\mathbf{k}$ the spatial wavenumber, $\Delta t$ the step), the nonlinear advection by an
      explicit, de-aliased Runge–Kutta step, the particles by advecting them along the interpolated
      velocity, and the two-way vapor exchange by scattering condensation back to the fields, each step.
-     It will lift GBGIsotropicTurbulence's `Propagator` designs — the integrating-factor Runge–Kutta
+     It will lift GBGHomogeneousTurbulence's `Propagator` designs — the integrating-factor Runge–Kutta
      schemes, the per-scheme registers, the field-side cache — onto the same `State` / `Generator` /
      `Cache` carving the 0-D rungs already run on, and share the run layer below.
 3. **Observe.** The loop is **observation-first** (`SimulationRun`, decision 19): a `Simulation`
@@ -590,7 +590,7 @@ research program and the test strategy. Correctness rests on three kinds of chec
   analytic glaciation formula would be an independent oracle for it; until then it is pinned only
   indirectly, by the $\Delta r^2$ invariant along the run and by `bench/parcel.jl`, which prints it
   beside the cost figures as the ledger a change is compared against.
-- **Regression witnesses** — `test/regressions/`, one file per confirmed defect, as IT keeps them:
+- **Regression witnesses** — `test/regressions/`, one file per confirmed defect, as HT keeps them:
   the executable form of a bug, asserting the correct behaviour it was observed to violate, named
   by the date of its discovery and standalone-runnable. The first two are the Langevin interpolant
   that cubed log-radii (the audit of 2026-09-04) and the parcel's step control creeping to zero at
@@ -648,12 +648,12 @@ implemented:
    default — worth doing before the nonstationary closure's cost is optimised, since it multiplies
    every step. (The other loose end — the crossing located by bisection — closed with decision 26.)
 1. DNS on GBGPeriodicFields — **landed, decision 42**: turbulent velocity + supersaturation field
-   + Lagrangian droplets/ice + two-way vapor exchange, GBGIsotropicTurbulence's solver lifted file
+   + Lagrangian droplets/ice + two-way vapor exchange, GBGHomogeneousTurbulence's solver lifted file
    by file into `src/dns/` and the cloud's coupling written on it. It brought the one structural
    object the 0-D rungs have no use for — the **`Domain`**: the discretized periodic box, carrying
    the grid, the real–Fourier layout, the transform plans, the spectral multipliers, the dealias
    kernel and the storage family, reusable and read-only, as `SimulationDomain` is in
-   GBGIsotropicTurbulence. Three things about it were settled in advance, and held; what remains
+   GBGHomogeneousTurbulence. Three things about it were settled in advance, and held; what remains
    open is listed at the end of this item.
 
    **The grid is the run's; the box is the scenario's.** Two DNS runs of one scenario at different
@@ -669,18 +669,18 @@ implemented:
    check of the same shape as `initial_radii` checking a sample count against given radii. A
    `CloudSystem` carries no notion of fidelity (§5), and a grid is nothing else; a box is not
    fidelity. Neither has a place on the 0-D rungs: a model with no space has nothing for a grid to
-   describe, and giving it one would be imitation of GBGIsotropicTurbulence rather than fidelity to
+   describe, and giving it one would be imitation of GBGHomogeneousTurbulence rather than fidelity to
    it — that package can make the domain universal because it has exactly one level of
    description.
 
-   **Precision and storage family are the run's, and enter through the domain.** GBGIsotropicTurbulence lets
+   **Precision and storage family are the run's, and enter through the domain.** GBGHomogeneousTurbulence lets
    both enter through the domain ("precision and backend enter here and flow everywhere from here"),
    and since decision 41 so does this package: the precision is the run's `precision` keyword on
    every model, and on the DNS the domain is built in it — one source of truth, the run. The backend
    is the same kind of thing: which array family the fields live in is a discretization concern with
    no meaning for a 0-D rung, and it belongs to the domain alone.
 
-   **The box is a cuboid of cubic cells.** GBGIsotropicTurbulence's `FixedDomain` collapses to
+   **The box is a cuboid of cubic cells.** GBGHomogeneousTurbulence's `FixedDomain` collapses to
    $(N,N,N)$ and $(L,L,L)$, which is right for isotropic turbulence in a cube; ours takes the grid
    points per axis and *one* cell size, $L_i = N_i \Delta$, so the uniform cell is structural rather
    than validated. GBGPeriodicFields already carries this: `Grid3D` holds per-axis `grid_size`,
@@ -851,8 +851,8 @@ the fixed phases become first-class (§5).
     two-implementations rule), hosting the shared particle-population interface (concentration,
     sampling, the supersaturation-sink contribution). `GasPhase` stays a one-off concrete type — there
     is only ever one carrier. (§5, §7)
-15. **Re-carve the numerics on GBGIsotropicTurbulence's pattern and retire the SciML solvers.** *(2026-09)* The
-    sibling package GBGIsotropicTurbulence (IT) — thin fixed physics over rich, interchangeable numerics,
+15. **Re-carve the numerics on GBGHomogeneousTurbulence's pattern and retire the SciML solvers.** *(2026-09)* The
+    sibling package GBGHomogeneousTurbulence (HT) — thin fixed physics over rich, interchangeable numerics,
     the inverse of this package's rich physics over a thin numerical core — carries a numerics discipline
     worth having here too: the Mori–Zwanzig roles **State** (a bare struct, every operation external),
     **Generator** (the right-hand side reified with its conditions and scratch behind a fixed verb
@@ -865,10 +865,10 @@ the fixed phases become first-class (§5).
     (`OrdinaryDiffEq`, `StochasticDiffEq`, `SciMLBase`, `RecursiveArrayTools`) and write the
     integrators the rungs need: the Langevin fluctuation is an Ornstein–Uhlenbeck relaxation whose
     linear part is *exactly* integrable (the flow map over a step is $\exp(-\lambda\,\Delta t)$ with the
-    matching exact Gaussian increment — IT's integrating-factor split applied to an SDE), combined with
+    matching exact Gaussian increment — HT's integrating-factor split applied to an SDE), combined with
     a Heun stage on the growth; the parcel's evaporation stiffness is nonlinear, so it takes a
     linearly-implicit (Rosenbrock) scheme with an analytic $2\times2$ Jacobian as a generator verb and
-    an embedded-error step controller — the temporal-accuracy control IT deferred because a DNS is
+    an embedded-error step controller — the temporal-accuracy control HT deferred because a DNS is
     stability-limited, which the accuracy-limited parcel needs. The work is staged so each stage is
     verified against the previous one: (0) environment-robust oracles for the fluctuation channel
     first (§10), since the seed-pinned goldens cannot survive a change of scheme; (1) the `State`,
@@ -878,14 +878,14 @@ the fixed phases become first-class (§5).
     statistical agreement with the retired solvers as the transitional oracle; (3) the parcel scheme
     and controller; (4) the run layer (`Simulation`, `advance!`, `run!`, a glaciation criterion), with
     `simulate` kept as the front door; (5) the dependencies retired and the goldens re-baselined in one
-    commit. One of IT's mechanisms is deliberately *not* imported: dimensionless control (this
-    package is SI). *(The entry originally also excluded IT's deposit-driven observables cache,
+    commit. One of HT's mechanisms is deliberately *not* imported: dimensionless control (this
+    package is SI). *(The entry originally also excluded HT's deposit-driven observables cache,
     "since recovery costs nothing in 0-D" — a judgment on the one axis the cache is designed to be
     free on, and wrong; decision 16 reverses it and derives the cache for this package.)* The study
     behind the decision, with the module map and the integrator designs, is
     `inspiration/IT-architecture-study.md` (gitignored). (§4, §9, §10)
 
-16. **The observables cache is adopted, and it enters with the propagator (stage 2).** *(2026-09)* IT's
+16. **The observables cache is adopted, and it enters with the propagator (stage 2).** *(2026-09)* HT's
     `ObservablesCache` is not a memoization for speed — by construction it adds nothing to what an
     iteration computes, moves, or stores — but the run's **data-flow contract**: the state holds only
     what is integrated; every value one component computes for another is deposited into a dated
@@ -905,7 +905,7 @@ the fixed phases become first-class (§5).
     read by both right-hand-side verbs, the callback, and the recorded solution), the per-particle
     growth rates $\mathrm{d}r/\mathrm{d}t$ (the Heun scheme's first-stage register, deposited at the
     close — the per-particle condensation rates), and their maximum (the one number the
-    physics-derived step choice reads, scalar arithmetic and no pass — IT's `max_speed` pattern)
+    physics-derived step choice reads, scalar arithmetic and no pass — HT's `max_speed` pattern)
     *(superseded: the maximum was never built — decision 19 dropped the physics-derived step, and no
     slot holds it)*;
     **depends on the configuration** — the tracer variance and mean (nSLM, formed in `prepare!` for
@@ -921,7 +921,7 @@ the fixed phases become first-class (§5).
     embedded error estimate and the controller's next step, which carry $\Delta t$, the scheme's
     coefficients, or the noise and are functions of the state at no instant. One epoch per dynamical
     factor: the Langevin rungs have one (the whole ensemble, empty tracers included, advances in one
-    step); the DNS rung will have fields and particles, as IT does. The solution objects `simulate`
+    step); the DNS rung will have fields and particles, as HT does. The solution objects `simulate`
     returns become what a *recording* callback accumulates from the cache, so the post-processing of a
     solver's `u` history disappears with the solvers. The cache is the exchange bus the propagator, the
     generator and the run layer are built around, so it is designed and lands **in stage 2**, with the
@@ -931,9 +931,9 @@ the fixed phases become first-class (§5).
     16 required. The schemes are `ExponentialHeun` (default) and `ExponentialEuler`: the
     fluctuations' relaxation $\lambda s'$ is advanced exactly by its flow map
     $\alpha = \mathrm{e}^{\lambda\Delta t}$ with the exact Gaussian increment
-    $b\sqrt{(\alpha^2-1)/(2\lambda)}\,\xi$ — IT's integrating-factor split applied to the SDE, and
-    the very update IT's own stochastic forcing uses — while the growth and the conditional-rate sink
-    take a Heun predictor–corrector (one shared increment, IT's `IFHeun` shape) or an Euler step. A
+    $b\sqrt{(\alpha^2-1)/(2\lambda)}\,\xi$ — HT's integrating-factor split applied to the SDE, and
+    the very update HT's own stochastic forcing uses — while the growth and the conditional-rate sink
+    take a Heun predictor–corrector (one shared increment, HT's `IFHeun` shape) or an Euler step. A
     scheme does stage arithmetic only: its first stage reads the deposited observables from the cache,
     its second reconstructs the means and re-estimates the closure at the predictor (taking the
     closure and sink slots as scratch), and the closing deposit refills every slot from the new state.
@@ -990,7 +990,7 @@ the fixed phases become first-class (§5).
     package now depends on `KernelDensity`, `Random` and `Statistics` only. Decision 15's stages 1–3 are complete; the run layer (stage 4) and the docs
     sweep remain. (§4, §9, §10)
 19. **The run layer: `Simulation`, `advance!`, the observation-first `run!`, and `simulate` as
-    sugar (decision 15, stage 4).** IT's §4.7 carried over: a `Simulation` is a **container, not a
+    sugar (decision 15, stage 4).** HT's §4.7 carried over: a `Simulation` is a **container, not a
     reading surface** — the state is read through `sim.state`, the observables through
     `sim.cache`, each with the accessor that owns it, and the layer adds no forwarding methods;
     `advance!(sim; dt, t_stop)` owns one iteration — on the parcel the step control's next accepted
@@ -1042,9 +1042,9 @@ the fixed phases become first-class (§5).
     CPU path is used as such, no array-type genericity enters the Langevin rungs, and the GPU story
     belongs to the DNS rung. Both closures' estimators now reduce in one fused pass with no
     temporaries (the linear closure is bitwise unchanged and allocation-free). The package's floor
-    rises to **Julia 1.12** — the fleet's (GBGPeriodicFields and GBGIsotropicTurbulence are at 1.12,
+    rises to **Julia 1.12** — the fleet's (GBGPeriodicFields and GBGHomogeneousTurbulence are at 1.12,
     SS at 1.11) — and SS, unregistered, is declared through the `[sources]` section of
-    `Project.toml`, the Manifest staying out of git (IT commits its Manifest instead; the docs
+    `Project.toml`, the Manifest staying out of git (HT commits its Manifest instead; the docs
     workflow adds SS by URL). Measured: the SS closure reproduces the `KernelDensity` one to
     $0.08\,\%$ on the golden run (re-baselined) and stays within $|z| \le 0.3$ of the retired `SRIW1`
     reference; with no particles the two closures still coincide bitwise. **The cost is recorded
@@ -1186,13 +1186,13 @@ the fixed phases become first-class (§5).
     and the dry core — never by a numerical length: $r_\mathrm{min}$ must not come back under a new
     name. (§2, §5, §9, §12)
 
-24. **The cache moves below the generator; `deposit!` moves to the producer.** *(2026-09)* IT's `Cache` is
+24. **The cache moves below the generator; `deposit!` moves to the producer.** *(2026-09)* HT's `Cache` is
     dated storage that imports nothing above `Observables`; the verb that fills it, `deposit!`,
     lives with the producer (`Propagator`, since it needs the scheme's scratch); the constructor
     allocates slots at "never deposited" and `Simulation` seeds. CP's `Cache` had `using`ed
     `Generator`, evaluated the right-hand side and the closure inside its own `deposit!`, and
     deposited from its constructors — the cache was a producer sitting *above* the generator, the
-    include order inverted against IT's, and the study's claim "include order mirrors IT's" false
+    include order inverted against HT's, and the study's claim "include order mirrors HT's" false
     (the fidelity audit of 2026-09-04, theme T3: findings H1, R-C, P7, C3, C15).
 
     **The change.** `Cache` is included before `Generator` and names nothing of it — the include
@@ -1202,16 +1202,16 @@ the fixed phases become first-class (§5).
     estimate of exactly the type `estimate_closure` returns — unit boxes, zero tables, computed from
     nothing). Producers fill slots through unexported stampers — `take_growth!` / `deposit_growth!`,
     `deposit_numbers!`, `deposit_closure!`, `take_drift!` / `deposit_drift!`, `deposit_jacobian!` —
-    each dating its slot at the current epoch, on IT's `take_*!` / `deposit_*!` pattern. `deposit!`
+    each dating its slot at the current epoch, on HT's `take_*!` / `deposit_*!` pattern. `deposit!`
     — the one orchestration of those, at an iteration's close — lives in `Generator`: the producer
     of everything deposited (the means through `Observables`, the rates, the Jacobian, the closure,
-    the sink). It needs no scheme scratch here, so it sits one module below IT's home for it, with
+    the sink). It needs no scheme scratch here, so it sits one module below HT's home for it, with
     the same rationale: with the producer, never in the store. `Simulation` makes the seeding
     deposit (`deposit!(StochasticModelCache(state; closure = empty_closure(…)), state, generator, 0.0)`); a
     read before it throws "never deposited", which is now a state a cache can actually be in. The
     shared generics `growth_rates` / `growth_jacobian` — one name reading the deposited value off a
     cache or evaluating it on a state through a generator — are homed in `Cache`, the lower module,
-    and extended by `Generator`: IT's one-generic rule (its decision 46) with the generic where IT
+    and extended by `Generator`: HT's one-generic rule (its decision 46) with the generic where HT
     puts it. The double evaluation `ParcelCache`'s constructor did (means and Jacobian computed, then
     the deposit computing them again) is gone with the constructor's work.
 
@@ -1228,9 +1228,9 @@ the fixed phases become first-class (§5).
     (§4, §9)
 
 25. **The whole-right-hand-side protocol: a scheme hands in a state and a time, never a mean.** *(2026-09)*
-    IT's decision 31 — "both schemes now contain no physics: no viscosity, no forcing calls, no
+    HT's decision 31 — "both schemes now contain no physics: no viscosity, no forcing calls, no
     conditions" — exists because a scheme that assembles the right-hand side from parts can pair a
-    stage with the wrong intermediate, which is how IT's decision-29 bug silently dropped an order.
+    stage with the wrong intermediate, which is how HT's decision-29 bug silently dropped an order.
     CP's schemes were doing exactly that: `Propagator` imported `mean_s_w` / `mean_s_i`, reconstructed
     the parcel means at every stage itself and threaded them into `growth_rhs!`, `estimate_closure`
     and `fluctuation_sink!`; derived the Ornstein–Uhlenbeck flow map and increment from a bare
@@ -1246,13 +1246,13 @@ the fixed phases become first-class (§5).
     `stage_growth_rates` and `growth_jacobian` each take `(generator, state, t)` and reconstruct the
     means inside. `fluctuation_transition(generator, tracer_variance, dt)` hands the scheme the exact
     Ornstein–Uhlenbeck transition as `(; decay, noise)`; the scheme applies it and computes nothing
-    about it — where IT's factor verbs return the flow map's parameters over a substep. The stationary
+    about it — where HT's factor verbs return the flow map's parameters over a substep. The stationary
     rung's constant amplitude is reached by passing `nothing` for the variance, a branch on the
     *state's* shape (does it carry tracers?), so the scheme dispatches on no generator type. The Heun
     corrector's growth register moves into `IntegratorBuffers` (`rhs`), so the right-hand side is no
     longer formed over the predictor state's own radius arrays — the aliasing `growth_rhs!(x★, …, x★, …)`
-    that a docstring licensed and IT's `_consumed` convention would have named is gone (P4); the sink
-    part still lands in the cache's drift slots taken as scratch, IT's take/deposit pattern. `deposit!`
+    that a docstring licensed and HT's `_consumed` convention would have named is gone (P4); the sink
+    part still lands in the cache's drift slots taken as scratch, HT's take/deposit pattern. `deposit!`
     is `rhs!` into the cache's registers plus the stampers: one evaluation of the physics per closing
     deposit, the same one the scheme's corrector makes. `Propagator` now imports from `Generator` only
     `stage_growth_rates`, `rhs!` and `fluctuation_transition`, nothing from `Observables`, reads no
@@ -1265,7 +1265,7 @@ the fixed phases become first-class (§5).
     unchanged; the stationary step still allocates nothing at the ensemble's scale. 247 tests.
 
     **What remains of T2.** Nothing in the scheme. What the audit called the mismatched-intermediate
-    class is now unrepresentable in the same sense as IT's: a stage's `t` and its state enter one
+    class is now unrepresentable in the same sense as HT's: a stage's `t` and its state enter one
     verb together. (§4, §9)
 
 26. **The event location moves beside the step and lands on the closed-form crossing.** *(2026-09)* The
@@ -1273,7 +1273,7 @@ the fixed phases become first-class (§5).
     Rosenbrock steps per crossing, about forty in practice — from `_crosses` / `_land_on_crossing`
     homed in `ParcelModels`, a module whose docstring said "types", which had to import
     `Propagator.step` to do it, and which the run layer reached through underscore-private names (the
-    fidelity audit's H7, R-J, L12: a mechanism wearing a types module, against IT's "a mechanism
+    fidelity audit's H7, R-J, L12: a mechanism wearing a types module, against HT's "a mechanism
     wears its job"). It bisected because `step` returned only the landed, clamped radius: the sign
     that locates the crossing was discarded inside the scheme.
 
@@ -1316,7 +1316,7 @@ the fixed phases become first-class (§5).
     type of its arguments; `compile_conditions` converts the phases' numbers and the Damköhler knobs
     to it and `LangevinGenerator` the turbulence parameters; the ensemble is sampled with
     `randn(rng, T, N)`; the step converts the tableau to `T` (`_tableau(T)`, the identity for
-    `Float64`); the clock — `Float64` on every rung, as IT keeps time — meets a state quantity at
+    `Float64`); the clock — `Float64` on every rung, as HT keeps time — meets a state quantity at
     exactly one point, the forcing term of the reconstruction, and is cast there; `ParcelRecord`,
     `StochasticModelRecord`, `ParcelSolution` and both Langevin solutions are parametric in `T`, their `t`
     series `Float64`, their interpolants formed in `T`. Three prefactors of the form `2π · …` /
@@ -1334,7 +1334,7 @@ the fixed phases become first-class (§5).
     (`SimulationDomain`'s role) carrying the storage backend as well as `T`; the reference state is
     that frame's element-type half until then. (§2, §8)
 
-28. **The hygiene pass: guards IT has, stale surfaces, and three run-layer semantics.** *(2026-09)* The
+28. **The hygiene pass: guards HT has, stale surfaces, and three run-layer semantics.** *(2026-09)* The
     fidelity audit's themes T7, T9 and T10, closed together (2026-09-07).
 
     *Stale surfaces (T7).* Decision 16 advertised three things never built — a cached growth-rate
@@ -1344,7 +1344,7 @@ the fixed phases become first-class (§5).
     points at the roadmap. `CLAUDE.md`'s CI matrix line and `test/runtests.jl`'s header were rewritten
     to what the workflow and the suite are.
 
-    *Guards (T9), each in IT's register — the argument, its value, the remedy.* The front door
+    *Guards (T9), each in HT's register — the argument, its value, the remedy.* The front door
     validates and nothing below it guesses: `ReferenceThermodynamicState` (positive, finite $p_0$, $T_0$),
     `GasPhase` and `CondensedPhase` (finite; $n, r \ge 0$), the Langevin model types ($N \ge 1$, a
     tracer count of at least two, $\sigma \ge 0$, $\tau, \tau_\varepsilon > 0$), the parcel's
@@ -1353,9 +1353,9 @@ the fixed phases become first-class (§5).
     splat, so a misspelt one is refused by the language instead of merged into the conditions and
     missed later as an absent field. `RosenbrockW34` declares `order(::RosenbrockW34) = 3` and the
     controller and initial step take it from the scheme — no fallback, a second parcel scheme cannot
-    silently inherit another's exponents (IT's rule for `recommended_cfl`). A step that leaves a
+    silently inherit another's exponents (HT's rule for `recommended_cfl`). A step that leaves a
     non-finite state is an error on both rungs, raised *after* the closing deposit so the cache
-    stands at the last finite instant (IT's post-deposit blow-up guard). `step!` refuses another
+    stands at the last finite instant (HT's post-deposit blow-up guard). `step!` refuses another
     scheme's `IntegratorBuffers`; `deposit!` refuses a tracer-carrying state into a cache built
     without drift slots. What is *not* added: a physical bound on the Langevin `Δt` — that is the
     convergence study of roadmap item 0, a defaults decision, not a guard; decision 29 measures what
@@ -1365,11 +1365,11 @@ the fixed phases become first-class (§5).
     lands on `T` and **stops there** whatever the callback would say next, where before the next
     `advance!` threw; stopping is still the observation's — the budget is a landing that ends the
     loop, and a hand-run `advance!` at the budget still refuses. `GlaciationCriterion` **warns**
-    when it gives up at `t_max` with droplets still present, as IT's `StationarityCriterion` does at
+    when it gives up at `t_max` with droplets still present, as HT's `StationarityCriterion` does at
     its cap. A hand-fixed `dt` on the parcel takes the step as given and touches no controller memory
     (`step_factor!` used to run anyway). `StochasticModelRecord` records the clock as it ran, not a nominal
     $j \cdot \Delta t_\mathrm{save}$ — the stored `t` is now the instant the stored mean was
-    reconstructed at. Two run-level forms IT has and CP lacked: `deposit!(sim)` and
+    reconstructed at. Two run-level forms HT has and CP lacked: `deposit!(sim)` and
     `state_modified!(sim)`, the latter re-depositing and, on the parcel, forgetting the controller's
     memory (`restart!`) and proposing a fresh first step — a hand-written radius no longer leaves
     `sim.dt` stale. The module docstring no longer claims the layer holds no numerics: it holds the
@@ -1382,7 +1382,7 @@ the fixed phases become first-class (§5).
 29. **The nonstationary transition carries the variance exactly; the frozen amplitude was first
     order.** The fidelity audit's T12 (R-H): the nSLM's noise amplitude $b = \sqrt{2\langle s'^2\rangle/\tau}$
     is state-dependent and was frozen over the step from the deposited tracer variance — the
-    left-endpoint rule IT's decision 58 warns can collapse an order — and decision 17's Cauchy
+    left-endpoint rule HT's decision 58 warns can collapse an order — and decision 17's Cauchy
     ratios were measured at $\sigma = 0$, so its order had never been measured.
 
     **Measured (2026-09-07).** Iterating the scheme's own transition as the mean-field variance
@@ -1423,19 +1423,19 @@ the fixed phases become first-class (§5).
     move at the $10^{-4}$ level, as the first-order agreement predicts); every other oracle is
     untouched. (§9)
 
-30. **Documentation craft, adopted from GBGIsotropicTurbulence with its checks.** *(2026-09)* The
-    fidelity audit's T8 and T13. The findings were a list of habits IT has and this package had not
+30. **Documentation craft, adopted from GBGHomogeneousTurbulence with its checks.** *(2026-09)* The
+    fidelity audit's T8 and T13. The findings were a list of habits HT has and this package had not
     adopted, and the one it had stated and broken — 37 identifiers with subscripts against its own
     §3 rule.
 
     *Code level (`fc08786`).* File names match module names (`ParcelModels.jl`,
-    `StochasticModels.jl`); the umbrella exports the whole hand-run protocol, as IT does, all but
+    `StochasticModels.jl`); the umbrella exports the whole hand-run protocol, as HT does, all but
     `Thermodynamics`' constants; the pure parcel step is `propose` (it shadowed `Base.step`); the
     subscripted identifiers are gone (`dr²dt`, `∂s_growth_rate`, `f1`, `d0`, …); every test file is
     a module of its own and standalone-runnable, with its own `SKIP_GOLDEN`; `bench/parcel.jl` is
     the benchmark harness the definition of done had no harness for.
 
-    *Docs level.* Every docstring follows IT's template — signature line, what-not-how, "The
+    *Docs level.* Every docstring follows HT's template — signature line, what-not-how, "The
     arguments are:" for three or more arguments (28 docstrings gained one), `# Examples`, a
     120-word paragraph cap (five split), citations as linked titles with journal, volume and pages
     (all nine converted, §14's incomplete entries completed) — and **no dead references** on the
@@ -1447,11 +1447,11 @@ the fixed phases become first-class (§5).
     umbrella page carries an `@index`; every module docstring has its signature line and a linked
     contents list; the umbrella docstring is an identity paragraph rather than "our very own
     package". The decision log is dated from its commits. §3 states the template and its checks
-    together, IT's rule-plus-check pairing, and names the two IT pages (notation, validation) this
+    together, HT's rule-plus-check pairing, and names the two HT pages (notation, validation) this
     package defers. `CLAUDE.md` gains the docstring rules, a Notation point in its five-point
     check, working agreements, and a self-guards section written from this week's misses.
 
-    What is not adopted: IT's `docstring_shape.csv` ratchet (a per-docstring baseline that fails the
+    What is not adopted: HT's `docstring_shape.csv` ratchet (a per-docstring baseline that fails the
     build if a docstring grows) and its notation-variant lint — the paragraph cap and the
     dead-reference lint are the two checks that would have caught this package's actual defects,
     and the rest can follow when a defect they would catch appears. (§3)
@@ -1459,15 +1459,15 @@ the fixed phases become first-class (§5).
 31. **Four decisions the audit found undocumented, now recorded.** *(2026-09)* The fidelity
     audit's T11 and the questions decisions 23 and 30 surfaced. None changes code.
 
-    *The solution types are a deliberate divergence from IT.* IT returns no solution object — a
+    *The solution types are a deliberate divergence from HT.* HT returns no solution object — a
     run's output is what an observation recorded, and its fields are too large to keep. This
     package's `ParcelSolution`, `StationaryLangevinSolution` and `NonstationaryLangevinSolution`
     are kept on purpose: a 0-D rung's whole output *is* a trajectory of a few numbers per instant,
     the callable interpolant is what the analytic oracles, the cross-model reduction and the papers'
     figures consume, and the parcel's Hermite interpolant in $r^2$ is exact for the bare law — a
     property no observer could offer. They are built by the observation-first loop (a recording
-    callback), so the run layer is IT's; the divergence is in what `simulate` hands back. The DNS
-    rung will follow IT: observers, no solution object. *(Withdrawn by decision 33: the solution
+    callback), so the run layer is HT's; the divergence is in what `simulate` hands back. The DNS
+    rung will follow HT: observers, no solution object. *(Withdrawn by decision 33: the solution
     objects were inherited, not chosen; the recorders now offer the interpolant themselves.)*
 
     *The turbulence parameters live on the Model, not the System.* $\sigma_{s_\mathrm{w}}$,
@@ -1505,8 +1505,8 @@ the fixed phases become first-class (§5).
     waits on resettable summaries in GBGStreamingStatistics. (§2, §5, §6, §9)
 
 32. **The conditions are one typed struct; a run's facts are the generator's own fields.** *(2026-09)*
-    Asked what this package's analogue of IT's `FlowConditions` was, the honest answer was
-    "`generator.conditions`, a `NamedTuple`, and it is the least IT-shaped object in the package":
+    Asked what this package's analogue of HT's `FlowConditions` was, the honest answer was
+    "`generator.conditions`, a `NamedTuple`, and it is the least HT-shaped object in the package":
     untyped and unnamed, validated only upstream, and mixing three kinds of numbers — the conditions
     proper, the scenario's phase data, and facts derived from the initial state ($s_{\mathrm{w},\mathrm{inv}}$,
     the initial radii) that made the generator "baked to the sample". At the bottom of it was the
@@ -1537,7 +1537,7 @@ the fixed phases become first-class (§5).
 
 33. **No solution objects: the recorders are the result, `simulate` is one line of sugar.** *(2026-09)*
     Asked why the package returned `ParcelSolution`, `StationaryLangevinSolution` and
-    `NonstationaryLangevinSolution` when IT returns nothing of the kind, the honest answer was that
+    `NonstationaryLangevinSolution` when HT returns nothing of the kind, the honest answer was that
     they were the pre-refactor `simulate_*` functions' return values, carried through decisions 15–20
     unexamined and then rationalized as a divergence (decision 31). With them came a train of small
     preserved choices: the `stop_condition::Symbol` and `t_max` keywords, the `fast_condensation_model::Bool`
@@ -1575,14 +1575,14 @@ the fixed phases become first-class (§5).
     witnessing bitwise that the recorders reproduce what the solutions used to hold. What they
     could never do is say whether an answer is *right*: a golden proves the answer has not changed,
     depends on the resolved environment and the random stream, and so was skipped on CI —
-    the one place a from-scratch resolve happens. IT keeps none.
+    the one place a from-scratch resolve happens. HT keeps none.
 
     **The change.** The goldens and `SKIP_GOLDEN` are gone; the whole suite runs everywhere. What
     pins the package is what already pinned it more sharply: the $r^2$ law, the warm-cloud closed
     form, the $\Delta r^2$ invariant, the equilibrium radius, the OU statistics, the $\sigma \to 0$
     reduction to the parcel, the retired solvers' ensemble statistics, the tracer-variance decay,
     and the element-type and structural tests. `bench/parcel.jl` is the cost ledger and prints the
-    glaciation time beside the cost figures. And `test/regressions/` is opened, as IT's: one
+    glaciation time beside the cost figures. And `test/regressions/` is opened, as HT's: one
     standalone file per confirmed defect, named by the date of its discovery, asserting the
     invariant the defect violated without prescribing the mechanism — the Langevin interpolant
     that cubed log-radii (the audit of 2026-09-04, promoted from `stochasticmodel.jl`) and the
@@ -1850,13 +1850,13 @@ the fixed phases become first-class (§5).
 
 42. **The DNS lands in stages; this entry grows with them.** *(2026-09)* The owner: "are you ready
     to wire in DNS, following IT as an example? … the idea would be to almost copy-paste its
-    code here." The plan, approved: lift GBGIsotropicTurbulence's velocity solver file by file
+    code here." The plan, approved: lift GBGHomogeneousTurbulence's velocity solver file by file
     onto this package's generics, add the supersaturation field, the particles with radii and the
     two-way coupling, then the `DNS` model and its record, verifying each stage before the next.
 
     **Stage 0 — decision 41** (the precision to the run), so the domain is written once.
 
-    **Stage 1 — the velocity solver, the scalar and the tracers.** `src/dns/` holds IT's
+    **Stage 1 — the velocity solver, the scalar and the tracers.** `src/dns/` holds HT's
     `SimulationDomain`, `Observables`, `State`, `Cache`, `Forcing`, `Generator`, `Propagator` and
     `Particles` as `FieldDomain`, `FieldObservables`, `FieldState`, `FieldCache`, `FieldForcing`,
     `FieldGenerator`, `FieldPropagator` and `Particles` — the bodies verbatim, the module headers
@@ -1868,8 +1868,8 @@ the fixed phases become first-class (§5).
     takes a `diffusivity` in place of a Schmidt number (the cloud's $\varkappa$ is its own number,
     not $\nu/\mathrm{Sc}$); the schemes subtype this package's `AbstractIntegrator` and extend
     its `step!`, `allocate_buffers` and `deposit!`; the particle scheme `Heun` is `TrajectoryHeun`,
-    beside `ExponentialHeun`; the HDF5 pairs, `Phenomenology` and IT's keyword `Simulation` are
-    not lifted (the run layer is this package's, stage 6). `test/dns_fields.jl` runs IT's own
+    beside `ExponentialHeun`; the HDF5 pairs, `Phenomenology` and HT's keyword `Simulation` are
+    not lifted (the run layer is this package's, stage 6). `test/dns_fields.jl` runs HT's own
     oracles under the new names on a hand-assembled run — the temporal order of all four schemes,
     the forced-run invariants and allocation bound, the scalar's exact diffusion, coupled order
     and mean conservation, the tracers' exactness, order, wrapping and allocation — and the
@@ -1901,8 +1901,8 @@ the fixed phases become first-class (§5).
     is scattered (`anterpolate!`, the adjoint of the gather, weights summing to one) with the
     uniform updraft drive $A_1 g u_\mathrm{vert}$, transformed, dealiased and added to the
     scalar's right-hand side at that stage — in-stage coupling, the alternative (pushed after the
-    step) being first order, which IT measured and rejected for its scalar. The positions move
-    after the step on the two endpoint velocities, as IT's tracers do. *The run* is this package's
+    step) being first order, which HT measured and rejected for its scalar. The positions move
+    after the step on the two endpoint velocities, as HT's tracers do. *The run* is this package's
     `Simulation`: `state` a `DNSState`, `generator` a `DNSGenerator` holding the domain, `buffers`
     a `DNSBuffers`, `controller` the advective-CFL step (bounded also by the longest mode's
     diffusive time and by the fastest growth: no squared radius changes by more than half in a
@@ -2002,7 +2002,7 @@ The works this package implements or pins to (cited short in the text above; ful
 - E. Hairer, S. P. Nørsett & G. Wanner, *Solving Ordinary Differential Equations I: Nonstiff
   Problems*, 2nd ed., Springer (1993), §II.4 — the embedded-error norm, the step controller's form,
   and the initial-step estimate (`StepController`, `initial_step`, §9).
-- G. Sarnitsky, *GBGIsotropicTurbulence.jl* (2026),
-  [github.com/GrigorySarnitsky/GBGIsotropicTurbulence.jl](https://github.com/GrigorySarnitsky/GBGIsotropicTurbulence.jl)
+- G. Sarnitsky, *GBGHomogeneousTurbulence.jl* (2026),
+  [github.com/GrigorySarnitsky/GBGHomogeneousTurbulence.jl](https://github.com/GrigorySarnitsky/GBGHomogeneousTurbulence.jl)
   — the sibling DNS package whose carving (state, generator, observables, cache, propagator, the
   observation-first run layer) this package adopted (decisions 15–19).

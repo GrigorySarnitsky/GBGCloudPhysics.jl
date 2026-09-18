@@ -310,7 +310,7 @@ function Domain(box::PeriodicBox; grid_points_per_axis,
   # ONE plan pair serves every field since PF's decision 76 made the plans rank-blind: they
   # transform a single component and are applied per component, so the velocity (3), the scalar (1)
   # and the strain tensor (9) share this object. Built from the scalar pair — any matching pair
-  # would do, and the scalar templates are already in hand. This retired IT decision 78's lazy
+  # would do, and the scalar templates are already in hand. This retired HT decision 78's lazy
   # rank-2 memo: laziness solved the per-rank buffer multiplication, and upstream deleted the
   # multiplication itself (decision 81).
   # The templates are freshly allocated zero scratch, so a timed planner (`MEASURE`), which
