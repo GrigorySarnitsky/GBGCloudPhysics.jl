@@ -1192,7 +1192,7 @@ the fixed phases become first-class (§5).
     allocates slots at "never deposited" and `Simulation` seeds. CP's `Cache` had `using`ed
     `Generator`, evaluated the right-hand side and the closure inside its own `deposit!`, and
     deposited from its constructors — the cache was a producer sitting *above* the generator, the
-    include order inverted against HT's, and the study's claim "include order mirrors HT's" false
+    include order inverted against HT's, and the study's claim "include order mirrors [HT]'s" false
     (the fidelity audit of 2026-09-04, theme T3: findings H1, R-C, P7, C3, C15).
 
     **The change.** `Cache` is included before `Generator` and names nothing of it — the include
@@ -1506,7 +1506,7 @@ the fixed phases become first-class (§5).
 
 32. **The conditions are one typed struct; a run's facts are the generator's own fields.** *(2026-09)*
     Asked what this package's analogue of HT's `FlowConditions` was, the honest answer was
-    "`generator.conditions`, a `NamedTuple`, and it is the least HT-shaped object in the package":
+    "`generator.conditions`, a `NamedTuple`, and it is the least [HT]-shaped object in the package":
     untyped and unnamed, validated only upstream, and mixing three kinds of numbers — the conditions
     proper, the scenario's phase data, and facts derived from the initial state ($s_{\mathrm{w},\mathrm{inv}}$,
     the initial radii) that made the generator "baked to the sample". At the bottom of it was the
@@ -1849,7 +1849,7 @@ the fixed phases become first-class (§5).
     and §12 amended. (§8, §12)
 
 42. **The DNS lands in stages; this entry grows with them.** *(2026-09)* The owner: "are you ready
-    to wire in DNS, following IT as an example? … the idea would be to almost copy-paste its
+    to wire in DNS, following [HT] as an example? … the idea would be to almost copy-paste its
     code here." The plan, approved: lift GBGHomogeneousTurbulence's velocity solver file by file
     onto this package's generics, add the supersaturation field, the particles with radii and the
     two-way coupling, then the `DNS` model and its record, verifying each stage before the next.
