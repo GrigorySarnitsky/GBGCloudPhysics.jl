@@ -18,9 +18,6 @@ Statistics = "1"
 Test = "1"
 julia = "1.12"
 
-[sources]
-GBGPeriodicFields = {url = "https://github.com/GrigorySarnitsky/GBGPeriodicFields.jl"}
-GBGStreamingStatistics = {url = "https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl"}
 
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"

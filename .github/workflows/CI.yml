@@ -30,13 +30,8 @@ jobs:
         with:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
-      # GBGStreamingStatistics is a PRIVATE dependency in a separate repo, which the default
-      # GITHUB_TOKEN cannot read. Provide a (fine-grained) PAT with read access to
-      # GBGStreamingStatistics.jl as the repo secret GBG_DEPS_TOKEN; this rewrites the clone URL to
-      # authenticate with it. The same pattern as GBGHomogeneousTurbulence's workflows.
-      - name: Authenticate the private dependency
-        run: |
-          git config --global url."https://x-access-token:${{ secrets.GBG_DEPS_TOKEN }}@github.com/".insteadOf "https://github.com/"
-
+      # The dependencies are released in the GBG registry, which a fresh runner does not have.
       - uses: julia-actions/julia-buildpkg@v1
+        with:
+          localregistry: https://github.com/GrigorySarnitsky/GBGRegistry
       - uses: julia-actions/julia-runtest@v1

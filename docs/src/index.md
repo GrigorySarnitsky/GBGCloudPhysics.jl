@@ -16,26 +16,26 @@ The package grew from our code used in
 
 ## Installation
 
-This is an unregistered package, so it is not listed in the `General Julia` registry. To install it, run:
+The package is not yet released. Its two dependencies are — GBGStreamingStatistics, the streaming
+statistics behind the stochastic models, and GBGPeriodicFields, the periodic fields behind the
+direct numerical simulation — in the GBG registry, so add that registry beside `General` (on a
+fresh Julia, adding only the GBG registry leaves `General` out) and then the package from its
+repository (Julia ≥ 1.12):
 
 ```julia
-]add https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl
-]add https://github.com/GrigorySarnitsky/GBGPeriodicFields.jl
+]registry add General
+]registry add https://github.com/GrigorySarnitsky/GBGRegistry
 ]add https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl
 ```
-
-(the two sibling packages first — the streaming statistics behind the stochastic models, the
-periodic fields behind the direct numerical simulation. All three are unregistered, and an
-unregistered dependency must be added before the package that needs it; Julia ≥ 1.12)
 
 or
 
 ```julia
 using Pkg
 
-Pkg.add(url="https://github.com/GrigorySarnitsky/GBGStreamingStatistics.jl")
-Pkg.add(url="https://github.com/GrigorySarnitsky/GBGPeriodicFields.jl")
-Pkg.add(url="https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl")
+Pkg.Registry.add("General")
+Pkg.Registry.add(url = "https://github.com/GrigorySarnitsky/GBGRegistry")
+Pkg.add(url = "https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl")
 ```
 
 Then you can use it as usual:

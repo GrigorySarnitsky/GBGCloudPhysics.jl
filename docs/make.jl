@@ -153,53 +153,62 @@ const SCENARIO_SOURCES = vcat([joinpath(@__DIR__, "src", "index.md"), joinpath(@
 lint_one_scenario(SCENARIO_SOURCES, [joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md"),
                                      joinpath(@__DIR__, "..", "src", "Systems.jl")])
 
-# The install instructions are the one surface a `[sources]` entry does not reach. A package's
-# `[sources]` is honoured only while that package is the ACTIVE project — a local suite, a docs
-# build, a `develop`ed checkout — so every way this repository is exercised takes that path. Added
-# as a dependency by URL instead, its sources are ignored, Pkg consults the registries alone, and
-# an unregistered dependency comes back as "has no known versions!". The reader's path is therefore
-# the only one nothing here tests, and it broke the moment the DNS rung added GBGPeriodicFields
-# (decision 42) without touching the two install blocks. So: every unregistered dependency is
-# named in both, and named before the package that needs it.
-function unregistered_dependencies(project)
-  names, in_sources = String[], false
+# The install instructions are the one surface no local run takes: a suite, a docs build and CI all
+# resolve inside the package's folder, with its Manifest, where `[sources]` is honoured; the reader
+# resolves from the registries alone. The two dependencies are released in the GBG registry, so the
+# reader's path is: add that registry, then add this package — unreleased, so by its repository.
+# Three things rot that path, and each is refused here: a dependency taken from `[sources]` again,
+# so that the suite tests code the reader never gets (`gbg release` refuses the same); an install
+# block that forgets the registry or adds it after the package; and a dependency installed by its
+# URL, which gives its newest commit rather than its release. The dependencies are read from
+# `[deps]`, so a fourth sibling is covered the day it is added — the day `GBGPeriodicFields` was,
+# the install blocks were not touched and `]add` failed for every reader (decision 42).
+const REGISTRY = "https://github.com/GrigorySarnitsky/GBGRegistry"
+const PACKAGE_REPOSITORY = "https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl"
+
+function stanza_names(project, stanza)
+  names, inside = String[], false
   for line in eachline(project)
     text = strip(line)
     if startswith(text, "[")
-      in_sources = text == "[sources]"
-    elseif in_sources && !isempty(text)
+      inside = text == "[$stanza]"
+    elseif inside && !isempty(text)
       push!(names, strip(first(split(text, "="))))
     end
   end
   return names
 end
 
+fenced_julia_blocks(text) = [split(block.captures[1], "\n") for block in eachmatch(r"```julia[^\n]*\n(.*?)```"s, text)]
+
 function lint_install_instructions(project, pages)
-  dependencies = unregistered_dependencies(project)
+  sourced = stanza_names(project, "sources")
+  isempty(sourced) ||
+    error("$project takes $(join(sourced, ", ")) from `[sources]`: the suite would test code the reader never gets")
+  siblings = filter(startswith("GBG"), stanza_names(project, "deps"))
   # A check that passes by reading nothing is a wish: if the parse comes back empty, say so rather
   # than certify every page clean.
-  isempty(dependencies) &&
-    error("no `[sources]` entries were read from $project, so the install instructions cannot be checked against them")
+  isempty(siblings) &&
+    error("no GBG dependency was read from $project, so the install instructions cannot be checked")
   offenders = String[]
   for page in pages
-    installs = [line for line in fenced_julia_lines(read(page, String))
-                     if occursin("github.com/GrigorySarnitsky/", line)]
-    position(name) = findfirst(line -> occursin("$name.jl", line), installs)
-    package = position("GBGCloudPhysics")
-    if package === nothing
-      push!(offenders, "$(basename(page)): the install instructions have vanished")
-      continue
-    end
-    for name in dependencies
-      at = position(name)
-      at === nothing ?
-        push!(offenders, "$(basename(page)): the unregistered dependency $name is never installed") :
-        at > package &&
-          push!(offenders, "$(basename(page)): $name is installed after the package that depends on it")
+    blocks = filter(lines -> any(contains(PACKAGE_REPOSITORY), lines), fenced_julia_blocks(read(page, String)))
+    isempty(blocks) && push!(offenders, "$(basename(page)): the install instructions have vanished")
+    for lines in blocks
+      package = findfirst(contains(PACKAGE_REPOSITORY), lines)
+      registry = findfirst(contains(REGISTRY), lines)
+      registry === nothing ?
+        push!(offenders, "$(basename(page)): an install block never adds the GBG registry") :
+        registry > package &&
+          push!(offenders, "$(basename(page)): an install block adds the GBG registry after the package that needs it")
+      for name in siblings
+        any(contains("github.com/GrigorySarnitsky/$name"), lines) &&
+          push!(offenders, "$(basename(page)): $name is installed by URL, which gives its newest commit and not its release")
+      end
     end
   end
   isempty(offenders) ||
-    error("the install instructions do not add every unregistered dependency first:\n  " * join(offenders, "\n  "))
+    error("the install instructions do not take the reader's path:\n  " * join(offenders, "\n  "))
 end
 lint_install_instructions(joinpath(@__DIR__, "..", "Project.toml"),
                           [joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md")])
