@@ -729,14 +729,16 @@ implemented:
    Chouippe & Uhlmann needs a lattice-indicator kernel GBGPeriodicFields does not have; on a cube
    the two coincide. (b) The lifted docstrings were swept word by word into the house voice and
    pass the vocabulary lint, but read as a translation: a prose pass is owed. (c) The
-   GPU lane is untested from this package (the domain takes an `array_type`; the field library's
+   GPU lane is untested from this package (the domain takes an `array_family`; the field library's
    CUDA and ROCm lanes exist); the reference case of the first paper (192³, 138 s) is a GPU job.
    (d) A spin-up: the velocity is seeded at the stated kinetic energy and the particles are present
    from the start; a run in developed turbulence adopts a velocity field through `velocity`
    (`Simulation(DNS(), …; velocity)`), from a run of a particle-free scenario. (e) The
    variance-dissipation time $\tau_{\varepsilon_{s_\mathrm{w}}}$ is not measured from a record.
    (f) Checkpointing (the HDF5 pairs) and the phase-shift and Hou–Li dealiasing on the DNS step,
-   which takes the two low-storage schemes only.
+   which takes the two low-storage schemes only. (g) The sync with HT is a merge, not a sweep (decision 45): HT's StochasticOU returned as a coarse companion field and its stationary-state
+   model (`kinetic_energy_in_box_units`, `predicted_stationary_state` on HT's run) are lifted but unused here — the cloud's forcings are
+   feedback controllers on the lowest shells — and `test/dns_fields.jl` exercises what HT's own oracles cover, not those additions.
 2. The two-field air representation — vapor mixing ratio $q_\mathrm{v}$ and temperature $T$ — making
    latent-heat feedback explicit.
 3. Ice **habit** (crystal shape): capacitance-based growth and shape evolution.
@@ -1860,8 +1862,9 @@ the fixed phases become first-class (§5).
     `SimulationDomain`, `Observables`, `State`, `Cache`, `Forcing`, `Generator`, `Propagator` and
     `Particles` as `FieldDomain`, `FieldObservables`, `FieldState`, `FieldCache`, `FieldForcing`,
     `FieldGenerator`, `FieldPropagator` and `Particles` — the bodies verbatim, the module headers
-    changed, and these named modifications: the domain is `Domain(box::PeriodicBox;
-    grid_points_per_axis, dealiasing, precision, array_type)`, a cuboid of cubic cells whose
+    changed, and these named modifications (the systematic ones are now rules in
+    `src/dns/UPSTREAM.toml`, decision 45): the domain is `Domain(box::PeriodicBox;
+    grid_points_per_axis, dealiasing, precision, array_family)`, a cuboid of cubic cells whose
     Nyquist wavenumber $\pi/\Delta$ is the same on every axis (refused otherwise), with the
     scenario's new `PeriodicBox` (§5, §12) as its extent; the forcing band is in units of the
     shortest side's fundamental and the spectrum's shells in the longest's; `FlowConditions`
@@ -1973,6 +1976,58 @@ the fixed phases become first-class (§5).
     $10^{-6}$ on the DNS, alongside the two contents against numbers formed by hand from the
     densities of water and ice. A missing $\tfrac{4}{3}\pi$, a radius read as a diameter, or the
     wrong density breaks it at once. The parcel's cost is unchanged at its benchmark. (§9)
+
+44. **The dependencies are taken at their releases, from the fleet's registry.** *(2026-10)* On
+    2026-10-21/22 the sibling packages went public and released — GBGPeriodicFields 0.1.1,
+    GBGStreamingStatistics 0.1.0, GBGHomogeneousTurbulence 0.1.0 — through a registry of their
+    own, [GBGRegistry](https://github.com/GrigorySarnitsky/GBGRegistry), written only by
+    GBGCodingTools' `gbg release`. Until then this package took PF and SS from `[sources]` by URL,
+    so every local run, docs build and CI job tested against their newest commits — code a reader
+    installing the package never gets, the case GBGCodingTools 2.4.0 names when its release verb
+    refuses such a dependency. `[sources]` now holds nothing in `Project.toml` and only the
+    package's own path in `docs/Project.toml`; both environments resolve PF and SS from the
+    registry, and the workflows add it to the runner (`julia-buildpkg`'s `localregistry`,
+    `Pkg.Registry.add` before the docs instantiate) in place of the private-dependency token every
+    repository being public made pointless. The reader's path changed with it — add `General` and
+    the GBG registry, then this package by its repository, it being unreleased — and
+    `lint_install_instructions` was rewritten for that path, deriving what it checks from
+    `Project.toml` rather than from the old `[sources]`: it refuses a `[sources]` dependency, reads
+    the `GBG*` names from `[deps]`, and fails the build on an install block without the registry,
+    with the registry after the package, or with a dependency added by URL; an empty read is an
+    error. All five refusals mutation-tested. Against the released versions the 0-D rungs passed
+    untouched, SS 0.1.0 included (its `5881305` closed decision 21's request: the closure's cost was
+    per-bin dynamic dispatch on an unspecialized kernel and a summary copy per readout, 10–25×
+    gone; the nSLM step is to be re-measured and `ConditionalRatesKDE`'s defaults restored to
+    1024/256 if it is back near 1.5–7 ms); the DNS did not, which decision 45 takes. (§3, §9)
+
+45. **The lifted DNS solver is synchronized with HT by a three-way merge over a recorded base and a
+    substitution table.** *(2026-10)* Decision 42 lifted eight of HT's files "verbatim, with named
+    modifications" and ruled "sync them from HT when HT moves" — but recorded neither the commit
+    they were lifted at nor the modifications as anything a program could reapply, so the first
+    sync began by rediscovering both: the base is HT `ce1f4d8c` (2026-09-05; found as the commit
+    our files are closest to), and a token-level diff of our files against it showed the
+    modifications to be overwhelmingly systematic — 135 × `FixedDomain → Domain`, 25 × `Heun →
+    TrajectoryHeun`, ~90 `@ref` paths re-pointed from HT's modules to ours (three of them to this
+    package's own `deposit!`, `step!` and `allocate_buffers`), `schmidt → diffusivity`, and the
+    vocabulary sweep — with the hand-made part (the cuboid `Domain(box::PeriodicBox; …)`, the
+    forcing band in units of the shortest side, the schemes subtyping this package's
+    `AbstractIntegrator`) confined to a few dozen lines. `src/dns/UPSTREAM.toml` now records the
+    HT commit, the file map and that table, each rule with a scope — raw text, prose (docstring
+    lines and comment tails) or code — so a swept word never touches an identifier; and
+    `tools/sync_from_ht.jl` passes HT's text at the base and at the target through the table and
+    merges it onto ours with `git merge-file`, so that only a hand-made edit of ours can collide
+    with a change of HT's. The first sync took 330 HT commits (its decisions 89–116 and PF's API
+    rounds, +2,310/−1,410 lines in the eight files): 174 conflicts raw, 64 after the table, each
+    then decided — HT's rewritten docstrings taken, its HDF5 persistence pairs and `@extref` links
+    dropped by rule (we run no InterLinks), its new observables (`integral_length`, the Kolmogorov
+    and Taylor scales, the two Reynolds numbers) and the returned `StochasticOU` taken, its
+    `array_type → array_family` adopted on our `Domain` since PF and HT both say so now, and the
+    shortest-side band unit carried into HT's refactored `_shell_band`, the turnover-time default
+    and the stochastic forcing's companion grid, which on a cuboid is a cuboid of cubic cells in
+    the ratio of the sides. HT's own oracles pass 53/53 on the result, the cloud's 105/105, the
+    suite 584/584, the strict docs build clean. Two defects of the tool's own surfaced on the way
+    and are now rules: `\b` after `!` never matches before `)`, and a line-anchored pattern needs
+    its scope, not `^`. (§9, §12)
 
 ## 14. References
 

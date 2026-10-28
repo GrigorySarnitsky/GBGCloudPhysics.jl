@@ -41,7 +41,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
 
 @testset "DNSFields" begin
   û0 = new_vector_field_spectral(domain)
-  random_solenoidal_velocity_spectral!(û0, domain; kinetic_energy = 0.5, envelope_wavenumber = 2.0, rng = MersenneTwister(7))
+  random_solenoidal_velocity_spectral!(û0, domain, 0.5; envelope_wavenumber = 2.0, rng = MersenneTwister(7))
   truncate_to_band!(û0, domain)
   zero_scalar = new_scalar_field_spectral(domain)
   unforced = FlowConditions(viscosity = ν, diffusivity = ν, velocity_forcing = NoForcing(), scalar_forcing = NoForcing())
@@ -63,9 +63,9 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     @test f isa ConstantPower
     # A cuboid runs: a few steps of forced flow with a scalar stay finite.
     û = new_vector_field_spectral(tall)
-    random_solenoidal_velocity_spectral!(û, tall; kinetic_energy = 0.5, envelope_wavenumber = 4.0, rng = MersenneTwister(1))
+    random_solenoidal_velocity_spectral!(û, tall, 0.5; envelope_wavenumber = 4.0, rng = MersenneTwister(1))
     φ̂ = new_scalar_field_spectral(tall)
-    random_scalar_spectral!(φ̂, tall; scalar_variance = 1.0, envelope_wavenumber = 4.0, rng = MersenneTwister(2))
+    random_scalar_spectral!(φ̂, tall, 1.0; envelope_wavenumber = 4.0, rng = MersenneTwister(2))
     conditions = FlowConditions(viscosity = 0.05, diffusivity = 0.05, velocity_forcing = f, scalar_forcing = NoForcing())
     ûT, φ̂T = integrate(IFLowStorageRK3(), tall, û, φ̂, conditions, 0.005, 20)
     @test isfinite(kinetic_energy(ûT)) && isfinite(scalar_variance(φ̂T))
@@ -98,7 +98,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
   @testset "IFLowStorageRK4: fourth order at RK3's registers" begin
     d32 = Domain(box; grid_points_per_axis = 32)
     û = new_vector_field_spectral(d32)
-    random_solenoidal_velocity_spectral!(û, d32; kinetic_energy = 0.5, envelope_wavenumber = 2.0, rng = MersenneTwister(7))
+    random_solenoidal_velocity_spectral!(û, d32, 0.5; envelope_wavenumber = 2.0, rng = MersenneTwister(7))
     truncate_to_band!(û, d32)
     φ̂ = new_scalar_field_spectral(d32)
     conditions = FlowConditions(viscosity = 0.02, diffusivity = 0.02, velocity_forcing = NoForcing(), scalar_forcing = NoForcing())
@@ -163,7 +163,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
   @testset "the scalar: exact diffusion, coupled order, mean conservation, dissipation" begin
     ϰ = ν / 0.7
     φ̂0 = new_scalar_field_spectral(domain)
-    random_scalar_spectral!(φ̂0, domain; scalar_variance = 1.0, envelope_wavenumber = 2.0, rng = MersenneTwister(3))
+    random_scalar_spectral!(φ̂0, domain, 1.0; envelope_wavenumber = 2.0, rng = MersenneTwister(3))
     still = FlowConditions(viscosity = ν, diffusivity = ϰ, velocity_forcing = NoForcing(), scalar_forcing = NoForcing())
     dt, nsteps = 0.02, 25
     _, φ̂ = integrate(IFLowStorageRK3(), domain, new_vector_field_spectral(domain), φ̂0, still, dt, nsteps)
@@ -234,7 +234,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
 
     tr = Tracers(domain; number_of_particles = 40, interpolation_scheme = CatmullRom, rng = MersenneTwister(2))
     samples = new_scalar_point_values(tr)
-    interpolate_at_particles!(samples, ScalarFieldPhysical((x, y, z) -> 2.5, domain.grid), tr)
+    interpolate_at_particles!(samples, ScalarFieldPhysical(Array, (x, y, z) -> 2.5, domain.grid), tr)
     @test all(≈(2.5), point_values(samples))
 
     # In a cuboid the seeding fills the whole box, each coordinate up to its own side.

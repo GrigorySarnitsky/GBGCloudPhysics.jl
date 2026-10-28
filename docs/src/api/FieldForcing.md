@@ -20,8 +20,12 @@ GBGCloudPhysics.FieldForcing.DeferredForcing
 
 ```@docs
 GBGCloudPhysics.FieldForcing.prepare_forcing!
-GBGCloudPhysics.FieldForcing.set_forcing_rate!
-GBGCloudPhysics.FieldForcing.uses_steady_linear_rate
+GBGCloudPhysics.FieldForcing.StochasticOU
+GBGCloudPhysics.FieldForcing.StochasticOUState
+GBGCloudPhysics.FieldForcing.steady_linear_rate
+GBGCloudPhysics.FieldForcing.initial_forcing_state
+GBGCloudPhysics.FieldForcing.kinetic_energy_in_box_units
+GBGCloudPhysics.FieldForcing.band_energy_fraction
 GBGCloudPhysics.FieldForcing.add_forcing_source!
 GBGCloudPhysics.FieldForcing.project_forcing!
 ```

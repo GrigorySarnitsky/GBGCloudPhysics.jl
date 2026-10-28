@@ -13,36 +13,37 @@ The measured functions of the resolved flow state (lifted from the sibling turbu
 - [`kinetic_energy`](@ref), [`scalar_variance`](@ref) — the turbulent kinetic energy and the scalar
   variance.
 - [`dissipation`](@ref), [`scalar_dissipation`](@ref) — their dissipation rates.
-- [`kinetic_energy_and_dissipation`](@ref) — ``(k, \\varepsilon)`` in one fused traversal.
+- [`kinetic_energy_and_dissipation`](@ref), [`scalar_variance_and_dissipation`](@ref) — each pair
+  in one fused traversal.
+- [`kinetic_energy_and_dissipation_below_scale`](@ref) — the kinetic energy and dissipation held in
+  scales below each box side ``l`` the grid offers.
 - [`derivative_skewness`](@ref) — the velocity-derivative skewness, the classical marker of a
   developed cascade.
 - [`max_speed`](@ref) — the fastest flow speed on the grid, which sets the advective-CFL step (one
-  generic shared with `Cache`: the field reduction is homed here, the cached read there).
+  generic: the reduction lives here; its [`Cache`](@ref GBGCloudPhysics.FieldCache) method reads
+  the value stored at each iteration's end).
 - [`vorticity_physical!`](@ref) — the vorticity recovered in physical representation from the
   state's spectral representation, the one field-valued observable
   (its cached read, [`vorticity_physical`](@ref GBGCloudPhysics.FieldCache.vorticity_physical),
   lives in `Cache`).
-- [`energy_spectrum`](@ref), [`integral_scale`](@ref) — the measured energy spectrum and the integral
-  length scale derived from it.
+- [`energy_spectrum`](@ref), [`integral_length`](@ref) — the measured energy spectrum and the integral
+  length scale read from it, by measuring the spectrum or from one already measured.
+- [`reynolds_box`](@ref), [`reynolds_taylor`](@ref), [`taylor_length`](@ref),
+  [`kolmogorov_length`](@ref), [`kolmogorov_time`](@ref), [`kolmogorov_velocity`](@ref) — the
+  Reynolds numbers and the Taylor and Kolmogorov scales from measured scalars, not a field.
 
-Each is a function of the state: most reduce a field to a scalar, the energy spectrum reduces to
+All but those six are functions of the state: most reduce a field to a scalar, the energy spectrum reduces to
 the spectral density sampled on the wavenumber shells, and the vorticity recovery alone produces a
 field. Each returns
-the field's own real element type rather than a fixed `Float64`, so a `Float32` run measures in
+the field's own real element type, not a fixed `Float64`, so a `Float32` run measures in
 `Float32`.
 
-Three observables gate the automatic warm-up
-(`warmup!`), which advances until the
-dissipation ``\\varepsilon`` stops drifting, the derivative skewness reaches its plateau, and — when
-the scalar is forced — the scalar variance settles too. The kinetic energy is **not** among them: a
-constant-energy forcing clamps it flat and a fixed-injection forcing makes it ring, so it is
-measured (it normalizes the eddy-turnover clock) but never gated on.
-
-None dealiases first: the quadratic reductions are exactly alias-free under a truncating dealiasing
-band (see `kinetic_energy` for the condition;
+None dealiases first: the quadratic reductions are exactly alias-free when the dealiasing leaves
+the Nyquist modes empty (see `kinetic_energy` for the condition;
 [`HouLi`](@ref GBGCloudPhysics.FieldDomain.HouLi) meets it only to machine precision),
-and the cubic skewness carries a slight aliasing residual — its docstring states the per-strategy
-standing (priced for the sharp truncations, unpriced for `HouLi`'s taper).
+and the cubic skewness carries a slight aliasing residual — its docstring states, per strategy, whether
+that residual is accounted for (yes for [`TwoThirds`](@ref GBGCloudPhysics.FieldDomain.TwoThirds) and
+[`PhaseShift`](@ref GBGCloudPhysics.FieldDomain.PhaseShift), no for `HouLi`'s taper).
 """
 module FieldObservables
 
@@ -50,9 +51,11 @@ using GBGPeriodicFields
 using Statistics: mean                    # the mapped mean — PF extends it, Statistics owns the name
 using ..FieldDomain: Domain, new_tensor_field_physical
 
-export kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
-       scalar_variance, scalar_dissipation, derivative_skewness,
-       energy_spectrum, integral_scale
+export kinetic_energy, dissipation, kinetic_energy_and_dissipation,
+       kinetic_energy_and_dissipation_below_scale, max_speed, vorticity_physical!,
+       scalar_variance, scalar_dissipation, scalar_variance_and_dissipation, derivative_skewness,
+       energy_spectrum, integral_length, reynolds_box, reynolds_taylor, taylor_length,
+       kolmogorov_length, kolmogorov_time, kolmogorov_velocity
 
 
 """
@@ -64,18 +67,20 @@ The turbulent kinetic energy
 of the velocity field ``\\boldsymbol{u}`` (the `u` argument). Computed as
 ``\\tfrac{1}{2}\\langle\\boldsymbol{u},\\boldsymbol{u}\\rangle`` with the normalized inner product,
 so by Parseval's theorem it accepts the velocity in either representation — the physical field
-``\\boldsymbol{u}`` or its spectral coefficients ``\\hat{\\boldsymbol{u}}`` — to the same value.
+``\\boldsymbol{u}`` or its spectral coefficients ``\\hat{\\boldsymbol{u}}`` — to the same value. On
+`VectorPointValues` it averages over the points.
 
-Like every quadratic reduction here (`dissipation`, `scalar_variance`, `scalar_dissipation`), it
+Like every quadratic reduction here, it
 needs no dealiasing of its own: the sum over spectral coefficients is exact, and the equivalent
-physical-space mean picks up no aliasing either, because a quadratic's zero mode folds in nothing
-when ``2\\kappa_{\\max} < N`` in units of the fundamental ``2\\pi/L`` — satisfied by the ``2/3``
+physical-space mean is alias-free too, because a quadratic's zero mode folds in nothing
+when ``2\\kappa_{\\max}^{\\mathrm{ret}} < N`` in units of the fundamental ``2\\pi/L`` (``N`` points per side ``L``,
+retained-band limit ``\\kappa_{\\max}^{\\mathrm{ret}}``) — satisfied by the ``2/3``
 rule, by [`PhaseShift`](@ref GBGCloudPhysics.FieldDomain.PhaseShift)'s wider
 ``\\sqrt{2}N/3`` band, and by every narrower band.
 
 [`HouLi`](@ref GBGCloudPhysics.FieldDomain.HouLi) retains the full band out to the
 Nyquist ``N/2``, where the only pairs that fold to zero are Nyquist modes its taper has
-already damped to machine precision — alias-free in practice, not exactly.
+damped to machine precision — alias-free in practice, not exactly.
 """
 kinetic_energy(u) = inner(u, u) / 2
 
@@ -87,31 +92,30 @@ kinetic_energy(u) = inner(u, u) / 2
 The mean kinetic-energy dissipation rate of a homogeneous flow — a single number, not a field:
 
 ```math
-\\begin{aligned}
-\\varepsilon &= \\nu \\langle\\lvert\\boldsymbol{\\omega}\\rvert^{2}\\rangle \\\\
-              &= 2\\nu\\langle S_{ij}S_{ij}\\rangle,
-\\end{aligned}
+\\varepsilon = \\nu \\langle\\lvert\\boldsymbol{\\omega}\\rvert^{2}\\rangle = 2\\nu\\langle S_{ij}S_{ij}\\rangle,
 ```
 
-the two forms equal for a homogeneous, divergence-free flow (periodicity alone removes the
-boundary terms; the remaining difference is the dilatation ``\\nabla\\cdot\\boldsymbol{u}``, zero for
+the vorticity form and the strain-rate form, equal for a homogeneous, divergence-free flow
+(periodicity alone removes the boundary terms; the remaining difference is the dilatation ``\\nabla\\cdot\\boldsymbol{u}``, zero for
 the Leray-projected state a run advances), with the strain-rate tensor
 ``S_{ij} = \\tfrac{1}{2}(\\partial_{x_j}u_i + \\partial_{x_i}u_j)``.
 
-The arguments are:
-- `ω` — first form: a vorticity field, in either representation.
-- `û` — second form: the velocity in spectral representation.
-- `domain` — second form: the [`Domain`](@ref) supplying the
+Two methods measure the same rate; take the one whose input is already in hand. The vorticity
+method, `dissipation(ω, viscosity)`, reduces the vorticity as the normalized inner product
+(Parseval) — use it where ``\\boldsymbol{\\omega}`` exists for its own sake, as the cached vorticity
+does. The velocity method, `dissipation(û, domain, viscosity)`, measures straight from the
+velocity, with no vorticity formed at all — use it to measure off the state, where a
+``\\boldsymbol{\\omega}`` would be built only to be reduced away.
+
+# Arguments
+- `ω` — the vorticity method: a vorticity field, in either representation, or its point values (then
+  averaged over the points).
+- `û` — the velocity method: the velocity in spectral representation.
+- `domain` — the velocity method: the [`Domain`](@ref) supplying the
   ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}`` multiplier.
-- `viscosity` — both forms: the kinematic viscosity ``\\nu``.
+- `viscosity` — both methods: the kinematic viscosity ``\\nu``.
 
-Two routes reach the same rate; take the one whose input is already in hand. The first form measures
-from the vorticity as the normalized inner product (Parseval) — use it where
-``\\boldsymbol{\\omega}`` exists for its own sake, as the cached vorticity does. The second
-measures straight from the velocity, with no vorticity formed at all — use it to measure off the
-state, where a ``\\boldsymbol{\\omega}`` would be built only to be reduced away.
-
-The second route trades the curl for a ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``-weighted spectral
+The velocity method trades the curl for a ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``-weighted spectral
 inner product against the `domain.squared_wavenumber_kernel` multiplier: from
 
 ```math
@@ -122,14 +126,14 @@ inner product against the `domain.squared_wavenumber_kernel` multiplier: from
 \\end{aligned}
 ```
 
-the mean-square vorticity of a divergence-free velocity is its **Dirichlet energy** — the mean square
+the mean-square vorticity of a divergence-free velocity is its *Dirichlet energy* — the mean square
 of its gradient, ``H^1`` in the Sobolev naming —
 ``\\langle\\lvert\\boldsymbol{\\omega}\\rvert^{2}\\rangle = \\langle\\hat{\\boldsymbol{u}},\\lvert\\boldsymbol{\\kappa}\\rvert^{2}\\hat{\\boldsymbol{u}}\\rangle``.
 
-!!! warning "The velocity route holds only for a divergence-free field"
-    The `û` route drops the ``\\lvert\\boldsymbol{\\kappa}\\cdot\\hat{\\boldsymbol{u}}\\rvert^{2}``
+!!! warning "The velocity method holds only for a divergence-free field"
+    The velocity method drops the ``\\lvert\\boldsymbol{\\kappa}\\cdot\\hat{\\boldsymbol{u}}\\rvert^{2}``
     term, so it holds only for a divergence-free velocity — exact for a state advanced by the
-    Leray-projected dynamics, wrong for an arbitrary vector field. The vorticity route carries no
+    Leray-projected dynamics, wrong for an arbitrary vector field. The vorticity method carries no
     such condition. (The scalar twin, [`scalar_dissipation`](@ref), is unconditional: a scalar has
     no solenoidal constraint to invoke.)
 """
@@ -147,21 +151,19 @@ dissipation(û, domain::Domain, viscosity::Real) =
 Measure the turbulent kinetic energy ``k`` and the viscous dissipation rate ``\\varepsilon``
 together, from one fused traversal of the velocity in spectral representation.
 
-The two values are [`kinetic_energy`](@ref)`(û)` and [`dissipation`](@ref)`(û, domain,
-viscosity)` — each formula at its own home; the dissipation is to the last bit to its single
+The two values are [`kinetic_energy(û)`](@ref GBGCloudPhysics.FieldObservables.kinetic_energy) and [`dissipation(û, domain,
+viscosity)`](@ref GBGCloudPhysics.FieldObservables.dissipation) — each formula at its own home; the dissipation is identical to the last bit to its single
 call, the kinetic energy equal to within summation-order roundoff (a few ulp: the single reduces
 on a threaded tree, the fused pass serially) — but the pair costs one read of the coefficients and
 one blocking device-to-host readback instead of two. Reach for it wherever both are
-wanted at every iteration; the standing case is the eddy-turnover clock ``\\Delta t \\varepsilon/k``
-of a spin-up or budget loop, which is how
-`StationarityCriterion` measures it.
+wanted at the same state, as for the eddy-turnover time ``k/\\varepsilon``.
 
-The arguments are:
+# Arguments
 - `û` — the velocity in spectral representation, divergence-free: the dissipation is measured by the
-  velocity route of `dissipation`, exact only for a solenoidal field (its docstring carries the
+  velocity method of `dissipation`, exact only for a solenoidal field (its docstring carries the
   condition).
-- `domain` — the [`Domain`](@ref GBGCloudPhysics.FieldDomain.Domain) whose lazy
-  reduction weights the traversal evaluates.
+- `domain` — the [`Domain`](@ref GBGCloudPhysics.FieldDomain.Domain) supplying the
+  squared-wavenumber weights.
 - `viscosity` — the kinematic viscosity ``\\nu`` scaling the dissipation.
 
 Returns a named tuple `(kinetic_energy, dissipation)`, each in the field's own real element type.
@@ -173,24 +175,113 @@ end
 
 
 """
+    kinetic_energy_and_dissipation_below_scale(û, domain, viscosity)
+
+The kinetic energy and the dissipation rate held in scales below a box side ``l``, for every side
+``l = nL/N`` (``n = 1, \\dots, N``) of an ``N^{3}`` grid on a box of side ``L``.
+
+Cut from the flow a cubic box of side ``l``, remove the box's own mean velocity, and take the kinetic
+energy of what is left; averaged over every position of the box, that is ``k(l)``. The dissipation
+``\\varepsilon(l)`` removes the box's mean strain rate instead, since removing the mean velocity leaves
+every gradient unchanged: what is left is the dissipation inside the box once its mean uniform
+deformation is taken out.
+
+With ``C_l(\\boldsymbol{x}) = \\boldsymbol{x} + [-l/2, l/2]^{3}`` the cube of side ``l`` centred at
+``\\boldsymbol{x}``, the box mean of the velocity is the field
+``\\langle\\boldsymbol{u}\\rangle_l(\\boldsymbol{x}) = l^{-3}\\int_{C_l(\\boldsymbol{x})} \\boldsymbol{u}(\\boldsymbol{y})\\,\\mathrm{d}^{3}y``,
+and ``\\langle S_{ij}\\rangle_l`` and ``\\langle\\boldsymbol{\\omega}\\rangle_l`` those of the strain-rate tensor
+``S_{ij} = \\tfrac{1}{2}(\\partial_{x_j}u_i + \\partial_{x_i}u_j)`` and of the vorticity likewise. Then
+
+```math
+\\begin{aligned}
+k(l) &= \\frac{1}{L^{3}} \\int_{\\Omega} \\biggl[\\frac{1}{l^{3}} \\int_{C_l(\\boldsymbol{x})}
+  \\tfrac{1}{2}\\bigl\\lvert\\boldsymbol{u}(\\boldsymbol{y}) - \\langle\\boldsymbol{u}\\rangle_l(\\boldsymbol{x})\\bigr\\rvert^{2}\\,\\mathrm{d}^{3}y\\biggr]\\,\\mathrm{d}^{3}x, \\\\
+\\varepsilon(l) &= \\frac{1}{L^{3}} \\int_{\\Omega} \\biggl[\\frac{1}{l^{3}} \\int_{C_l(\\boldsymbol{x})}
+  2\\nu\\bigl(S_{ij}(\\boldsymbol{y}) - \\langle S_{ij}\\rangle_l(\\boldsymbol{x})\\bigr)^{2}\\,\\mathrm{d}^{3}y\\biggr]\\,\\mathrm{d}^{3}x \\\\
+  &= \\frac{1}{L^{3}} \\int_{\\Omega} \\biggl[\\frac{1}{l^{3}} \\int_{C_l(\\boldsymbol{x})}
+  \\nu\\bigl\\lvert\\boldsymbol{\\omega}(\\boldsymbol{y}) - \\langle\\boldsymbol{\\omega}\\rangle_l(\\boldsymbol{x})\\bigr\\rvert^{2}\\,\\mathrm{d}^{3}y\\biggr]\\,\\mathrm{d}^{3}x,
+\\end{aligned}
+```
+
+over the periodic box ``\\Omega = [0, L)^{3}``, summed over ``i`` and ``j``. The strain form is the
+dissipation itself; the vorticity form equals it for a divergence-free velocity, as in
+`dissipation`, because the box mean of such a velocity is divergence-free too. Within one cube the mean square about the mean is
+the mean square less the square of the mean, and periodicity makes the position average of a cube
+average the whole-box average ``\\langle\\cdot\\rangle``; so
+``k(l) = k - \\tfrac{1}{2}\\langle\\lvert\\langle\\boldsymbol{u}\\rangle_l\\rvert^{2}\\rangle`` and
+``\\varepsilon(l) = \\varepsilon - 2\\nu\\langle\\langle S_{ij}\\rangle_l\\langle S_{ij}\\rangle_l\\rangle = \\varepsilon - \\nu\\langle\\lvert\\langle\\boldsymbol{\\omega}\\rangle_l\\rvert^{2}\\rangle``.
+From the coefficients these are
+
+```math
+\\begin{aligned}
+k(l) &= \\tfrac{1}{2}\\sum_{\\boldsymbol{\\kappa}} \\bigl[1 - W_l(\\boldsymbol{\\kappa})^{2}\\bigr] \\lvert\\hat{\\boldsymbol{u}}_{\\boldsymbol{\\kappa}}\\rvert^{2}, \\\\
+\\varepsilon(l) &= \\nu \\sum_{\\boldsymbol{\\kappa}} \\lvert\\boldsymbol{\\kappa}\\rvert^{2} \\bigl[1 - W_l(\\boldsymbol{\\kappa})^{2}\\bigr] \\lvert\\hat{\\boldsymbol{u}}_{\\boldsymbol{\\kappa}}\\rvert^{2},
+\\end{aligned}
+```
+
+with ``W_l(\\boldsymbol{\\kappa}) = \\prod_{a} \\operatorname{sinc}(\\kappa_a l/2)`` the transfer function of
+the box mean, the sums in the normalized convention of [`kinetic_energy`](@ref). Both rise from zero
+as ``l \\to 0`` to ``k`` and ``\\varepsilon`` at ``l = L``, where the box is the domain and only the mean
+is removed. The value ``k(l)`` is the position average of the residual kinetic energy of a top-hat filter of
+width ``l`` in Pope (2000, Exercise 13.22); in the inertial range it grows as ``(\\varepsilon l)^{2/3}``.
+
+The box mean is that of the band-limited field the coefficients represent, not the mean of the grid
+values inside the box, even for a side of a whole number of cells (the window is
+`tophat_window`). Each value is the whole-field
+reduction minus the retained part, so its relative precision is lower by the ratio ``k/k(l)``.
+
+# Arguments
+- `û` — the velocity in spectral representation, divergence-free: the dissipation is measured by the
+  velocity method of [`dissipation`](@ref), exact only for a solenoidal field.
+- `domain` — the [`Domain`](@ref GBGCloudPhysics.FieldDomain.Domain) the
+  velocity lives on, which fixes ``N``, ``L`` and the windows.
+- `viscosity` — the kinematic viscosity ``\\nu`` scaling the dissipation.
+
+Returns a named tuple `(scales, kinetic_energy, dissipation)` of three host vectors of length ``N``,
+in the field's own real element type: the sides ``l``, then ``k(l)`` and ``\\varepsilon(l)`` at each.
+
+!!! warning "An occasional diagnostic, not a per-step one"
+    Each of the ``N`` sides is a weighted reduction over the ``N^{3}`` coefficients of `û`, so the
+    cost grows as ``N^{4}``. Measure it between iterations now and then, not after every one. In `Float32` the
+    subtraction above costs digits where ``k(l) \\ll k``, at the smallest sides of a field with little small-scale
+    energy; measure in `Float64` where those sides matter.
+
+# References
+- Pope, S. B. (2000). [*Turbulent Flows.*](https://doi.org/10.1017/CBO9780511840531) Cambridge University Press.
+"""
+function kinetic_energy_and_dissipation_below_scale(û, domain::Domain, viscosity::Real)
+  whole, dirichlet = weighted_inner(û, (domain.unit_kernel, domain.squared_wavenumber_kernel))
+  T = typeof(whole)
+  N = domain.grid.grid_size[1]
+  L = domain.grid.domain_size[1]
+  scales = [T(n * L / N) for n in 1:N]
+  w² = ntuple(n -> (w = tophat_window(domain.multipliers, scales[n]); convolve(w, w)), N)
+  κ²w² = map(v -> convolve(domain.squared_wavenumber_kernel, v), w²)
+  retained = weighted_inner(û, (w²..., κ²w²...))       # ⟨|⟨u⟩_l|²⟩ for every side, then ⟨|⟨ω⟩_l|²⟩
+  ν = oftype(whole, viscosity)
+  return (; scales, kinetic_energy = [(whole - retained[n]) / 2 for n in 1:N],
+          dissipation = [ν * (dirichlet - retained[N + n]) for n in 1:N])
+end
+
+"""
     max_speed(u)
     max_speed(cache)
 
 The fastest flow speed on the grid, ``\\max_{\\boldsymbol{x}}\\lvert\\boldsymbol{u}(\\boldsymbol{x})\\rvert``,
 of the velocity field `u` in physical representation — the speed that sets the advective-CFL
-timestep. The magnitude is formed one grid point at a time and consumed by the maximum immediately,
+timestep. On `VectorPointValues` the maximum runs over the points instead.
+The magnitude is formed one grid point at a time and consumed by the maximum immediately,
 so no magnitude field is materialized.
 
 The second form reads the number back from an
-[`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache), where the closing deposit
-left it — the same quantity, measured once per iteration (a step plus the deposit that closes it)
-and served without a reduction (or a device readback); it throws an `ErrorException` when no
-deposit is current, like every cached read.
+[`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache), where each iteration writes
+it at its end — the same quantity, measured once per iteration and served without a reduction (or a device readback); it throws an `ErrorException` when that
+value is not current, like every cached read.
 
 !!! note "A grid maximum, not a continuum supremum"
     The reduction runs over grid points, so between them the flow can be faster than any sampled
-    value, which makes the sampled maximum an under-estimate — one of the two loosenesses
-    [`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl) prices when it sets
+    value, which makes the sampled maximum an under-estimate, which
+    [`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl) accounts for when it sets
     its margin. A CFL condition bounds the *stability* of the explicit advective term; it is not by
     itself a guarantee of accuracy.
 
@@ -198,36 +289,34 @@ deposit is current, like every cached read.
     The cache holds exactly what the iteration already computes and leaves alive at its end; its
     contents follow from the run's fixed computation schedule. The maximum speed qualifies because the
     run itself needs it: on the adaptive-CFL path the next timestep is chosen from it, so the
-    reduction happens whether or not anyone reads the value. Under a hand-fixed ``\\Delta t`` nothing
+    reduction happens whether or not anyone reads the value. Under a hand-fixed timestep ``\\Delta t`` nothing
     consumes it and the pass is spent anyway — the schedule is fixed when the cache is built and does
-    not vary with how the run is driven. [`kinetic_energy`](@ref) and [`dissipation`](@ref) have no cached form
+    not vary with how the run is driven. The observables [`kinetic_energy`](@ref) and [`dissipation`](@ref) have no cached form
     because no part of the iteration leaves one alive at its end; caching either would mean adding a
     reduction the run does not otherwise perform, which is the one thing the cache may not do.
 """
 function max_speed end
 
-# `maximum(norm, u)` and not `lpnorm(u, Inf)`, which returns the identical number. The choice is a
-# measured trade, and it goes the way invariant 4 sets: `norm` on a fibre is StaticArrays'
-# overflow-guarded implementation, which rescales by the largest component before squaring, and that
-# guard costs ~2.9x the plain magnitude and ~1.7x `lpnorm` on this whole-grid reduction — but
-# `lpnorm(u, Inf)` ALLOCATES (2 MiB at 16³ here, scaling with the grid) while this route allocates
-# nothing. A per-step allocation in the hot loop is the thing the footprint invariant forbids
-# outright, so the compute cost is the one to accept. Measured both ways rather than argued.
-max_speed(u) = maximum(norm, u)
+# The fused mapped reduction, not `lpnorm(u, Inf)`, which materializes a magnitude field first. The map
+# is the squared magnitude rather than `norm`: `norm` on a fibre is the overflow-safe algorithm,
+# several times the cost of a plain sum of squares, and a velocity cannot overflow it. One square root
+# of the maximum then gives the identical number, since the square root is monotone and correctly
+# rounded, where mapping `norm` would take one per grid point.
+_speed_squared(v) = sum(abs2, v)
+max_speed(u) = sqrt(maximum(_speed_squared, u))
 
 
 """
     vorticity_physical!(ω, û, domain, spectral_scratch)
 
 Compute the vorticity ``\\boldsymbol{\\omega} = \\nabla\\times\\boldsymbol{u}`` in physical
-representation into `ω` — the field-valued observable the iteration deposits into its cache. The
+representation into `ω` — the field-valued observable each iteration writes into the run's observables cache at its end. The
 curl is formed as ``\\mathrm{i}\\boldsymbol{\\kappa}\\times\\hat{\\boldsymbol{u}}`` in spectral
 representation and transformed to physical.
 
-The arguments are:
+# Arguments
 - `ω` — the vector field in physical representation receiving the vorticity.
-- `û` — the velocity in spectral representation; only read, so unlike a pure representation
-  recovery no preservation copy is needed.
+- `û` — the velocity in spectral representation; only read, and left unchanged.
 - `domain` — the [`Domain`](@ref) whose plans transform.
 - `spectral_scratch` — a vector field in spectral representation the curl is formed in; consumed —
   its coefficients are undefined on return.
@@ -235,8 +324,8 @@ The arguments are:
 Returns `ω`.
 
 The deposited value is read back with
-[`vorticity_physical`](@ref GBGCloudPhysics.FieldCache.vorticity_physical), which serves the
-iteration's deposit or throws — measure with this function, read with that one.
+[`vorticity_physical`](@ref GBGCloudPhysics.FieldCache.vorticity_physical), which serves that
+cached value or throws — measure with this function, read with that one.
 """
 function vorticity_physical!(ω, û, domain::Domain, spectral_scratch)
   curl!(spectral_scratch, û, domain.multipliers)
@@ -251,7 +340,8 @@ end
 
 The scalar variance ``\\langle\\varphi^{2}\\rangle`` of the scalar field `φ` (for a mean-zero
 ``\\varphi``). Computed as ``\\langle\\varphi,\\varphi\\rangle`` with the normalized inner product,
-so by Parseval's theorem it accepts `φ` in either representation.
+so by Parseval's theorem it accepts `φ` in either representation; on `ScalarPointValues` the mean
+runs over the points.
 """
 scalar_variance(φ) = inner(φ, φ)
 
@@ -262,7 +352,7 @@ scalar_variance(φ) = inner(φ, φ)
 The mean scalar-variance dissipation rate
 ``\\varepsilon_\\varphi = 2\\varkappa \\langle\\lvert\\nabla\\varphi\\rvert^{2}\\rangle``.
 
-The arguments are:
+# Arguments
 - `φ̂` — the scalar field in spectral representation.
 - `domain` — the [`Domain`](@ref) bundle.
 - `diffusivity` — the scalar diffusivity ``\\varkappa = \\nu/\\mathrm{Sc}``.
@@ -274,12 +364,41 @@ scalar's gradient, the Dirichlet or ``H^{1}`` energy in the Sobolev naming — e
 `domain.squared_wavenumber_kernel` multiplier, formed straight from the spectral coefficients with
 no physical gradient ``\\nabla\\varphi`` materialized.
 
-It is the scalar twin of [`dissipation`](@ref)'s spectral route, and unconditional where that one
-needs a divergence-free velocity. This spectral route is the only form: ``\\nabla\\varphi`` is never
+It is the scalar twin of [`dissipation`](@ref)'s velocity method, and unconditional where that one
+needs a divergence-free velocity. It is the only method: ``\\nabla\\varphi`` is never
 recovered or cached, so there is no field-argument twin.
 """
 scalar_dissipation(φ̂, domain::Domain, diffusivity::Real) =
   (v = weighted_inner(φ̂, domain.squared_wavenumber_kernel); 2 * oftype(v, diffusivity) * v)
+
+
+"""
+    scalar_variance_and_dissipation(φ̂, domain, diffusivity)
+
+Measure the scalar variance ``\\langle\\varphi^{2}\\rangle`` and the scalar dissipation rate
+``\\varepsilon_\\varphi`` together, from one fused traversal of the scalar in spectral
+representation: the scalar twin of [`kinetic_energy_and_dissipation`](@ref).
+
+The two values are [`scalar_variance(φ̂)`](@ref GBGCloudPhysics.FieldObservables.scalar_variance)
+and [`scalar_dissipation(φ̂, domain, diffusivity)`](@ref GBGCloudPhysics.FieldObservables.scalar_dissipation),
+each formula at its own home. The dissipation is identical to the last bit to its single call, and the
+variance equal to within summation-order roundoff, a few ulp. The pair costs one read of the
+coefficients and one blocking device-to-host readback instead of two. Their ratio
+``\\langle\\varphi^{2}\\rangle/\\varepsilon_\\varphi`` is the scalar's own decay time, which set
+against the eddy-turnover time ``k/\\varepsilon`` gives the mechanical-to-scalar time-scale ratio.
+
+# Arguments
+- `φ̂` — the scalar field in spectral representation.
+- `domain` — the [`Domain`](@ref GBGCloudPhysics.FieldDomain.Domain) supplying the
+  squared-wavenumber weights.
+- `diffusivity` — the scalar diffusivity ``\\varkappa = \\nu/\\mathrm{Sc}`` scaling the dissipation.
+
+Returns a named tuple `(scalar_variance, scalar_dissipation)`, each in the field's own real element type.
+"""
+function scalar_variance_and_dissipation(φ̂, domain::Domain, diffusivity::Real)
+  whole, dirichlet = weighted_inner(φ̂, (domain.unit_kernel, domain.squared_wavenumber_kernel))
+  return (scalar_variance = whole, scalar_dissipation = 2 * oftype(dirichlet, diffusivity) * dirichlet)
+end
 
 
 # The exact isotropy constant relating the coordinate-free strain skewness to the classical longitudinal
@@ -308,29 +427,27 @@ Because ``\\boldsymbol{S}`` is symmetric and, for the incompressible field, trac
 longitudinal skewness ``\\langle(\\partial_{x_1} u_1)^{3}\\rangle / \\langle(\\partial_{x_1} u_1)^{2}\\rangle^{3/2}``;
 the constant follows from ``\\langle\\operatorname{tr}\\boldsymbol{S}^{3}\\rangle = \\tfrac{105}{8}\\langle(\\partial_{x_1} u_1)^{3}\\rangle``
 and ``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = \\tfrac{15}{2}\\langle(\\partial_{x_1} u_1)^{2}\\rangle``
-(Betchov 1956,
-[*An inequality concerning the production of vorticity in isotropic turbulence*](https://doi.org/10.1017/S0022112056000317),
-*J. Fluid Mech.* **1**(5), 497–504). So the
+(Betchov 1956). So the
 reported value is the familiar ``S \\approx -0.5`` of developed turbulence, but from a genuine tensor
 invariant rather than an axis-dependent gradient.
 
-From the velocity field `û` in spectral representation, the strain is formed directly with
-`symmetric_gradient` and the wavenumber `multipliers` of the [`Domain`](@ref) bundle `domain`
-(skipping the full nine-component velocity gradient), carried to physical space component by
-component through the domain's transform plans, and reduced to ``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle`` (`inner`) and
-``\\langle\\det\\boldsymbol{S}\\rangle`` (the fused mapped mean over the pointwise determinant, which
-materializes no determinant field); `domain` also sizes the per-call tensor working storage. A field whose
-strain vanishes identically (``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = 0``) returns zero rather
-than dividing by it.
+From `û` in spectral representation, the strain is formed with `symmetric_gradient` and the
+wavenumber `multipliers` of the [`Domain`](@ref) bundle `domain`, skipping the full velocity
+gradient, and carried to physical space through the domain's transform plans; `domain` also sizes
+this per-call tensor working storage. The mean ``\\langle\\det\\boldsymbol{S}\\rangle`` forms each determinant inside the
+reduction, storing no determinant field, and a field with no strain returns zero.
 
-Because ``\\langle\\det\\boldsymbol{S}\\rangle`` is a **cubic** invariant, its grid mean carries a small
+The denominator needs no physical field: for a solenoidal field
+``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = \\tfrac{1}{2}\\langle\\lvert\\boldsymbol{\\omega}\\rvert^{2}\\rangle``, the Dirichlet energy, reduced from `û`.
+
+Because ``\\langle\\det\\boldsymbol{S}\\rangle`` is a cubic invariant, its grid mean carries a small
 residual aliasing on a ``2/3``-truncated field — negligible for a well-resolved run, but, unlike the
-quadratic reductions, not exactly alias-free. That pricing is the sharp-truncation one: the wider
+quadratic reductions, not exactly alias-free. That account covers the sharp truncations: the wider
 [`PhaseShift`](@ref GBGCloudPhysics.FieldDomain.PhaseShift) ball carries the same kind of residual over its larger retained band, and [`HouLi`](@ref GBGCloudPhysics.FieldDomain.HouLi)'s
-smooth taper leaves a residual of its own shape that no bound here prices — on every strategy,
+smooth taper leaves a residual of its own shape that no bound here accounts for — on every strategy,
 treat the skewness as an indicator, not an alias-controlled measurement.
 
-``S`` is the classic marker of *developed* turbulence: a random-phase (Gaussian) field has ``S \\approx 0``
+The skewness ``S`` is the classic marker of *developed* turbulence: a random-phase (Gaussian) field has ``S \\approx 0``
 (all odd invariants vanish), while fully developed isotropic turbulence has ``S \\approx -0.5`` (an
 empirical, weakly Reynolds-number-dependent value) — the enstrophy-production / vortex-stretching signature. Its plateau is the "real turbulence yet"
 gate of the warm-up detector.
@@ -339,15 +456,19 @@ gate of the warm-up detector.
     The rank-2 strain tensor is allocated per call rather than kept resident — an occasional
     diagnostic should not hold field-scale storage for a whole run — but while it lives it is the
     biggest single memory episode a default configuration reaches, larger than the resident working
-    set. The `warmup!` driver calls this on its
-    sampling interval when its skewness gate is on (`gate_skewness = true`; off by default), so a
-    run near its memory ceiling should size for the diagnostic rather than for the steady state.
+    set. A run that samples it on an interval — as a gate on the skewness during a spin-up would —
+    should size its memory for the diagnostic rather than for the steady state.
+
+# References
+- Betchov, R. (1956). [*An inequality concerning the production of vorticity in isotropic turbulence*](https://doi.org/10.1017/S0022112056000317). *J. Fluid Mech.* 1(5), 497–504.
 """
 function derivative_skewness(û, domain::Domain)
   strain = symmetric_gradient(û, domain.multipliers)                   # Ŝ = sym∇u (fused; skips the full ∇u)
   strain_physical = new_tensor_field_physical(domain)
   to_physical!(strain_physical, strain, domain.transform_plans)            # S in physical space (Ŝ is consumed)
-  ss = inner(strain_physical, strain_physical)                       # ⟨S:S⟩
+  # ⟨S:S⟩ = ½⟨|ω|²⟩ for a solenoidal field, read from û: a third of the data the physical tensor
+  # holds, and measured at 256³ / Float32 24× closer to a Float64 reference (2026-10-01).
+  ss = weighted_inner(û, domain.squared_wavenumber_kernel) / 2
   ss <= 0 && return zero(ss)      # degenerate strain: keep the field's element type, not a Float64 literal
   # ⟨det S⟩ as the fused mapped reduction: the determinant is formed per grid point in registers and
   # consumed by the mean immediately, so no determinant field is materialized.
@@ -360,20 +481,19 @@ end
 """
     energy_spectrum(û, domain)
 
-The measured kinetic-energy **spectral density** ``E(\\kappa)`` of the velocity field `û` (in
+The measured kinetic-energy spectral density ``E(\\kappa)`` of the velocity field `û` (in
 spectral representation): ``E(\\kappa)\\,\\mathrm{d}\\kappa`` is the turbulent kinetic energy
 carried by wavenumber magnitudes in ``[\\kappa, \\kappa + \\mathrm{d}\\kappa]``, so
-``k = \\int_0^\\infty E(\\kappa)\\,\\mathrm{d}\\kappa`` — the object the reference laws are stated
-about, directly comparable to a
-the sibling turbulence package's `Phenomenology` model spectrum with no conversion. The
-`domain` (a [`Domain`](@ref)) supplies the wavenumber multipliers and the shell width.
+``k = \\int_0^\\infty E(\\kappa)\\,\\mathrm{d}\\kappa``. A model spectrum from the literature
+predicts the same density, so the two compare value for value. The `domain` (a
+[`Domain`](@ref)) supplies the wavenumber multipliers and the shell width.
 
 Returns a named tuple `(; wavenumbers, energy)`: the shell-center wavenumber magnitudes ``\\kappa``
 and the density estimate at each (positional destructuring `κ, E = energy_spectrum(û, domain)` also
 works). Both come back as host `Vector`s whatever backend `û` lives on — the ``O(N)`` shell accumulators
 return with the reduction, so a caller needs no transfer of its own.
 
-Each value is the shell's energy — half the `GBGPeriodicFields` radial spectrum, which sums
+Each value is the shell's energy — half the [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/) radial spectrum, which sums
 ``\\lvert\\hat{\\boldsymbol{u}}\\rvert^2`` — divided by the shell width
 ``\\Delta\\kappa = 2\\pi/\\max_i L_i``, making Parseval the quadrature
 ``k = \\sum_n E(\\kappa_n) \\Delta\\kappa`` (exact by construction). At low ``\\kappa`` the
@@ -383,7 +503,7 @@ function energy_spectrum(û, domain::Domain)
   shells, spec = radial_spectrum(û, domain.multipliers)
   # The DENSITY, not the bin sum: each shell's energy over the shell width Δκ = 2π/L, so the return
   # is the object the theory states laws about (E(κ) = C_K ε^{2/3} κ^{-5/3} is a density) and is
-  # directly comparable to a Phenomenology model. On the default 2π box Δκ = 1 and the two
+  # directly comparable to a model spectrum. On the default 2π box Δκ = 1 and the two
   # conventions coincide numerically — which is exactly how the bin-sum convention survived as long
   # as it did (owner-directed cutover, 2026-08-23).
   # In the spectrum's own element type: a bare `2π` is a Float64 and would promote a Float32 run —
@@ -396,32 +516,36 @@ end
 
 
 """
-    integral_scale(û, domain)
+    integral_length(û, domain)
+    integral_length(spectrum)
 
-The longitudinal integral length scale of the velocity field `û`, measured from its
-spectral density (from [`energy_spectrum`](@ref)),
+The longitudinal integral length scale of the velocity field `û`, read from its spectral density
+``E(\\kappa)``,
 
 ```math
 L_{11} = \\frac{3\\pi}{4} \\frac{\\int_0^\\infty E(\\kappa)/\\kappa\\,\\mathrm{d}\\kappa}{\\int_0^\\infty E(\\kappa)\\,\\mathrm{d}\\kappa}.
 ```
 
-``L_{11}`` is the large-eddy scale — the one flow parameter a
-the sibling turbulence package's `Phenomenology` model spectrum needs that the small
-scales do not fix. The `domain` (a [`Domain`](@ref)) supplies the wavenumber multipliers.
+The integral scale ``L_{11}`` is the large-eddy scale: the one flow parameter a model spectrum
+needs that the small scales do not fix.
 
-The integrals above are the idealized continuous definition, written with the spectral density
-``E(\\kappa)`` that `energy_spectrum` measures; they are evaluated as quadrature sums over
-the shells, the common shell width canceling in the ratio.
+The first form measures the spectrum with [`energy_spectrum`](@ref), one traversal of the field,
+and hands it to the second; the `domain` (a [`Domain`](@ref)) supplies the wavenumber
+multipliers. The second form takes a `spectrum` already measured, the named tuple
+`energy_spectrum` returns, so a caller who wants both the spectrum and the scale traverses the
+field once.
 
-The cancellation is exact; what is approximate is the *shell* itself: ``E_n`` is the exact sum over
-a shell's lattice modes, and identifying it with ``E(\\kappa_n)\\Delta\\kappa`` is a midpoint
-quadrature whose error is largest at the low shells, where the mode count departs most from the
-continuum ``4\\pi\\kappa^2``. Those are also the shells this ratio weights most, so read ``L_{11}``
-as resolution-limited at coarse grids.
+The integrals above are the idealized continuous definition; they are evaluated as quadrature sums
+over the shells, the common shell width canceling in the ratio. The cancellation is exact; what is
+approximate is the *shell* itself: ``E_n`` is the exact sum over a shell's lattice modes, and
+identifying it with ``E(\\kappa_n)\\Delta\\kappa`` is a midpoint quadrature whose error is largest
+at the low shells, where the mode count departs most from the continuum ``4\\pi\\kappa^2``. Those
+are also the shells this ratio weights most, so read ``L_{11}`` as resolution-limited at coarse
+grids.
 
-For reference, two related scales follow from the same spectrum. The **transverse** integral scale
-is ``L_{22} = L_{11}/2`` (the incompressible-isotropic relation). The scale defined from the **full
-trace** velocity correlation
+For reference, two related scales follow from the same spectrum. The transverse integral scale
+is ``L_{22} = L_{11}/2`` (the incompressible-isotropic relation). The scale defined from the full
+trace velocity correlation
 ``R_{ii}(r) = \\langle\\boldsymbol{u}(\\boldsymbol{x})\\cdot\\boldsymbol{u}(\\boldsymbol{x}+r\\boldsymbol{e})\\rangle``
 (``\\boldsymbol{e}`` a unit vector) — with no directional projection — is
 
@@ -433,12 +557,17 @@ L_E &= \\frac{\\pi}{2} \\frac{\\int_0^\\infty E(\\kappa)/\\kappa\\,\\mathrm{d}\\
 ```
 
 the isotropic average of the one longitudinal and two transverse contributions.
+
+Returns a number in the spectrum's element type. A spectrum with no energy outside the
+``\\kappa = 0`` shell has no integral scale and throws an `ArgumentError`.
 """
-function integral_scale(û, domain::Domain)
-  κ, E = energy_spectrum(û, domain)
-  # Both sums run where the spectrum lives — no host transfer and no scalar indexing, so the
-  # diagnostic works unchanged on a device backend. The κ = 0 shell is excluded from the numerator
-  # by the branch rather than by skipping an index, which a fused broadcast cannot do.
+integral_length(û, domain::Domain) = integral_length(energy_spectrum(û, domain))
+
+function integral_length(spectrum::NamedTuple{(:wavenumbers, :energy)})
+  κ, E = spectrum
+  # Both sums run where the spectrum lives — no scalar indexing, so a spectrum left on a device
+  # works unchanged. The κ = 0 shell is excluded from the numerator by the branch rather than by
+  # skipping an index, which a fused broadcast cannot do.
   # Excluding the κ = 0 shell, as the numerator does. Testing `sum(E)` instead let a field whose
   # energy is entirely in the mean flow pass the emptiness guard and return a meaningless zero.
   total = sum(broadcast((k, e) -> k > 0 ? e : zero(e), κ, E))
@@ -450,6 +579,175 @@ function integral_scale(û, domain::Domain)
   total > 0 ||
     throw(ArgumentError("this velocity field carries no energy, so it has no integral scale"))
   return oftype(weighted, 3 * π / 4) * weighted / total
+end
+
+
+"""
+    reynolds_box(side_length, dissipation, viscosity)
+
+The function computes the box Reynolds number ``\\mathrm{Re}_{\\mathrm{box}}`` from three scalars: the Reynolds number
+of an eddy the size of the box, with the Kolmogorov velocity ``(\\varepsilon L)^{1/3}`` of that eddy and
+the box side ``L``,
+
+```math
+\\mathrm{Re}_{\\mathrm{box}} = \\frac{(\\varepsilon L)^{1/3} L}{\\nu} = \\frac{\\varepsilon^{1/3} L^{4/3}}{\\nu} = \\frac{1}{\\tilde{\\nu}},
+```
+
+with ``\\tilde{\\nu}`` the viscosity in box units (length unit ``L``, velocity unit
+``(\\varepsilon L)^{1/3}``). Use it to place a run on the Reynolds axis the
+kinetic energy in box units ``\\tilde{k}`` is stated against; [`reynolds_taylor`](@ref) gives the
+Taylor-microscale Reynolds number of the same run. A run whose viscosity is set by
+``\\kappa_{\\max}\\eta`` (``\\kappa_{\\max}`` the resolved-band limit) has ``\\mathrm{Re}_{\\mathrm{box}} = (L/\\eta)^{4/3}``, with ``\\eta`` the Kolmogorov length.
+
+# Arguments
+- `side_length` — the box side ``L``.
+- `dissipation` — the dissipation rate ``\\varepsilon``, such as a run's measured time mean.
+- `viscosity` — the kinematic viscosity ``\\nu``.
+
+The arguments run from the largest scale to the smallest.
+
+Returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
+`side_length` or `viscosity`, or a negative or non-finite `dissipation`, throws an `ArgumentError`.
+"""
+function reynolds_box(side_length::Real, dissipation::Real, viscosity::Real)
+  L, ε, ν = promote(float(side_length), float(dissipation), float(viscosity))
+  (isfinite(L) && L > 0) || throw(ArgumentError("`side_length` must be finite and positive, got $side_length"))
+  (isfinite(ε) && ε >= 0) || throw(ArgumentError("`dissipation` must be finite and non-negative, got $dissipation"))
+  (isfinite(ν) && ν > 0) || throw(ArgumentError("`viscosity` must be finite and positive, got $viscosity"))
+  return cbrt(ε) * cbrt(L)^4 / ν
+end
+
+
+"""
+    reynolds_taylor(kinetic_energy, dissipation, viscosity)
+
+The function computes the Taylor-microscale Reynolds number ``\\mathrm{Re}_\\lambda = u'\\lambda/\\nu`` from three
+scalars, with ``u' = \\sqrt{2k/3}`` the root-mean-square velocity of one component and
+``\\lambda = \\sqrt{15\\nu u'^{2}/\\varepsilon}`` the Taylor microscale, which gives
+
+```math
+\\mathrm{Re}_\\lambda = \\sqrt{\\frac{20}{3}} \\frac{k}{\\sqrt{\\varepsilon\\nu}}.
+```
+
+It is the Reynolds number turbulence results are usually compared on. Its companion [`reynolds_box`](@ref) gives the
+box Reynolds number of the same run, and the two are tied by the kinetic energy in box units
+``\\tilde{k} = k/(\\varepsilon L)^{2/3}`` (``L`` the box side),
+``\\mathrm{Re}_\\lambda = \\tilde{k}\\sqrt{(20/3)\\mathrm{Re}_{\\mathrm{box}}}``.
+
+# Arguments
+- `kinetic_energy` — the turbulent kinetic energy ``k``.
+- `dissipation` — the dissipation rate ``\\varepsilon``.
+- `viscosity` — the kinematic viscosity ``\\nu``.
+
+The arguments run from the largest scale to the smallest.
+
+Returns a number in the floating-point type the arguments promote to. A negative or non-finite
+`kinetic_energy`, or a non-positive or non-finite `dissipation` or `viscosity`, throws an
+`ArgumentError`.
+"""
+function reynolds_taylor(kinetic_energy::Real, dissipation::Real, viscosity::Real)
+  k, ε, ν = promote(float(kinetic_energy), float(dissipation), float(viscosity))
+  (isfinite(k) && k >= 0) || throw(ArgumentError("`kinetic_energy` must be finite and non-negative, got $kinetic_energy"))
+  (isfinite(ε) && ε > 0) || throw(ArgumentError("`dissipation` must be finite and positive, got $dissipation"))
+  (isfinite(ν) && ν > 0) || throw(ArgumentError("`viscosity` must be finite and positive, got $viscosity"))
+  return sqrt(oftype(ε, 20) / 3) * k / sqrt(ε * ν)
+end
+
+
+"""
+    taylor_length(kinetic_energy, dissipation, viscosity)
+
+The function computes the Taylor microscale ``\\lambda = \\sqrt{15\\nu u'^{2}/\\varepsilon}`` from
+three scalars, with ``u' = \\sqrt{2k/3}`` the root-mean-square velocity of one component, which gives
+
+```math
+\\lambda = \\sqrt{\\frac{10\\nu k}{\\varepsilon}}.
+```
+
+It is the length the velocity-derivative variance sets,
+``\\langle(\\partial_{x_1} u_1)^{2}\\rangle = u'^{2}/\\lambda^{2}``, between the integral scale and
+the Kolmogorov length, and the length in the Taylor-microscale Reynolds number
+``\\mathrm{Re}_\\lambda = u'\\lambda/\\nu`` of [`reynolds_taylor`](@ref).
+
+# Arguments
+- `kinetic_energy` — the turbulent kinetic energy ``k``.
+- `dissipation` — the dissipation rate ``\\varepsilon``.
+- `viscosity` — the kinematic viscosity ``\\nu``.
+
+The arguments run from the largest scale to the smallest.
+
+Returns a number in the floating-point type the arguments promote to. A negative or non-finite
+`kinetic_energy`, or a non-positive or non-finite `dissipation` or `viscosity`, throws an
+`ArgumentError`.
+"""
+function taylor_length(kinetic_energy::Real, dissipation::Real, viscosity::Real)
+  k, ε, ν = promote(float(kinetic_energy), float(dissipation), float(viscosity))
+  (isfinite(k) && k >= 0) || throw(ArgumentError("`kinetic_energy` must be finite and non-negative, got $kinetic_energy"))
+  (isfinite(ε) && ε > 0) || throw(ArgumentError("`dissipation` must be finite and positive, got $dissipation"))
+  (isfinite(ν) && ν > 0) || throw(ArgumentError("`viscosity` must be finite and positive, got $viscosity"))
+  return sqrt(oftype(ε, 10) * ν * k / ε)
+end
+
+
+"""
+    kolmogorov_length(dissipation, viscosity)
+
+The function computes the Kolmogorov length ``\\eta = (\\nu^3/\\varepsilon)^{1/4}`` from the dissipation rate
+`dissipation` (``\\varepsilon``, such as a run's measured time mean or the stationary value it was set up
+for) and the kinematic viscosity `viscosity` (``\\nu``): the scale at which viscosity terminates the
+cascade. A run states its resolution through it, as the product ``\\kappa_{\\max}\\eta`` of the
+resolved-band limit ``\\kappa_{\\max}`` and this length. The arguments run from the largest scale to the
+smallest.
+
+Returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
+`dissipation` or `viscosity` throws an `ArgumentError`.
+"""
+function kolmogorov_length(dissipation::Real, viscosity::Real)
+  ε, ν = promote(float(dissipation), float(viscosity))
+  (isfinite(ε) && ε > 0) || throw(ArgumentError("`dissipation` must be finite and positive, got $dissipation"))
+  (isfinite(ν) && ν > 0) || throw(ArgumentError("`viscosity` must be finite and positive, got $viscosity"))
+  return sqrt(sqrt(ν^3 / ε))                 # the fourth root, in the arguments' own type
+end
+
+
+"""
+    kolmogorov_time(dissipation, viscosity)
+
+The function computes the Kolmogorov time ``\\tau_\\eta = (\\nu/\\varepsilon)^{1/2}`` from the
+dissipation rate `dissipation` (``\\varepsilon``) and the kinematic viscosity `viscosity` (``\\nu``):
+the turnover time of an eddy of the Kolmogorov length ``\\eta`` ([`kolmogorov_length`](@ref)), and
+the inverse root-mean-square strain rate, ``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = 1/(2\\tau_\\eta^{2})``.
+The arguments run from the largest scale to the smallest.
+
+Returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
+`dissipation` or `viscosity` throws an `ArgumentError`.
+"""
+function kolmogorov_time(dissipation::Real, viscosity::Real)
+  ε, ν = promote(float(dissipation), float(viscosity))
+  (isfinite(ε) && ε > 0) || throw(ArgumentError("`dissipation` must be finite and positive, got $dissipation"))
+  (isfinite(ν) && ν > 0) || throw(ArgumentError("`viscosity` must be finite and positive, got $viscosity"))
+  return sqrt(ν / ε)
+end
+
+
+"""
+    kolmogorov_velocity(dissipation, viscosity)
+
+The function computes the Kolmogorov velocity ``u_\\eta = (\\varepsilon\\nu)^{1/4}`` from the
+dissipation rate `dissipation` (``\\varepsilon``) and the kinematic viscosity `viscosity` (``\\nu``):
+the velocity of an eddy of the Kolmogorov length ``\\eta`` ([`kolmogorov_length`](@ref)), whose
+Reynolds number ``u_\\eta\\eta/\\nu`` is one, so that ``\\eta = u_\\eta\\tau_\\eta`` with
+``\\tau_\\eta`` the Kolmogorov time ([`kolmogorov_time`](@ref)). The arguments run from the largest
+scale to the smallest.
+
+Returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
+`dissipation` or `viscosity` throws an `ArgumentError`.
+"""
+function kolmogorov_velocity(dissipation::Real, viscosity::Real)
+  ε, ν = promote(float(dissipation), float(viscosity))
+  (isfinite(ε) && ε > 0) || throw(ArgumentError("`dissipation` must be finite and positive, got $dissipation"))
+  (isfinite(ν) && ν > 0) || throw(ArgumentError("`viscosity` must be finite and positive, got $viscosity"))
+  return sqrt(sqrt(ε * ν))                   # the fourth root, in the arguments' own type
 end
 
 

@@ -16,8 +16,7 @@
 """
     Particles
 
-Lagrangian particle tracking in the resolved flow (lifted from the sibling turbulence package's
-`Particles`) — the massless tracer, which the cloud particles of the DNS ride on:
+It tracks Lagrangian particles, today the massless tracer:
 
 - [`Tracers`](@ref) — the tracer set: the positions (a
   `PointSet`), a selectable
@@ -30,10 +29,11 @@ Lagrangian particle tracking in the resolved flow (lifted from the sibling turbu
   velocity-at-particles history a scheme requires.
 - [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — this module adds the particle
   method: interpolate the flow velocity at the tracers' current positions and deposit it in the
-  observables cache. One value, two consumers: the Lagrangian statistics a caller accumulates,
+  observables cache. One value has two consumers: the Lagrangian statistics a caller accumulates,
   and the next advance, which reads it as its start-of-step velocity.
 - [`advect!`](@ref) — advance the trajectories one step under the chosen scheme;
-  [`restart!`](@ref) discards a scheme's history after an out-of-band reposition.
+  [`restart!`](@ref) discards a scheme's history after the tracers are repositioned from outside
+  the iteration.
 - [`interpolate_at_particles!`](@ref) — read a field at the particle positions; [`new_vector_point_values`](@ref) /
   [`new_scalar_point_values`](@ref) allocate the output buffers it fills.
 - [`ParticleTraversal`](@ref) — the memory-locality order the gathers visit the tracers in, a
@@ -62,12 +62,10 @@ export Tracers, AbstractParticleIntegrator, TrajectoryHeun, AdamsBashforth,
             rng = default_rng())
     Tracers(domain; positions, interpolation_scheme, unwrapped = false)
 
-(One method, shown as the two ways it is called — keywords do not dispatch.)
-
 A set of Lagrangian tracers, built on `domain`'s backend and element type.
 
-Give **exactly one** of the two. The `number_of_particles` form seeds that many tracers uniformly
-at random in the periodic box. The `positions` form supplies the tracer positions as a `GBGPeriodicFields`
+Give exactly one of the two. The `number_of_particles` form seeds that many tracers uniformly
+at random in the periodic box. The `positions` form supplies the tracer positions as a [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)
 `PointSet`, copied to `domain`'s
 backend and element type. Supplying both, or neither, raises an `ArgumentError`, and so does a raw
 array in place of the `PointSet`: coordinates cross into the package only through the
@@ -77,11 +75,12 @@ The `interpolation_scheme` is the `GBGPeriodicFields` scheme used to evaluate th
 sampled field — at the tracer positions.
 `CatmullRom` is the ``C^1``
 choice and [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation)'s default; it is a ready-made value rather than a type, so it is passed
-bare. `LalescuSpline(n, m)`
-and `LagrangeSpline(n)`
+bare. `LalescuSpline`
+and `LagrangeSpline`
 offer higher smoothness or interpolation order at a wider stencil — useful for derivative-sensitive
-readouts such as acceleration statistics — with `n` (and, for `LalescuSpline`, `m`) the stencil and
-smoothness parameters.
+readouts such as acceleration statistics. Each takes its stencil width in grid points per axis
+(`CatmullRom` is `LalescuSpline(4)`), and `LalescuSpline` also takes its order of continuity as the
+`smoothness` keyword.
 
 # Arguments
 
@@ -109,23 +108,23 @@ buffers = allocate_buffers(TrajectoryHeun(), tracers, cache)
 deposit!(cache, tracers, u)                     # u(tₙ) at the current positions, first
 advect!(TrajectoryHeun(), tracers, u_end, domain, buffers, dt)
 
-X = point_positions(tracers.positions)          # the (M, 3) positions
-v = velocity_at_particles(cache)                # u(tₙ, X(tₙ)), the Lagrangian velocity
-out = new_scalar_point_values(tracers)          # allocate once, then reuse
-interpolate_at_particles!(out, scalar_physical(cache), tracers)
+# u(tₙ) at the current positions — do this first
+deposit!(cache, tracers, u)
+advect!(Heun(), tracers, u_end, domain, buffers, dt)
 ```
 
 Read the particle state straight off the struct's own fields — the positions are
 `PointSet`s, and raw arrays and
-counts come from `GBGPeriodicFields`' `point_positions` and `npoints`, never from accessors of
+counts come from `GBGPeriodicFields`'
+`point_positions` and
+`npoints`, never from accessors of
 this package. Passing `unwrapped = true` additionally tracks the winding-preserving
 unwrapped positions `unwrapped_positions` serves — the wrapped positions stay the dynamical
-state either way. The velocities are a *deposited observable*, not tracer state: read them from the
-run's observables cache through
-[`velocity_at_particles`](@ref GBGCloudPhysics.FieldCache.velocity_at_particles), where the
-iteration's closing deposit leaves them.
+state either way. The velocities are a *deposited observable*, not tracer state: the particle form
+of [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) writes them into the run's observables cache at the end of each iteration, and
+[`velocity_at_particles`](@ref GBGCloudPhysics.FieldCache.velocity_at_particles) reads them there.
 
-The particle integration scheme's own working storage is **not** here: it lives in a
+The particle integration scheme's own working storage is not here: it lives in a
 [`ParticleIntegratorBuffers`](@ref), whose docstring explains the split.
 
 # Fields
@@ -145,7 +144,7 @@ struct Tracers{PSX, S, UP}
 end
 
 
-# The two forms are ONE method, not two: they are distinguished by which keyword is supplied, and
+# The two forms, given `positions` or a `number_of_particles` to seed, are ONE method, not two: they are distinguished by which keyword is supplied, and
 # Julia dispatches on positional arguments only. Hence the explicit either/or check, which also gives
 # a better error than a missing-keyword one would.
 function Tracers(domain::Domain; interpolation_scheme, positions = nothing,
@@ -157,16 +156,22 @@ function Tracers(domain::Domain; interpolation_scheme, positions = nothing,
   T = _real_type(domain)
   if isnothing(positions)
     M = Int(number_of_particles)
-    pos = domain.storage_family{T}(undef, M, 3)
+    pos = domain.array_family{T}(undef, M, 3)
+    # Drawn on the host so one seed gives the same positions on every backend (decision 107), and
+    # scaled in place: on the CPU the kept array IS host memory and takes the draw directly; on a
+    # device one host array is drawn into and moved.
+    host = domain.array_family === Array ? pos : Array{T}(undef, M, 3)
+    rand!(rng, host)
     # Uniform in the box, each coordinate scaled by its own side: the box may be a cuboid.
-    copyto!(pos, rand(rng, T, M, 3) .* reshape(collect(T.(domain.grid.domain_size)), 1, 3))
+    host .*= reshape(collect(T.(domain.grid.domain_size)), 1, 3)
+    host === pos || copyto!(pos, host)
   else
     positions isa PointSet ||
       throw(ArgumentError("`positions` must be a `GBGPeriodicFields` `PointSet` (wrap an (M, 3) " *
                           "array with `PointSet(array)`); got a $(typeof(positions)). Raw arrays " *
                           "cross into the package only through the `GBGPeriodicFields` point types."))
     supplied = point_positions(positions)
-    pos = domain.storage_family{T}(undef, size(supplied)...)    # the domain's backend + element type
+    pos = domain.array_family{T}(undef, size(supplied)...)    # the domain's backend + element type
     copyto!(pos, supplied)
   end
   # The unwrapped record starts equal to the wrapped positions and thereafter receives the same
@@ -185,17 +190,19 @@ The memory-locality order in which a field is gathered at the tracers — a
 over the tracer set `tracers` on the grid of `domain` (a [`Domain`](@ref)), together with the
 working storage that lets it be rebuilt in place. Tracers seeded at random, or mixed by the flow, visit the
 grid in no order at all, so each interpolation stencil is a cache miss; visiting them
-tile-by-tile turns the gather into a sweep, and the field library's `interpolate!` accepts such an
+tile-by-tile turns the gather into a sweep, and `GBGPeriodicFields`' `interpolate!` accepts such an
 order through its `traversal` keyword. The order only reorders the visits — it changes no value,
 so a run with and without it produces to the last bit trajectories and samples.
 
-A run builds one for you: [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation)'s
-`ordered_interpolation` keyword decides whether, and whether the run or the caller rebuilds it.
-Building it by hand belongs with a loop written by hand, where it is passed on to
+A run builds one for you: the `ordered_interpolation` keyword of its
+[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) decides whether, and the run
+rebuilds it before each advance.
+Building it by hand belongs with a loop written by hand, where the `ParticleTraversal` itself is passed on to
 [`advect!`](@ref), the particle form of [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!)
-and [`interpolate_at_particles!`](@ref) through their `traversal` keyword.
+and [`interpolate_at_particles!`](@ref) through their `traversal` keyword; on a run, that is
+`sim.buffers.traversal`.
 
-The arguments are:
+# Arguments
 
 - `domain` — the `Domain` whose grid the tiles are laid over.
 - `tracers` — the [`Tracers`](@ref) whose positions are ordered; the order is sized to their count
@@ -206,7 +213,7 @@ The arguments are:
   wrong, only progressively less useful as the flow mixes the tracers away from it.
 
 !!! note "One order serves every gather of the step"
-    The field library accepts any same-length order for a point set of the same count, so the one
+    `GBGPeriodicFields` accepts any same-length order for a point set of the same count, so the one
     order built from the tracer positions is also passed to the gather at the predicted positions
     a [`TrajectoryHeun`](@ref) step makes; those sit a step's displacement from the tracers, well inside the
     tiles the order groups.
@@ -225,9 +232,15 @@ struct ParticleTraversal{O, S}
 end
 
 
+# Built through the in-place rebuild with the working storage the run keeps: the allocating
+# `point_traversal_order` would make a second, temporary sorting working storage beside it. The identity
+# permutation is the starting order the rebuild overwrites.
 function ParticleTraversal(domain::Domain, tracers::Tracers; automatic::Bool = true)
-  order = point_traversal_order(domain.grid, tracers.positions)
+  coordinates = point_positions(tracers.positions)
   scratch = PointTraversalOrderScratch(domain.grid, tracers.positions)
+  identity = similar(coordinates, Int32, size(coordinates, 1))
+  identity .= Int32(1):Int32(length(identity))
+  order = point_traversal_order!(PointTraversalOrder(identity), domain.grid, tracers.positions, scratch)
   return ParticleTraversal(order, scratch, automatic)
 end
 
@@ -236,20 +249,26 @@ end
     rebuild_traversal!(traversal, domain, tracers) -> traversal
     rebuild_traversal!(sim) -> sim
 
-Rebuild the tracer traversal order from the current tracer positions, in place — the
-[`ParticleTraversal`](@ref) `traversal` over the tracer set `tracers` on the grid of `domain` (a
-[`Domain`](@ref)), or the one the run `sim` (a
-[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation)) carries as
-`sim.particle_traversal`.
+Rebuild the tracer traversal order from the current tracer positions, in place.
 
-Call it from a run's callback when the run was built with `ordered_interpolation = :manual`, at
-whatever cadence you choose — every so many steps with
-`every_steps`, or every so much time with
-`every_time`. With the default automatic
-mode the run rebuilds every iteration and the call is never needed. The rebuild allocates nothing
+# Arguments
+- `traversal` — the [`ParticleTraversal`](@ref) to rebuild.
+- `domain` — the [`Domain`](@ref) whose grid the order is taken on.
+- `tracers` — the tracer set whose positions are ordered.
+- `sim` — a run ([`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation)), in the second
+  form: the traversal it carries as `sim.buffers.traversal` is rebuilt.
+
+Call it from a loop written by hand, at whatever cadence you choose; a run rebuilds its own
+traversal before every advance, so there the call is never needed. The rebuild allocates nothing
 at the tracer scale; a run without a traversal order refuses the call with an `ArgumentError`.
 """
 function rebuild_traversal! end
+
+# The order a gather hands to the field library: the `traversal` keyword takes the `ParticleTraversal`
+# itself, or `nothing` for a gather in tracer order.
+_order(::Nothing) = nothing
+_order(traversal::ParticleTraversal) = traversal.order
+
 
 function rebuild_traversal!(traversal::ParticleTraversal, domain::Domain, tracers::Tracers)
   point_traversal_order!(traversal.order, domain.grid, tracers.positions, traversal.scratch)
@@ -267,9 +286,9 @@ value (`TrajectoryHeun()`), passed to [`advect!`](@ref) and to
 [`allocate_buffers`](@ref GBGCloudPhysics.Propagator.allocate_buffers), which builds exactly
 the working storage that scheme needs.
 
-Two members today: [`TrajectoryHeun`](@ref), a one-step method that buys second order with a second
+The family has two members today: [`TrajectoryHeun`](@ref), a one-step method that buys second order with a second
 interpolation, and [`AdamsBashforth`](@ref), a multistep method that buys more by reusing the
-Lagrangian samples the run already deposits. Which trade a run wants is a fitness question — one
+Lagrangian samples the run already deposits. Which trade a run wants is for its user to measure — one
 interpolation per step against one stored array per extra order.
 """
 abstract type AbstractParticleIntegrator end
@@ -278,7 +297,7 @@ abstract type AbstractParticleIntegrator end
 """
     TrajectoryHeun()
 
-Second-order TrajectoryHeun-in-time on the velocity at the two **ends** of the step — the particle
+Second-order Heun-in-time on the velocity at the two ends of the step — the particle
 integration scheme a run uses by default. It advances the positions with the start-of-step Lagrangian
 velocity the previous iteration's closing particle
 [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) left in the cache and the
@@ -286,7 +305,18 @@ end-of-step velocity field the solver has just produced, so it needs nothing fro
 scheme's stages.
 
 It needs one set of predicted positions and the velocity interpolated there
-([`ParticleIntegratorBuffers`](@ref)); the formula is given with [`advect!`](@ref).
+([`ParticleIntegratorBuffers`](@ref)). One step of [`advect!`](@ref) over ``\\Delta t`` is
+
+```math
+\\begin{aligned}
+\\boldsymbol{v}_1 &= \\boldsymbol{u}(t_n, \\boldsymbol{X}), &
+\\boldsymbol{X}^{*} &= \\boldsymbol{X} + \\Delta t \\boldsymbol{v}_1, \\\\
+\\boldsymbol{v}_2 &= \\boldsymbol{u}(t_{n+1}, \\boldsymbol{X}^{*}), &
+\\boldsymbol{X} &\\leftarrow \\boldsymbol{X} + \\tfrac{\\Delta t}{2}(\\boldsymbol{v}_1 + \\boldsymbol{v}_2),
+\\end{aligned}
+```
+
+with positions wrapped into ``[0, L)``, ``L`` the box side.
 
 !!! note "Pair it with the default interpolant unless the grid is coarse"
     Under the advective-CFL loop ``\\Delta t \\propto \\Delta x``, so this scheme's error falls as
@@ -294,13 +324,16 @@ It needs one set of predicted positions and the velocity interpolated there
     ``\\Delta x^{d+1}``. For the default
     `CatmullRom` (degree 2)
     the floor therefore falls *faster* than the time error, and the two cross over: measured on a
-    band-limited field, interpolation dominates at ``N = 16{-}32`` and the time error dominates from
-    ``N \\approx 64`` on (at ``N = 128``, floor ``1\\times10^{-5}`` against time error
-    ``6\\times10^{-5}`` — setup-specific numbers; only the ``\\Delta x^{d+1}`` trend generalizes). So at production resolutions `CatmullRom` is not what limits a TrajectoryHeun
+    band-limited field of ``N`` grid points per axis, interpolation dominates at ``N = 16{-}32``
+    and the time error dominates from ``N \\approx 64`` on (at ``N = 128`` the floor is
+    ``1\\times10^{-5}`` against a time error of ``6\\times10^{-5}``; the numbers are setup-specific,
+    and only the ``\\Delta x^{d+1}`` trend generalizes). So at production resolutions `CatmullRom` is
+    not what limits a Heun
     trajectory and a wider stencil buys nothing; at coarse resolution, or with ``\\Delta t`` cut well
-    below the CFL value, `LalescuSpline(3, 1)` — same ``C^1``, degree 3 — moves the floor down by
+    below the CFL value, `LalescuSpline(8; smoothness = 1)` — same ``C^1``, degree 3 — moves the floor down by
     more than an order of magnitude. What governs this in a run is how well the grid resolves the
-    dissipation scale, so read ``N`` here as a stand-in for ``\\kappa_{\\max}\\eta``.
+    Kolmogorov length ``\\eta``, so read ``N`` here as a stand-in for ``\\kappa_{\\max}\\eta``, with
+    ``\\kappa_{\\max}`` the largest resolved wavenumber.
 """
 struct TrajectoryHeun <: AbstractParticleIntegrator end
 
@@ -335,7 +368,7 @@ function restart! end
 
 The per-step storage a particle integration scheme computes in, sized to a tracer set and allocated
 once, so advancing the tracers allocates nothing. Build it with
-[`allocate_buffers`](@ref GBGCloudPhysics.Propagator.allocate_buffers)`(scheme, tracers, cache)`,
+[`allocate_buffers(scheme, tracers, cache)`](@ref GBGCloudPhysics.Propagator.allocate_buffers),
 which allocates exactly what `scheme` needs and nothing more; a run builds it for you.
 
 This storage belongs to the scheme, not to the trajectory — which is why it lives here rather than
@@ -343,7 +376,7 @@ in [`Tracers`](@ref). One type serves every scheme, because the storage sets nes
 scheme uses the predictor arrays for its [`TrajectoryHeun`](@ref) starting steps only, and adds two
 `order`-element host vectors for its weight solve.
 
-The past Lagrangian samples a multistep scheme integrates over are **not** held here. They are
+The past Lagrangian samples a multistep scheme integrates over are not held here. They are
 deposited observables — measurements of the velocity along the trajectory — so they live in the
 [`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache) beside the current sample
 they extend, which is what lets
@@ -351,11 +384,10 @@ they extend, which is what lets
 history when the tracers are repositioned.
 
 # Fields
-- `predictor` — the `(M, 3)` predicted positions, which no tracer ever occupies.
+- `predictor` — the `(M, 3)` predicted positions of the ``M`` tracers, which no tracer ever occupies.
 - `predictor_points` — a
   `PointSet` wrapping `predictor`.
-- `velocity_predictor` — the velocity interpolated at the predicted positions (the particle-side
-  counterpart of the field schemes' `velocity_predictor_spectral`). It is reachable like
+- `velocity_predictor` — the velocity interpolated at the predicted positions. It is reachable like
   any field of this type, but it is a scheme intermediate rather than a sample of the flow at any
   instant, so nothing in the package offers it as one: read
   [`velocity_at_particles`](@ref GBGCloudPhysics.FieldCache.velocity_at_particles) for the Lagrangian
@@ -401,18 +433,23 @@ restart!(::TrajectoryHeun, buffers::ParticleIntegratorBuffers) = buffers
     AdamsBashforth(; order = 4)
 
 Variable-step Adams–Bashforth trajectory integration — the scheme TurTLE uses for its tracers, at
-its default order (Lalescu et al. 2022,
-[*An efficient particle tracking algorithm for large-scale parallel pseudo-spectral simulations of turbulence*](https://doi.org/10.1016/j.cpc.2022.108406),
-*Comput. Phys. Commun.* **278**, 108406) — buying accuracy in
-time at **no extra field evaluation and no extra interpolation** per step.
+its default order (Lalescu et al. 2022) — buying accuracy in
+time at no extra field evaluation and no extra interpolation per step.
 
 Use it in place of [`TrajectoryHeun`](@ref) when trajectory accuracy in time limits a measurement. TrajectoryHeun
 buys its second order by interpolating a second time, at predicted positions; Adams–Bashforth instead
 reuses the Lagrangian samples the run has already deposited at earlier instants. The trade is one
-stored array per extra order against one interpolation per step; the update formula is given with
-[`advect!`](@ref).
+stored array per extra order against one interpolation per step. One step of [`advect!`](@ref) is
 
-The steps are **not** assumed uniform: the advective-CFL loop changes ``\\Delta t`` every iteration,
+```math
+\\boldsymbol{X} \\leftarrow \\boldsymbol{X}
+  + \\sum_{j=0}^{K-1} b_j \\boldsymbol{u}(t_{n-j}, \\boldsymbol{X}(t_{n-j})),
+```
+
+with ``K`` the order and the weights ``b_j`` re-solved each step by integrating the Lagrange basis
+on the recorded step history.
+
+The steps are not assumed uniform: the advective-CFL loop changes ``\\Delta t`` every iteration,
 which classical fixed-step coefficients would silently get wrong, so the weights are recomputed each
 step from the actual step history. That is ``\\mathcal{O}(\\texttt{order}^2)`` host arithmetic per
 step, independent of the tracer count.
@@ -432,7 +469,7 @@ produce.
   is loud because the alternative is silently wrong weights. The cap is far above any useful order,
   since an Adams–Bashforth stability region shrinks with each step added — and the bootstrap makes
   high orders *worse*, not just useless: over a fixed window, `order = 6` and `order = 8` measure
-  the same third-order convergence as `order = 4` with **larger** errors (measured ``1.0`` and
+  the same third-order convergence as `order = 4` with larger errors (measured ``1.0`` and
   ``1.4`` against ``0.6``, in units of ``10^{-7}`` at 80 steps: the longer `TrajectoryHeun` bootstrap
   costs more than the extra history returns). The practical ceiling is `order = 4`.
 
@@ -441,7 +478,7 @@ produce.
     shrink with ``\\Delta t``: for a perturbation of size ``\\delta`` and a flow with Lipschitz
     constant ``\\Lambda`` over a span ``t``, Grönwall bounds the trajectory error by
     ``\\delta(\\mathrm{e}^{\\Lambda t} - 1)/\\Lambda`` however the time integration is done. Refining the step, or raising `order`, pays only until the time error reaches that floor.
-    Where `TrajectoryHeun`'s docstring reports a crossover in resolution, this scheme has **none**:
+    Where `TrajectoryHeun`'s docstring reports a crossover in resolution, this scheme has none:
     at third order under the advective-CFL loop the time error falls as ``\\Delta x^{3}`` — the
     same rate as the default `CatmullRom` floor's ``\\Delta x^{d+1}`` — so their ratio is set by
     prefactors alone, and measured on a band-limited field at ``N = 32``–``128`` the floor stays
@@ -449,13 +486,15 @@ produce.
     limits an Adams–Bashforth trajectory, and a wider stencil buys nothing; only a ``\\Delta t``
     cut well below the CFL value surfaces the floor.
 
-    The floor is set by the interpolant's **polynomial reproduction degree**, not its smoothness
+    The floor is set by the interpolant's polynomial reproduction degree, not its smoothness
     class — measured here, raising the degree at fixed ``C^1`` lowered it fifty-fold, while varying
     the smoothness at fixed degree left the time convergence unchanged. Raise the degree when the
     floor is what limits you; smoothness buys something different, namely readouts that
-    *differentiate* the interpolant, such as acceleration (Lalescu, Teaca & Carati 2010,
-    [*Implementation of high order spline interpolations for tracking test particles in discretized fields*](https://doi.org/10.1016/j.jcp.2010.04.006),
-    *J. Comput. Phys.* **229**(17), 5862–5869).
+    *differentiate* the interpolant, such as acceleration (Lalescu, Teaca & Carati 2010).
+
+# References
+- Lalescu, C. C., Bramas, B., Rampp, M. & Wilczek, M. (2022). [*An efficient particle tracking algorithm for large-scale parallel pseudo-spectral simulations of turbulence*](https://doi.org/10.1016/j.cpc.2022.108406). *Comput. Phys. Commun.* 278, 108406.
+- Lalescu, C. C., Teaca, B. & Carati, D. (2010). [*Implementation of high order spline interpolations for tracking test particles in discretized fields*](https://doi.org/10.1016/j.jcp.2010.04.006). *J. Comput. Phys.* 229(17), 5862–5869.
 
 # Fields
 The scheme stores no fields: `order` is carried as a type parameter, so the keyword constructor
@@ -610,7 +649,7 @@ function deposit!(cache::ObservablesCache, tracers::Tracers, u; traversal = noth
     throw(ArgumentError("this cache carries no velocity-at-particles slot: build it with " *
                         "`number_of_particles` matching the tracer set"))
   interpolate!(cache.velocity_at_particles, u, tracers.positions, tracers.interpolation_scheme;
-               traversal)
+               traversal = _order(traversal))
   deposit_velocity_at_particles!(cache)
   return cache
 end
@@ -620,56 +659,39 @@ end
     advect!(scheme, tracers, velocity_end, domain, buffers, dt;
             traversal = nothing) -> tracers
 
-Advance the positions of the tracer set `tracers` by one step of size `dt` (written ``\\Delta t``
-below), in place, under the particle integration scheme `scheme` (an
-[`AbstractParticleIntegrator`](@ref)), using its working storage `buffers` (the
-[`ParticleIntegratorBuffers`](@ref) that
-[`allocate_buffers`](@ref GBGCloudPhysics.Propagator.allocate_buffers) builds for
-that scheme). The `domain` (a [`Domain`](@ref))
-supplies the box the positions are wrapped into. The keyword `traversal` takes the
-`PointTraversalOrder` of a [`ParticleTraversal`](@ref) (its `order` field) to gather the velocity in
-memory-locality order; the default `nothing` gathers in tracer order, with identical values.
+Advance the positions of a tracer set by one step, in place.
 
-Under [`TrajectoryHeun`](@ref), the scheme is TrajectoryHeun-in-time on the velocity at the two ends of the
-step — the start-of-step values the previous iteration's closing particle deposit stored, and
-`velocity_end`, the end-of-step velocity field ``\\boldsymbol{u}(t_{n+1})`` in physical
-representation:
+# Arguments
+- `scheme` — the particle integration scheme, an [`AbstractParticleIntegrator`](@ref).
+- `tracers` — the tracer set whose positions advance.
+- `velocity_end` — the end-of-step velocity field ``\\boldsymbol{u}(t_{n+1})`` in physical representation.
+- `domain` — the [`Domain`](@ref), which supplies the box side the positions are wrapped into.
+- `buffers` — the scheme's working storage, the [`ParticleIntegratorBuffers`](@ref) that
+  [`allocate_buffers`](@ref GBGCloudPhysics.Propagator.allocate_buffers) builds for it.
+- `dt` — the step size ``\\Delta t``.
+- `traversal = nothing` — a [`ParticleTraversal`](@ref), to gather the velocity in its
+  memory-locality order; `nothing` gathers in tracer order, with identical values.
 
-```math
-\\begin{aligned}
-\\boldsymbol{v}_1 &= \\boldsymbol{u}(t_n, \\boldsymbol{X}), &
-\\boldsymbol{X}^{*} &= \\boldsymbol{X} + \\Delta t \\boldsymbol{v}_1, \\\\
-\\boldsymbol{v}_2 &= \\boldsymbol{u}(t_{n+1}, \\boldsymbol{X}^{*}), &
-\\boldsymbol{X} &\\leftarrow \\boldsymbol{X} + \\tfrac{\\Delta t}{2}(\\boldsymbol{v}_1 + \\boldsymbol{v}_2),
-\\end{aligned}
-```
+Under [`TrajectoryHeun`](@ref), whose docstring gives the update, the scheme is Heun-in-time on the velocity
+at the two ends of the step — the start-of-step values the previous iteration's closing particle
+deposit stored, and `velocity_end`.
 
-with positions wrapped into ``[0, L)``. This is second-order accurate in time — advecting on the
-frozen start-of-step velocity alone would be first order.
+Every push also advances the cache's particles epoch, the version of the positions, so a read of
+the previous velocity sample throws as stale until the particle deposit closing the iteration
+refreshes it. A loop written by hand gets the same protection as a run.
 
-Every push also advances the cache's particles counter — the push announces itself — so the
-previously deposited velocity sample reads stale until the closing particle deposit refreshes it
-at the new positions. A loop written by hand therefore gets the same staleness protection as a run.
-
-Under [`AdamsBashforth`](@ref), the position update integrates over the deposited samples instead
-of interpolating a second time,
-
-```math
-\\boldsymbol{X} \\leftarrow \\boldsymbol{X}
-  + \\sum_{j=0}^{K-1} b_j \\boldsymbol{u}(t_{n-j}, \\boldsymbol{X}(t_{n-j})),
-```
-
-with ``K`` the order and the weights ``b_j`` re-solved each step by integrating the Lagrange basis
-on the recorded step history (the steps are not assumed uniform). The first ``K - 1`` pushes have
-no history yet and are taken under `TrajectoryHeun`; `velocity_end` feeds only those bootstrap
-pushes.
+Under [`AdamsBashforth`](@ref), whose docstring gives the update, the position update integrates
+over the deposited samples instead of interpolating a second time. The first ``K - 1`` pushes, with
+``K`` the order, have no history yet and are taken under `TrajectoryHeun`; `velocity_end` feeds only those
+bootstrap pushes.
 
 !!! note "The start-of-step velocity is read, never recomputed"
-    ``\\boldsymbol{v}_1`` is read from the cache's velocity-at-particles cached value, not recomputed
-    here: it must hold ``\\boldsymbol{u}(t_n, \\boldsymbol{X}(t_n))``, deposited by the particle
+    The start-of-step velocity ``\\boldsymbol{v}_1`` comes from the cache's stored velocity at the
+    particles, not recomputed here: it must hold
+    ``\\boldsymbol{u}(t_n, \\boldsymbol{X}(t_n))``, deposited by the particle
     form of [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) at the previous
-    iteration's end. The run reads it checked before each advance; a loop written by hand must make
-    that deposit itself between advances.
+    iteration's end. The run's [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!) checks that it is current before each push; a loop written
+    by hand must make that deposit itself between advances.
 """
 function advect! end
 
@@ -687,7 +709,7 @@ function advect!(::TrajectoryHeun, tracers::Tracers, velocity_end, domain::Domai
   # predictor positions sit one step's displacement from them, inside the tiles the order groups,
   # and the field library admits any same-length order.
   interpolate!(buffers.velocity_predictor, velocity_end, buffers.predictor_points,
-               tracers.interpolation_scheme; traversal)
+               tracers.interpolation_scheme; traversal = _order(traversal))
   # The corrector: one fused two-term displacement, wrap included.
   displace!(tracers.positions, domain.grid,
             (Δt / 2, v₁), (Δt / 2, buffers.velocity_predictor))
@@ -707,18 +729,21 @@ end
 """
     interpolate_at_particles!(out, field, tracers; traversal = nothing) -> out
 
-Sample the physical `field` at the current tracer positions into the point-value buffer `out` (a
-`VectorPointValues` for the
-velocity, a `ScalarPointValues`
-for the scalar ``\\varphi``), using the interpolation scheme of the tracer set `tracers`. This is how
-a field is gathered along the trajectories; what is then accumulated over those values is the
-caller's own analysis. The keyword `traversal` takes the `PointTraversalOrder` of a
-[`ParticleTraversal`](@ref) (its `order` field) to gather in memory-locality order — on a run,
-`sim.particle_traversal.order`; the default `nothing` gathers in tracer order, with identical
-values.
+Sample a physical field at the current tracer positions. This is how a field is gathered along the
+trajectories; what is then accumulated over those values is the caller's own analysis.
+
+# Arguments
+- `out` — the point-value buffer written: a
+  `VectorPointValues` for the
+  velocity, a `ScalarPointValues`
+  for the scalar ``\\varphi``.
+- `field` — the field in physical representation.
+- `tracers` — the tracer set, whose positions and interpolation scheme are used.
+- `traversal = nothing` — a [`ParticleTraversal`](@ref), to gather in its memory-locality order
+  (on a run, `sim.buffers.traversal`); `nothing` gathers in tracer order, with identical values.
 """
 function interpolate_at_particles!(out, field, tracers::Tracers; traversal = nothing)
-  interpolate!(out, field, tracers.positions, tracers.interpolation_scheme; traversal)
+  interpolate!(out, field, tracers.positions, tracers.interpolation_scheme; traversal = _order(traversal))
   return out
 end
 
@@ -726,16 +751,19 @@ end
 """
     unwrapped_positions(tracers)
 
-The **unwrapped** positions of the tracer set `tracers`, as a
+The *unwrapped* positions of the tracer set `tracers`, as a
 `PointSet` — the trajectory with its
 winding kept, each coordinate the literal sum of every displacement since seeding, never reduced to
 the periodic box. These are the positions a mean-square-displacement or dispersion diagnostic
-needs: those are functions of ``\\boldsymbol{X}(t) - \\boldsymbol{X}(0)``, which box-wrapped
+needs: those are functions of the displacement ``\\boldsymbol{X}(t) - \\boldsymbol{X}(0)``, with
+``\\boldsymbol{X}`` a tracer's position, which box-wrapped
 positions cannot supply across a crossing. Accumulating such statistics over them — on the raw
-`(M, 3)` array `GBGPeriodicFields`' `point_positions` extracts — is the caller's analysis.
+`(M, 3)` array `GBGPeriodicFields`'
+`point_positions` extracts —
+is the caller's analysis.
 
 The unwrapped positions exist only when the tracer set was built with `unwrapped = true`; reading
-an untracked set throws an `ArgumentError` (which is why this checked read exists while the plain
+an untracked set throws an `ArgumentError` (which is why this throwing read exists while the plain
 state is read straight off the struct's fields). The wrapped positions remain the dynamical state either
 way — the dynamics always advance wrapped, since a coordinate that grows with winding loses
 absolute floating-point resolution, while the unwrapped positions only ever feed differences,
@@ -765,7 +793,7 @@ new_vector_point_values(tracers::Tracers) = VectorPointValues(similar(point_posi
     new_scalar_point_values(tracers)
 
 Allocate a `ScalarPointValues` of
-length ``M`` matching the tracer set `tracers`, for use as the `out` of
+length ``M``, the number of tracers in the set `tracers`, for use as the `out` of
 [`interpolate_at_particles!`](@ref) when sampling the scalar ``\\varphi`` at the particle positions.
 """
 new_scalar_point_values(tracers::Tracers) =

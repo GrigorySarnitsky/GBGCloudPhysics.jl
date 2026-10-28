@@ -149,7 +149,7 @@ end
 function DNSGenerator(domain::Domain, resolved::ResolvedGenerator, conditions::Conditions, s_w_inv, particles::CloudParticles)
   T = _real_type(domain)
   M = npoints_total(particles)
-  values() = ScalarPointValues(fill!(domain.storage_family{T}(undef, M), zero(T)))
+  values() = ScalarPointValues(fill!(domain.array_family{T}(undef, M), zero(T)))
   return DNSGenerator(domain, resolved, conditions, T(s_w_inv), values(), values(), values(),
                       new_scalar_field_physical(domain), new_scalar_field_spectral(domain), T(prod(domain.grid.grid_spacing)))
 end
@@ -337,7 +337,7 @@ flow followed by the particle deposit. Returns `cache`.
 """
 function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers)
   deposit!(cache, state.fields, generator.domain, buffers.field)
-  deposit!(cache, state.particles.tracers, velocity_physical(cache); traversal = _traversal_order(buffers.traversal))
+  deposit!(cache, state.particles.tracers, velocity_physical(cache); traversal = buffers.traversal)
   return cache
 end
 
@@ -383,7 +383,7 @@ function CloudParticles(system::CloudSystem, domain::Domain; N_w = nothing, N_i 
   M = M_w + M_i + Int(N_tracers)
   M ≥ 1 || throw(ArgumentError("the DNS carries no particles at all: the box holds fewer than one droplet and one ice particle, and no tracers were asked for"))
   tracers = Tracers(domain; number_of_particles = M, interpolation_scheme, rng)
-  radii = fill!(domain.storage_family{T}(undef, M), zero(T))
+  radii = fill!(domain.array_family{T}(undef, M), zero(T))
   copyto!(view(radii, 1:M_w), r_w)
   copyto!(view(radii, M_w + 1:M_w + M_i), r_i)
   multiplicity(n, count) = count == 0 ? zero(T) : T(n) * volume / count

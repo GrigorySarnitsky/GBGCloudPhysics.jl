@@ -30,12 +30,14 @@ explicitly by a Runge–Kutta stage combination.
 
 - [`IFLowStorageRK3`](@ref), [`IFLowStorageRK4`](@ref), [`IFSSPRK3`](@ref), [`IFHeun`](@ref) — the
   schemes (RK3 low-storage, the workhorse; the Carpenter–Kennedy fourth-order sibling at the same
-  two arrays, for stability-limited runs; the Shu–Osher SSPRK3 in TurTLE's arrangement, for
-  code-to-code comparison; IFHeun a two-stage Heun — cheaper in transforms, dearer by one array
+  two field-sized stage arrays, for stability-limited runs; the Shu–Osher SSPRK3 as arranged in the
+  DNS code TurTLE, for
+  code-to-code comparison; IFHeun a two-stage Heun — cheaper in transforms, dearer by one stage array
   per field, and imaginary-axis unstable).
 - [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated per-step working storage.
 - [`step!`](@ref) — advance the coupled velocity and passive scalar one timestep.
-- [`deposit!`](@ref) — close the iteration: recover the observables into the cache at the new epoch.
+- [`deposit!`](@ref) — close the iteration: recover the advanced state's observables into the run's
+  cache.
 - [`recommended_cfl`](@ref) — a scheme's advective-CFL ceiling.
 """
 module FieldPropagator
@@ -75,25 +77,25 @@ end
     IntegratorBuffers
 
 The preallocated per-step working storage the scheme writes into, sized so a step allocates no field-sized
-memory. Built per scheme by [`allocate_buffers`](@ref)`(scheme, domain; scalar)`, which allocates
-**exactly** that scheme's working set: an array another scheme would use is left `nothing`, never
+memory. Built per scheme by [`allocate_buffers(scheme, domain; scalar)`](@ref GBGCloudPhysics.Propagator.allocate_buffers), which allocates
+exactly that scheme's working set: an array another scheme would use is left `nothing`, never
 allocated.
 
-Each such array is a **array**: storage a scheme computes one stage into and overwrites at the
+Each such array is a *stage array*: storage a scheme computes one stage into and overwrites at the
 next, holding nothing a caller should read between steps. The observables cache's cached values serve the
 same purpose mid-iteration — the step computes its stage recoveries into them — which is why a cached
 field is meaningful only between iterations.
 
-There are deliberately **no physical-representation arrays** here: the substage velocity,
+There are deliberately no physical-representation stage arrays here: the substage velocity,
 vorticity, and scalar recoveries write into the run's
 [`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache) cached values, taken as working storage
-mid-iteration and re-deposited at the iteration's end by [`deposit!`](@ref) — a cached value IS its producer's array.
-Likewise there is **no integrating-factor array**: the exact linear subflow is applied by the
+mid-iteration and re-deposited at the iteration's end by [`deposit!`](@ref) — a cached value IS its producer's stage array.
+Likewise there is no integrating-factor stage array: the exact linear subflow is applied by the
 backend's fused exponential convolution
 (`exponential_convolve!`),
 evaluated per mode from the factor's parameters, so no
-kernel field is ever built or stored. The right-hand-side **assembly** working storage (the quadratic
-products, the phase-shift buffers, the forcing-rate fields) lives with the generator, on the
+kernel field is ever built or stored. The right-hand-side assembly working storage (the quadratic
+products, the phase-shift buffers, any steady forcing rate) lives with the generator, on the
 [`ResolvedGenerator`](@ref GBGCloudPhysics.FieldGenerator.ResolvedGenerator) — the buffers here
 are
 only the scheme's own spectral stage arrays.
@@ -122,22 +124,20 @@ struct IntegratorBuffers{VS, ST2, VSS, NL, SB}
 end
 
 
-# The two shapes the fused exponential serves in a stage, branching once on whether a linear forcing
-# rate is armed (the factor's `offset`): the update fuses a weighted combination with the factor —
-# dest ← E ⊙ (α a + β b) — and the rotation applies the factor alone. Both evaluate
-# E = exp(coefficient·|κ|² [+ offset_scale·Â]) per mode from the wavenumber arrays; no kernel field
+# The two shapes the fused exponential serves in a stage: the update fuses a weighted combination
+# with the factor — dest ← E ⊙ (α a + β b) — and the rotation applies the factor alone. Both evaluate
+# E = exp(coefficient·|κ|² [+ offset_scale·Â]) per mode from the wavenumber arrays, the bracket only
+# when a linear forcing rate is present (the factor's `offset`, else `nothing`); no kernel field
 # exists.
 function _exponential_update!(dest, α, a, β, b, domain::Domain, ℰ)
-  ℰ.offset === nothing ?
-    exponential_convolve!(dest, α, a, β, b, domain.multipliers, ℰ.coefficient) :
-    exponential_convolve!(dest, α, a, β, b, domain.multipliers, ℰ.coefficient, ℰ.offset_scale, ℰ.offset)
+  exponential_convolve!(dest, α, a, β, b, domain.multipliers;
+                        coefficient = ℰ.coefficient, offset = ℰ.offset, offset_scale = ℰ.offset_scale)
   return dest
 end
 
 function _exponential_rotate!(field, domain::Domain, ℰ)
-  ℰ.offset === nothing ?
-    exponential_convolve!(field, field, domain.multipliers, ℰ.coefficient) :
-    exponential_convolve!(field, field, domain.multipliers, ℰ.coefficient, ℰ.offset_scale, ℰ.offset)
+  exponential_convolve!(field, field, domain.multipliers;
+                        coefficient = ℰ.coefficient, offset = ℰ.offset, offset_scale = ℰ.offset_scale)
   return field
 end
 
@@ -166,18 +166,16 @@ end
 """
     IFLowStorageRK3()
 
-Integrating-factor third-order low-storage Runge–Kutta of the Williamson (1980,
-[*Low-storage Runge–Kutta schemes*](https://doi.org/10.1016/0021-9991%2880%2990033-9),
-*J. Comput. Phys.* **35**, 48–56) 2N-storage family. The
+Integrating-factor third-order low-storage Runge–Kutta of the Williamson (1980) 2N-array family. The
 general-purpose workhorse: third-order and stable on the imaginary axis (limit ``\\sqrt{3}``),
 unlike [`IFHeun`](@ref).
 
-The diffusive integrating factor ``\\mathcal{E}_D(\\tau)`` over a substep interval ``\\tau``
+The diffusive integrating factor ``\\mathcal{E}_D(\\delta t)`` over a substep interval ``\\delta t``
 (``D = \\nu`` for the velocity, ``\\varkappa = \\nu/\\mathrm{Sc}`` for the scalar) takes its
 parameters from the generator's
 [`velocity_integrating_factor`](@ref GBGCloudPhysics.FieldGenerator.velocity_integrating_factor) /
 [`scalar_integrating_factor`](@ref GBGCloudPhysics.FieldGenerator.scalar_integrating_factor) and
-is applied per mode by the backend's fused exponential convolution, never built as a field. With
+is applied per mode by [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)' fused exponential convolution, never built as a field. With
 ``\\widehat{\\boldsymbol{N}}`` each field's right-hand side, the step carries a state ``\\hat q``
 and a single accumulator ``\\boldsymbol{h}`` through three stages ``i = 1,2,3``,
 
@@ -190,25 +188,29 @@ and a single accumulator ``\\boldsymbol{h}`` through three stages ``i = 1,2,3``,
 \\end{aligned}
 ```
 
-(the accumulator's rotation is skipped at the last stage, where nothing reads it again),
+(the accumulator's transport by the integrating factor is skipped at the last stage, where nothing
+reads it again),
 
 with stage coefficients ``A_i = (0, -5/9, -153/128)``, ``B = (1/3, 15/16, 8/15)``, and node
 increments ``d = (1/3, 5/12, 1/4)`` (abscissae ``c = (0, 1/3, 3/4)``). The velocity and scalar are
-advanced in lockstep (the same ``A,B,d``), each with its own diffusivity, and any post-step forcing
-is applied after the third stage.
+advanced in lockstep (the same ``A,B,d``), each with its own diffusivity, and any forcing's post-step
+projection ([`project_forcing!`](@ref GBGCloudPhysics.FieldForcing.project_forcing!)) is applied after the third stage.
 
-The cost is three nonlinear evaluations per step and — in Williamson's 2N count, where ``N`` counts
-evolved field arrays — two arrays per field: the state's own array plus one accumulator
-(`stage1`). The [`IntegratorBuffers`](@ref) a run allocates also holds `nonlinear`, the array the
+The cost is three nonlinear evaluations per step and — in Williamson's 2N-storage count, whose
+label is unrelated to the grid's ``N`` — two stage arrays per field: the state's own array plus one accumulator
+(`stage1`). The [`IntegratorBuffers`](@ref) a run allocates also holds `nonlinear`, the stage array the
 right-hand-side assembly and its dealiasing pass write through: the 2N count measures the scheme,
 not the solver it is embedded in.
+
+# References
+- Williamson, J. H. (1980). [*Low-storage Runge–Kutta schemes*](https://doi.org/10.1016/0021-9991%2880%2990033-9). *J. Comput. Phys.* 35, 48–56.
 """
 struct IFLowStorageRK3 <: AbstractIntegrator end
 
 
 function step!(::IFLowStorageRK3, state::ResolvedFields, generator::ResolvedGenerator,
                domain::Domain, buffers::IntegratorBuffers, cache::ObservablesCache, dt::Real)
-  T = real(eltype(field_data(state.velocity_spectral)))
+  T = field_scalar_type(state.velocity_spectral)
   a = (zero(T), T(-5 // 9), T(-153 // 128))
   b = (T(1 // 3), T(15 // 16), T(8 // 15))
   d = (T(1 // 3), T(5 // 12), T(1 // 4))
@@ -233,21 +235,20 @@ Use it when the run is stability-limited and the transforms dominate: its stabil
 y_s = \\sqrt{\\tfrac{5(\\sqrt{2041} - 5)}{18}} \\approx 3.3407,
 ```
 
-a factor ``1.93`` above the ``\\sqrt{3}`` of `IFLowStorageRK3`, at ``5/3`` the nonlinear
-evaluations per step — measured on a ``128^3`` `Float64` GPU run: the step costs a factor
-``1.665`` more than `IFLowStorageRK3`'s (every per-stage cost scales with the five stages alike), so a
-stability-limited run advances ``\\approx 16\\%`` more physical time per unit compute — with
-fourth-order accuracy, which removes the field's own time error as the limit on an
-[`AdamsBashforth`](@ref GBGCloudPhysics.Particles.AdamsBashforth)`(order = 4)` tracer —
-whose [`Heun`](@ref GBGCloudPhysics.Particles.TrajectoryHeun) bootstrap still caps its measured
-convergence near third order, as its docstring records.
+That limit is a factor ``1.93`` above the ``\\sqrt{3}`` of `IFLowStorageRK3`, and a step makes ``5/3``
+as many nonlinear evaluations. Every per-stage cost scales with the five stages alike, so a step costs
+``5/3`` of `IFLowStorageRK3`'s, and a stability-limited run advances ``1.93/(5/3) \\approx 1.16``
+times the physical time per unit compute. Its fourth-order accuracy also removes the field's own time error as the limit on an
+[`AdamsBashforth(order = 4)`](@ref GBGCloudPhysics.Particles.AdamsBashforth) tracer,
+whose [`TrajectoryHeun`](@ref GBGCloudPhysics.Particles.TrajectoryHeun) bootstrap still caps its measured
+convergence near third order.
 """
 struct IFLowStorageRK4 <: AbstractIntegrator end
 
 
 function step!(::IFLowStorageRK4, state::ResolvedFields, generator::ResolvedGenerator,
                domain::Domain, buffers::IntegratorBuffers, cache::ObservablesCache, dt::Real)
-  T = real(eltype(field_data(state.velocity_spectral)))
+  T = field_scalar_type(state.velocity_spectral)
   # Carpenter & Kennedy's exact rationals; the node increments d are differences of the abscissae
   # c = (0, B₁, …), rounded to T only after the exact subtraction is set up.
   a = (zero(T), T(-567301805773 // 1357537059087), T(-2404267990393 // 2016746695238),
@@ -303,14 +304,14 @@ function _low_storage_2n_step!(a::Tuple, b::Tuple, d::Tuple,
   sb = buffers.scalar                                                             # ScalarBuffers, or nothing
   has_scalar = φ̂ !== nothing
 
-  prepare!(generator, state, domain, dt)          # per-step forcing state advance + armed linear rates
+  prepare!(generator, state, domain, dt)          # per-step forcing state advance
 
   for i in 1:S
     if i == 1
       u = velocity_physical(cache)                     # the deposited observables, deposited by the
       ω = vorticity_physical(cache)                    # previous iteration's closing deposit (never recomputed)
-      take_vorticity!(cache)                           # the assembly forms the Lamb vector in ω's register
-      has_scalar && take_velocity!(cache)              # …and, with a scalar, the flux in u's register
+      take_vorticity!(cache)                           # the assembly forms u×ω, the negated Lamb vector, in ω's stage array
+      has_scalar && take_velocity!(cache)              # …and, with a scalar, the flux in u's stage array
     else
       # From stage 2 on the cache slots ARE the recovery registers: take them (their epochs go to
       # scratch, so a mid-iteration read throws) and recover the stage state into them. The spectral
@@ -410,7 +411,7 @@ integrating factor ``\\mathcal{E}`` is
 
 with ``\\widehat{\\boldsymbol{N}}_1`` at ``\\hat q_n`` and ``\\widehat{\\boldsymbol{N}}_2`` at the predictor
 ``\\hat q^{*}``; velocity and scalar use ``\\mathcal{E}_\\nu`` and ``\\mathcal{E}_\\varkappa``
-respectively, then the forcings are applied. Two nonlinear evaluations per step.
+respectively, then the forcings are applied. A step costs two nonlinear evaluations.
 
 !!! note "Unstable on the imaginary axis without viscous damping"
     Every second-order two-stage explicit Runge–Kutta has stability function
@@ -426,17 +427,17 @@ struct IFHeun <: AbstractIntegrator end
 function step!(::IFHeun, state::ResolvedFields, generator::ResolvedGenerator,
                domain::Domain, buffers::IntegratorBuffers, cache::ObservablesCache, dt::Real)
   û, φ̂ = state.velocity_spectral, state.scalar_spectral
-  T = real(eltype(field_data(û)))
+  T = field_scalar_type(û)
   dt_T = T(dt)
   half = dt_T / 2
   sb = buffers.scalar                                                            # ScalarBuffers, or nothing
   has_scalar = φ̂ !== nothing
 
-  prepare!(generator, state, domain, dt)          # per-step forcing state advance + armed linear rates
+  prepare!(generator, state, domain, dt)          # per-step forcing state advance
 
   # stage 1 — right-hand sides at the state between iterations, read from the cache (deposited by the previous
-  # iteration's closing deposit; never recomputed). The assemblies consume the chart registers — the Lamb vector
-  # forms in the vorticity's, and the scalar flux in the velocity's — so those slots are taken first.
+  # iteration's closing deposit; never recomputed). The assemblies consume the chart stage arrays — the negated Lamb
+  # vector u×ω forms in the vorticity's, and the scalar flux in the velocity's — so those cached values are taken first.
   u = velocity_physical(cache)
   ω = vorticity_physical(cache)
   take_vorticity!(cache)
@@ -517,17 +518,15 @@ end
 """
     IFSSPRK3()
 
-Integrating-factor strong-stability-preserving third-order Runge–Kutta of Shu & Osher (1988,
-[*Efficient implementation of essentially non-oscillatory shock-capturing schemes*](https://doi.org/10.1016/0021-9991%2888%2990177-5),
-*J. Comput. Phys.* **77**, 439–471) — the SSPRK3 tableau, in exactly the stage arrangement of
+Integrating-factor strong-stability-preserving third-order Runge–Kutta of Shu & Osher (1988) — the SSPRK3 tableau, in exactly the stage arrangement of
 TurTLE, the reference pseudospectral solver, so a code-to-code comparison against it shares the time
 discretization. Choose it for that comparison; for everything else it and [`IFLowStorageRK3`](@ref)
-are interchangeable — same order, same three right-hand-side evaluations, same two arrays per
-field, and the **same linear stability** (every three-stage third-order explicit Runge–Kutta has
+are interchangeable — same order, same three right-hand-side evaluations, same two stage arrays per
+field, and the same linear stability (every three-stage third-order explicit Runge–Kutta has
 stability function ``R(z) = 1 + z + z^2/2 + z^3/6``, imaginary-axis limit ``\\sqrt{3}``), differing
 only in the nonlinear error constants.
 
-With ``\\mathcal{E}(\\tau)`` the diffusive integrating factor over a span ``\\tau`` (from the generator's
+With ``\\mathcal{E}(\\delta t)`` the diffusive integrating factor over a span ``\\delta t`` (from the generator's
 [`velocity_integrating_factor`](@ref GBGCloudPhysics.FieldGenerator.velocity_integrating_factor) /
 [`scalar_integrating_factor`](@ref GBGCloudPhysics.FieldGenerator.scalar_integrating_factor);
 applied per mode by the fused exponential convolution, never built as a field) and
@@ -546,19 +545,24 @@ Shu–Osher convex-combination form, each term transported to its stage's time:
 
 with abscissae ``c = (0, 1, \\tfrac{1}{2})``: the stages step forward to ``t_{n+1}``, back to the
 midpoint, forward again. The velocity and scalar are advanced in lockstep, each with its own
-diffusivity, and any post-step forcing is applied after the third stage.
+diffusivity, and any forcing's post-step projection
+([`project_forcing!`](@ref GBGCloudPhysics.FieldForcing.project_forcing!)) is applied after the third stage.
 
-The cost is three nonlinear evaluations per step and two arrays per field — the stage state and
-the right-hand-side array — the same count as `IFLowStorageRK3` (one pointwise pass fewer, since
-no accumulator is rotated).
+The cost is three nonlinear evaluations per step and two stage arrays per field — the stage state and
+the right-hand-side stage array — the same count as `IFLowStorageRK3` (one pointwise pass fewer, since
+no accumulator is transported by the integrating factor).
 
 !!! note "The midpoint stage transports backward"
-    The ``\\mathcal{E}(-\\Delta t/2)`` factor is ``\\mathrm{e}^{+\\nu\\kappa^{2}\\Delta t/2}`` — a growing
+    At wavenumber magnitude ``\\kappa``, the ``\\mathcal{E}(-\\Delta t/2)`` factor is
+    ``\\mathrm{e}^{+\\nu\\kappa^{2}\\Delta t/2}`` — a growing
     exponential, exact but amplifying at large ``\\nu\\kappa^{2}\\Delta t`` before the convex
     combination cancels it. Under an advective CFL step this exponent is small and the loss is
     roundoff-level; a run driven with a hand-fixed ``\\Delta t \\gg`` the advective step would
     amplify high-wavenumber roundoff instead. `IFLowStorageRK3`'s stages only ever transport
     forward and carry no such term.
+
+# References
+- Shu, C.-W. & Osher, S. (1988). [*Efficient implementation of essentially non-oscillatory shock-capturing schemes*](https://doi.org/10.1016/0021-9991%2888%2990177-5). *J. Comput. Phys.* 77, 439–471.
 """
 struct IFSSPRK3 <: AbstractIntegrator end
 
@@ -566,20 +570,20 @@ struct IFSSPRK3 <: AbstractIntegrator end
 function step!(::IFSSPRK3, state::ResolvedFields, generator::ResolvedGenerator,
                domain::Domain, buffers::IntegratorBuffers, cache::ObservablesCache, dt::Real)
   û, φ̂ = state.velocity_spectral, state.scalar_spectral
-  T = real(eltype(field_data(û)))
+  T = field_scalar_type(û)
   dt_T = T(dt)
   s = buffers.stage1                                    # the STAGE STATE q⁽¹⁾, then q⁽²⁾ — where
   nl = buffers.nonlinear                                # IFLowStorageRK3 accumulates, this holds the
   sb = buffers.scalar                                   # stage; û stays at t_n until the last line
   has_scalar = φ̂ !== nothing
 
-  prepare!(generator, state, domain, dt)          # per-step forcing state advance + armed linear rates
+  prepare!(generator, state, domain, dt)          # per-step forcing state advance
 
   # ---- stage 1: N̂ at the deposited state; q⁽¹⁾ = E(Δt)(û + Δt N̂) ----
   u = velocity_physical(cache)                     # the deposited observables, deposited by the
   ω = vorticity_physical(cache)                    # previous iteration's closing deposit
-  take_vorticity!(cache)                           # the assembly forms the Lamb vector in ω's register
-  has_scalar && take_velocity!(cache)              # …and, with a scalar, the flux in u's register
+  take_vorticity!(cache)                           # the assembly forms u×ω, the negated Lamb vector, in ω's stage array
+  has_scalar && take_velocity!(cache)              # …and, with a scalar, the flux in u's stage array
   velocity_rhs!(nl, generator, û, u, ω, domain)
   if has_scalar
     φ = scalar_physical(cache)
@@ -765,21 +769,23 @@ end
 A conservative advective-CFL (Courant–Friedrichs–Lewy) ceiling ``C_{\\mathrm{CFL}}`` for the scheme
 `scheme` on the [`Domain`](@ref) `domain`, for a timestep
 ``\\Delta t = C_{\\mathrm{CFL}} \\Delta x / \\max_{\\boldsymbol{x}}\\lvert\\boldsymbol{u}\\rvert``,
-with ``\\Delta x = L/N`` the grid spacing.
+with ``\\Delta x = L/N`` the grid spacing, ``L`` the box side and ``N`` the grid points per
+axis.
 
 The advective eigenvalues of the dealiased system are imaginary, of magnitude up to
-``\\kappa_{\\max}\\sup\\lvert\\boldsymbol{u}\\rvert`` — a rate. Stability needs that rate times the
-step, which once ``\\Delta t`` is substituted is ``C_{\\mathrm{CFL}} \\kappa_{\\max}\\Delta x``, to
+``\\kappa_{\\max}^{\\mathrm{ret}}\\sup\\lvert\\boldsymbol{u}\\rvert``, with ``\\kappa_{\\max}^{\\mathrm{ret}}`` the highest
+wavenumber the dealiasing keeps — a rate. Stability needs that rate times the
+step, which once ``\\Delta t`` is substituted is ``C_{\\mathrm{CFL}} \\kappa_{\\max}^{\\mathrm{ret}}\\Delta x``, to
 stay inside the scheme's imaginary-axis stability limit ``y_{\\mathrm{s}}``, a pure number.
 
-Two loosenesses sit in that estimate and they pull in **opposite** directions. The speed in the
+Two loosenesses sit in that estimate and they pull in opposite directions. The speed in the
 denominator is [`max_speed`](@ref GBGCloudPhysics.FieldObservables.max_speed), a maximum over grid
 points, so the continuum supremum between them can be larger — making the computed step too long.
 Against it, the eigenvalue bound over-estimates the true spectral radius, since not every mode
 carries the peak speed — making the ceiling too small. They are independent, so the second is not
 guaranteed to cover the first, which is why the base ceiling carries a margin.
 
-That base is calibrated for the ``2/3`` rule, where ``\\kappa_{\\max}\\Delta x = 2\\pi/3 \\approx 2.09``.
+That base is calibrated for the ``2/3`` rule, where ``\\kappa_{\\max}^{\\mathrm{ret}}\\Delta x = 2\\pi/3 \\approx 2.09``.
 For [`IFLowStorageRK3`](@ref) the limit ``y_{\\mathrm{s}} = \\sqrt{3}`` gives
 ``C_{\\mathrm{CFL}} \\lesssim 0.83``, taken conservatively as ``0.5``; [`IFSSPRK3`](@ref) shares
 that ``0.5`` exactly, every three-stage third-order explicit scheme having the same stability
@@ -790,9 +796,9 @@ damping), which makes the formula degenerate: its ``0.25`` is an empirical margi
 computed limit.
 
 The base is then scaled by the domain's dealiasing: a strategy that keeps modes to a higher
-``\\kappa_{\\max}`` (e.g. [`HouLi`](@ref GBGCloudPhysics.FieldDomain.HouLi), out to the
+``\\kappa_{\\max}^{\\mathrm{ret}}`` (e.g. [`HouLi`](@ref GBGCloudPhysics.FieldDomain.HouLi), out to the
 Nyquist wavenumber) takes a proportionally smaller step,
-``C_{\\mathrm{CFL}} \\propto 1/\\kappa_{\\max}``. That scaling applies to every scheme's base,
+``C_{\\mathrm{CFL}} \\propto 1/\\kappa_{\\max}^{\\mathrm{ret}}``. That scaling applies to every scheme's base,
 `IFHeun`'s empirical one included: for a computed base it is the geometry of the retained band; for
 the empirical base it is an extrapolation in the same proportion, not a derived limit — and the
 scaled value is only as trustworthy as its base. This is the value [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) uses;

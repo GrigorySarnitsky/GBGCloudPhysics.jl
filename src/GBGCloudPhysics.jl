@@ -71,12 +71,15 @@ export thermodynamic_parameters,
        new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
        new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!,
        kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
-       scalar_variance, scalar_dissipation, derivative_skewness, energy_spectrum, integral_scale,
+       scalar_variance, scalar_dissipation, scalar_variance_and_dissipation, derivative_skewness, energy_spectrum,
+       integral_length, kinetic_energy_and_dissipation_below_scale, taylor_length, kolmogorov_length, kolmogorov_time,
+       kolmogorov_velocity, reynolds_box, reynolds_taylor,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
        ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles,
        fields_modified!, particles_modified!,
        AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
-       set_forcing_rate!, uses_steady_linear_rate, project_forcing!, prepare_forcing!, add_forcing_source!,
+       StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
+       add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction,
        FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
        velocity_integrating_factor, scalar_integrating_factor, finalize!,
        IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
@@ -127,7 +130,9 @@ using .FieldDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, ma
 
 include("dns/FieldObservables.jl")
 using .FieldObservables: kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
-                         scalar_variance, scalar_dissipation, derivative_skewness, energy_spectrum, integral_scale
+                         scalar_variance, scalar_dissipation, scalar_variance_and_dissipation, derivative_skewness, energy_spectrum,
+                         integral_length, kinetic_energy_and_dissipation_below_scale, taylor_length, kolmogorov_length, kolmogorov_time,
+                         kolmogorov_velocity, reynolds_box, reynolds_taylor
 
 include("dns/FieldState.jl")
 using .FieldState: ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!
@@ -138,7 +143,8 @@ using .FieldCache: ObservablesCache, velocity_physical, vorticity_physical, scal
 
 include("dns/FieldForcing.jl")
 using .FieldForcing: AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
-                     set_forcing_rate!, uses_steady_linear_rate, project_forcing!, prepare_forcing!, add_forcing_source!
+                     StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
+                     add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction
 
 include("dns/FieldGenerator.jl")
 using .FieldGenerator: FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,

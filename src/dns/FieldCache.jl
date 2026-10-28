@@ -1,5 +1,5 @@
 # Cache — the observables cache: the storage where a component of the iteration puts a value another
-# component (or an observation) will read. The design is the no-recompute rule
+# component (or the caller, between iterations) will read. The design is the no-recompute rule
 # (docs/src/observables_cache.md): the schedule is fixed at construction and identical on every
 # iteration; every slot is deposited at the end of the iteration from the state it has just
 # produced; a read either finds a current value or throws — there is no path, internal or on
@@ -10,9 +10,10 @@
 """
     FieldCache
 
-The observables cache of a DNS (lifted from the sibling turbulence package's `Cache`) — where the iteration leaves the observables it produces, for the run's own
-components and for any **observation** to read: a measurement the caller makes between iterations,
-from the values the run has already computed.
+The observables cache — where the iteration leaves the observables it produces, so that the run's
+own components, and the caller between iterations, read them instead of computing them again. Each value is *deposited*, written together with its
+*epoch*: the version of the state it was computed from, a number raised by one each time a step
+completes or a change made outside the iteration is announced.
 
 The cache's operations:
 - [`ObservablesCache`](@ref) — the cache itself: the cached values, their epochs, and the two counters.
@@ -28,29 +29,29 @@ The cache's operations:
 
 The field cached values are filled by [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!), which
 `Propagator` owns rather than this module because it needs the scheme's working storage to recover the
-fields. Each cached value carries the value **and** the epoch that value belongs to, so a read can be refused
+fields. Each cached value carries both the value and the epoch that value belongs to, so a read can be refused
 rather than served stale.
 
 The solver's side of the contract is that `deposit!` fills every field-derived cached value at the
 iteration's end (the velocity-at-particles cached value is filled by the same generic's particle form,
-after the tracer push) and sets
-its epoch. A caller reads through the accessors and deposits only to re-seed the cache after an
-out-of-band mutation it announced (`fields_modified!`); the iteration's own deposits are the
-solver's.
+after the tracers advance) and sets
+its epoch. A caller reads through the accessors and deposits only to re-seed the cache after
+changing the state outside the iteration and announcing it (`fields_modified!`); the iteration's
+own deposits are the solver's.
 
 The cache keeps one epoch counter per dynamical factor — the resolved fields, the tracer positions —
 and a cached value is readable exactly when its own epoch equals the counter it depends on.
 
-An epoch counts *changes to the state*, not advances of the run: a completed
+An epoch is not a step count: a completed
 [`step!`](@ref GBGCloudPhysics.Propagator.step!) advances the fields epoch, but so does any
-announced out-of-band mutation, so the two counts diverge. The epoch answers "is this value still the
-right one?"; the clock's
+announced change made outside the iteration, so the two counts diverge. The epoch answers "is this value still the
+right one?"; the run's step counter
 [`current_step`](@ref GBGCloudPhysics.SimulationRun.current_step) answers "how far has the run
 gone?".
 """
 module FieldCache
 
-using GBGPeriodicFields: point_values, field_data, VectorPointValues, npoints
+using GBGPeriodicFields: point_values, field_data, field_scalar_type, VectorPointValues, npoints
 using ..FieldDomain: Domain, new_vector_field_physical, new_scalar_field_physical
 import ..FieldObservables: max_speed           # one generic: the field reduction there, the cached read here
 
@@ -73,8 +74,8 @@ observables its own schedule produces: the velocity ``\\boldsymbol{u}`` and vort
 ``\\boldsymbol{\\omega}`` in physical representation, the scalar ``\\varphi`` in physical
 representation when the run carries one, the fastest flow speed on the grid (the
 [`max_speed`](@ref GBGCloudPhysics.FieldObservables.max_speed) number the next timestep choice
-reads), and — when the run advects tracers — the flow velocity at the particle positions,
-``\\boldsymbol{u}(t_n, \\boldsymbol{X}(t_n))``.
+reads), and — when the run advects tracers — the flow velocity at the tracer positions
+``\\boldsymbol{X}`` at the current time ``t_n``, ``\\boldsymbol{u}(t_n, \\boldsymbol{X}(t_n))``.
 
 The contents are automatic, derived from the configuration: the cache holds
 exactly what the iteration computes, materializes, and leaves alive at its end, and nothing more.
@@ -90,17 +91,17 @@ and seeds one for you; a hand-assembled run constructs it here.
 - `scalar = false` — pass `true` when the run evolves a passive scalar, which adds the scalar's cached value.
 - `history_depth = 1` — how many Lagrangian samples the run must be able to look back over,
   including the current one. A hand-assembled run sets it to
-  [`history_depth`](@ref GBGCloudPhysics.Particles.history_depth)`(scheme)` for its particle
+  [`history_depth(scheme)`](@ref GBGCloudPhysics.Particles.history_depth) for its particle
   integration scheme. A one-step scheme needs 1 and stores no history; an `order`-step scheme needs
   `order`, and allocating the scheme's per-step buffers
   ([`allocate_buffers`](@ref GBGCloudPhysics.Propagator.allocate_buffers)) refuses a cache
   whose depth differs from it.
 - `number_of_particles = 0` — the number of tracers the run advects; a positive count allocates
-  the velocity-at-particles cached value (an ``M \\times 3`` point-value section) and its sample history.
+  the velocity-at-particles cached value (an ``M \\times 3`` array of point values, ``M`` this count) and its sample history.
 
 Read through the accessors — [`velocity_physical`](@ref), [`vorticity_physical`](@ref),
 [`scalar_physical`](@ref), and `max_speed` — each of which returns the deposited value or throws.
-Nothing in the cache is ever recomputed: a read that finds a cached value stale, **taken** (in use as the
+Nothing in the cache is ever recomputed: a read that finds a cached value stale, *taken* (in use as the
 step's own working storage mid-iteration), or never deposited throws an `ErrorException` naming the cached value
 and its state — a scheduling error whose only repair is to fix the schedule that failed to
 deposit.
@@ -111,25 +112,26 @@ deposit.
     returned array as read-only — it is the storage the next iteration will work in.
 
 # Fields
-The word *epoch* names two things here, and these fields are of both kinds. The two **counters** tick
-as the state changes; every other `*_epoch` field records the counter's value at the moment its cached value
+The word *epoch* names two things here, and these fields are of both kinds. The two counters, `fields_epoch` and
+`particles_epoch`, rise as the state and the positions change; every other `*_epoch` field records the counter's value at the moment its cached value
 was filled. A cached value is readable exactly while the epoch it records still equals the counter it
 depends on.
 
 - `velocity_physical`, `vorticity_physical` — the cached velocity and vorticity in physical
-  representation. Mid-iteration the step also computes its stage recoveries *into these same
-  arrays*, which is why they are not readable then.
+  representation. Mid-iteration the step also writes each stage's velocity and vorticity *into
+  these same arrays*, which is why they are not readable then.
 - `scalar_physical` — the cached scalar in physical representation, or `nothing` for a scalar-free run.
 - `max_speed` — the cached fastest flow speed (a host number in the field's own element type).
 - `velocity_at_particles` — the velocity sampled at the particle positions, or `nothing` for a tracer-free run.
-- `velocity_at_particles_history` — the earlier Lagrangian samples, most recent first, and
-  `history_steps` the step sizes they were taken over; `history_filled` says how many are valid. A
-  multistep particle integration scheme integrates over these; an announced reposition invalidates them
+- `velocity_at_particles_history` — the earlier Lagrangian samples, most recent first. A multistep
+  particle integration scheme integrates over these; an announced reposition invalidates them
   together with the current sample.
+- `history_steps` — the step sizes the earlier samples were taken over.
+- `history_filled` — how many of the earlier samples are valid.
 - `velocity_epoch`, `vorticity_epoch`, `scalar_epoch`, `max_speed_epoch` — the epoch each cached value's
   value was deposited at, or a sentinel (never deposited / in use as working storage).
 - `velocity_at_particles_fields_epoch`, `velocity_at_particles_particles_epoch` — the velocity-at-particles cached value's two epochs, against
-  **both** counters, since that sample is a function of the state and the positions together.
+  both counters, since that sample is a function of the state and the positions together.
 - `fields_epoch` — the resolved fields' counter: advanced by every completed step and by
   [`fields_modified!`](@ref), so it runs ahead of
   [`current_step`](@ref GBGCloudPhysics.SimulationRun.current_step). A
@@ -168,13 +170,13 @@ function ObservablesCache(domain::Domain; scalar::Bool = false,
   # hardwired `Float64` promoted a Float32 run's timestep arithmetic and broke the element-type
   # contract the rest of the observables surface keeps. `NaN` in that type is the never-deposited
   # value, matching the epoch sentinel next to it.
-  T = real(eltype(field_data(velocity)))
-  # The velocity-at-particles slot is the cache's own, like every other slot (decision 67 — the
+  T = field_scalar_type(velocity)
+  # The velocity-at-particles cached value is the cache's own, like every other cached value (decision 67 — the
   # sample is an observable of the flow, not particle state, so its storage lives with the observables): an
   # M×3 point-value section on the domain's backend, plus `history_depth - 1` past samples for a
   # multistep scheme. A one-step scheme asks for 1 and gets no history.
   velocity_at_particles = number_of_particles > 0 ?
-    VectorPointValues(domain.storage_family{T}(undef, Int(number_of_particles), 3)) : nothing
+    VectorPointValues(domain.array_family{T}(undef, Int(number_of_particles), 3)) : nothing
   past = velocity_at_particles === nothing ? typeof(velocity_at_particles)[] :
          [deepcopy(velocity_at_particles) for _ in 1:max(history_depth - 1, 0)]
   return ObservablesCache(velocity, new_vector_field_physical(domain),
@@ -261,13 +263,13 @@ end
 """
     velocity_at_particles(cache)
 
-The flow velocity at the particle positions, ``\\boldsymbol{u}(t_n, \\boldsymbol{X}(t_n))``, at the
-current epoch — the ``(M, 3)`` array (``M`` the tracer count) of the velocity sampled at the position each tracer occupies at
-that instant: the genuine Lagrangian velocity the statistics accumulate. Treat the returned array as
-read-only — it is the cache's own cached value, and the tracer advance writes into it mid-iteration. The
-checked read of the [`ObservablesCache`](@ref) `cache`'s velocity-at-particles cached value: it serves the
+The flow velocity at the tracer positions ``\\boldsymbol{X}`` at the current time ``t_n``,
+``\\boldsymbol{u}(t_n, \\boldsymbol{X}(t_n))``, at the current epoch — the ``(M, 3)`` array (``M`` the tracer count) of the velocity sampled at each tracer's position at
+that instant: the genuine Lagrangian velocity, the input to the caller's statistics. Treat the returned array as
+read-only — it is the cache's own cached value, and the tracer advance writes into it mid-iteration. This is
+the checked read of the [`ObservablesCache`](@ref) `cache`'s velocity-at-particles cached value: it serves the
 deposited values or throws an `ErrorException`, like every cached read — the sample depends on the
-state **and** the positions, so it is current only when both counters match its own. Throws an
+state and the positions, so it is current only when both counters match its own. Throws an
 `ArgumentError` when the run advects no tracers.
 """
 function velocity_at_particles(cache::ObservablesCache)
@@ -347,14 +349,14 @@ were changed outside the iteration (a re-seeded velocity, any direct write to th
 Advances the fields epoch of `cache` (an [`ObservablesCache`](@ref)), so every cached observable is stale and reads throw until
 the next deposit; that interval belongs to whoever made the change.
 
-This verb is only for out-of-band changes — [`step!`](@ref GBGCloudPhysics.Propagator.step!)
+This verb is only for changes made outside the iteration — [`step!`](@ref GBGCloudPhysics.Propagator.step!)
 advances the epoch itself, and the closing deposit restores the cache. After a hand-made mutation,
 re-deposit with the
 `Propagator`'s [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) before advancing again —
 the timestep choice reads the cached maximum speed.
 
 Coefficients written by hand must respect the real-field layout's conjugate symmetry — a violation
-makes spectral diagnostics silently disagree with the physical images. The `sim` form **checks**
+makes spectral diagnostics silently disagree with the physical images. The `sim` form checks
 this: it measures the conjugate-symmetry residual on the planes that store both members of a pair
 and throws on an inconsistency beyond roundoff. The `cache` form cannot see the fields and trusts
 the caller; the package's own seeders satisfy the constraint by construction.
@@ -374,7 +376,7 @@ fields_modified!(cache::ObservablesCache) =
   (advance_fields_epoch!(cache); cache.history_filled = 0; cache)
 
 
-# The run's OWN field advance, which is not an out-of-band replacement and must not clear the sample
+# The run's OWN field advance, which is not a replacement made outside the iteration and must not clear the sample
 # history: the samples it took are exactly what a multistep particle integration scheme integrates over next.
 # `step!` calls this at every stage, so clearing there would pin the scheme in its bootstrap forever
 # — the same trap the particles counterpart carries, and for the same reason: one verb was serving
@@ -394,25 +396,25 @@ correction, any direct write to the tracer storage) — the particle counterpart
 [`fields_modified!`](@ref). Advances the particles epoch of `cache` (an [`ObservablesCache`](@ref)), so every
 trajectory-bound observable is stale and reads throw until the next deposit.
 
-It also discards the Lagrangian **sample history** this cache carries, so a multistep particle
+It also discards the Lagrangian sample history this cache carries, so a multistep particle
 integration scheme starts over from the new positions rather than integrating across the abandoned path. That is
 why the history lives here and not in the scheme's own per-step buffers: the object that owns the epoch owns
 the invalidation. The run's own tracer advance is not such a change and keeps its history.
 
-A sanctioned push never needs this verb:
-[`advect!`](@ref GBGCloudPhysics.Particles.advect!) moves the particles epoch itself, a
-history-keeping announcement — the push *extends* the history this verb discards.
+The run's own tracer advance never needs this verb:
+[`advect!`](@ref GBGCloudPhysics.Particles.advect!) moves the particles epoch itself and
+keeps the history — the advance *extends* the history this verb discards.
 
 A loop written by hand that repositions tracers itself calls this and then makes the particle deposit —
 `deposit!(cache, tracers, u)` — from the
 deposited velocity, so the cached value is refilled at the new positions. A loop
-announcing to a bare cache rather than a `Simulation` must also call
+announcing to a bare cache rather than a [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) must also call
 [`restart!`](@ref GBGCloudPhysics.Particles.restart!) itself, for a scheme carrying per-step
 buffers of its own
 ([`ParticleIntegratorBuffers`](@ref GBGCloudPhysics.Particles.ParticleIntegratorBuffers)):
 the `Simulation` form calls that for you; the bare-cache form cannot dispatch to it.
 
-Given a [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) it announces the change
+Given a `Simulation` it announces the change
 to that run's cache — the form to reach for when a run is what you are holding, mirroring
 [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!)'s own `sim` form.
 
@@ -422,7 +424,7 @@ particles_modified!(cache::ObservablesCache) =
   (advance_particles_epoch!(cache); cache.history_filled = 0; cache)
 
 
-# The run's OWN tracer advance, which is not an out-of-band change and must not clear the sample
+# The run's OWN tracer advance, which is not a change made outside the iteration and must not clear the sample
 # history: the samples it just took are exactly what a multistep scheme integrates over next. The two
 # were one verb until the history moved into this cache, at which point the difference stopped being
 # cosmetic — the routine path was clearing the history on every step and the multistep scheme could

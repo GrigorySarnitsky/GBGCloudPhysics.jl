@@ -54,11 +54,11 @@ function initial_state(model::DNS, system::CloudSystem; domain::Domain, precisio
       throw(ArgumentError("the given `velocity` lives on a different grid than the domain"))
     copyto!(field_data(fields.velocity_spectral), field_data(velocity))
   elseif turbulence !== nothing
-    random_solenoidal_velocity_spectral!(fields.velocity_spectral, domain; kinetic_energy = turbulence.kinetic_energy,
+    random_solenoidal_velocity_spectral!(fields.velocity_spectral, domain, turbulence.kinetic_energy;
                                          envelope_wavenumber = κ_p, rng)
   end                                             # still air: the velocity stays zero
   σ = turbulence === nothing ? zero(T) : T(turbulence.σ_s_w)
-  σ > 0 && random_scalar_spectral!(fields.scalar_spectral, domain; scalar_variance = σ^2, envelope_wavenumber = κ_p, rng)
+  σ > 0 && random_scalar_spectral!(fields.scalar_spectral, domain, σ^2; envelope_wavenumber = κ_p, rng)
   _add_uniform!(fields.scalar_spectral, T(system.phases.air.s_w))
   particles = CloudParticles(system, domain; N_w, N_i, N_tracers, interpolation_scheme, rng)
   return DNSState(fields, particles)
@@ -150,9 +150,8 @@ function advance!(sim::Simulation{<:DNS}; dt = nothing, t_stop = Inf)
   deposit!(sim.cache, sim.state.fields, domain, sim.buffers.field)  # the fields' closing deposit
   traversal = sim.buffers.traversal
   (traversal !== nothing && traversal.automatic) && rebuild_traversal!(traversal, domain, particles.tracers)
-  order = _traversal_order(traversal)
-  advect!(sim.controller.particle_scheme, particles.tracers, velocity_physical(sim.cache), domain, sim.buffers.particle, Δt; traversal = order)
-  deposit!(sim.cache, particles.tracers, velocity_physical(sim.cache); traversal = order)
+  advect!(sim.controller.particle_scheme, particles.tracers, velocity_physical(sim.cache), domain, sim.buffers.particle, Δt; traversal)
+  deposit!(sim.cache, particles.tracers, velocity_physical(sim.cache); traversal)
   check_field_deposits(sim.cache)
   isfinite(max_speed(sim.cache)) || error("non-finite velocity at step $(sim.clock.step + 1): the run appears to have blown up")
   isfinite(scalar_variance(sim.state.fields.scalar_spectral)) || error("non-finite supersaturation at step $(sim.clock.step + 1): the run appears to have blown up")

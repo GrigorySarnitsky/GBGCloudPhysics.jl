@@ -1,7 +1,7 @@
 # FieldDomain — the discretized, periodic box a DNS lives on: the grid, the real–Fourier
 # layout, the transform plans, the spectral multipliers, and the lazy per-mode kernels (|k|² and the
 # dealias mask — compressed symbols, never materialized as arrays; decision 38).
-# Reusable and read-only; precision and backend enter here (element_type / array_type) and flow
+# Reusable and read-only; precision and backend enter here (element_type / array_family) and flow
 # everywhere from here. The concrete frame is `Domain` (fixed, orthogonal, unsheared); a sheared
 # (Rogallo) frame is deferred (ARCHITECTURE §7). Field-sized allocators (new_vector_field_spectral, …) build
 # scratch fields sized to the domain.
@@ -47,9 +47,9 @@ export Domain,
 How the aliasing of the quadratic nonlinearity is controlled. A [`Domain`](@ref) is built
 with one; it fixes the `domain.dealias` kernel and, through
 [`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl), the advective-CFL
-ceiling. They come in two families: a **mask** strategy
-acts on the assembled product alone, while a **shift** strategy also changes how that product is
-evaluated. Concrete strategies: [`TwoThirds`](@ref) (the sharp ``2/3`` rule, a mask),
+ceiling. They come in two families: a *mask* strategy
+acts on the assembled product alone, while a *shift* strategy also changes how that product is
+evaluated. The concrete strategies are [`TwoThirds`](@ref) (the sharp ``2/3`` rule, a mask),
 [`HouLi`](@ref) (the smooth Hou–Li filter, a mask), and [`PhaseShift`](@ref) (the half-cell shift-average, a shift,
 truncated spherically at ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}``). The
 [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) constructor that builds a whole
@@ -60,64 +60,66 @@ abstract type DealiasingStrategy end
 """
     TwoThirds()
 
-The sharp isotropic ``2/3``-rule truncation of Orszag (1971,
-[*On the elimination of aliasing in finite-difference schemes by filtering high-wavenumber components*](https://doi.org/10.1175/1520-0469%281971%29028%3C1074:OTEOAI%3E2.0.CO;2),
-*J. Atmos. Sci.* **28**, 1074).
+The sharp isotropic ``2/3``-rule truncation of Orszag (1971).
 Keep the modes
 ``\\kappa \\le \\kappa_{\\max} = \\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}`` and zero the rest, where
-``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` is the Nyquist wavenumber and
-``\\kappa_{\\max}`` the dealiased maximum — two-thirds of the way out to Nyquist. Exact dealiasing
-of the quadratic nonlinearity, with the narrowest retained band of the three and no taper to evaluate.
+``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` is the Nyquist wavenumber of ``N``
+points per side of length ``L``, and ``\\kappa_{\\max}`` the dealiased maximum — two-thirds of the way out to Nyquist. It dealiases
+the quadratic nonlinearity exactly, with the narrowest retained band of the three and no taper to evaluate.
+
+# References
+- Orszag, S. A. (1971). [*On the elimination of aliasing in finite-difference schemes by filtering high-wavenumber components*](https://doi.org/10.1175/1520-0469%281971%29028%3C1074:OTEOAI%3E2.0.CO;2). *J. Atmos. Sci.* 28, 1074.
 """
 struct TwoThirds <: DealiasingStrategy end
 
 """
     HouLi(; order = 36, strength = nothing, materialized = false)
 
-The smooth spectral filter of Hou & Li (2007,
-[*Computing nearly singular solutions using pseudo-spectral methods*](https://doi.org/10.1016/j.jcp.2007.04.014),
-*J. Comput. Phys.* **226**, 379–397). Each mode is multiplied
+The smooth spectral filter of Hou & Li (2007). Each mode is multiplied
 by the transfer function
-``\\exp\\!\\bigl(- \\texttt{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\texttt{order}}\\bigr)``,
+``\\exp\\bigl(- \\texttt{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\texttt{order}}\\bigr)``,
 applied isotropically in ``\\kappa``, with
-``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber. It keeps more
+``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per
+side of length ``L``. It keeps more
 modes than the ``2/3`` rule but only *damps* aliasing rather than removing it exactly — a
 stabilization.
-
-The `order` sets the sharpness of the spectral roll-off (higher is closer to a sharp cutoff). The
-`strength` sets the damping at the Nyquist mode, which is multiplied by
-``\\mathrm{e}^{-\\texttt{strength}}``. By default (`strength = nothing`) `strength` is chosen for the
-domain's element type as ``-\\log`` of its machine epsilon — ``\\approx 36`` for
-`Float64`, ``\\approx 16`` for
-`Float32` — so the Nyquist mode always damps to that
-precision's machine epsilon; pass an explicit `strength` to override.
 
 Because the filter retains energy out to the Nyquist wavenumber it takes a proportionally smaller
 CFL step than the ``2/3`` rule — handled automatically by
 [`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl).
 
-The `materialized` keyword chooses how the filter is *applied* — a memory-for-compute choice
-with no effect on the numbers. The default `false` keeps the filter as a closed-form radial
-symbol re-evaluated per mode in every pass: zero resident storage, the minimal-footprint side.
-`true` evaluates the same expression once into a stored coefficient array — one resident complex
-spectral scalar (``\\approx 17`` MiB at ``128^3`` `Float64`, ``\\approx 136`` MiB at ``256^3``) —
-that the passes then merely read. Because the coefficients are the same expression evaluated
-once, the two settings advance a run **bit-identically**.
+# Arguments
+- `order = 36` — the sharpness of the spectral roll-off; higher is closer to a sharp cutoff.
+- `strength = nothing` — the damping at the Nyquist mode, which is multiplied by
+  ``\\mathrm{e}^{-\\texttt{strength}}``. By default it is chosen for the domain's element type as
+  ``-\\log`` of its machine epsilon — ``\\approx 36`` for
+  `Float64`, ``\\approx 16`` for
+  `Float32` — so the Nyquist mode always damps to that
+  precision's machine epsilon; pass a value to override.
+- `materialized = false` — how the filter is *applied*, a memory-for-compute choice with no effect
+  on the numbers. `false` keeps the filter as a closed-form radial symbol re-evaluated per mode in
+  every traversal of the spectral array: zero resident storage, the minimal-footprint side. `true` evaluates the same expression
+  once into a stored coefficient array — one resident complex array of spectral-mode size (``\\approx 17`` MB at
+  ``128^3`` `Float64`, ``\\approx 135`` MB at ``256^3``) — that each traversal then merely reads. Because
+  the coefficients are the same expression evaluated once, the two settings advance a run
+  bit-identically.
 
-Measured at ``128^3`` `Float64` on a GPU with `order = 36`: the on-the-fly evaluation costs
-``\\approx 14\\%`` of the step, of which `materialized = true` recovers ``\\approx 7\\%`` — the
-filter factor becomes an array read, while the integrating factor's own exponential remains.
-Prefer `true` when compute is the scarce resource, `false` when memory is.
+On the fly, every traversal recomputes the filter's exponential and power per mode;
+`materialized = true` makes that an array read, but the integrating factor's exponential stays
+per mode, so only part of the cost is recovered. Prefer `true` when compute is the scarce resource, `false` when memory is.
 
 !!! note "Retained is not resolved"
     The filter keeps every mode energetic ([`max_retained_wavenumber`](@ref) is the Nyquist), but
-    applying it every step adds a damping rate
+    applying it every step of length ``\\Delta t`` adds a damping rate
     ``\\texttt{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\texttt{order}}/\\Delta t`` that
     overtakes the viscous rate ``\\nu\\kappa^{2}`` near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the
     default `order`; beyond that, mode amplitudes are set by the filter, not by Navier–Stokes.
-    The resolution criterion ``\\kappa_{\\max}\\eta`` therefore uses
+    The resolution criterion ``\\kappa_{\\max}\\eta``, with ``\\eta`` the Kolmogorov microscale, therefore uses
     [`max_resolved_wavenumber`](@ref), which is ``\\tfrac{4}{5} \\kappa_{\\mathrm{Ny}}`` under
     this strategy whatever the `order` — not the Nyquist (its docstring scopes the convention).
+
+# References
+- Hou, T. Y. & Li, R. (2007). [*Computing nearly singular solutions using pseudo-spectral methods*](https://doi.org/10.1016/j.jcp.2007.04.014). *J. Comput. Phys.* 226, 379–397.
 
 # Fields
 The plain constructor `HouLi(order, strength, materialized)` takes the three fields directly:
@@ -138,36 +140,39 @@ HouLi(; order::Integer = 36, strength::Union{Real, Nothing} = nothing,
 """
     PhaseShift()
 
-Phase-shift dealiasing — Patterson & Orszag (1971,
-[*Spectral calculations of isotropic turbulence: efficient removal of aliasing interactions*](https://doi.org/10.1063/1.1693365),
-*Phys. Fluids* **14**, 2538–2541), combined with the spherical truncation of
-Rogallo (1981) — *Numerical experiments in homogeneous turbulence*, NASA TM-81315 (no DOI): assemble
-each quadratic nonlinear term on the grid **and** on a grid displaced by half a cell, average the
-two, and truncate spherically at
+Phase-shift dealiasing, after Patterson & Orszag (1971) with the spherical truncation of
+Rogallo (1981), assembles each quadratic nonlinear term on the grid and on a half-cell-displaced
+grid, averages the two, and truncates spherically at
 ``\\kappa_{\\max} = \\tfrac{\\sqrt{2}}{3}N\\cdot\\tfrac{2\\pi}{L} = \\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}``
-(with ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber).
+(with ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points
+per side of length ``L``).
 
 The half-cell average cancels the aliasing images that wrap in an odd number of axes — the spurious
 spectral replicas the under-resolved quadratic product folds back into the resolved band — and the
-spherical cutoff removes the surviving two-axis images. It dealiases the quadratic **exactly** while
+spherical cutoff removes the surviving two-axis images. It dealiases the quadratic exactly while
 keeping the resolved band out to
 ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}} \\approx 0.94 \\kappa_{\\mathrm{Ny}}`` — a factor ``\\sqrt{2}``
 further than the [`TwoThirds`](@ref) rule's ``\\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}``
 (``\\approx 2.8\\times`` the modes in the retained sphere).
 
 Use it when the recovered bulk of that discarded top third — out to
-``\\approx 0.94\\kappa_{\\mathrm{Ny}}``, never the Nyquist-adjacent remainder — is worth the price: a **second** nonlinear-term transform
-per stage (``2\\times`` the transforms) and the displaced-evaluation storage (a field-scale
+``\\approx 0.94\\kappa_{\\mathrm{Ny}}``, never the Nyquist-adjacent remainder — is worth the price: a second nonlinear-term transform
+per stage (``2\\times`` the transforms) and the displaced-evaluation working storage (a field-scale
 spectral-representation buffer per phase-shifted term). Because it retains energy out to
 ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` it takes a proportionally smaller advective-CFL step
 than the ``2/3`` rule — handled automatically by
 [`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl).
 
 !!! note "A half-cell shift attenuates the Nyquist mode"
-    A half-cell displacement cannot translate the Nyquist mode of a real field — it *attenuates* it by
-    ``\\cos(\\pi h_a/\\Delta x_a)``, which vanishes at half a cell. This never bites here: the spherical
-    cutoff at ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}} < \\kappa_{\\mathrm{Ny}}`` leaves the field with no
+    A half-cell displacement cannot translate the Nyquist mode of a real field — a displacement
+    ``h_a`` along axis ``a``, of grid spacing ``\\Delta x_a = L/N``, *attenuates* it by
+    ``\\cos(\\pi h_a/\\Delta x_a)``, which vanishes at half a cell. The spherical
+    cutoff at ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}} < \\kappa_{\\mathrm{Ny}}`` leaves no
     Nyquist content to mistranslate.
+
+# References
+- Patterson, G. S. & Orszag, S. A. (1971). [*Spectral calculations of isotropic turbulence: efficient removal of aliasing interactions*](https://doi.org/10.1063/1.1693365). *Phys. Fluids* 14, 2538–2541.
+- Rogallo, R. S. (1981). [*Numerical experiments in homogeneous turbulence.*](https://ntrs.nasa.gov/citations/19810022965) NASA TM-81315. *(No DOI.)*
 """
 struct PhaseShift <: DealiasingStrategy end
 
@@ -192,7 +197,7 @@ _resolved_nyquist_fraction(::PhaseShift) = 2 * sqrt(2) / 3
 
 """
     Domain(box; grid_points_per_axis, dealiasing = TwoThirds(), precision = Float64,
-           array_type = Array, fft_flags = nothing, fft_timelimit = Inf)
+           array_family = Array, fft_flags = nothing, fft_timelimit = Inf)
 
 The discretized periodic box a DNS lives on — the reusable, read-only frame: the scenario's
 [`PeriodicBox`](@ref GBGCloudPhysics.Systems.PeriodicBox) `box` sampled with
@@ -215,14 +220,13 @@ The box is positional; the rest keyword:
   [`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl).
 - `precision` — the real element type of every field, `Float64` (the default) or `Float32`
   (GPU-friendly); the run's precision.
-- `array_type` — the storage backend: `Array` (CPU, the default) or `CuArray` / `ROCArray`
+- `array_family` — the storage backend: `Array` (CPU, the default) or `CuArray` / `ROCArray`
   (GPU).
 - `fft_flags = nothing`, `fft_timelimit = Inf` — the FFT planner request, forwarded to
-  `FieldTransformPlans`
-  untouched. On the CPU the default is FFTW's instant `ESTIMATE` heuristic, which can badly
-  mis-plan single-precision transforms (measured 2–5× slow at ``256^3`` `Float32`; see the
-  planner warning on `FieldTransformPlans`); for a long CPU run pass `FFTW.MEASURE` — the
-  one-time timed plan search costs seconds. The GPU FFT libraries take no planner flag, so on a
+  `FieldTransformPlans`.
+  On the CPU the default is FFTW's instant `ESTIMATE` heuristic, which can
+  mis-plan single-precision transforms (the planner warning on `FieldTransformPlans` gives
+  figures); for a long CPU run pass `FFTW.MEASURE`, whose plan search is paid once. The GPU FFT libraries take no planner flag, so on a
   GPU backend the setting is inert.
 
 # Examples
@@ -243,7 +247,7 @@ objects, each linked to its own documentation.
 - `transform_plans` — the real-to-complex
   `FieldTransformPlans`,
   one pair for every field whatever its tensor order: the plans transform one component and are
-  applied per component, so the velocity, the scalar, and the rank-2 strain tensor all go through
+  applied per component, so the velocity, the scalar, and the rank-2 strain tensor all use
   this one object.
 - `multipliers` — the
   `FieldSpectralMultipliers`,
@@ -255,9 +259,9 @@ objects, each linked to its own documentation.
   with no array allocated.
 - `unit_kernel` — the constant weight ``1``, the same lazy form: the identity weight that lets a plain
   variance join a multi-weight fused reduction (one traversal answering several weighted sums at
-  once), since ``\\langle f, 1\\cdot f\\rangle`` is the mean square — the variance of a
+  once), since for a field ``f`` the inner product ``\\langle f, 1\\cdot f\\rangle`` is the mean square — the variance of a
   mean-zero field.
-- `storage_family` — the storage family (`Array` /
+- `array_family` — the array family (`Array` /
   `CuArray` / `ROCArray`) the run's arrays live in — a type,
   not an array; the allocators hand it to `GBGPeriodicFields`' family-taking field constructors.
 - `dealias`, `dealiasing` — the dealias kernel (a compressed
@@ -273,12 +277,12 @@ struct Domain{G, L, TP, M, SK, UK, D, DS, SF}
   unit_kernel::UK                  # the constant-1 weight, same lazy form — lets a variance join a fused multi-weight reduction
   dealias::D                       # isotropic low-pass kernel (compressed, per-mode), built by `dealiasing`
   dealiasing::DS                   # the DealiasingStrategy that built `dealias` (TwoThirds / HouLi / PhaseShift)
-  storage_family::SF               # the storage family (`Array`, `CuArray`, `ROCArray`) — a TYPE, not an array:
+  array_family::SF               # the array family (`Array`, `CuArray`, `ROCArray`) — a TYPE, not an array:
                                    # what the allocators hand PF's family-taking constructors (PF decision 74)
 end
 
 
-_zeros(array_type, ::Type{S}, dims::Tuple) where {S} = fill!(array_type{S}(undef, dims...), zero(S))
+_zeros(array_family, ::Type{S}, dims::Tuple) where {S} = fill!(array_family{S}(undef, dims...), zero(S))
 
 
 _unit_symbol(κ²) = one(κ²)
@@ -287,7 +291,7 @@ _unit_symbol(κ²) = one(κ²)
 function Domain(box::PeriodicBox; grid_points_per_axis,
                 dealiasing::DealiasingStrategy = TwoThirds(),
                 precision::Type{T} = Float64,
-                array_type = Array,
+                array_family = Array,
                 fft_flags = nothing, fft_timelimit::Real = Inf) where {T<:AbstractFloat}
   N = _grid_points(grid_points_per_axis)
   L = T.(box.sides)
@@ -302,22 +306,18 @@ function Domain(box::PeriodicBox; grid_points_per_axis,
   grid = Grid3D(N, L)
   layout = RealFourierLayout()
 
-  velocity_physical = VectorFieldPhysical((x, y, z) -> (zero(T), zero(T), zero(T)), grid; array_type)
-  velocity_spectral = VectorFieldSpectral(_zeros(array_type, Complex{T}, field_spectral_shape(grid, layout, Val(1))), grid)
-  scalar_physical_template = ScalarFieldPhysical((x, y, z) -> zero(T), grid; array_type)
-  scalar_spectral_storage = ScalarFieldSpectral(_zeros(array_type, Complex{T}, field_spectral_shape(grid, layout, Val(0))), grid)
-
   # ONE plan pair serves every field since PF's decision 76 made the plans rank-blind: they
   # transform a single component and are applied per component, so the velocity (3), the scalar (1)
-  # and the strain tensor (9) share this object. Built from the scalar pair — any matching pair
-  # would do, and the scalar templates are already in hand. This retired HT decision 78's lazy
-  # rank-2 memo: laziness solved the per-rank buffer multiplication, and upstream deleted the
-  # multiplication itself (decision 81).
-  # The templates are freshly allocated zero scratch, so a timed planner (`MEASURE`), which
-  # overwrites the arrays it plans against, cannot clobber anything here by construction.
-  transform_plans = FieldTransformPlans(scalar_physical_template, scalar_spectral_storage;
-                                        fft_flags, fft_timelimit = Float64(fft_timelimit))
-  multipliers = FieldSpectralMultipliers(velocity_spectral)
+  # and the strain tensor (9) share this object. Built from the array family and the grid alone
+  # (PF decision 93): the planner plans on one-component arrays of its own, so a timed planner
+  # (`MEASURE`) clobbers nothing of the run's, and no template field is built here for it.
+  # `nothing` leaves the planner flag to the field library's own default (FFTW's ESTIMATE), which
+  # takes a flag value, never `nothing` (PF decision 103).
+  planner_flag = fft_flags === nothing ? (;) : (; fft_flags)
+  transform_plans = FieldTransformPlans(array_family, grid; layout, planner_flag...,
+                                        fft_timelimit = Float64(fft_timelimit))
+  # The multipliers from the array family and the grid alone (PF decision 94): no template field.
+  multipliers = FieldSpectralMultipliers(array_family, grid; layout)
   # |κ|² as the identity radial symbol — evaluated per mode from the multipliers' axis arrays, so it
   # occupies no field (the stored |κ|² arrays this frame once carried are gone with PF's decision 60).
   squared_wavenumber_kernel = radial_kernel(identity, multipliers)
@@ -328,7 +328,7 @@ function Domain(box::PeriodicBox; grid_points_per_axis,
   unit_kernel = radial_kernel(_unit_symbol, multipliers)
   dealias = _build_dealias(dealiasing, multipliers, Δ[1], T)
 
-  return Domain(grid, layout, transform_plans, multipliers, squared_wavenumber_kernel, unit_kernel, dealias, dealiasing, array_type)
+  return Domain(grid, layout, transform_plans, multipliers, squared_wavenumber_kernel, unit_kernel, dealias, dealiasing, array_family)
 end
 
 
@@ -362,7 +362,7 @@ _grid_points(N) = throw(ArgumentError("`grid_points_per_axis` must be an integer
 # can alias back into the ball (N/3 + N/3 → −N/3). Expanded for THIS discretization, the only pair
 # whose image lands inside the ball is the axis self-pair (N/3,0,0)+(N/3,0,0) — every other boundary
 # pair either does not wrap past Nyquist or lands outside the mask — and that image is a PURE
-# GRADIENT (the single-mode Lamb vector is ∇(|u|²/2), and its alias stays gradient-shaped), which
+# GRADIENT (the single-mode Lamb vector is −∇(|u|²/2), since u·∇u vanishes for one mode, and its alias stays gradient-shaped), which
 # the Leray projection annihilates exactly; the scalar's aliased flux is transverse to its
 # wavevector, so the divergence kills it the same way. Demonstrated against a 2N zero-padded oracle
 # at N = 12 (3|N, every stored boundary mode populated): the closed ball matches to 1.5e-16 ON the
@@ -382,7 +382,7 @@ function _build_dealias(strategy::HouLi, multipliers, Δ, ::Type{T}) where {T}
   kernel = radial_kernel(k2 -> exp(-strength * (sqrt(k2) * inverse_nyquist)^order), multipliers)
   # `materialized` trades one resident spectral scalar for the per-mode exp/power chain every
   # pass would otherwise re-evaluate (decision 84); the stored coefficients are the SAME closure
-  # evaluated once, so the two forms advance a run bit-identically.
+  # evaluated once, so the materialized and the lazy kernel advance a run bit-identically.
   return strategy.materialized ? materialize_kernel(kernel) : kernel
 end
 
@@ -401,7 +401,7 @@ _real_type(domain::Domain) = eltype(domain.grid.domain_size)
     max_retained_wavenumber(domain)
 
 The highest wavenumber magnitude `domain` (a [`Domain`](@ref)) keeps energetic — the dealiasing
-cutoff, the limit of the **retained** band
+cutoff, the limit of the *retained* band
 
 ```math
 \\kappa_{\\max}^{\\mathrm{ret}} = f_{\\mathrm{ret}} \\frac{\\pi}{\\Delta},
@@ -409,8 +409,8 @@ cutoff, the limit of the **retained** band
 
 with ``\\Delta`` the cell size (``\\pi/\\Delta = \\tfrac{N}{2}\\tfrac{2\\pi}{L}`` on each axis), ``f_{\\mathrm{ret}}`` the retained-Nyquist
 fraction of the [`DealiasingStrategy`](@ref) (``2/3`` for `TwoThirds`, ``1`` for `HouLi`,
-``\\tfrac{2\\sqrt{2}}{3}`` for `PhaseShift`). For the sharp strategies the cutoff sits strictly
-**below** the grid Nyquist ``\\tfrac{N}{2}\\tfrac{2\\pi}{L}`` — they zero the modes above it each
+``\\tfrac{2\\sqrt{2}}{3}`` for `PhaseShift`). For the sharp-cutoff strategies, `TwoThirds` and `PhaseShift`, the cutoff sits strictly
+below the grid Nyquist ``\\tfrac{N}{2}\\tfrac{2\\pi}{L}`` — they zero the modes above it each
 step. `HouLi` is the exception its ``f_{\\mathrm{ret}} = 1`` implies: it zeroes nothing, damping
 modes progressively as they approach the Nyquist (to machine epsilon there), so its retained band is
 the whole representable band.
@@ -418,8 +418,8 @@ the whole representable band.
 Retained is not resolved: a mode can carry energy while its dynamics is dominated by the filter
 rather than by Navier–Stokes — [`max_resolved_wavenumber`](@ref) bounds the trusted band. The
 retained cutoff is the one for everything that must see every energetic mode: the advective-CFL
-step ([`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl)), the random-seed
-spectrum, and the empty-shell warnings of the forcing layer.
+step ([`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl)), the
+seeders' warning on the initial spectrum's peak, and each forcing's check of its band against it.
 """
 function max_retained_wavenumber(domain::Domain)
   Δ = domain.grid.grid_spacing[1]                   # one cubic cell: the same on every axis
@@ -433,7 +433,7 @@ end
     max_resolved_wavenumber(domain)
 
 The highest wavenumber magnitude whose dynamics `domain` (a [`Domain`](@ref)) resolves as
-genuine Navier–Stokes — the **resolved**-band limit
+genuine Navier–Stokes — the *resolved*-band limit
 
 ```math
 \\kappa_{\\max}^{\\mathrm{res}} = f_{\\mathrm{res}} \\frac{\\pi}{\\Delta},
@@ -445,8 +445,9 @@ fraction of the [`DealiasingStrategy`](@ref) (``2/3`` for `TwoThirds`, ``4/5`` f
 criterion ``\\kappa_{\\max}\\eta`` — with ``\\eta`` the Kolmogorov (dissipation) microscale — that a
 run is set up to meet.
 
-For the sharp strategies resolved and retained coincide: inside a sharp cutoff no mode is damped.
-Under `HouLi` they differ, because the filter applied every step acts as an extra damping rate
+For the sharp-cutoff strategies, `TwoThirds` and `PhaseShift`, resolved and retained coincide: inside a sharp cutoff no mode is damped.
+Under `HouLi` they differ, because the filter applied every step of length ``\\Delta t`` acts as an
+extra damping rate
 ``\\mathrm{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\mathrm{order}}/\\Delta t`` that overtakes
 the viscous rate ``\\nu\\kappa^{2}`` near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the default
 `order = 36` — beyond that crossover the dynamics is filter-dominated and the energy there is
@@ -471,7 +472,7 @@ end
 Allocate a single zeroed vector field in spectral representation on the [`Domain`](@ref) `domain`'s backend and element type.
 """
 new_vector_field_spectral(domain::Domain) =
-  (f = VectorFieldSpectral(domain.storage_family, domain.grid, domain.layout);
+  (f = VectorFieldSpectral(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
 
@@ -481,7 +482,7 @@ new_vector_field_spectral(domain::Domain) =
 Allocate a single zeroed vector field in physical representation on the [`Domain`](@ref) `domain`'s backend and element type.
 """
 new_vector_field_physical(domain::Domain) =
-  (f = VectorFieldPhysical(domain.storage_family, domain.grid, domain.layout);
+  (f = VectorFieldPhysical(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
 
@@ -491,7 +492,7 @@ new_vector_field_physical(domain::Domain) =
 Allocate a single zeroed scalar field in spectral representation on the [`Domain`](@ref) `domain`'s backend and element type.
 """
 new_scalar_field_spectral(domain::Domain) =
-  (f = ScalarFieldSpectral(domain.storage_family, domain.grid, domain.layout);
+  (f = ScalarFieldSpectral(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
 
@@ -501,7 +502,7 @@ new_scalar_field_spectral(domain::Domain) =
 Allocate a single zeroed scalar field in physical representation on the [`Domain`](@ref) `domain`'s backend and element type.
 """
 new_scalar_field_physical(domain::Domain) =
-  (f = ScalarFieldPhysical(domain.storage_family, domain.grid, domain.layout);
+  (f = ScalarFieldPhysical(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
 
@@ -511,7 +512,7 @@ new_scalar_field_physical(domain::Domain) =
 Allocate a single zeroed second-order tensor field in spectral representation on the [`Domain`](@ref) `domain`'s backend and element type.
 """
 new_tensor_field_spectral(domain::Domain) =
-  (f = TensorFieldSpectral(domain.storage_family, domain.grid, domain.layout);
+  (f = TensorFieldSpectral(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
 
@@ -521,7 +522,7 @@ new_tensor_field_spectral(domain::Domain) =
 Allocate a single zeroed second-order tensor field in physical representation on the [`Domain`](@ref) `domain`'s backend and element type.
 """
 new_tensor_field_physical(domain::Domain) =
-  (f = TensorFieldPhysical(domain.storage_family, domain.grid, domain.layout);
+  (f = TensorFieldPhysical(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
 
@@ -540,7 +541,7 @@ scalar field in spectral representation. Returns `field`.
     For `TwoThirds` this call is the whole of it; for `HouLi` the taper damps the aliases rather than
     removing them. Under `PhaseShift` it is only the second half — a product assembled without the
     displaced-evaluation average stays aliased, so a hand-built assembly must pair the two as the
-    generator does.
+    [`ResolvedGenerator`](@ref GBGCloudPhysics.FieldGenerator.ResolvedGenerator) does.
 """
 truncate_to_band!(field, domain::Domain) = convolve!(field, field, domain.dealias)
 
@@ -558,13 +559,6 @@ truncate_to_band!(field, domain::Domain) = convolve!(field, field, domain.dealia
 # set never restates the grid the library already spells. NOTHING here reads an element: a display
 # holds under `allowscalar(false)`, and never touches a device array. The gate is `test/display.jl`.
 
-# The storage family of an array — `Array`, `CuArray`, `ROCArray` — through any wrapper, as a name.
-# The field library keeps its own copy private, so the two lines live here for the raw arrays the
-# package holds outside a field-library section (a forcing's materialized indicator, a predictor).
-_storage_family_name(array::AbstractArray) =
-  parent(array) === array ? nameof(Base.typename(typeof(array)).wrapper) : _storage_family_name(parent(array))
-_show_shape(io::IO, dims) = join(io, dims, "×")
-
 # The constructor call, printing only what departs from the defaults — `HouLi()` at the defaults.
 function Base.show(io::IO, strategy::HouLi)
   default = HouLi()
@@ -575,19 +569,19 @@ function Base.show(io::IO, strategy::HouLi)
   print(io, "HouLi(", join(parts, ", "), ")")
 end
 
-# The grid (size, extent, element type — the library's spelling) and the storage family, which a run
-# checks a state against before adopting it (a tracer set against the storage family alone), and
-# the dealiasing strategy, which decides what assembly scratch a generator is built with. The REPL
+# The grid (size, extent, element type — the library's spelling) and the array family, which a run
+# checks a state against before adopting it (a tracer set against the array family alone), and
+# the dealiasing strategy, which decides what assembly working storage a generator is built with. The REPL
 # form adds the resolved wavenumber the strategy leaves — the one number the resolution checks
 # (``\kappa_{\max}\eta``) read a strategy through — beside the grid and strategy it derives from.
 Base.show(io::IO, domain::Domain) =
-  print(io, "Domain(", domain.grid, ", ", domain.dealiasing, ", ", nameof(domain.storage_family), ")")
+  print(io, "Domain(", domain.grid, ", ", domain.dealiasing, ", ", nameof(domain.array_family), ")")
 
 function Base.show(io::IO, ::MIME"text/plain", domain::Domain)
   print(io, "Domain")
   print(io, "\n  grid        ", domain.grid)
   print(io, "\n  dealiasing  ", domain.dealiasing, ", max_resolved_wavenumber ", max_resolved_wavenumber(domain))
-  print(io, "\n  storage     ", nameof(domain.storage_family))
+  print(io, "\n  storage     ", nameof(domain.array_family))
 end
 
 
