@@ -37,7 +37,7 @@ using Random
   @test abs(mid.mean_s_w) < 1                                          # a supersaturation, not (ln r)³
   p = a.generator.conditions
   s_w_expected = mean_water_supersaturation(a.generator.s_w_inv, liquid_water_mixing_ratio(a.n_w, mid.r_w, p),
-                                            ice_water_mixing_ratio(a.n_i, mid.r_i, p), a.t[end] / 2, p)
+                                            ice_water_mixing_ratio(a.n_i, mid.r_i, p), p.u_vert * a.t[end] / 2, p)   # h = u_vert t
   @test mid.mean_s_w ≈ s_w_expected rtol = 1e-12
 end
 

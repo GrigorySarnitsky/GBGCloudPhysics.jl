@@ -35,12 +35,24 @@ using Test
   # 0.41 ms; the radius state stepping in r² 35.9 KiB and 0.067 ms over 343 accepted steps rather
   # than 1838 (decision 22); without the cutoff radius and with the trial stages continued through
   # zero, 35.2 KiB and 0.050 ms over 297 steps (measured 2026-09-05, decision 23). A boxed capture in
-  # the loop once cost 19 MiB and 28 ms — this guards that too.
+  # the loop once cost 19 MiB and 28 ms — this guards that too. What a run allocates is the
+  # record's series; the step itself allocates nothing (decision 46, stage 3: the state advanced
+  # in place, the record gaining the height column, 60.7 → 67.0 KiB).
   @testset "a glaciation run stays allocation-light" begin
     simulate(ParcelModel(), system)                                        # warm up
     bytes = @allocated simulate(ParcelModel(), system)
-    @test bytes < 64 * 1024
+    @test bytes < 80 * 1024
     @test length(ps.t) < 400                                               # step count, not just bytes
+  end
+
+  @testset "a parcel step allocates nothing" begin
+    sim = Simulation(ParcelModel(), system)
+    advance!(sim)                                                          # warm up
+    bytes = 0
+    for _ in 1:400                                                         # through the crossing and past it
+      bytes += @allocated advance!(sim)
+    end
+    @test bytes == 0
   end
 
   @testset "interpolating solution is callable" begin

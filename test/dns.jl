@@ -33,7 +33,7 @@ function reconstructed(record, k; n_w = 20e6)
   p = record.generator.conditions
   q(n, ρ, r³) = 4π / 3 * ρ / p.ρ_0 * n * r³
   return mean_water_supersaturation(record.generator.s_w_inv, q(n_w, p.ρ_w, record.mean_r_w_cubed[k]),
-                                    q(0.1e6, p.ρ_i, record.mean_r_i_cubed[k]), record.t[k], p)
+                                    q(0.1e6, p.ρ_i, record.mean_r_i_cubed[k]), p.u_vert * record.t[k], p)   # h = u_vert t
 end
 
 @testset "DNS" begin

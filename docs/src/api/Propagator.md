@@ -19,7 +19,7 @@ GBGCloudPhysics.Propagator.RosenbrockW34
 GBGCloudPhysics.Propagator.IntegratorBuffers
 GBGCloudPhysics.Propagator.allocate_buffers
 GBGCloudPhysics.Propagator.step!
-GBGCloudPhysics.Propagator.propose
+GBGCloudPhysics.Propagator.ParcelBuffers
 GBGCloudPhysics.Propagator.order
 ```
 

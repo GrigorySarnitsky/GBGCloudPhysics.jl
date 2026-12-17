@@ -74,10 +74,12 @@ mean_cubed_radius(phase::CondensedPhase) = mean_cubed_radius(phase.r)
 """
     mean_s_w(state, t, conditions, s_w_inv)
 
-The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` of `state` at time
-`t` [s], obtained from its radii and concentrations without ever having been integrated: the
-[`mean_water_supersaturation`](@ref) of the state's mixing ratios ``q_\\text{w}``, ``q_\\text{i}``
-([`liquid_water_mixing_ratio`](@ref), [`ice_water_mixing_ratio`](@ref)),
+The mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` of a Langevin model's
+`state` at time `t` [s], obtained from its radii and concentrations without ever having been
+integrated: the [`mean_water_supersaturation`](@ref) of the state's mixing ratios
+``q_\\text{w}``, ``q_\\text{i}`` ([`liquid_water_mixing_ratio`](@ref),
+[`ice_water_mixing_ratio`](@ref)) at the height ``h = u_\\text{vert} t`` the updraft has lifted
+the parcel to,
 
 ```math
 \\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g u_\\text{vert} t
@@ -85,7 +87,7 @@ The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` of 
 ```
 
 The arguments are:
-- `state` — a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState), supplying the radii and the concentrations.
+- `state` — a [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState), supplying the radii and the concentrations.
 - `t` — the time [s].
 - `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
 - `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}`` fixed by the run's initial state.
@@ -96,19 +98,20 @@ function mean_s_w end   # its methods on the state types are in `State`, which c
 function mean_s_i end
 
 """
-    mean_water_supersaturation(s_w_inv, q_w, q_i, t, conditions)
+    mean_water_supersaturation(s_w_inv, q_w, q_i, h, conditions)
 
-The parcel-mean supersaturation over water at time `t` [s], reconstructed from the conserved
+The parcel-mean supersaturation over water at the height `h` [m], reconstructed from the conserved
 combination `s_w_inv` and the mixing ratios `q_w`, `q_i` [kg/kg] of liquid water and ice:
 
 ```math
-\\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g u_\\text{vert} t
+\\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g h
   - \\lambda_{2,\\text{w}} A_{2,\\text{w}} q_\\text{w} - \\lambda_{2,\\text{i}} A_{2,\\text{i}} q_\\text{i} .
 ```
 
-This is the supersaturation equation integrated in closed form: the updraft forcing
-``A_1 g u_\\text{vert}`` accumulates linearly in `t`, and condensation and deposition deplete the
-vapor in proportion to the water and ice condensed. What remains, ``s_{\\text{w},\\text{inv}}``,
+This is the supersaturation equation integrated in closed form: lifting the parcel by ``h`` (the
+displacement from the height at which the run starts, ``h = u_\\text{vert} t`` in a steady
+updraft) cools it and raises the supersaturation by ``A_1 g h``, and condensation and deposition
+deplete the vapor in proportion to the water and ice condensed. What remains, ``s_{\\text{w},\\text{inv}}``,
 is a constant of the motion, fixed by the initial supersaturation and the initial condensate
 ([`supersaturation_invariant`](@ref)). The coefficients are read off `conditions` (a
 [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)) and computed with in the floating-point
@@ -117,24 +120,24 @@ type of `s_w_inv`.
 The arguments are:
 - `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}``.
 - `q_w`, `q_i` — the mixing ratios of liquid water and of ice.
-- `t` — the time [s].
+- `h` — the height [m] the parcel has risen since the run's start.
 - `conditions` — the run's conditions.
 """
-function mean_water_supersaturation(s_w_inv, q_w, q_i, t, p)
+function mean_water_supersaturation(s_w_inv, q_w, q_i, h, p)
   T = typeof(s_w_inv)
-  return (s_w_inv + T(p.A_1) * T(p.g) * T(p.u_vert) * T(t)
+  return (s_w_inv + T(p.A_1) * T(p.g) * T(h)
           - T(p.λ_2_w) * T(p.A_2_w) * q_w
           - T(p.λ_2_i) * T(p.A_2_i) * q_i)
 end
 
 """
-    supersaturation_invariant(s_w, q_w, q_i, t, conditions)
+    supersaturation_invariant(s_w, q_w, q_i, h, conditions)
 
-The conserved combination of the mean supersaturation over water `s_w` at time `t` [s] and the
-mixing ratios `q_w`, `q_i` [kg/kg] of liquid water and ice,
+The conserved combination of the mean supersaturation over water `s_w` at the height `h` [m] and
+the mixing ratios `q_w`, `q_i` [kg/kg] of liquid water and ice,
 
 ```math
-s_{\\text{w},\\text{inv}} = s_\\text{w} - A_1 g u_\\text{vert} t
+s_{\\text{w},\\text{inv}} = s_\\text{w} - A_1 g h
   + \\lambda_{2,\\text{w}} A_{2,\\text{w}} q_\\text{w} + \\lambda_{2,\\text{i}} A_{2,\\text{i}} q_\\text{i},
 ```
 
@@ -144,12 +147,12 @@ initial state, in the floating-point type of `s_w`.
 The arguments are:
 - `s_w` — the mean supersaturation over water.
 - `q_w`, `q_i` — the mixing ratios of liquid water and of ice.
-- `t` — the time [s].
+- `h` — the height [m] the parcel has risen since the run's start.
 - `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
 """
-function supersaturation_invariant(s_w, q_w, q_i, t, p)
+function supersaturation_invariant(s_w, q_w, q_i, h, p)
   T = typeof(s_w)
-  return (s_w - T(p.A_1) * T(p.g) * T(p.u_vert) * T(t)
+  return (s_w - T(p.A_1) * T(p.g) * T(h)
           + T(p.λ_2_w) * T(p.A_2_w) * q_w
           + T(p.λ_2_i) * T(p.A_2_i) * q_i)
 end

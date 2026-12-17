@@ -30,11 +30,11 @@ using Statistics: mean
 using ..Systems: CloudSystem, initial_radii, supersaturation_fluctuations
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
-                     ice_water_mixing_ratio, water_content, ice_fraction
-using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius
+                     ice_water_mixing_ratio, water_content, ice_fraction, mean_water_supersaturation, supersaturation_invariant
+using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius, _conditions
 using ..Cache: ParcelCache, StochasticModelCache, check_deposits, advance_epoch!, growth_rates
 import ..Generator: deposit!
-using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, propose, crosses, land_on_crossing,
+using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, crosses, land_on_crossing,
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!, order, restart!
 using ..ParcelModels: ParcelModel
 using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
@@ -103,9 +103,8 @@ through [`current_time`](@ref) / [`current_step`](@ref).
 
 # Fields
 - `model` — the model being run.
-- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) (replaced by every
-  accepted step, the struct being immutable) or the
-  [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState) (advanced in place).
+- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or the
+  [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState), advanced in place.
 - `generator`, `cache`, `buffers`, `scheme` — the run's right-hand sides, the observables at the
   current state, the scheme's workspace arrays, and the scheme itself.
 - `controller` — the [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) of a parcel
@@ -155,8 +154,9 @@ The arguments are:
 """
 function initial_state(model::ParcelModel, system::CloudSystem; precision::Type{T} = Float64,
                        N_w = nothing, N_i = nothing, N_tracers = nothing, rng = nothing) where {T <: AbstractFloat}
-  droplets, ice = system.phases.droplets, system.phases.ice
-  return ParcelState(parcel_radius(droplets, T), parcel_radius(ice, T), T(droplets.n), T(ice.n))
+  droplets, ice, air = system.phases.droplets, system.phases.ice, system.phases.air
+  return ParcelState(T(air.s_w), parcel_radius(droplets, T), parcel_radius(ice, T), zero(T), T(droplets.n), T(ice.n),
+                     T(air.u_vert))
 end
 
 function initial_state(model::StationaryLangevin, system::CloudSystem; precision::Type{T} = Float64,
@@ -191,11 +191,17 @@ function Simulation(model::ParcelModel, system::CloudSystem; precision::Type = F
                     scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
   isfinite(reltol) && reltol > 0 || throw(ArgumentError("`reltol` must be a positive, finite tolerance, got $reltol"))
   isfinite(abstol) && abstol > 0 || throw(ArgumentError("`abstol` must be a positive, finite tolerance [m], got $abstol"))
-  generator = ParcelGenerator(system; precision)
   state = initial_state(model, system; precision)
-  cache = deposit!(ParcelCache(state), state, generator, 0.0)     # the seeding deposit
+  conditions = _conditions(system)
+  # The invariant from the initial state, and the state's mean supersaturation then completed by
+  # the closed form, as every step completes it: the two never disagree.
+  s_w_inv = supersaturation_invariant(state.s_w, liquid_water_mixing_ratio(state.n_w, state.r_w, conditions),
+                                      ice_water_mixing_ratio(state.n_i, state.r_i, conditions), state.h, conditions)
+  generator = ParcelGenerator(conditions, s_w_inv)
+  state.s_w = mean_water_supersaturation(generator, state)
+  cache = deposit!(ParcelCache(state), state, generator)          # the seeding deposit
   controller = StepController(; reltol, abstol, order = order(scheme))   # the scheme declares its order
-  dt = initial_step(generator, state, cache, 0.0; abstol, reltol, order = order(scheme))
+  dt = initial_step(generator, state, cache; abstol, reltol, order = order(scheme))
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, controller,
                     nothing, Float64(dt), Clock(0.0, 0))
 end
@@ -267,26 +273,26 @@ function advance! end
 
 function advance!(sim::Simulation{<:ParcelModel}; dt = nothing, t_stop = Inf)
   x, generator, cache, controller = sim.state, sim.generator, sim.cache, sim.controller
-  p = generator.conditions
   t = sim.clock.time
   Δt = dt === nothing ? sim.dt : Float64(dt)
   Δt = min(Δt, Float64(t_stop) - t)
   Δt > 0 || throw(ArgumentError("the timestep must be positive, got $Δt" *
                                 (dt === nothing ? " (the run stands at t_stop = $t_stop?)" : "")))
   if dt !== nothing                                                # a hand-fixed step: taken as given, no control touched
-    proposal, _, squared_radii = propose(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
-    return _commit!(sim, x, proposal, squared_radii, t, Δt)
+    _, squared_radii = step!(sim.scheme, x, generator, sim.buffers, cache, Δt)
+    return _commit!(sim, squared_radii, t, Δt)
   end
   attempts = 0
   while true
-    proposal, error, squared_radii = propose(sim.scheme, x, generator, sim.buffers, cache, t, Δt)
-    err = error_norm(error, x, proposal, controller.abstol, controller.reltol)
+    estimate, squared_radii = step!(sim.scheme, x, generator, sim.buffers, cache, Δt)
+    err = error_norm(estimate, sim.buffers.start, x, controller.abstol, controller.reltol)
     q = step_factor!(controller, err)
     if err ≤ 1
-      _commit!(sim, x, proposal, squared_radii, t, Δt)
+      _commit!(sim, squared_radii, t, Δt)
       sim.dt = accept_step!(controller, err, Δt, q)                 # the controller judges the full step
       return sim
     end
+    copyto!(x, sim.buffers.start)                                  # the rejected step undone
     Δt = reject_step!(controller, Δt)
     (attempts += 1) < 10^4 || error("no step accepted in 10^4 attempts at t = $t; the tolerances are unreasonable")
   end
@@ -295,20 +301,19 @@ end
 # Commit an accepted parcel step: land on a crossing if there is one, advance the state and the
 # clock, close the iteration with the deposit, and refuse to report a step that produced a
 # non-finite state — after the deposit, so the cache is current at the last finite instant.
-function _commit!(sim, x, proposal, squared_radii, t, Δt)
-  generator, cache = sim.generator, sim.cache
+function _commit!(sim, squared_radii, t, Δt)
+  x, generator, cache = sim.state, sim.generator, sim.cache
   taken = Δt
-  if crosses(x, squared_radii)
-    taken, proposal = land_on_crossing(sim.scheme, x, generator, sim.buffers, cache, t, Δt, proposal, squared_radii)
+  if crosses(sim.buffers.start, squared_radii)
+    taken = land_on_crossing(sim.scheme, x, generator, sim.buffers, cache, Δt, squared_radii)
   end
-  sim.state = proposal
   sim.clock.time = t + taken
   sim.clock.step += 1
   advance_epoch!(cache)
-  deposit!(cache, proposal, generator, sim.clock.time)              # the closing deposit
+  deposit!(cache, x, generator)                                    # the closing deposit
   check_deposits(cache)
-  isfinite(proposal.r_w) && isfinite(proposal.r_i) ||
-    error("the parcel state is not finite after the step to t = $(sim.clock.time) (r_w = $(proposal.r_w), r_i = $(proposal.r_i))")
+  isfinite(x.r_w) && isfinite(x.r_i) && isfinite(x.s_w) ||
+    error("the parcel state is not finite after the step to t = $(sim.clock.time) (r_w = $(x.r_w), r_i = $(x.r_i), s_w = $(x.s_w))")
   return sim
 end
 
@@ -463,8 +468,8 @@ The arguments are:
 
 # Fields
 - `t` — the recorded instants [s] (`Float64`, the clock); every other series is in the run's precision.
-- `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `LWC`, `IWC`, `ice_fraction`, `dr²_w`, `dr²_i` — the series,
-  one entry per recorded instant.
+- `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `h`, `LWC`, `IWC`, `ice_fraction`, `dr²_w`, `dr²_i` — the
+  series, one entry per recorded instant; `h` [m] is the height the parcel has risen.
 - `generator` — the run's [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator).
 - `n_w`, `n_i` — the number concentrations [m⁻³] of the droplets and of the ice, the run's.
 
@@ -491,6 +496,7 @@ struct ParcelRecord{T, G}
   mean_s_i     :: Vector{T}
   r_w          :: Vector{T}
   r_i          :: Vector{T}
+  h            :: Vector{T}
   LWC          :: Vector{T}
   IWC          :: Vector{T}
   ice_fraction :: Vector{T}
@@ -500,7 +506,7 @@ end
 
 function ParcelRecord(sim::Simulation{<:ParcelModel})
   T = typeof(sim.state.r_w)
-  return ParcelRecord(sim.generator, sim.state.n_w, sim.state.n_i, Float64[], T[], T[], T[], T[], T[], T[], T[], T[], T[])
+  return ParcelRecord(sim.generator, sim.state.n_w, sim.state.n_i, Float64[], T[], T[], T[], T[], T[], T[], T[], T[], T[], T[])
 end
 
 # The water a state holds, from the mixing ratios of its two condensed phases: the liquid and ice
@@ -515,7 +521,7 @@ function (record::ParcelRecord)(sim::Simulation{<:ParcelModel})
   water = _water(liquid_water_mixing_ratio(x.n_w, x.r_w, p), ice_water_mixing_ratio(x.n_i, x.r_i, p), p)
   push!(record.t, current_time(sim))
   push!(record.mean_s_w, mean_s_w(sim.cache)); push!(record.mean_s_i, mean_s_i(sim.cache))
-  push!(record.r_w, x.r_w); push!(record.r_i, x.r_i)
+  push!(record.r_w, x.r_w); push!(record.r_i, x.r_i); push!(record.h, x.h)
   push!(record.LWC, water.LWC); push!(record.IWC, water.IWC); push!(record.ice_fraction, water.ice_fraction)
   push!(record.dr²_w, rates.droplets); push!(record.dr²_i, rates.ice)
   return true
@@ -530,10 +536,12 @@ function (record::ParcelRecord{T})(t::Real) where {T}
   # Hermite in r², the variable the scheme steps in: nodes r², derivatives the recorded d(r²)/dt.
   hermite(r, d) = h00 * r[k]^2 + h10 * h * d[k] + h01 * r[k + 1]^2 + h11 * h * d[k + 1]
   root(y) = y > 0 ? sqrt(y) : zero(y)
-  state = ParcelState(root(hermite(record.r_w, record.dr²_w)), root(hermite(record.r_i, record.dr²_i)),
-                      record.n_w, record.n_i)
+  # The height is linear in time (dh/dt = u_vert), so its interpolant is exact.
+  height = (1 - θ) * record.h[k] + θ * record.h[k + 1]
+  state = ParcelState(zero(T), root(hermite(record.r_w, record.dr²_w)), root(hermite(record.r_i, record.dr²_i)), height,
+                      record.n_w, record.n_i, zero(T))
   p = record.generator.conditions
-  s_w = mean_s_w(state, t, p, record.generator.s_w_inv)
+  s_w = mean_water_supersaturation(record.generator, state)
   # From the interpolated radii, as the supersaturation is, rather than from the stored series: the
   # water contents follow the cubes of radii the interpolant carries in their squares.
   water = _water(liquid_water_mixing_ratio(state.n_w, state.r_w, p), ice_water_mixing_ratio(state.n_i, state.r_i, p), p)

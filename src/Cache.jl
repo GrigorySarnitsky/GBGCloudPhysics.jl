@@ -68,21 +68,21 @@ export StochasticModelCache, ParcelCache, growth_rates, fluctuation_drift, condi
 # generator; `Generator` extends them). The cache never computes either.
 """
     growth_rates(cache)
-    growth_rates(generator, state, t)
+    growth_rates(generator, state)
 
 The growth rate ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s]. `growth_rates(cache)` returns the rates
-stored at the end of the latest step; `growth_rates(generator, state, t)` computes them at the given
-state and time `t` [s]. The same quantity either way.
+stored at the end of the latest step; `growth_rates(generator, state)` computes them at the given
+parcel state. The same quantity either way.
 """
 function growth_rates end
 
 """
     growth_jacobian(cache)
-    growth_jacobian(generator, state, t)
+    growth_jacobian(generator, state)
 
-The Jacobian of the parcel model's growth, together with its explicit time derivative.
+The Jacobian of the parcel model's growth with respect to the squared radii and the height.
 `growth_jacobian(cache)` returns the value a [`ParcelCache`](@ref) stored at the end of the latest
-step; `growth_jacobian(generator, state, t)` computes it at the given state and time `t` [s].
+step; `growth_jacobian(generator, state)` computes it at the given parcel state.
 """
 function growth_jacobian end
 
@@ -355,8 +355,8 @@ and filled with the observables at the initial state when the run is built.
 Stored at the end of each step: the mean supersaturations ``\\langle s_\\text{w} \\rangle``,
 ``\\langle s_\\text{i} \\rangle``; the parcel-mean growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s]
 of the two phases — the right-hand side at the stored instant, reused as the first stage of the next
-step and as the derivative the solution interpolates with; and the Jacobian together with the
-explicit time derivative, which the linearly implicit scheme forms at its first stage. Read through
+step and as the derivative the solution interpolates with; and the Jacobian with respect to the
+squared radii and the height, which the linearly implicit scheme forms at its first stage. Read through
 `mean_s_w`, `mean_s_i`, [`growth_rates`](@ref) and [`growth_jacobian`](@ref); each returns the
 stored value or throws if it is out of date or was never stored, and nothing is recomputed on a read.
 
@@ -382,7 +382,7 @@ end
 
 function ParcelCache(state::ParcelState{T}) where {T}
   z = zero(T)
-  jacobian = (ww = z, wi = z, iw = z, ii = z, dt_w = z, dt_i = z)
+  jacobian = (ww = z, wi = z, iw = z, ii = z, h_w = z, h_i = z)
   return ParcelCache(T(NaN), T(NaN), z, z, jacobian, NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
 end
 
@@ -390,8 +390,9 @@ end
     mean_s_w(cache)
 
 The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` (dimensionless), as
-stored in the [`ParcelCache`](@ref) `cache` at the end of the latest step, where it was reconstructed
-from the mean radii of the droplets and the ice. Throws an `ErrorException` if the value is out of
+stored in the [`ParcelCache`](@ref) `cache` at the end of the latest step, where it was read off the
+state, whose mean supersaturation every step completes in closed form from the mean radii of the
+droplets and the ice and the height. Throws an `ErrorException` if the value is out of
 date (the state has advanced past it) or was never stored; nothing is recomputed on a read.
 """
 mean_s_w(cache::ParcelCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_w)
@@ -416,8 +417,8 @@ end
 """
     growth_jacobian(cache)
 
-The Jacobian of the parcel model's growth together with its explicit time derivative, as the named
-tuple `(; ww, wi, iw, ii, dt_w, dt_i)`, stored in the [`ParcelCache`](@ref) `cache` at the end of
+The Jacobian of the parcel model's growth with respect to the squared radii and the height, as the
+named tuple `(; ww, wi, iw, ii, h_w, h_i)`, stored in the [`ParcelCache`](@ref) `cache` at the end of
 the latest step for the next step's first stage. Throws if the value is stale or was never stored.
 """
 function growth_jacobian(cache::ParcelCache)

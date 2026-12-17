@@ -56,19 +56,37 @@ export ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
 # The state stores the radius; an integration scheme is free to advance whatever function of it its
 # own arithmetic prefers (`Propagator` works in r², in which diffusional growth is non-stiff).
 """
-    ParcelState(r_w, r_i, n_w, n_i)
+    ParcelState(s_w, r_w, r_i, h, n_w, n_i, u_vert)
 
-The parcel-model state: the parcel-mean droplet and ice radii ``r_\\text{w}``, ``r_\\text{i}`` [m]
-and the number concentrations ``n_\\text{w}``, ``n_\\text{i}`` [m⁻³] of the two phases. The radius
-itself is what is stored — the quantity every observable and every growth law is already written
-in. A radius reaches exactly zero when its particles evaporate completely, and stays there. The
-concentrations do not change during a run.
+The parcel-model state: the mean supersaturation over water ``s_\\text{w}``, the parcel-mean
+droplet and ice radii ``r_\\text{w}``, ``r_\\text{i}`` [m], the height ``h`` [m] the parcel has
+risen since the run's start, the number concentrations ``n_\\text{w}``, ``n_\\text{i}`` [m⁻³] of
+the two phases, and the updraft ``u_\\text{vert}`` [m/s] lifting it. A step advances the state in
+place.
+
+The radius itself is what is stored — the quantity every observable and every growth law is
+already written in. A radius reaches exactly zero when its particles evaporate completely, and
+stays there. The supersaturation is never stepped: after every step it is the closed form of the
+supersaturation budget at the new radii and height. The concentrations do not change during a run.
+`copyto!(destination, source)` copies the evolving fields of one state into another with the same
+concentrations.
 """
-struct ParcelState{T}
-  r_w :: T
-  r_i :: T
-  n_w :: T
-  n_i :: T
+mutable struct ParcelState{T}
+  s_w       :: T
+  r_w       :: T
+  r_i       :: T
+  h         :: T
+  const n_w :: T
+  const n_i :: T
+  u_vert    :: T
+end
+
+function Base.copyto!(destination::ParcelState, source::ParcelState)
+  destination.n_w == source.n_w && destination.n_i == source.n_i ||
+    throw(ArgumentError("the two parcel states hold different concentrations"))
+  destination.s_w, destination.r_w, destination.r_i = source.s_w, source.r_w, source.r_i
+  destination.h, destination.u_vert = source.h, source.u_vert
+  return destination
 end
 
 """
@@ -111,12 +129,10 @@ end
 
 # The state-typed methods of the observables, here where the structs are visible (HT's order:
 # `Observables` before `State`).
-mean_s_w(state::ParcelState, t, p, s_w_inv) =
-  mean_water_supersaturation(s_w_inv, liquid_water_mixing_ratio(state.n_w, state.r_w, p),
-                             ice_water_mixing_ratio(state.n_i, state.r_i, p), t, p)
 mean_s_w(state::StochasticModelState, t, p, s_w_inv) =
-  mean_water_supersaturation(s_w_inv, liquid_water_mixing_ratio(state.droplets.n, state.droplets.r, p),
-                             ice_water_mixing_ratio(state.ice.n, state.ice.r, p), t, p)
+  (T = typeof(s_w_inv);
+   mean_water_supersaturation(s_w_inv, liquid_water_mixing_ratio(state.droplets.n, state.droplets.r, p),
+                              ice_water_mixing_ratio(state.ice.n, state.ice.r, p), T(p.u_vert) * T(t), p))
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 # State — the DNS realization of the Mori–Zwanzig State role: `ResolvedFields` (the evolving spectral

@@ -20,7 +20,8 @@ using Statistics
 
   @testset "the monodisperse specification is unchanged" begin
     @test mono.phases.droplets.r === 5e-6
-    @test initial_state(ParcelModel(), mono) == ParcelState(5e-6, 1e-6, 20e6, 0.1e6)
+    x = initial_state(ParcelModel(), mono)
+    @test (x.s_w, x.r_w, x.r_i, x.h, x.n_w, x.n_i, x.u_vert) === (0.0, 5e-6, 1e-6, 0.0, 20e6, 0.1e6, 0.0)
     Random.seed!(7); a = Simulation(StationaryLangevin(), mono; N_w = 50, N_i = 20, dt = 0.05)
     Random.seed!(7); b = initial_state(StationaryLangevin(), mono; N_w = 50, N_i = 20)
     @test a.state.droplets.r == b.droplets.r && a.state.droplets.fluct_s_w == b.droplets.fluct_s_w   # Simulation starts from initial_state, bitwise
@@ -38,10 +39,10 @@ using Statistics
     @test_throws ArgumentError initial_state(StationaryLangevin(), mono; N_i = 3)           # no count for a single radius
     parcel = initial_state(ParcelModel(), poly)
     @test parcel.r_w ≈ cbrt(mean(radii .^ 3)) && parcel.r_i == 1e-6
-    g = ParcelGenerator(poly)
+    g = Simulation(ParcelModel(), poly).generator
     same_water = CloudSystem(reference_thermodynamic_state = reference, air = GasPhase(s_w = 0.0),
                              droplets = CondensedPhase(n = 20e6, r = cbrt(mean(radii .^ 3))), ice = CondensedPhase(n = 0.1e6, r = 1e-6))
-    @test g.s_w_inv ≈ ParcelGenerator(same_water).s_w_inv
+    @test g.s_w_inv ≈ Simulation(ParcelModel(), same_water).generator.s_w_inv
     nst = initial_state(NonstationaryLangevin(closure = ConditionalRatesLinear()), poly; N_i = 2, N_tracers = 10)
     @test length(nst.droplets.r) == 4 && length(nst.tracers.fluct_s_w) == 10
   end

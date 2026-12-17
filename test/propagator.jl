@@ -7,8 +7,8 @@ using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryF
                                  KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
 using GBGCloudPhysics.Cache: StochasticModelCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance
-using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
-using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, propose,
+using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation
+using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, ParcelBuffers, allocate_buffers, step!,
                                   StepController, error_norm, initial_step, crosses, land_on_crossing
 using Random
 using Statistics
@@ -28,6 +28,15 @@ scenario(; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ, n_w = 20e6, n_i = 0.1e6, s_
   droplets                      = CondensedPhase(n = n_w, r = 5e-6),
   ice                           = CondensedPhase(n = n_i, r = 1e-6))
 const system = scenario()
+
+# The parcel's generator as a run builds it, and a parcel state at given radii and height, its mean
+# supersaturation completed by the closed form as every step completes it.
+parcel_generator(system) = Simulation(ParcelModel(), system).generator
+function parcel_state(generator, r_w, r_i; h = 0.0, n_w = 20e6, n_i = 0.1e6, u_vert = 0.0)
+  x = ParcelState(0.0, r_w, r_i, h, n_w, n_i, u_vert)
+  x.s_w = mean_water_supersaturation(generator, x)
+  return x
+end
 const still  = scenario(σ_s_w = 0.0)
 const quiet  = scenario(turbulent = false)
 
@@ -92,9 +101,9 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, -1, 1, 0.0)
     @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1, NaN)
     @test_throws ArgumentError C(-1.0, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1, 0.0)
-    g = ParcelGenerator(system)
+    g = parcel_generator(system)
     @test g.conditions isa C && g.s_w_inv isa Float64 && !hasproperty(g, :turbulence) && !hasproperty(g, :r_w_initial)
-    @test ParcelGenerator(quiet).s_w_inv == g.s_w_inv                            # the parcel ignores the turbulence
+    @test parcel_generator(quiet).s_w_inv == g.s_w_inv                            # the parcel ignores the turbulence
     lg = LangevinGenerator(system, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4))
     @test lg.turbulence == system.phases.air.turbulence && lg.turbulence.τ_ε_s_w == τ
     @test GBGCloudPhysics.Generator.relaxation_rate(lg) == -1 / τ               # the stationary closure reads no τ_ε
@@ -249,15 +258,14 @@ struct NoSuchScheme <: AbstractIntegrator end
   # order; the Jacobian must match a finite difference of the growth; the cache must throw between
   # a step and its deposit; the controller must shorten a rejected step and grow an easy one.
   @testset "RosenbrockW34 is third order and its Jacobian is exact" begin
-    generator = ParcelGenerator(system)
+    generator = parcel_generator(system)
     function integrate(dt, t_end = 40.0)
-      x = ParcelState(5e-6, 1e-6, 20e6, 0.1e6)
-      cache = deposit!(ParcelCache(x), x, generator, 0.0)
+      x = parcel_state(generator, 5e-6, 1e-6)
+      cache = deposit!(ParcelCache(x), x, generator)
       buffers = allocate_buffers(RosenbrockW34(), x)
-      t = 0.0
       for _ in 1:round(Int, t_end / dt)
-        x, _, _ = propose(RosenbrockW34(), x, generator, buffers, cache, t, dt)
-        t += dt; advance_epoch!(cache); deposit!(cache, x, generator, t)
+        step!(RosenbrockW34(), x, generator, buffers, cache, dt)
+        advance_epoch!(cache); deposit!(cache, x, generator)
       end
       return [x.r_w, x.r_i]
     end
@@ -265,10 +273,10 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test 5.0 < sqrt(sum(abs2, u1 - u2)) / sqrt(sum(abs2, u2 - u4)) < 12.0   # third order ⇒ ≈ 8
     # The Jacobian is taken with respect to the scheme's working variable r², so the finite
     # difference is of `growth_rates` (d(r²)/dt) in r² — perturbed relatively, r² being ~1e-11 m².
-    x = ParcelState(4e-6, 3e-6, 20e6, 0.1e6); t = 7.0
+    x = parcel_state(generator, 4e-6, 3e-6; h = 7.0)
     p = generator.conditions
-    f(y_w, y_i) = GBGCloudPhysics.Generator.growth_rates(generator, ParcelState(sqrt(y_w), sqrt(y_i), x.n_w, x.n_i), t)
-    J = growth_jacobian(generator, x, t)
+    f(y_w, y_i, h = x.h) = GBGCloudPhysics.Generator.growth_rates(generator, parcel_state(generator, sqrt(y_w), sqrt(y_i); h))
+    J = growth_jacobian(generator, x)
     y_w, y_i = x.r_w^2, x.r_i^2
     h_w, h_i = 1e-6 * y_w, 1e-6 * y_i
     fd_w = (f(y_w + h_w, y_i), f(y_w - h_w, y_i))
@@ -277,7 +285,12 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test J.iw ≈ (fd_w[1].ice      - fd_w[2].ice)      / 2h_w rtol = 1e-5
     @test J.wi ≈ (fd_i[1].droplets - fd_i[2].droplets) / 2h_i rtol = 1e-5
     @test J.ii ≈ (fd_i[1].ice      - fd_i[2].ice)      / 2h_i rtol = 1e-5
-    @test J.dt_w == 0 && J.dt_i == 0                              # no updraft in this system
+    # The height column, ∂f/∂h = ∂f/∂s · A_1 g: lifting the parcel raises the supersaturation.
+    δh = 1e-3
+    fd_h = (f(y_w, y_i, x.h + δh), f(y_w, y_i, x.h - δh))
+    @test J.h_w ≈ (fd_h[1].droplets - fd_h[2].droplets) / 2δh rtol = 1e-6
+    @test J.h_i ≈ (fd_h[1].ice      - fd_h[2].ice)      / 2δh rtol = 1e-6
+    @test J.h_w > 0 && J.h_i > 0
 
     # In r² the bare law contributes nothing to the diagonal: what is left is exactly minus the
     # phase relaxation rate, −4π (ρ/ρ_0) A_2 A_3 n r — the analytic statement that the evaporation
@@ -293,47 +306,51 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "the crossing is located on the closed form, to 1e-12" begin
     free = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                        air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
-    generator = ParcelGenerator(free)
+    generator = parcel_generator(free)
     p = generator.conditions
     t_star = (2e-6)^2 / (2 * p.A_3_w * abs(generator.s_w_inv))
-    x = ParcelState(2e-6, 1e-6, 0.0, 0.0)
-    cache = deposit!(ParcelCache(x), x, generator, 0.0)
+    x = parcel_state(generator, 2e-6, 1e-6; n_w = 0.0, n_i = 0.0)
+    cache = deposit!(ParcelCache(x), x, generator)
     buffers = allocate_buffers(RosenbrockW34(), x)
     dt = 2 * t_star
-    proposal, _, y = propose(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
-    @test y.droplets < 0 && proposal.r_w == 0 && crosses(x, y)     # the raw r² carries the sign; the state landed on zero
-    @test !crosses(proposal, y)                                     # a vanished phase never re-crosses
-    taken, landed = land_on_crossing(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt, proposal, y)
+    _, y = step!(RosenbrockW34(), x, generator, buffers, cache, dt)
+    @test y.droplets < 0 && x.r_w == 0 && crosses(buffers.start, y)   # the raw r² carries the sign; the state landed on zero
+    @test !crosses(x, y)                                              # a vanished phase never re-crosses
+    taken = land_on_crossing(RosenbrockW34(), x, generator, buffers, cache, dt, y)
     @test taken ≈ t_star rtol = 1e-12
-    @test landed.r_w == 0 && landed.r_i > 0
+    @test x.r_w == 0 && x.r_i > 0 && x.h == 0                         # still air: the parcel does not rise
     @test t_star ≈ -(2e-6)^2 / growth_rates(cache).droplets rtol = 1e-14   # the closed form, on the deposited rate
   end
 
   @testset "the parcel cache and step control" begin
-    generator = ParcelGenerator(system)
-    x = ParcelState(5e-6, 1e-6, 20e6, 0.1e6)
+    generator = parcel_generator(system)
+    x = parcel_state(generator, 5e-6, 1e-6)
     cache = ParcelCache(x)
     @test_throws ErrorException growth_rates(cache)                 # allocated, not seeded
     @test_throws ErrorException growth_jacobian(cache)
-    deposit!(cache, x, generator, 0.0)                              # the run's seeding deposit
+    deposit!(cache, x, generator)                                   # the run's seeding deposit
     buffers = allocate_buffers(RosenbrockW34(), x)
-    @test buffers.predictor === nothing && buffers.noise === nothing
+    @test buffers isa ParcelBuffers && buffers.start !== x
     @test growth_rates(cache).ice > 0                              # ice grows at the start
-    dt = initial_step(generator, x, cache, 0.0; abstol = 1e-12, reltol = 1e-6)
+    dt = initial_step(generator, x, cache; abstol = 1e-12, reltol = 1e-6)
     @test 0 < dt < 1
     # In r² the Hairer estimate is now good enough to be accepted on the first attempt — under the
     # retired log-radius formulation it landed at err ≈ 33 and had to be shrunk several times.
     controller = StepController(; reltol = 1e-6, abstol = 1e-12, order = 3)
-    y0, e0, _ = propose(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
-    @test error_norm(e0, x, y0, 1e-12, 1e-6) ≤ 1
+    start = (x.s_w, x.r_w, x.r_i, x.h)
+    e0, _ = step!(RosenbrockW34(), x, generator, buffers, cache, dt)
+    @test error_norm(e0, buffers.start, x, 1e-12, 1e-6) ≤ 1
+    @test x.h == dt * x.u_vert && x.s_w == mean_water_supersaturation(generator, x)   # completed in closed form
+    copyto!(x, buffers.start)                                      # the step undone
+    @test (x.s_w, x.r_w, x.r_i, x.h) === start
 
     # The rejection path, driven from a deliberately oversized step: the controller shrinks it until
     # the embedded error passes, and the cache stays current at t₀ through every rejection.
-    y, taken, attempts = x, 10.0, 0
+    taken, attempts = 10.0, 0
     dt = 10.0
     while true
-      y, error, _ = propose(RosenbrockW34(), x, generator, buffers, cache, 0.0, dt)
-      err = error_norm(error, x, y, 1e-12, 1e-6)
+      estimate, _ = step!(RosenbrockW34(), x, generator, buffers, cache, dt)
+      err = error_norm(estimate, buffers.start, x, 1e-12, 1e-6)
       q = GBGCloudPhysics.Propagator.step_factor!(controller, err)
       @test growth_rates(cache).ice > 0                            # a rejection leaves the cache readable
       attempts += 1
@@ -342,6 +359,7 @@ struct NoSuchScheme <: AbstractIntegrator end
         @test GBGCloudPhysics.Propagator.accept_step!(controller, err, dt, q) > 0
         break
       end
+      copyto!(x, buffers.start)                                    # the rejected step undone
       dt = GBGCloudPhysics.Propagator.reject_step!(controller, dt)
       @test dt < taken; taken = dt                                 # a failed step shrinks
       attempts < 20 || error("no step accepted in 20 attempts")
@@ -350,7 +368,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     advance_epoch!(cache)
     @test_throws ErrorException growth_rates(cache)                # stale until the deposit
     @test_throws ErrorException growth_jacobian(cache)
-    deposit!(cache, y, generator, taken)
+    deposit!(cache, x, generator)
     @test check_deposits(cache) === cache
     q_easy = GBGCloudPhysics.Propagator.step_factor!(controller, 1e-3)
     @test GBGCloudPhysics.Propagator.accept_step!(controller, 1e-3, 1.0, q_easy) > 1.0   # an easy step grows

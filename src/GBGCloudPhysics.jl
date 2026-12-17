@@ -67,7 +67,7 @@ export thermodynamic_parameters,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
        deposit!, empty_closure,
        StochasticModelCache, ParcelCache, fluctuation_drift, conditional_rates, tracer_variance,
-       AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, propose, order, crosses, land_on_crossing,
+       AbstractIntegrator, IntegratorBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step,
        # the resolved flow of the DNS: the domain, the fields, their forcing, schemes and tracers
        Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
@@ -142,7 +142,7 @@ using .Generator: Conditions, ParcelGenerator, LangevinGenerator, StationaryFluc
 
 include("Propagator.jl")
 using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractIntegrator, IntegratorBuffers,
-                   allocate_buffers, step!, propose, order, crosses, land_on_crossing, StepController, error_norm, initial_step,
+                   ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing, StepController, error_norm, initial_step,
                    IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
                    AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!, DNSBuffers
 

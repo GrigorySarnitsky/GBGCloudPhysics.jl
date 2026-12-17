@@ -51,7 +51,8 @@ using ..SimulationDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShi
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState, PhaseParticles, DNSState
 using ..Observables: mean_s_w, mean_cubed_radius, vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
-                     mean_water_supersaturation, mean_ice_supersaturation, supersaturation_invariant
+                     mean_ice_supersaturation, supersaturation_invariant
+import ..Observables: mean_water_supersaturation
 import ..Cache: growth_rates, growth_jacobian
 using ..Cache: StochasticModelCache, ParcelCache, take_growth!, take_drift!, deposit_growth!, deposit_closure!, deposit_drift!,
                deposit_numbers!, deposit_jacobian!
@@ -185,35 +186,34 @@ _typed(p::Conditions, ::Type{T}) where {T} =
 #####################################################
 
 """
-    ParcelGenerator(system; precision = Float64)
+    ParcelGenerator(conditions, s_w_inv)
 
-The right-hand side of the parcel model for `system` (a
-[`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)), under the well-mixed, monodisperse
-assumptions of a parcel. Besides the coefficients and material properties of the system, it holds
-the one number the initial state fixes: the conserved combination of the mean supersaturation and
-the condensed water and ice. The turbulence the air may state is not read: in a parcel every
-particle sees the same air. The conserved combination is in the floating-point type `precision`,
-the conditions in `Float64`.
+The right-hand side of the parcel model under `conditions` (a [`Conditions`](@ref)), with the
+well-mixed, monodisperse assumptions of a parcel: every particle sees the same air. Besides the
+coefficients and material properties, it holds the one number the initial state fixes,
+`s_w_inv`, the conserved combination of the mean supersaturation and the condensed water and ice
+([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant) of the
+initial state), in the floating-point type of the run. A [`Simulation`](@ref
+GBGCloudPhysics.SimulationRun.Simulation) builds it.
 
 # Fields
-- `conditions`: the [`Conditions`](@ref) evaluated from the system.
-- `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``, evaluated at
-  the initial radii of the two phases — the radius each population gives, or
-  ``\\langle r^3 \\rangle^{1/3}`` of the radii it gives. The mean supersaturation at any later time
-  is reconstructed from it, so it is the argument of that name taken by
-  [`mean_s_w`](@ref GBGCloudPhysics.Observables.mean_s_w).
+- `conditions`: the [`Conditions`](@ref).
+- `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``; the mean
+  supersaturation at any later state is the closed form from it
+  ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 """
-struct ParcelGenerator{C, T}
+struct ParcelGenerator{C <: Conditions, T}
   conditions :: C
   s_w_inv    :: T
 end
 
-function ParcelGenerator(system::CloudSystem; precision::Type{T} = Float64) where {T <: AbstractFloat}
-  p = _conditions(system)
-  droplets, ice = system.phases.droplets, system.phases.ice
-  q_w = liquid_water_mixing_ratio(T(droplets.n), parcel_radius(droplets, T), p)
-  q_i = ice_water_mixing_ratio(T(ice.n), parcel_radius(ice, T), p)
-  return ParcelGenerator(p, supersaturation_invariant(T(system.phases.air.s_w), q_w, q_i, 0.0, p))
+# The mean supersaturation over water at a parcel state or a trial stage: the closed form of the
+# budget at the state's radii, concentrations and height, the state's own `s_w` not read. The
+# scheme completes every stage and every new state with it.
+function mean_water_supersaturation(generator::ParcelGenerator, x::ParcelState)
+  p = generator.conditions
+  return mean_water_supersaturation(generator.s_w_inv, liquid_water_mixing_ratio(x.n_w, x.r_w, p),
+                                    ice_water_mixing_ratio(x.n_i, x.r_i, p), x.h, p)
 end
 
 # The one radius the parcel model gives a population: the radius itself when every particle has it
@@ -232,20 +232,18 @@ parcel_radius(phase::CondensedPhase, ::Type{T}) where {T} =
 # statement (nothing is left to grow on), not a length.
 dr²dt(law, λ_3, A_3, s, r) = r > 0 ? λ_3 * growth_rate(law, A_3, s, r) : zero(r)
 
-# The parcel-mean supersaturations over water and ice at a state and time — the reconstruction of
-# `Observables`, made once per verb so every verb takes (state, t) and none takes the means.
-function _parcel_means(generator::ParcelGenerator, state::ParcelState, t)
-  s_w = mean_s_w(state, t, generator.conditions, generator.s_w_inv)
-  return s_w, mean_ice_supersaturation(s_w, generator.conditions.A_4)
-end
+# The parcel-mean supersaturations over water and ice of a state: its own over water, and the one
+# over ice that follows from it.
+_parcel_means(generator::ParcelGenerator, state::ParcelState) =
+  (state.s_w, mean_ice_supersaturation(state.s_w, generator.conditions.A_4))
 
 """
-    growth_rates(generator, state, t)
+    growth_rates(generator, state)
 
 The parcel-mean growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] of the droplet and ice radii held in
-`state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) at time `t` [s], for the
-[`ParcelGenerator`](@ref) `generator`. The parcel-mean supersaturations over water and ice are
-reconstructed from the state and the time, so a caller never supplies them. Each phase's rate is
+`state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), for the
+[`ParcelGenerator`](@ref) `generator`, at the state's mean supersaturation over water and the one
+over ice that follows from it. Each phase's rate is
 the growth scaling factor of its process times the constitutive
 [`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate) of its law, and is zero for a phase
 that has evaporated or sublimated completely (``r = 0``). Returns the named tuple
@@ -254,16 +252,15 @@ that has evaporated or sublimated completely (``r = 0``). Returns the named tupl
 The arguments are:
 - `generator` — the [`ParcelGenerator`](@ref).
 - `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) the growth is evaluated at.
-- `t` — the time [s], at which the mean supersaturations are reconstructed.
 
 Diffusional growth is linear in ``r^2``, which is why the rate is given in that variable: it is the
 one the schemes advance and the one the parcel solution interpolates in. The radial velocity
 ``\\mathrm{d}r/\\mathrm{d}t = (\\mathrm{d}r^2/\\mathrm{d}t)/(2r)`` is never formed, being singular
 where a particle vanishes.
 """
-function growth_rates(generator::ParcelGenerator, state::ParcelState{T}, t) where {T}
+function growth_rates(generator::ParcelGenerator, state::ParcelState{T}) where {T}
   p = _typed(generator.conditions, T)
-  s_w, s_i = _parcel_means(generator, state, t)
+  s_w, s_i = _parcel_means(generator, state)
   return (droplets = dr²dt(p.droplet_growth, p.λ_3_w, p.A_3_w, s_w, state.r_w),
           ice      = dr²dt(p.ice_growth,     p.λ_3_i, p.A_3_i, s_i, state.r_i))
 end
@@ -293,19 +290,18 @@ function _growth_partials(law, k, A_3, s, r)
 end
 
 """
-    stage_growth_rates(generator, stage, start, t)
+    stage_growth_rates(generator, stage, start)
 
 The growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] at an intermediate stage of a step — `stage`, a
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) whose radii may have been clipped to zero
-from a negative ``r^2`` that the stage proposed — at the stage's time `t` [s], for the step that
-began at `start`, for the [`ParcelGenerator`](@ref) `generator`. The parcel-mean supersaturations
-are reconstructed at the stage. Returns `(; droplets, ice)`.
+from a negative ``r^2`` that the stage proposed, and whose mean supersaturation is the closed form
+at its radii and height — for the step that began at `start`, for the [`ParcelGenerator`](@ref)
+`generator`. Returns `(; droplets, ice)`.
 
 The arguments are:
 - `generator` — the [`ParcelGenerator`](@ref).
 - `stage` — the intermediate [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState), radii clipped to zero where the stage overshot.
 - `start` — the state the step began at; a phase present there keeps its law through the stage.
-- `t` — the stage's time [s].
 
 A phase that is present at the start of the step keeps its growth law throughout the step, even
 where a stage has overshot zero: continuing ``r^2(t)`` linearly past the crossing keeps the step
@@ -313,33 +309,28 @@ free of a kink, so that complete evaporation can be located as a simple sign cha
 phase already gone at the start (``r = 0`` in `start`) stays at zero. [`growth_rates`](@ref)
 applies the same law to a state, where a vanished phase is instead held at zero.
 """
-function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState{T}, start::ParcelState, t) where {T}
+function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState{T}, start::ParcelState) where {T}
   p = _typed(generator.conditions, T)
-  s_w, s_i = _parcel_means(generator, stage, t)
+  s_w, s_i = _parcel_means(generator, stage)
   continued(law, k, A_3, s, r, alive) = alive ? k * growth_rate(law, A_3, s, r) : zero(r)
   return (droplets = continued(p.droplet_growth, p.λ_3_w, p.A_3_w, s_w, stage.r_w, start.r_w > 0),
           ice      = continued(p.ice_growth,     p.λ_3_i, p.A_3_i, s_i, stage.r_i, start.r_i > 0))
 end
 
 """
-    growth_jacobian(generator, state, t)
+    growth_jacobian(generator, state)
 
 The Jacobian of the parcel's growth ([`growth_rates`](@ref)) with respect to
-``(r_\\text{w}^2, r_\\text{i}^2)``, and its explicit time derivative, at `state` (a
-[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) and time `t` [s], for the
-[`ParcelGenerator`](@ref) `generator` — the derivatives a linearly-implicit scheme needs. The
-parcel-mean supersaturations are reconstructed from the state and the time.
-Returns the named tuple `(; ww, wi, iw, ii, dt_w, dt_i)`: the four entries
-``\\partial f_\\phi / \\partial r_\\psi^2`` and the two ``\\partial f_\\phi / \\partial t``.
+``(r_\\text{w}^2, r_\\text{i}^2)`` and the height ``h``, at `state` (a
+[`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), for the [`ParcelGenerator`](@ref)
+`generator` — the derivatives a linearly-implicit scheme needs. Returns the named tuple
+`(; ww, wi, iw, ii, h_w, h_i)`: the four entries ``\\partial f_\\phi / \\partial r_\\psi^2`` and
+the two ``\\partial f_\\phi / \\partial h``, which a scheme multiplies by the updraft
+``u_\\text{vert}`` for the explicit time derivative.
 
-The arguments are:
-- `generator` — the [`ParcelGenerator`](@ref).
-- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState).
-- `t` — the time [s].
-
-The coupling runs through the reconstructed supersaturation: with
+The coupling runs through the closed-form supersaturation: with
 ``f_\\phi = k_\\phi\\, g_\\phi(s_\\phi, r_\\phi)`` and ``\\langle s_\\text{w} \\rangle`` a function of
-both cubed radii and of ``t`` (the updraft forcing),
+both cubed radii and of ``h`` (``\\partial \\langle s_\\text{w} \\rangle / \\partial h = A_1 g``),
 
 ```math
 \\frac{\\partial f_\\phi}{\\partial r_\\psi^2}
@@ -361,17 +352,17 @@ of order ``10^{-2}\\,\\text{s}^{-1}`` and *decreasing* as a droplet shrinks — 
 stiffness of its own; the linearly-implicit treatment is kept for the genuine stiffness the Kelvin
 term brings near activation.
 """
-function growth_jacobian(generator::ParcelGenerator, state::ParcelState{T}, t) where {T}
+function growth_jacobian(generator::ParcelGenerator, state::ParcelState{T}) where {T}
   p = _typed(generator.conditions, T)
-  s_w, s_i = _parcel_means(generator, state, t)
+  s_w, s_i = _parcel_means(generator, state)
   ∂s_w, ∂r²_w = _growth_partials(p.droplet_growth, p.λ_3_w, p.A_3_w, s_w, state.r_w)
   ∂s_i, ∂r²_i = _growth_partials(p.ice_growth,     p.λ_3_i, p.A_3_i, s_i, state.r_i)
   σ_w = -2 * (p.λ_2_w * p.A_2_w) * p.ρ_w / p.ρ_0 * state.n_w * state.r_w * π      # ∂⟨s_w⟩/∂r_w²  (π last: `2π` alone would be Float64)
   σ_i = -2 * (p.λ_2_i * p.A_2_i) * p.ρ_i / p.ρ_0 * state.n_i * state.r_i * π      # ∂⟨s_w⟩/∂r_i²
-  forcing = p.A_1 * p.g * p.u_vert                                 # ∂⟨s_w⟩/∂t
+  forcing = p.A_1 * p.g                                            # ∂⟨s_w⟩/∂h
   return (ww = ∂s_w * σ_w + ∂r²_w,         wi = ∂s_w * σ_i,
           iw = ∂s_i * p.A_4 * σ_w,         ii = ∂s_i * p.A_4 * σ_i + ∂r²_i,
-          dt_w = ∂s_w * forcing,           dt_i = ∂s_i * p.A_4 * forcing)
+          h_w = ∂s_w * forcing,            h_i = ∂s_i * p.A_4 * forcing)
 end
 
 
@@ -590,7 +581,8 @@ function rhs!(d::StochasticModelState, generator::LangevinGenerator, x::Stochast
   r_w_cubed, r_i_cubed = mean_cubed_radius(x.droplets.r), mean_cubed_radius(x.ice.r)
   q_w = liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
   q_i = ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
-  s_w = mean_water_supersaturation(generator.s_w_inv, q_w, q_i, t, p)
+  T = typeof(generator.s_w_inv)
+  s_w = mean_water_supersaturation(generator.s_w_inv, q_w, q_i, T(p.u_vert) * T(t), p)   # h = u_vert t, until the state holds h
   s_i = mean_ice_supersaturation(s_w, p.A_4)
   growth_rhs!(d, generator, x, s_w, s_i)
   closure = estimate_closure(generator, x, s_w, s_i)
@@ -654,18 +646,20 @@ end
 
 """
     deposit!(cache, state, generator, t)
+    deposit!(cache, state, generator)
 
-Store in `cache` the observables of the `state` a step has just produced: the mean cubed radii and
-the mean supersaturations at time `t`, the per-particle growth rates, and — under a nonstationary
-closure — the variance of the tracer fluctuations, the closure estimate and the per-particle drift.
-The values are recorded as belonging to the current iteration, so that they can afterwards be read
-through the accessors of the cache.
+Store in `cache` the observables of the `state` a step has just produced. On a Langevin model:
+the mean cubed radii and the mean supersaturations at time `t`, the per-particle growth rates, and
+— under a nonstationary closure — the variance of the tracer fluctuations, the closure estimate
+and the per-particle drift. On the parcel model, which takes no time: the mean supersaturations,
+the growth rates and their Jacobian at the state. The values are recorded as belonging to the
+current iteration, so that they can afterwards be read through the accessors of the cache.
 
 The arguments are:
 - `cache` — the [`StochasticModelCache`](@ref GBGCloudPhysics.Cache.StochasticModelCache) or [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache) written into.
 - `state` — the state just produced.
 - `generator` — the generator of the model being advanced.
-- `t` — the time [s] the state stands at.
+- `t` — the time [s] the state stands at (Langevin models).
 
 A `Simulation` stores the observables of the initial state when it is built and calls this after
 every step. In a loop you write yourself, call it after each `step!`.
@@ -695,10 +689,10 @@ function deposit!(cache::StochasticModelCache, state::StochasticModelState, gene
   return cache
 end
 
-function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGenerator, t)
-  deposit_numbers!(cache, _parcel_means(generator, state, t)...)
-  deposit_growth!(cache, growth_rates(generator, state, t))
-  deposit_jacobian!(cache, growth_jacobian(generator, state, t))
+function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGenerator)
+  deposit_numbers!(cache, _parcel_means(generator, state)...)
+  deposit_growth!(cache, growth_rates(generator, state))
+  deposit_jacobian!(cache, growth_jacobian(generator, state))
   return cache
 end
 

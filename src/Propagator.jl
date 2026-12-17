@@ -1,9 +1,9 @@
 """
     Propagator
 
-The interchangeable time-stepping schemes. A Langevin scheme advances a particle ensemble in place
-through [`step!`](@ref); the parcel scheme returns a new state through [`propose`](@ref), the
-parcel's two-number state being immutable.
+The interchangeable time-stepping schemes. Every scheme advances its state in place through
+[`step!`](@ref): a Langevin scheme a particle ensemble, the parcel scheme the parcel state, keeping
+the start so that a step its error estimate rejects can be undone.
 
 Every scheme advances the growth in ``r^2``, the variable diffusional growth is linear in: the
 uncorrected law's rate ``2 A_3 s`` does not depend on the radius at all, and complete evaporation is
@@ -25,9 +25,9 @@ activation once a curvature correction is composed in.
   evaluation per step; the comparison scheme).
 - [`RosenbrockW34`](@ref) — the parcel scheme: the Rosenbrock-W method ROS34PW1a of Rang &
   Angermann, order 3 with an embedded order-2 error estimate.
-- [`IntegratorBuffers`](@ref), [`allocate_buffers`](@ref) — the preallocated workspace a step writes
-  into.
-- [`step!`](@ref), [`propose`](@ref) — advance the state one timestep; [`order`](@ref) — the order a
+- [`IntegratorBuffers`](@ref), [`ParcelBuffers`](@ref), [`allocate_buffers`](@ref) — the
+  preallocated workspace a step writes into.
+- [`step!`](@ref) — advance the state one timestep; [`order`](@ref) — the order a
   scheme declares for its step control.
 - [`crosses`](@ref), [`land_on_crossing`](@ref) — did a parcel step carry a phase through complete
   evaporation, and the step length that lands exactly on it.
@@ -56,7 +56,7 @@ using GBGPeriodicFields
 
 using ..SimulationDomain: Domain, _retained_nyquist_fraction,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
-using ..Observables: max_speed, vorticity_physical!
+using ..Observables: max_speed, vorticity_physical!, mean_water_supersaturation
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
                ResolvedFields, PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
 import ..State: trail_capacity
@@ -76,7 +76,7 @@ using ..Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian,
                advance_particles_epoch!, _any_trail
 
 export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
-       IntegratorBuffers, allocate_buffers, step!, propose, order, crosses, land_on_crossing,
+       IntegratorBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step,
        IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl, deposit!,
        AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!,
@@ -89,8 +89,8 @@ export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
 Supertype of the time-stepping schemes. A Langevin scheme implements
 [`step!`](@ref)`(scheme, state, generator, buffers, cache, t, dt; rng)`, advancing the ensemble
 `state` by one timestep in place; a parcel scheme implements
-[`propose`](@ref)`(scheme, state, generator, buffers, cache, t, dt)`, returning the advanced state
-and its error estimate. Every scheme implements [`allocate_buffers`](@ref)`(scheme, state)`,
+[`step!`](@ref)`(scheme, state, generator, buffers, cache, dt)`, advancing the parcel state in
+place and returning its error estimate. Every scheme implements [`allocate_buffers`](@ref)`(scheme, state)`,
 building exactly the workspace arrays it writes into.
 """
 abstract type AbstractIntegrator end
@@ -191,7 +191,7 @@ Allocate the workspace `scheme` (an [`AbstractIntegrator`](@ref)) needs for `sta
 builds **exactly** the arrays it writes into, and the two Langevin schemes need different ones:
 handing the workspace of [`ExponentialHeun`](@ref) to [`ExponentialEuler`](@ref), or the other way
 round, makes [`step!`](@ref) throw an `ArgumentError`. The parcel scheme [`RosenbrockW34`](@ref)
-writes into no arrays at all, so its workspace is empty and [`propose`](@ref) never reads it. Asking
+writes into no arrays at all: its workspace is the [`ParcelBuffers`](@ref), three parcel states. Asking
 for the workspace of a scheme that has no method here is an error.
 """
 function allocate_buffers end
@@ -351,13 +351,14 @@ The Rosenbrock-W method ROS34PW1a of Rang & Angermann (2005,
 *BIT Numer. Math.* **45**, 761–787) — four stages, order 3, with an embedded order-2 estimate for
 step control — the scheme of the parcel model. It is linearly implicit: with ``\\boldsymbol{f}`` the
 growth ([`growth_rates`](@ref GBGCloudPhysics.Cache.growth_rates)), ``\\boldsymbol{J}`` its
-Jacobian and ``\\partial_t \\boldsymbol{f}`` its explicit time derivative at the start of the step
-(both from [`growth_jacobian`](@ref GBGCloudPhysics.Cache.growth_jacobian), stored in the cache
-there), each stage ``i = 1, \\dots, 4`` solves the ``2\\times2`` system
+Jacobian at the start of the step and ``\\partial_t \\boldsymbol{f} = u_\\text{vert}\\, \\partial_h \\boldsymbol{f}``
+its explicit time derivative, through the height ``h`` the updraft lifts the parcel by (both from
+[`growth_jacobian`](@ref GBGCloudPhysics.Cache.growth_jacobian), stored in the cache there), each
+stage ``i = 1, \\dots, 4`` solves the ``2\\times2`` system
 
 ```math
 \\Bigl(\\frac{\\boldsymbol{I}}{\\gamma\\Delta t} - \\boldsymbol{J}\\Bigr) \\boldsymbol{k}_i
-  = \\boldsymbol{f}\\Bigl(t_n + c_i \\Delta t,\\; \\boldsymbol{u}_n + \\sum_{j<i} a_{ij} \\boldsymbol{k}_j\\Bigr)
+  = \\boldsymbol{f}\\Bigl(h_n + c_i u_\\text{vert} \\Delta t,\\; \\boldsymbol{u}_n + \\sum_{j<i} a_{ij} \\boldsymbol{k}_j\\Bigr)
   + d_i \\Delta t\\, \\partial_t \\boldsymbol{f}
   + \\sum_{j<i} \\frac{c_{ij}}{\\Delta t} \\boldsymbol{k}_j ,
 ```
@@ -390,7 +391,27 @@ scheme's exponents.
 function order end
 order(::RosenbrockW34) = 3
 
-allocate_buffers(::RosenbrockW34, ::ParcelState) = IntegratorBuffers(nothing, nothing, nothing)
+"""
+    ParcelBuffers
+
+The workspace of the parcel scheme [`RosenbrockW34`](@ref), built by
+[`allocate_buffers`](@ref)`(scheme, state)`: three parcel states of the run's concentrations, so
+that a step builds no state of its own.
+
+# Fields
+- `start` — the state the latest step began at, which [`step!`](@ref) keeps: a rejected step is
+  undone by `copyto!(state, buffers.start)`.
+- `stage` — the state of the step's intermediate stages.
+- `landed` — the trial a search for complete evaporation ([`land_on_crossing`](@ref)) commits.
+"""
+struct ParcelBuffers{S <: ParcelState}
+  start  :: S
+  stage  :: S
+  landed :: S
+end
+
+_copy(x::ParcelState) = ParcelState(x.s_w, x.r_w, x.r_i, x.h, x.n_w, x.n_i, x.u_vert)
+allocate_buffers(::RosenbrockW34, x::ParcelState) = ParcelBuffers(_copy(x), _copy(x), _copy(x))
 
 # The ROS34PW1a tableau in the Rodas form OrdinaryDiffEq.jl uses (A, C, γ, c, d, b, b̃).
 const _ROS34PW1a_γ = 0.435866521508459
@@ -412,56 +433,63 @@ _tableau(::Type{T}) where {T} = (γ = T(_ROS34PW1a_γ), A = map(r -> map(T, r), 
 # The 2×2 solve of (I/(γΔt) − J) k = b with the inverse's entries formed once per step.
 _solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m11 * b_i - m21 * b_w) / det)
 
-# The growth d(r²)/dt at a stage state given as squared radii (y_w, y_i) at time t, for the step
-# that started at x. A stage may propose a negative y — a droplet the stage would evaporate past
-# nothing — which is read as a radius of zero for the reconstruction, while the growth keeps the
-# law through it (`stage_growth_rates`): the linear continuation of r²(t) that lets the crossing be
-# located as an event with no kink in the step. A controller that saw a kink here would reject and
-# shorten its way to zero geometrically instead of landing on it — measured as 42 steps below 10 nm.
-function _stage_growth(generator::ParcelGenerator, y_w, y_i, t, x::ParcelState)
-  u = ParcelState(y_w > 0 ? sqrt(y_w) : zero(y_w), y_i > 0 ? sqrt(y_i) : zero(y_i), x.n_w, x.n_i)
-  return stage_growth_rates(generator, u, x, t)
+# The growth d(r²)/dt at a stage state given as squared radii (y_w, y_i) at height h, for the step
+# that started at x, in the stage register. A stage may propose a negative y — a droplet the stage
+# would evaporate past nothing — which is read as a radius of zero for the closed form, while the
+# growth keeps the law through it (`stage_growth_rates`): the linear continuation of r²(t) that
+# lets the crossing be located as an event with no kink in the step. A controller that saw a kink
+# here would reject and shorten its way to zero geometrically instead of landing on it — measured
+# as 42 steps below 10 nm.
+function _stage_growth(generator::ParcelGenerator, stage::ParcelState, y_w, y_i, h, x::ParcelState)
+  stage.r_w = y_w > 0 ? sqrt(y_w) : zero(y_w)
+  stage.r_i = y_i > 0 ? sqrt(y_i) : zero(y_i)
+  stage.h = h
+  stage.s_w = mean_water_supersaturation(generator, stage)
+  return stage_growth_rates(generator, stage, x)
 end
 
 # The stages are written out (no loop over a stage register): the step is two scalars per stage,
 # and a loop that rebinds a tuple of stages inside generator expressions would box it and cost
 # an allocation per stage — measured as a 12× slowdown of the parcel run before this was unrolled.
 """
-    propose(scheme, state, generator, buffers, cache, t, dt)
-        -> (state, error, squared_radii)
+    step!(scheme, state, generator, buffers, cache, dt) -> (error, squared_radii)
 
-Advance the parcel `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) from time
-`t` by one timestep `dt` [s] under the concrete `scheme` (see [`RosenbrockW34`](@ref)), and return
-`(state, error, squared_radii)`: the advanced state; the scheme's embedded error estimate — a tuple
-of the two components, in the state's own units of metres, for [`error_norm`](@ref) to weigh; and
-the named tuple `(; droplets, ice)` of the scheme's working variable ``r^2`` at the end of the step
-**before** landing, negative where the step carried a phase past complete evaporation — the sign
+Advance the parcel `state` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) in place by
+one timestep `dt` [s] under the concrete `scheme` (see [`RosenbrockW34`](@ref)), and return
+`(error, squared_radii)`: the scheme's embedded error estimate — a tuple of the two components, in
+the state's own units of metres, for [`error_norm`](@ref) to weigh — and the named tuple
+`(; droplets, ice)` of the scheme's working variable ``r^2`` at the end of the step **before**
+landing, negative where the step carried a phase past complete evaporation — the sign
 [`crosses`](@ref) and [`land_on_crossing`](@ref) locate the event by.
 
 The arguments are:
 - `scheme` — the scheme to step with, [`RosenbrockW34`](@ref).
-- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) at ``t``.
+- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState), advanced in place.
 - `generator` — the [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator): the
   equations of motion and their conditions.
-- `buffers` — the scheme's [`IntegratorBuffers`](@ref).
-- `cache` — the run's [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache), current at ``t``.
-- `t`, `dt` — the current time and the trial step [s].
+- `buffers` — the scheme's [`ParcelBuffers`](@ref).
+- `cache` — the run's [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache), current at the state.
+- `dt` — the trial step [s].
 
-The first stage reads the growth rates and the Jacobian `cache` holds at ``t``; the later stages
-reconstruct the mean supersaturations at their own state and time and evaluate the growth law there.
-
-The parcel state is immutable, so this is a pure step: nothing is mutated, and you adopt the
-returned state. On acceptance, store the observables at that state yourself with
-[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!); a rejected step leaves `cache` current at
-``t_n``, which is where the next trial needs it.
+The first stage reads the growth rates and the Jacobian `cache` holds at the state; the later
+stages evaluate the growth law at their own radii and height ``h_n + c_i u_\\text{vert} \\Delta t``,
+each with the mean supersaturation in closed form there. The new state's height is
+``h_n + u_\\text{vert} \\Delta t`` and its mean supersaturation the closed form at its radii and
+height. The start is kept in `buffers.start`: a rejected step is undone by
+`copyto!(state, buffers.start)`. On acceptance, store the observables at the new state with
+[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!); a rejected step leaves `cache` current at the
+start, which is where the next trial needs it.
 """
-function propose(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, ::IntegratorBuffers,
-              cache::ParcelCache, t, dt) where {T}
+function step!(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, buffers::ParcelBuffers,
+               cache::ParcelCache, dt) where {T}
+  start = copyto!(buffers.start, x)
+  stage = buffers.stage
   Δt = T(dt)
   # The scheme's working variable is r², in which the growth law is linear and non-stiff; the state
   # is the radius, so the step squares on entry and takes the root on exit. The deposited rate is
   # d(r²)/dt, the law itself.
   y_w, y_i = x.r_w * x.r_w, x.r_i * x.r_i
+  h, u = x.h, x.u_vert
   f1 = growth_rates(cache)
   J = growth_jacobian(cache)
   tableau = _tableau(T)
@@ -469,11 +497,11 @@ function propose(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator,
   m11, m12, m21, m22 = invγΔt - J.ww, -J.wi, -J.iw, invγΔt - J.ii
   det = m11 * m22 - m12 * m21
   A, C, c, d = tableau.A, tableau.C, tableau.c, tableau.d
-  dT_w, dT_i = Δt * J.dt_w, Δt * J.dt_i
+  dT_w, dT_i = Δt * (u * J.h_w), Δt * (u * J.h_i)      # the explicit time derivative: u_vert times the h column
   # stage 1 — at the deposited start-of-step growth
   k1_w, k1_i = _solve2(m11, m12, m21, m22, det, f1.droplets + d[1] * dT_w, f1.ice + d[1] * dT_i)
   # stage 2
-  f2 = _stage_growth(generator, y_w + A[2][1] * k1_w, y_i + A[2][1] * k1_i, t + c[2] * Δt, x)
+  f2 = _stage_growth(generator, stage, y_w + A[2][1] * k1_w, y_i + A[2][1] * k1_i, h + c[2] * u * Δt, start)
   k2_w, k2_i = _solve2(m11, m12, m21, m22, det,
                        f2.droplets + d[2] * dT_w + C[2][1] / Δt * k1_w,
                        f2.ice      + d[2] * dT_i + C[2][1] / Δt * k1_i)
@@ -482,8 +510,8 @@ function propose(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator,
                        f1.droplets + d[3] * dT_w + (C[3][1] * k1_w + C[3][2] * k2_w) / Δt,
                        f1.ice      + d[3] * dT_i + (C[3][1] * k1_i + C[3][2] * k2_i) / Δt)
   # stage 4
-  f4 = _stage_growth(generator, y_w + A[4][1] * k1_w + A[4][2] * k2_w + A[4][3] * k3_w,
-                                y_i + A[4][1] * k1_i + A[4][2] * k2_i + A[4][3] * k3_i, t + c[4] * Δt, x)
+  f4 = _stage_growth(generator, stage, y_w + A[4][1] * k1_w + A[4][2] * k2_w + A[4][3] * k3_w,
+                                       y_i + A[4][1] * k1_i + A[4][2] * k2_i + A[4][3] * k3_i, h + c[4] * u * Δt, start)
   k4_w, k4_i = _solve2(m11, m12, m21, m22, det,
                        f4.droplets + d[4] * dT_w + (C[4][1] * k1_w + C[4][2] * k2_w + C[4][3] * k3_w) / Δt,
                        f4.ice      + d[4] * dT_i + (C[4][1] * k1_i + C[4][2] * k2_i + C[4][3] * k3_i) / Δt)
@@ -492,12 +520,16 @@ function propose(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator,
   u_i = y_i + b[1] * k1_i + b[2] * k2_i + b[3] * k3_i + b[4] * k4_i
   e_w = b̃[1] * k1_w + b̃[2] * k2_w                            # b̃₃ = b̃₄ = 0
   e_i = b̃[1] * k1_i + b̃[2] * k2_i
-  # Out of the working variable: the state's radii, landing on zero rather than past it, and the
-  # embedded error carried back with them at the start-of-step radius, e_r = e_{r²} / (2 r), so the
-  # controller weighs it in the units the tolerances are stated in. A phase already at zero has no
-  # error to carry: its rate is identically zero.
-  return (ParcelState(u_w > 0 ? sqrt(u_w) : zero(u_w), u_i > 0 ? sqrt(u_i) : zero(u_i), x.n_w, x.n_i),
-          (x.r_w > 0 ? e_w / (2 * x.r_w) : zero(e_w), x.r_i > 0 ? e_i / (2 * x.r_i) : zero(e_i)),
+  # Out of the working variable: the state's radii, landing on zero rather than past it, its
+  # height, exact for dh/dt = u_vert, and its mean supersaturation in closed form; the embedded
+  # error carried back at the start-of-step radius, e_r = e_{r²} / (2 r), so the controller weighs
+  # it in the units the tolerances are stated in. A phase already at zero has no error to carry:
+  # its rate is identically zero.
+  x.r_w = u_w > 0 ? sqrt(u_w) : zero(u_w)
+  x.r_i = u_i > 0 ? sqrt(u_i) : zero(u_i)
+  x.h = h + u * Δt
+  x.s_w = mean_water_supersaturation(generator, x)
+  return ((start.r_w > 0 ? e_w / (2 * start.r_w) : zero(e_w), start.r_i > 0 ? e_i / (2 * start.r_i) : zero(e_i)),
           (droplets = u_w, ice = u_i))
 end
 
@@ -510,28 +542,28 @@ end
     crosses(start, squared_radii)
 
 Did a parcel step from `start` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) carry a
-phase through complete evaporation? `squared_radii` is the working-variable tuple [`propose`](@ref)
-returns; a phase crosses when it was present at the start (``r > 0``) and its ``r^2`` came out at or
+phase through complete evaporation? `squared_radii` is the working-variable tuple
+[`step!`](@ref) returns; a phase crosses when it was present at the start (``r > 0``) and its ``r^2`` came out at or
 below zero. A phase already at zero never re-crosses.
 """
 crosses(start::ParcelState, squared_radii) =
   (start.r_w > 0 && squared_radii.droplets ≤ 0) || (start.r_i > 0 && squared_radii.ice ≤ 0)
 
 """
-    land_on_crossing(scheme, state, generator, buffers, cache, t, dt,
-                     proposal, squared_radii)
+    land_on_crossing(scheme, state, generator, buffers, cache, dt, squared_radii)
 
-Locate the complete evaporation a step of length `dt` from `state` at time `t` crossed (`proposal`
-and `squared_radii` being what [`propose`](@ref) returned for it), and return `(taken, landed)`: the
-step length at which the first phase to vanish reaches ``r^2 = 0`` and the state of that step —
-the phase exactly at zero, the run then continuing with it there. Every trial is one
-[`propose`](@ref) of the scheme from the same start, so the values `cache` holds there stay valid
+Locate the complete evaporation a step of length `dt` crossed, `state` being what [`step!`](@ref)
+left from `buffers.start` and `squared_radii` what it returned, and return the step length
+at which the first phase to vanish reaches ``r^2 = 0``. `state` is left at the state of that step
+— the phase exactly at zero, the run then continuing with it there. Every trial is one
+[`step!`](@ref) of the scheme from the same start, so the values `cache` holds there stay valid
 throughout.
 
 The arguments are:
-- `scheme`, `state`, `generator`, `buffers`, `cache`, `t` — as for [`propose`](@ref).
+- `scheme`, `generator`, `buffers`, `cache` — as for [`step!`](@ref).
+- `state` — the state the step that crossed left, set to the landed state on return.
 - `dt` — the step [s] that crossed.
-- `proposal`, `squared_radii` — what [`propose`](@ref) returned for it: the landed state and the raw ``r^2``.
+- `squared_radii` — the raw ``r^2`` that step returned.
 
 The root of ``r^2(\\tau)`` in the step length ``\\tau`` is found by the Illinois iteration — a
 bracketed secant, the bracket being ``(0, r_n^2)`` and ``(\\Delta t, r^2(\\Delta t) \\le 0)`` — to a
@@ -545,23 +577,27 @@ uncorrected law at constant supersaturation,
 exact there because ``r^2`` is linear in ``t`` and the scheme integrates a constant right-hand side
 exactly; with the supersaturation varying over the step the iteration adds one or two evaluations.
 """
-function land_on_crossing(scheme, x::ParcelState, generator, buffers, cache, t, dt, proposal::ParcelState, squared_radii)
-  y0 = (droplets = x.r_w * x.r_w, ice = x.r_i * x.r_i)
+function land_on_crossing(scheme, x::ParcelState, generator, buffers::ParcelBuffers, cache, dt, squared_radii)
+  start, landed = buffers.start, buffers.landed
+  copyto!(landed, x)                                   # the full step, the first trial past zero
+  y0 = (droplets = start.r_w * start.r_w, ice = start.r_i * start.r_i)
   chord(a, b) = dt * a / (a - b)                       # where the line from (0, a) to (dt, b) reaches zero
-  τ_w = x.r_w > 0 && squared_radii.droplets ≤ 0 ? chord(y0.droplets, squared_radii.droplets) : typeof(dt)(Inf)
-  τ_i = x.r_i > 0 && squared_radii.ice      ≤ 0 ? chord(y0.ice,      squared_radii.ice)      : typeof(dt)(Inf)
+  τ_w = start.r_w > 0 && squared_radii.droplets ≤ 0 ? chord(y0.droplets, squared_radii.droplets) : typeof(dt)(Inf)
+  τ_i = start.r_i > 0 && squared_radii.ice      ≤ 0 ? chord(y0.ice,      squared_radii.ice)      : typeof(dt)(Inf)
   droplets = τ_w ≤ τ_i                                 # the phase that vanishes first
   pick(y) = droplets ? y.droplets : y.ice
   lo, f_lo = zero(dt), pick(y0)                        # r² > 0 at τ = 0
-  hi, f_hi, landed = dt, pick(squared_radii), proposal # r² ≤ 0 at τ = dt
+  hi, f_hi = dt, pick(squared_radii)                   # r² ≤ 0 at τ = dt
   side = 0
   for _ in 1:64
     hi - lo ≤ 1e-12 * dt && break
     τ = (f_hi * lo - f_lo * hi) / (f_hi - f_lo)         # the chord's zero (regula falsi)
-    s, _, y = propose(scheme, x, generator, buffers, cache, t, τ)
+    copyto!(x, start)
+    _, y = step!(scheme, x, generator, buffers, cache, τ)
     f = pick(y)
     if f ≤ 0
-      hi, f_hi, landed = τ, f, s
+      hi, f_hi = τ, f
+      copyto!(landed, x)
       side == -1 && (f_lo /= 2); side = -1               # Illinois: the same side twice halves the other
       f == 0 && break
     else
@@ -569,7 +605,8 @@ function land_on_crossing(scheme, x::ParcelState, generator, buffers, cache, t, 
       side == 1 && (f_hi /= 2); side = 1
     end
   end
-  return hi, landed
+  copyto!(x, landed)
+  return hi
 end
 
 
@@ -584,7 +621,7 @@ end
 """
     error_norm(error, state, state_new, abstol, reltol)
 
-The tolerance-weighted norm of a scheme's embedded `error` estimate (the tuple [`propose`](@ref)
+The tolerance-weighted norm of a scheme's embedded `error` estimate (the tuple [`step!`](@ref)
 returns) between the parcel states `state` and `state_new`,
 
 ```math
@@ -594,7 +631,7 @@ returns) between the parcel states `state` and `state_new`,
 the Hairer–Nørsett–Wanner norm over the two radii [m]: a step is accepted when it is at most 1.
 
 The arguments are:
-- `error` — the embedded error estimate [`propose`](@ref) returned, in metres.
+- `error` — the embedded error estimate [`step!`](@ref) returned, in metres.
 - `state`, `state_new` — the states at the step's start and end, whose radii scale the relative tolerance.
 - `abstol`, `reltol` — the tolerances: absolute [m] and relative.
 
@@ -680,7 +717,7 @@ restart!(c::StepController) = (c.qold = c.qoldinit; c.q11 = one(c.q11); c)
 reject_step!(c::StepController, dt) = dt / min(inv(c.qmin), c.q11 / c.gamma)
 
 """
-    initial_step(generator, state, cache, t; abstol, reltol, order = 3, dt_max = Inf)
+    initial_step(generator, state, cache; abstol, reltol, order = 3, dt_max = Inf)
 
 The first step of a parcel run, by the estimate of Hairer, Nørsett & Wanner (1993, *Solving Ordinary
 Differential Equations I*, §II.4): a trial step ``\\Delta t_0 = 0.01\\, d_0 / d_1`` from the
@@ -691,12 +728,11 @@ for a scheme of order ``p``. The growth rate at `state` is taken from `cache` (a
 evaluates the growth law once more.
 
 The arguments are:
-- `generator`, `state`, `cache` — the parcel's generator, its state, and the cache current at `t`.
-- `t` — the time [s] the run starts from.
+- `generator`, `state`, `cache` — the parcel's generator, its state, and the cache current there.
 - `abstol`, `reltol` — the tolerances of the step control.
 - `order` — the scheme's order, [`order`](@ref).
 - `dt_max` — a cap on the estimate [s]."""
-function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::ParcelCache, t;
+function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::ParcelCache;
                       abstol, reltol, order::Integer = 3, dt_max = Inf) where {T}
   # The deposited rate is d(r²)/dt; the estimate is formed on the state's own derivative dr/dt =
   # (d(r²)/dt)/(2r), zero for a phase that has vanished, and the Euler probe is taken in r².
@@ -712,8 +748,10 @@ function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::Parc
   dt0 = (d0 < 1e-5 || d1 < 1e-5) ? small : T(d0 / d1 / 100)
   dt0 = min(dt0, T(dt_max))
   root(y) = y > 0 ? sqrt(y) : zero(y)
-  u1 = ParcelState(root(x.r_w^2 + dt0 * g0.droplets), root(x.r_i^2 + dt0 * g0.ice), x.n_w, x.n_i)
-  g1 = growth_rates(generator, u1, t + dt0)
+  u1 = ParcelState(zero(T), root(x.r_w^2 + dt0 * g0.droplets), root(x.r_i^2 + dt0 * g0.ice), x.h + dt0 * x.u_vert,
+                   x.n_w, x.n_i, x.u_vert)
+  u1.s_w = mean_water_supersaturation(generator, u1)
+  g1 = growth_rates(generator, u1)
   f1 = (droplets = radial(g1.droplets, u1.r_w), ice = radial(g1.ice, u1.r_i))
   d2 = rms((f1.droplets - f0.droplets) / sk_w, (f1.ice - f0.ice) / sk_i) / dt0
   dt1 = max(d1, d2) ≤ 1e-15 ? max(small, dt0 * T(1 // 10^3)) : T((1 // 100 / max(d1, d2))^(1 / (order + 1)))
