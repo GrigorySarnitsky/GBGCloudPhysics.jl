@@ -63,7 +63,7 @@ using ..Observables: max_speed, vorticity_physical!, mean_water_supersaturation
 using ..State: ParcelState, PhaseSample, LangevinState,
                ResolvedFields, PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
 import ..State: trail_capacity
-using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition,
+using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition, noise_correction,
                    ResolvedGenerator, prepare!, finalize!, velocity_rhs!, scalar_rhs!,
                    velocity_integrating_factor, scalar_integrating_factor,
                    DNSGenerator, _growth_and_condensation!, _add_condensation_sink!
@@ -117,14 +117,17 @@ sink on its fluctuation (zero in the stationary model), one step of a particle's
 (r^{*})^2 &= r_n^2 + \\Delta t F_n, &
 s^{*} &= \\alpha \\bigl(s_n + \\Delta t G_n\\bigr) + \\eta, \\\\
 r_{n+1}^2 &= r_n^2 + \\tfrac{\\Delta t}{2}\\bigl(F_n + F^{*}\\bigr), &
-s_{n+1} &= s^{*} + \\tfrac{\\Delta t}{2}\\bigl(G^{*} - \\alpha G_n\\bigr),
+s_{n+1} &= s^{*} + \\tfrac{\\Delta t}{2}\\bigl(G^{*} - \\alpha G_n\\bigr) + (\\gamma_n - 1)\\, \\eta,
 \\end{aligned}
 ```
 
 with ``F_n``, ``G_n`` evaluated at the start of the step (already computed and stored in the cache by
 the previous step), ``F^{*}``, ``G^{*}`` the whole right-hand side at the predictor, evaluated afresh
 at the predictor's radii and its height ``h + u_\\text{vert} \\Delta t``, and one Gaussian increment ``\\eta = c\\, \\xi``,
-``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector. On the tracers of the
+``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector, which scales it by
+``\\gamma_n`` ([`noise_correction`](@ref GBGCloudPhysics.Generator.noise_correction) at the step's
+start: 1 on the stationary model; on the nonstationary model the factor that keeps the variance
+second order while the sink drains it within the step). On the tracers of the
 nonstationary model the increments are drawn with their sample mean over the tracers removed, as
 the sink is, so that the tracers' mean fluctuation stays exactly zero.
 
@@ -149,7 +152,8 @@ supersaturation of the predictor and of the new state is the closed form at thei
 which the step writes into each; it is never stepped.
 
 Two evaluations of the growth law (and of the closure) per step; the workspace is one predictor
-array per state array and one growth-rate array per condensed phase.
+array per state array, one array of increments per fluctuation array and one growth-rate array per
+condensed phase.
 """
 struct IFHeun <: AbstractIntegrator end
 
@@ -182,8 +186,8 @@ overwrites it, so the workspace holds nothing you should read between steps.
   [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) of arrays shaped like the state;
   [`IFHeun`](@ref) only, else `nothing`.
 - `noise` — the named tuple `(; droplets, ice, tracers)` of arrays the Gaussian increments are
-  drawn into (`tracers` is `nothing` in the stationary model); [`IFEuler`](@ref) only, else
-  `nothing` (Heun draws its increment straight into the predictor).
+  drawn into (`tracers` is `nothing` in the stationary model); [`IFHeun`](@ref) keeps them for its
+  corrector.
 - `rhs` — the named tuple `(; droplets, ice)` of arrays the corrector's growth rates are written
   into (the sink part of the corrector's right-hand side is written into the cache's drift entries,
   which the scheme overwrites part-way through the step); [`IFHeun`](@ref) only, else
@@ -215,14 +219,15 @@ _similar_radii(x::PhaseSample) = similar(x.r)
 _similar_fluctuations(::Nothing) = nothing
 _similar_fluctuations(x::PhaseSample) = similar(x.fluct_s_w)
 
+_noise_arrays(state) = (droplets = _similar_fluctuations(state.droplets), ice = _similar_fluctuations(state.ice),
+                        tracers = _similar_fluctuations(state.tracers))
+
 allocate_buffers(::IFHeun, state::LangevinState) =
   LangevinBuffers(LangevinState(_similar_samples(state.droplets), _similar_samples(state.ice),
                                          _similar_samples(state.tracers), state.mean_s_w, state.h, state.u_vert),
-                    nothing, (droplets = _similar_radii(state.droplets), ice = _similar_radii(state.ice)))
+                    _noise_arrays(state), (droplets = _similar_radii(state.droplets), ice = _similar_radii(state.ice)))
 
-allocate_buffers(::IFEuler, state::LangevinState) =
-  LangevinBuffers(nothing, (droplets = _similar_fluctuations(state.droplets), ice = _similar_fluctuations(state.ice),
-                              tracers = _similar_fluctuations(state.tracers)), nothing)
+allocate_buffers(::IFEuler, state::LangevinState) = LangevinBuffers(nothing, _noise_arrays(state), nothing)
 
 
 # One step of the growth channel. The schemes advance r² — the variable diffusional growth is
@@ -256,10 +261,12 @@ _draw_centred!(rng, ξ::AbstractArray) = (randn!(rng, ξ); ξ .-= mean(ξ); noth
 _transition!(::Nothing, s, α, c, Δt, G, ξ) = nothing
 _transition!(dest::AbstractArray, s::AbstractArray, α, c, Δt, ::Nothing, ξ) = (dest .= α .* s .+ c .* ξ; nothing)
 _transition!(dest::AbstractArray, s::AbstractArray, α, c, Δt, G::AbstractArray, ξ) = (dest .= α .* (s .+ Δt .* G) .+ c .* ξ; nothing)
-# The fluctuation's start for the corrector: the predictor's less the first half of its sink.
-_corrector_start!(::Nothing, x★, halfα, G) = nothing
-_corrector_start!(dest::AbstractArray, x★::AbstractArray, halfα, ::Nothing) = (dest .= x★; nothing)
-_corrector_start!(dest::AbstractArray, x★::AbstractArray, halfα, G::AbstractArray) = (dest .= x★ .- halfα .* G; nothing)
+# The fluctuation's start for the corrector: the predictor's less the first half of its sink, with
+# the increment rescaled by the noise correction c (the term (c − 1) noise ξ; none when c = 1).
+_corrector_start!(::Nothing, x★, halfα, G, δ, ξ) = nothing
+_corrector_start!(dest::AbstractArray, x★::AbstractArray, halfα, ::Nothing, δ, ξ) = (dest .= x★; nothing)
+_corrector_start!(dest::AbstractArray, x★::AbstractArray, halfα, G::AbstractArray, δ, ξ) =
+  (iszero(δ) ? (dest .= x★ .- halfα .* G) : (dest .= x★ .- halfα .* G .+ δ .* ξ); nothing)
 # The second half of the sink, at the predictor.
 _add_half_sink!(::Nothing, half, G★) = nothing
 _add_half_sink!(dest::AbstractArray, half, G★::AbstractArray) = (dest .+= half .* G★; nothing)
@@ -319,15 +326,18 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
   F = growth_rates(cache)                                         # d(r²)/dt at t_n, the deposited first stage
   G = nonstationary ? fluctuation_drift(cache) : nothing          # G_n, the deposited sink
 
-  # ---- stage 1: the predictor. ξ is drawn straight into the predictor's fluctuation arrays, in
-  # the order droplets, ice, tracers.
+  # ---- stage 1: the predictor. ξ is drawn, in the order droplets, ice, tracers, into the arrays
+  # the corrector reads it from again.
+  ξ = buffers.noise
   _advance_radii!(x★.droplets, x.droplets, Δt, F.droplets)
   _advance_radii!(x★.ice,      x.ice,      Δt, F.ice)
-  _draw!(rng, _fluctuations(x★.droplets)); _draw!(rng, _fluctuations(x★.ice)); _draw_centred!(rng, _fluctuations(x★.tracers))
-  ξ_w, ξ_i, ξ_t = _fluctuations(x★.droplets), _fluctuations(x★.ice), _fluctuations(x★.tracers)
-  _transition!(ξ_w, _fluctuations(x.droplets), α, c, Δt, _field(G, :droplets), ξ_w)
-  _transition!(ξ_i, _fluctuations(x.ice),      α, c, Δt, _field(G, :ice),      ξ_i)
-  _transition!(ξ_t, _fluctuations(x.tracers),  α, c, Δt, _field(G, :tracers),  ξ_t)
+  _draw!(rng, ξ.droplets); _draw!(rng, ξ.ice); _draw_centred!(rng, ξ.tracers)
+  s★_w, s★_i, s★_t = _fluctuations(x★.droplets), _fluctuations(x★.ice), _fluctuations(x★.tracers)
+  _transition!(s★_w, _fluctuations(x.droplets), α, c, Δt, _field(G, :droplets), ξ.droplets)
+  _transition!(s★_i, _fluctuations(x.ice),      α, c, Δt, _field(G, :ice),      ξ.ice)
+  _transition!(s★_t, _fluctuations(x.tracers),  α, c, Δt, _field(G, :tracers),  ξ.tracers)
+  # The corrector's increment is c_n ξ in place of ξ: the noise correction at the step's start.
+  δ = c * (noise_correction(generator, x, G, t, Δt) - 1)
   x★.u_vert = x.u_vert
   _complete!(x★, generator, x.h, Δt)
 
@@ -335,9 +345,9 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
   # growth part lands in the scheme's rhs arrays, its sink part in the cache's drift arrays taken
   # as working storage (G_n is consumed into the state first, freeing them); the closure is taken
   # too, the generator re-estimating the closure at the predictor inside `rhs!`.
-  _corrector_start!(_fluctuations(x.droplets), ξ_w, half * α, _field(G, :droplets))
-  _corrector_start!(_fluctuations(x.ice),      ξ_i, half * α, _field(G, :ice))
-  _corrector_start!(_fluctuations(x.tracers),  ξ_t, half * α, _field(G, :tracers))
+  _corrector_start!(_fluctuations(x.droplets), s★_w, half * α, _field(G, :droplets), δ, ξ.droplets)
+  _corrector_start!(_fluctuations(x.ice),      s★_i, half * α, _field(G, :ice),      δ, ξ.ice)
+  _corrector_start!(_fluctuations(x.tracers),  s★_t, half * α, _field(G, :tracers),  δ, ξ.tracers)
   if nonstationary
     take_closure!(cache)
     G★ = take_drift!(cache)
@@ -370,7 +380,7 @@ _rates(growth::AbstractVector, drift) = PhaseSample(growth, drift, nothing)
 
 function step!(::IFEuler, state::LangevinState, generator::LangevinGenerator,
                buffers::LangevinBuffers, cache::LangevinCache, t, dt; rng::AbstractRNG)
-  buffers.noise === nothing && throw(ArgumentError("these `LangevinBuffers` carry no arrays for the Gaussian increments: they were not built for `IFEuler` (use `allocate_buffers(IFEuler(), state)`)"))
+  (buffers.noise === nothing || buffers.predictor !== nothing) && throw(ArgumentError("these `LangevinBuffers` were not built for `IFEuler` (use `allocate_buffers(IFEuler(), state)`)"))
   x, ξ = state, buffers.noise
   T = typeof(x.mean_s_w)
   Δt = T(dt)

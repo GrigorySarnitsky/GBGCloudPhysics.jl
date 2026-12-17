@@ -2281,7 +2281,8 @@ the fixed phases become first-class (§5).
       model with the ice absent against the parcel with the droplets alone, to $10^{-7}$ relative
       at 20 s; the suite; the docs build.
     - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing), 48 (the
-      tracers' mean fluctuation held at zero), 49 (the Langevin predictor's landing). The parcel's
+      tracers' mean fluctuation held at zero), 49 (the Langevin predictor's landing), 50 (the noise
+      correction). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
@@ -2346,8 +2347,33 @@ the fixed phases become first-class (§5).
     $0.50\,\Delta t$, under both schemes (`IFHeun` was in $[0.5, 1.5]\,\Delta t$, mean
     $1.00\,\Delta t$), in `test/propagator.jl`; the order tests unchanged (Heun's Cauchy ratio in
     $(3, 6)$, Euler's in $(1.5, 3)$); the parcel fingerprints bitwise; the Langevin fingerprints move
-    only where a droplet evaporates (the radii by up to 1.7 %, the mean supersaturation by at most
-    $4 \times 10^{-6}$ relative); the suite.
+    only where a droplet evaporates (the radii by up to 1.7 %, 1.9 % in the `Float32` run, the mean
+    supersaturation by at most $4 \times 10^{-6}$ relative); the suite.
+
+50. **The Heun corrector rescales the noise for the variance the sink drains within the step.** *(2026-12-17;
+    decision 46, stage 5)* The nonstationary model's increment is scaled by the tracers' variance
+    $V_n$ at the step's start, carried exactly across the step without the sink (decision 29). The
+    conditional sink drains the variance within the step, and a scale frozen at the start made
+    `IFHeun` first order in the variance. `noise_correction(generator, state, drift, t, dt)` gives the
+    factor $c = \sqrt{1 + \kappa/2}$, $\kappa = \mathrm{E}[V^*]/(V_n \mathrm{e}^{-2\Delta t/\tau_\varepsilon}) - 1$,
+    $\mathrm{E}[V^*] = \operatorname{var}(\alpha(s' + \Delta t\, G)) + \texttt{noise}^2$ the
+    predictor's expected variance over the tracers given the step's start, and the corrector's
+    increment is $c\,\eta$ in place of the predictor's $\eta$ ($c = 1$ on the stationary model, with
+    no sink, and with $V_n = 0$). `IFHeun` keeps its increments in the workspace's `noise` arrays, which
+    it now allocates too. Two other forms were measured and excluded in the design: normalizing by the
+    predictor's sample variance converges to the Stratonovich process, inflating the variance at any
+    step, and normalizing by $V_n$ alone counts the $\tau_\varepsilon$ decay twice. Check: the expected
+    variance recursion of a linear sink $G = -k s'$ on 16 tracers ($\tau = \tau_\varepsilon = 1$ s,
+    $k = 0.5$ s$^{-1}$, $T = 2$ s), its closed form $\mathrm{e}^{-2(k + 1/\tau_\varepsilon)T}$, fed the
+    package's $\alpha$, noise and $c$: errors 0.1006, 0.0287, 0.0077, 0.0020 at
+    $\Delta t = 0.2 \dots 0.025$ s (orders 1.81, 1.90, 1.94), against first order frozen at $c = 1$; no
+    sink gives $c = 1$ to round-off, $V_n = 0$ exactly (all in `test/propagator.jl`). On the package's own
+    step with the linear closure and coupled noise (12 seeds, a strong sink: 50 droplets per cm³,
+    $\tau = 10$ s), the Cauchy differences of the tracers' variance at 16 s fell from 27 %, 12 %, 5.6 %,
+    2.7 %, 1.3 % of it (ratios 2.1) to 2.9 %, 0.48 %, 0.15 % (ratios 6.0, 3.2), below that within the
+    seeds' noise. The parcel and stationary fingerprints and their `Float32` runs bitwise; the
+    nonstationary ones move by up to $10^{-3}$ relative (`Float32`: $7 \times 10^{-4}$); a step allocates
+    nothing; the suite.
 
 ## 14. References
 

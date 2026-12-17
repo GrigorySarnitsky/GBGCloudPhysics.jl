@@ -48,6 +48,7 @@ GBGCloudPhysics.Generator.growth_rates(::GBGCloudPhysics.Generator.ParcelGenerat
 GBGCloudPhysics.Generator.stage_growth_rates
 GBGCloudPhysics.Generator.growth_jacobian(::GBGCloudPhysics.Generator.ParcelGenerator, ::GBGCloudPhysics.State.ParcelState)
 GBGCloudPhysics.Generator.fluctuation_transition
+GBGCloudPhysics.Generator.noise_correction
 GBGCloudPhysics.Generator.growth_rhs!
 GBGCloudPhysics.Generator.relaxation_rate
 GBGCloudPhysics.Generator.estimate_closure

@@ -3,7 +3,7 @@ module TestPropagator
 
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSample, LangevinState
-using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, ConditionalRatesLinear, ConditionalRatesKDE,
+using GBGCloudPhysics.Generator: noise_correction, fluctuation_transition, ParcelGenerator, LangevinGenerator, ConditionalRatesLinear, ConditionalRatesKDE,
                                  KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
 using GBGCloudPhysics.Cache: LangevinCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance
@@ -137,10 +137,13 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "registers are per scheme, with no fallback" begin
     state, _, _, heun = assemble(IFHeun())
-    @test heun.predictor isa LangevinState && heun.noise === nothing && length(heun.rhs.droplets) == 1000
+    @test heun.predictor isa LangevinState && length(heun.noise.droplets) == 1000 && length(heun.rhs.droplets) == 1000
     @test size(heun.predictor.droplets.r) == size(state.droplets.r)
     euler = allocate_buffers(IFEuler(), state)
     @test euler.predictor === nothing && euler.noise.tracers === nothing && length(euler.noise.droplets) == 1000
+    _, generator, cache, _ = assemble(IFHeun())
+    @test_throws ArgumentError step!(IFHeun(), state, generator, euler, cache, 0.0, 0.05; rng = Xoshiro(1))
+    @test_throws ArgumentError step!(IFEuler(), state, generator, heun, cache, 0.0, 0.05; rng = Xoshiro(1))
     @test_throws MethodError allocate_buffers(NoSuchScheme(), state)
   end
 
@@ -231,6 +234,38 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test 3.0 < heun < 6.0        # second order ⇒ ≈ 4
     @test 1.5 < euler < 3.0       # first order ⇒ ≈ 2
     @test heun > euler
+  end
+
+  @testset "the noise correction makes the variance second order under a linear sink" begin
+    # A linear sink G = -k s' on 16 tracers: the step's expected variance recursion is closed,
+    # E[V(T)]/V₀ = ρ^(T/Δt) with ρ = (α(1 - kΔt + k²Δt²/2))² + (noise²/V)(c - kΔt/2)², against the
+    # exact e^(-2(k + 1/τ_ε)T). The verbs give α, noise and c; frozen at c = 1 the recursion is first order.
+    τ, τε, k, T = 1.0, 1.0, 0.5, 2.0
+    sample = randn(Xoshiro(1), 16); sample .-= mean(sample); sample .*= 0.02 / std(sample)
+    tracers_alone(dt; fluct_s_w = sample) =
+      Simulation(NonstationaryLangevin(; τ_s_w = τ, τ_ε_s_w = τε, closure = ConditionalRatesLinear(), dt); conditions,
+                 air = GasPhase(; s_w = 0.0, fluct_s_w, number_of_tracers = 16))
+    function errors(dt)
+      sim = tracers_alone(dt)
+      x, g = sim.state, sim.generator
+      α, noise = fluctuation_transition(g, x, 0.0, dt)
+      c = noise_correction(g, x, (droplets = nothing, ice = nothing, tracers = -k .* x.tracers.fluct_s_w), 0.0, dt)
+      ρ(c) = (α * (1 - k * dt + (k * dt)^2 / 2))^2 + noise^2 / var(x.tracers.fluct_s_w) * (c - k * dt / 2)^2
+      return (corrected = ρ(c)^round(Int, T / dt) / exp(-2 * (k + 1 / τε) * T) - 1,
+              frozen = ρ(1.0)^round(Int, T / dt) / exp(-2 * (k + 1 / τε) * T) - 1)
+    end
+    e = errors.((0.2, 0.1, 0.05, 0.025))
+    @test collect(getfield.(e, :corrected)) ≈ [0.1006, 0.0287, 0.0077, 0.0020] rtol = 0.005
+    @test all(3.4 < e[i].corrected / e[i + 1].corrected < 4.0 for i in 1:3)     # second order
+    @test all(1.9 < e[i].frozen / e[i + 1].frozen < 2.1 for i in 1:3)           # first order without it
+    # Without a sink the variance is carried exactly, and c = 1; so it is with no variance.
+    sim = tracers_alone(0.1)
+    @test noise_correction(sim.generator, sim.state, (droplets = nothing, ice = nothing, tracers = zeros(16)), 0.0, 0.1) ≈ 1 atol = 4eps()
+    sim = tracers_alone(0.1; fluct_s_w = zeros(16))
+    @test noise_correction(sim.generator, sim.state, (droplets = nothing, ice = nothing, tracers = zeros(16)), 0.0, 0.1) == 1
+    # The stationary model has no such correction.
+    sim = Simulation(slm(); conditions, air, cloud(4)...)
+    @test noise_correction(sim.generator, sim.state, nothing, 0.0, 0.05) == 1
   end
 
   @testset "an evaporating particle lands in the step it crosses zero" begin

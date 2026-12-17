@@ -62,7 +62,7 @@ export Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
        ParcelGenerator, LangevinGenerator,
        ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
-       growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
+       growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition, noise_correction,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
        deposit!, empty_closure,
        FlowConditions, ResolvedGenerator,
@@ -1006,6 +1006,55 @@ function fluctuation_transition(generator::LangevinGenerator, x::LangevinState, 
   decay = exp(relaxation_rate(generator) * dt)
   carried = exp(-2 * dt / _τ_ε_s_w(generator))               # the variance's own decay over the step
   return (decay = decay, noise = sqrt(tracer_variance * max(carried - decay^2, zero(carried))))
+end
+
+"""
+    noise_correction(generator, state, drift, t, dt)
+
+The factor ``c`` by which the corrector of [`IFHeun`](@ref GBGCloudPhysics.Propagator.IFHeun)
+multiplies the Gaussian increment of the step from `t` to `t + dt` [s] that starts at `state`, for
+the [`LangevinGenerator`](@ref) `generator`; `drift` is the sink ``G`` at `state`, the named tuple
+`(; droplets, ice, tracers)` of arrays (`nothing` on the stationary model).
+
+On the [`StationaryLangevin`](@ref) model ``c = 1``. On the [`NonstationaryLangevin`](@ref) model the
+increment's scale ([`fluctuation_transition`](@ref)) is the tracers' variance ``V_n`` at the step's
+start, carried exactly across the step without the sink; but the sink drains the variance within the
+step, and a scale frozen at the start makes the scheme first order in the variance. The factor
+restores the second order:
+
+```math
+c = \\sqrt{1 + \\kappa/2}, \\qquad
+\\kappa = \\frac{\\mathrm{E}[V^{*}]}{V_n\\, \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}} - 1, \\qquad
+\\mathrm{E}[V^{*}] = \\operatorname{var}\\bigl(\\texttt{decay}\\,(s' + \\Delta t\\, G)\\bigr) + \\texttt{noise}^2,
+```
+
+``\\mathrm{E}[V^{*}]`` the predictor's expected variance over the tracers given the step's start, which
+does not depend on the step's increments. Without a sink ``\\kappa = 0`` and ``c = 1``, so the
+sink-free variance stays exact; ``c = 1`` also when ``V_n = 0``.
+"""
+function noise_correction end
+
+noise_correction(generator::StationaryGenerator, x::LangevinState, G, t, dt) = one(dt)
+
+function noise_correction(generator::LangevinGenerator, x::LangevinState, G, t, dt)
+  s, g = x.tracers.fluct_s_w, G.tracers
+  V_n = var(s)
+  iszero(V_n) && return one(V_n)
+  decay, noise = fluctuation_transition(generator, x, t, dt)
+  carried = exp(-2 * dt / _τ_ε_s_w(generator))
+  # var(decay (s + Δt G)) over the tracers, in two passes and no temporary.
+  m = zero(V_n)
+  @inbounds for k in eachindex(s, g)
+    m += decay * (s[k] + dt * g[k])
+  end
+  m /= length(s)
+  v = zero(V_n)
+  @inbounds for k in eachindex(s, g)
+    v += (decay * (s[k] + dt * g[k]) - m)^2
+  end
+  v /= length(s) - 1
+  κ = (v + noise^2) / (V_n * carried) - 1
+  return sqrt(1 + κ / 2)
 end
 
 
