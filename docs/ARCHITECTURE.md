@@ -2284,7 +2284,8 @@ the fixed phases become first-class (§5).
       at 20 s; the suite; the docs build.
     - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing), 48 (the
       tracers' mean fluctuation held at zero), 49 (the Langevin predictor's landing), 50 (the noise
-      correction), 51 (the closures' composed law), 52 (the glaciation test). The parcel's
+      correction), 51 (the closures' composed law), 52 (the glaciation test), 53 (the DNS-to-Langevin
+      estimator deleted). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
@@ -2424,6 +2425,17 @@ the fixed phases become first-class (§5).
     ice-subsaturated parcel (the ice sublimating first) stopping at complete evaporation with both
     radii zero, the refusals (a threshold outside $(0, 1]$, a run without droplets, the criterion
     passed to `run!`).
+
+53. **`SupersaturationFluctuations(record)` is deleted, whole.** *(2026-12-17; decision 46,
+    stage 5; owner, 2026-11-07: "Delete it. I didn't ask for it, that's you invention.")* The
+    function read a variance and an autocorrelation time off a DNS record for a
+    `StationaryLangevin`; it was an estimator of a model's parameters the owner never asked for
+    (decision 42 introduced it). It goes with its autocorrelation estimator, not moved anywhere; the
+    DNS record still carries the field's variance and the supersaturation along the tracers, from
+    which a user measures what they choose. The front page's DNS example, whose last line called it
+    (and would have refused, the example's supersaturation being unforced), now reads the recorded
+    variance. Check: no name left in the code, the tests, the API pages, the front page and
+    `CLAUDE.md`; the suite; the docs build.
 
 ## 14. References
 

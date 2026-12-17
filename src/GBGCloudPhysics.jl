@@ -49,7 +49,7 @@ export thermodynamic_parameters,
        DiffusionalGrowth, KöhlerKelvin, AccommodationCorrection,
        growth_rate, equilibrium_supersaturation, accommodation_factor,
        Conditions, GasPhase, CondensedPhase, Tracers, PeriodicBox,
-       ParcelModel, simulate, SupersaturationFluctuations, predicted_stationary_state,
+       ParcelModel, simulate, predicted_stationary_state,
        StationaryLangevin, NonstationaryLangevin,
        DNS, DNSRecord,
        IFHeun, IFEuler, RosenbrockW34,
@@ -144,7 +144,7 @@ using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinB
 
 include("SimulationRun.jl")
 using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, LangevinRecord,
-                      DNSRecord, simulate, predicted_stationary_state, SupersaturationFluctuations
+                      DNSRecord, simulate, predicted_stationary_state
 
 
 end # module GBGCloudPhysics

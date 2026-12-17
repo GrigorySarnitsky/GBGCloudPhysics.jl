@@ -132,9 +132,8 @@ or no liquid is left; `?run!` covers the rest.
 A direct numerical simulation resolves the turbulence itself, on a grid in a periodic box. The
 model `DNS` takes the grid and the box, the forcing that sustains the flow and the level it holds —
 here the turbulent kinetic energy `k` — while the spread and the timescale of the supersaturation
-fluctuations, which the stochastic models assume, are outcomes: measured along empty tracers with
-`SupersaturationFluctuations(dns_record)`, which returns the `var_s_w` and `τ_s_w` a
-`StationaryLangevin` of the same cloud takes. A population given a `number_of_particles` is
+fluctuations, which the stochastic models assume, are outcomes: the record keeps the variance of
+the supersaturation field and the supersaturation seen along empty tracers. A population given a `number_of_particles` is
 represented by that many particles; given none, by every particle in the box, the concentration
 times the volume, as below. The run is long on a laptop — a 16³ grid on a 2 cm box runs in seconds.
 
@@ -149,7 +148,7 @@ dns_record = simulate(dns; conditions, cloud..., every...,
                       tracers = Tracers(number_of_particles = 1000),
                       t_stop = 100.0, dt_save = 1.0)
 dns_record.mean_s_w[end]                          # the mean supersaturation at 100 s
-SupersaturationFluctuations(dns_record)           # var_s_w, τ_s_w along the tracers
+dns_record.s_w_variance[end]                      # the fluctuations' variance
 ```
 
 ## Main components
@@ -224,8 +223,7 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   `ParcelRecord`, `LangevinRecord` and `DNSRecord`, a run's time series — the radii, the mean
   supersaturations, the water contents and the ice fraction — and its interpolant; `simulate`,
   the shorthand for all of it; `predicted_stationary_state`, the stationary state a forcing of
-  the direct numerical simulation holds; and `SupersaturationFluctuations`, the statistics of the
-  fluctuations measured along its tracers.
+  the direct numerical simulation holds.
 
 ## Documentation structure
 

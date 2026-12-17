@@ -40,7 +40,7 @@ using ..Propagator: allocate_buffers, step!, crosses, land_on_crossing, StepCont
 # The direct numerical simulation's run
 using GBGPeriodicFields: field_data, point_values, point_positions, npoints, PointSet, ScalarPointValues,
                          ScalarFieldPhysical, interpolate!, to_spectral!, reality_residual, field_scalar_type
-using Statistics: var, cor
+using Statistics: var
 using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, new_vector_field_spectral,
                           new_scalar_field_spectral, max_resolved_wavenumber
 using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
@@ -54,7 +54,7 @@ using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
 
 export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step,
-       ParcelRecord, LangevinRecord, DNSRecord, simulate, predicted_stationary_state, SupersaturationFluctuations
+       ParcelRecord, LangevinRecord, DNSRecord, simulate, predicted_stationary_state
 
 
 mutable struct Clock
@@ -1378,54 +1378,5 @@ function simulate(model::DNS; conditions::Conditions, t_stop, dt_save, particles
   run!(record, sim; t_stop)
   return record
 end
-
-
-# ————————————————————————————————————————————————————————————————————————————————————————————————
-# The bridge to the Langevin models: the fluctuation statistics a DNS record yields.
-
-"""
-    SupersaturationFluctuations(record::DNSRecord; t_start = 0)
-
-The statistics of the supersaturation fluctuations measured from a DNS record, as the stationary
-Langevin model takes them, a named tuple `(; var_s_w, τ_s_w)`: ``\\sigma_{s_\\text{w}}^2`` the
-variance of the supersaturation field averaged over the snapshots from `t_start` on, and ``\\tau_{s_\\text{w}}`` from the Lagrangian
-autocorrelation of the supersaturation along the empty tracers' paths — the correlation between
-snapshots a lag apart, averaged over pairs, integrated over the lag up to its first zero crossing
-(the record's cadence bounds the resolution of the integral). The variance-dissipation time is not
-measured. The record must carry tracers and at least three snapshots past `t_start`.
-
-# Examples
-```julia
-model = StationaryLangevin(; SupersaturationFluctuations(record)..., dt = 0.01)
-```
-"""
-function SupersaturationFluctuations end
-function SupersaturationFluctuations(record::DNSRecord; t_start = 0)
-  keep = findall(≥(t_start), record.t)
-  length(keep) ≥ 3 || throw(ArgumentError("the record holds $(length(keep)) snapshots from t_start = $t_start on; the statistics need at least 3"))
-  all(!isempty, record.s_w_tracers) || throw(ArgumentError("the record carries no empty tracers, whose paths the autocorrelation is measured along; give the run `tracers = Tracers(number_of_particles = …)`"))
-  σ² = sum(record.s_w_variance[keep]) / length(keep)
-  σ² > 0 || throw(ArgumentError("the supersaturation field carries no variance over the record; there are no fluctuations to characterize"))
-  fluctuations = [record.s_w_tracers[j] .- sum(record.s_w_tracers[j]) / length(record.s_w_tracers[j]) for j in keep]
-  times = record.t[keep]
-  n = length(keep)
-  # The autocorrelation ρ at each lag (in snapshots), against the mean lag time, integrated by the
-  # trapezoid rule from (0, 1) up to the first zero crossing.
-  τ = 0.0
-  lag_time, ρ = 0.0, 1.0
-  for lag in 1:n-1
-    ρ_next = sum(cor(fluctuations[j], fluctuations[j + lag]) for j in 1:n-lag) / (n - lag)
-    lag_time_next = sum(times[j + lag] - times[j] for j in 1:n-lag) / (n - lag)
-    if ρ_next ≤ 0
-      τ += (lag_time_next - lag_time) * ρ / 2            # linearly to the crossing
-      break
-    end
-    τ += (lag_time_next - lag_time) * (ρ + ρ_next) / 2
-    lag_time, ρ = lag_time_next, ρ_next
-  end
-  τ > 0 || throw(ArgumentError("the measured autocorrelation time is not positive; the record is too short or too coarse for the fluctuations' decorrelation"))
-  return (; var_s_w = σ², τ_s_w = τ)
-end
-
 
 end # module SimulationRun

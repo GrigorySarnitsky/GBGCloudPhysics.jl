@@ -111,13 +111,6 @@ end
     for k in eachindex(record.t)                                              # the invariant survives forcing of the fluctuations (its band excludes the mean)
       @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
-    fluctuations = SupersaturationFluctuations(record; t_start = 1.0)
-    @test sqrt(fluctuations.var_s_w) ≈ 0.02 rtol = 0.1
-    @test 0.02 < fluctuations.τ_s_w < 2.0                                     # an autocorrelation time of the order of L/u'
-    # The measured statistics feed a Langevin model of the same cloud (the bridge of decision 40).
-    model = StationaryLangevin(; fluctuations..., dt = 0.01)
-    slm = simulate(model; conditions, scenario(; N_w = 100, N_i = 100)..., t_stop = 1.0, dt_save = 0.5, rng = Xoshiro(6))
-    @test slm isa LangevinRecord
     # The velocity at the particles and the supersaturation they see are readable between steps.
     @test all(isfinite, point_values(velocity_at_tracers_trail(sim.cache)[0].value))
     @test all(isfinite, point_values(velocity_at_droplets_trail(sim.cache)[0].value))

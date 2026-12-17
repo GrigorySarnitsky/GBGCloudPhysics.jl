@@ -28,5 +28,4 @@ GBGCloudPhysics.SimulationRun.simulate
 
 ```@docs
 GBGCloudPhysics.SimulationRun.predicted_stationary_state
-GBGCloudPhysics.SimulationRun.SupersaturationFluctuations
 ```
