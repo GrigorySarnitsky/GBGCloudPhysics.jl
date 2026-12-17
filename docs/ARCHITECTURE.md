@@ -2594,6 +2594,18 @@ the fixed phases become first-class (§5).
     `IFLowStorageRK4`); a velocity-only run restored adds the cloud exactly as the stated model
     does; the pairs read back what they wrote; foreign groups are refused. Suite 1030/1030.
 
+61. **A supersaturation forcing that states no variance seeds at `var_s_w`.** *(2026-12-17; a
+    defect, witnessed)* A `ConstantPower` supersaturation forcing with its injection rate stated
+    could not be used: the `DNS` model value read any strength a forcing states as the variance it
+    holds, so `var_s_w` beside it was refused as given twice, and without `var_s_w` the seeding
+    read the variance off the forcing's stated dissipation and died with a `FieldError`. The spec's
+    rule (a supersaturation forcing that holds no whole-field variance states its own strength, and
+    `var_s_w` is then only the level the field is seeded at) is now read through
+    `Forcing._stated_variance`, by the model value, the seeding and the built model of decision 60.
+    What moved: nothing that ran before. Check: the witness
+    `test/regressions/2026-12-17-dns-constant-power-supersaturation-forcing-seeds-at-var-s-w.jl`,
+    failing on the commit before (the `FieldError`) and passing now; the suite.
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).

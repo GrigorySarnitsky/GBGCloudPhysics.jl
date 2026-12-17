@@ -1478,6 +1478,12 @@ _stated_state(d::DeferredForcing{VarianceRescaling}) =
   d.parameters.over === :total && d.parameters.target !== nothing ?
     (kinetic_energy = d.parameters.target,) : nothing
 
+# The whole-field variance a forcing holds as its own target, or `nothing`. Of a supersaturation
+# forcing it is the level `var_s_w` would otherwise give; a forcing that states another strength (a
+# `ConstantPower`'s injection rate, a dissipation) states none, and `var_s_w` beside it is only the
+# level the field is seeded at.
+_stated_variance(f) = (stated = _stated_state(f); stated !== nothing && haskey(stated, :kinetic_energy) ? stated.kinetic_energy : nothing)
+
 # Whether a forcing takes its strength from the run's stationary state — true only for a deferred forcing
 # whose target was left out. Such a forcing is consistent with the derived viscosity by construction.
 _takes_design(::Any) = false

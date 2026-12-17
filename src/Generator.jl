@@ -57,7 +57,7 @@ import ..Cache: growth_rates, growth_jacobian
 using ..Cache: LangevinCache, ParcelCache, take_growth!, take_drift!, deposit_growth!, deposit_closure!, deposit_drift!,
                deposit_numbers!, deposit_jacobian!
 using ..Forcing: AbstractForcing, DeferredForcing, NoForcing, VarianceController, steady_linear_rate, project_forcing!,
-                 prepare_forcing!, add_forcing_source!, _stated_state
+                 prepare_forcing!, add_forcing_source!, _stated_state, _stated_variance
 
 export Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
        ParcelGenerator, LangevinGenerator,
@@ -2278,7 +2278,7 @@ struct DNS{D, VF, SF, FS, PS, I}
     (k !== nothing || ε !== nothing) && _stated_state(velocity_forcing) !== nothing &&
       throw(ArgumentError("the velocity's stationary state is given twice, by `$(k === nothing ? "ε" : "k")` and by " *
                           "the velocity forcing's own target: give it once, and leave the forcing's target out to fill it"))
-    var_s_w !== nothing && _stated_state(supersaturation_forcing) !== nothing &&
+    var_s_w !== nothing && _stated_variance(supersaturation_forcing) !== nothing &&
       throw(ArgumentError("the supersaturation's variance is given twice, by `var_s_w` and by the supersaturation " *
                           "forcing's own target: give it once, and leave the forcing's target out to fill it"))
     !_unforced(velocity_forcing) && k === nothing && ε === nothing && _stated_state(velocity_forcing) === nothing &&

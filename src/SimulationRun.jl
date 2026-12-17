@@ -46,7 +46,7 @@ using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
 using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_deposits as check_field_deposits,
                velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 using ..Forcing: AbstractForcing, NoForcing, DeferredForcing, StochasticOU, StochasticOUState, initial_forcing_state,
-                 kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _takes_design
+                 kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _stated_variance, _takes_design
 using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator
 using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles, _steps, _order_of_accuracy, AB
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
@@ -752,8 +752,8 @@ _unforced(f) = f isa NoForcing || f isa DeferredForcing{NoForcing}
 # whole-field target its forcing states; `nothing` when neither is stated.
 function _variance_level(model::DNS, forcing)
   model.var_s_w === nothing || return model.var_s_w
-  stated = _stated_state(forcing)
-  return stated === nothing ? nothing : Float64(stated.kinetic_energy)
+  stated = _stated_variance(forcing)
+  return stated === nothing ? nothing : Float64(stated)
 end
 
 
@@ -899,7 +899,7 @@ _built(model::DNS, velocity_forcing, supersaturation_forcing) =
   DNS(model.domain, velocity_forcing, supersaturation_forcing,
       _stated_state(velocity_forcing) === nothing ? model.k : nothing,
       _stated_state(velocity_forcing) === nothing ? model.ε : nothing,
-      _stated_state(supersaturation_forcing) === nothing ? model.var_s_w : nothing,
+      _stated_variance(supersaturation_forcing) === nothing ? model.var_s_w : nothing,
       model.field_integration_scheme, model.cfl, model.max_dt, model.particle_integration_scheme,
       model.shortened_first_steps, model.interpolation_scheme, model.traversal_mode, model.unwrapped)
 
