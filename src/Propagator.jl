@@ -204,14 +204,19 @@ function allocate_buffers end
 _similar_samples(::Nothing) = nothing
 _similar_samples(x::PhaseSample) = PhaseSample(x.r === nothing ? nothing : similar(x.r), similar(x.fluct_s_w), x.n)
 
+_similar_radii(::Nothing) = nothing
+_similar_radii(x::PhaseSample) = similar(x.r)
+_similar_fluctuations(::Nothing) = nothing
+_similar_fluctuations(x::PhaseSample) = similar(x.fluct_s_w)
+
 allocate_buffers(::IFHeun, state::LangevinState) =
   LangevinBuffers(LangevinState(_similar_samples(state.droplets), _similar_samples(state.ice),
                                          _similar_samples(state.tracers), state.mean_s_w, state.h, state.u_vert),
-                    nothing, (droplets = similar(state.droplets.r), ice = similar(state.ice.r)))
+                    nothing, (droplets = _similar_radii(state.droplets), ice = _similar_radii(state.ice)))
 
 allocate_buffers(::IFEuler, state::LangevinState) =
-  LangevinBuffers(nothing, (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
-                              tracers = state.tracers === nothing ? nothing : similar(state.tracers.fluct_s_w)), nothing)
+  LangevinBuffers(nothing, (droplets = _similar_fluctuations(state.droplets), ice = _similar_fluctuations(state.ice),
+                              tracers = _similar_fluctuations(state.tracers)), nothing)
 
 
 # One step of the growth channel. The schemes advance r² — the variable diffusional growth is
@@ -221,6 +226,33 @@ allocate_buffers(::IFEuler, state::LangevinState) =
 # (decision 22), and no cutoff radius to land on (decision 23). A vanished particle has Δy = 0 and
 # stays.
 _advance_radius(r, Δy) = (y = muladd(r, r, Δy); y > 0 ? sqrt(y) : zero(y))
+
+# The per-phase operations of the Langevin schemes, each a no-op on an absent phase (`nothing`), so
+# that the schemes read as one line per phase. Each writes the expression the scheme would write.
+# The radii advanced over Δt at the growth rate F, or at the mean of the rates F and R.
+_advance_radii!(::Nothing, x, Δt, F) = nothing
+_advance_radii!(dest::PhaseSample, x::PhaseSample, Δt, F) = (dest.r .= _advance_radius.(x.r, Δt .* F); nothing)
+_advance_radii!(::Nothing, x, half, F, R) = nothing
+_advance_radii!(dest::PhaseSample, x::PhaseSample, half, F, R) = (dest.r .= _advance_radius.(x.r, half .* (F .+ R)); nothing)
+# The Gaussian increments drawn into a phase's fluctuation array.
+_draw!(rng, ::Nothing) = nothing
+_draw!(rng, ξ::AbstractArray) = (randn!(rng, ξ); nothing)
+# The exact transition of the fluctuations: decay α of the start `s` (with its sink G over Δt on the
+# nonstationary model) plus the increment `c ξ`, ξ already in `dest`'s array or given.
+_transition!(::Nothing, s, α, c, Δt, G, ξ) = nothing
+_transition!(dest::AbstractArray, s::AbstractArray, α, c, Δt, ::Nothing, ξ) = (dest .= α .* s .+ c .* ξ; nothing)
+_transition!(dest::AbstractArray, s::AbstractArray, α, c, Δt, G::AbstractArray, ξ) = (dest .= α .* (s .+ Δt .* G) .+ c .* ξ; nothing)
+# The fluctuation's start for the corrector: the predictor's less the first half of its sink.
+_corrector_start!(::Nothing, x★, halfα, G) = nothing
+_corrector_start!(dest::AbstractArray, x★::AbstractArray, halfα, ::Nothing) = (dest .= x★; nothing)
+_corrector_start!(dest::AbstractArray, x★::AbstractArray, halfα, G::AbstractArray) = (dest .= x★ .- halfα .* G; nothing)
+# The second half of the sink, at the predictor.
+_add_half_sink!(::Nothing, half, G★) = nothing
+_add_half_sink!(dest::AbstractArray, half, G★::AbstractArray) = (dest .+= half .* G★; nothing)
+_fluctuations(::Nothing) = nothing
+_fluctuations(x::PhaseSample) = x.fluct_s_w
+_field(::Nothing, name) = nothing
+@inline _field(G::NamedTuple, name) = getfield(G, name)
 
 # The height and the mean supersaturation of a Langevin state the radii have just been advanced in:
 # the height lifted by the updraft over the step, the mean the closed form there.
@@ -266,57 +298,51 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
                buffers::LangevinBuffers, cache::LangevinCache, t, dt; rng::AbstractRNG)
   buffers.predictor === nothing && throw(ArgumentError("these `LangevinBuffers` carry no predictor: they were not built for `IFHeun` (use `allocate_buffers(IFHeun(), state)`)"))
   x, x★ = state, buffers.predictor
-  T = eltype(x.droplets.r)
+  T = typeof(x.mean_s_w)
   Δt = T(dt); half = Δt / 2
   nonstationary = x.tracers !== nothing
   α, c = fluctuation_transition(generator, x, t, Δt)
   F = growth_rates(cache)                                         # d(r²)/dt at t_n, the deposited first stage
   G = nonstationary ? fluctuation_drift(cache) : nothing          # G_n, the deposited sink
 
-  # ---- stage 1: the predictor. ξ is drawn straight into the predictor's fluctuation registers.
-  x★.droplets.r .= _advance_radius.(x.droplets.r, Δt .* F.droplets)
-  x★.ice.r      .= _advance_radius.(x.ice.r,      Δt .* F.ice)
-  randn!(rng, x★.droplets.fluct_s_w); randn!(rng, x★.ice.fluct_s_w)
-  if nonstationary
-    randn!(rng, x★.tracers.fluct_s_w)
-    x★.droplets.fluct_s_w .= α .* (x.droplets.fluct_s_w .+ Δt .* G.droplets) .+ c .* x★.droplets.fluct_s_w
-    x★.ice.fluct_s_w      .= α .* (x.ice.fluct_s_w      .+ Δt .* G.ice)      .+ c .* x★.ice.fluct_s_w
-    x★.tracers.fluct_s_w  .= α .* (x.tracers.fluct_s_w  .+ Δt .* G.tracers)  .+ c .* x★.tracers.fluct_s_w
-  else
-    x★.droplets.fluct_s_w .= α .* x.droplets.fluct_s_w .+ c .* x★.droplets.fluct_s_w
-    x★.ice.fluct_s_w      .= α .* x.ice.fluct_s_w      .+ c .* x★.ice.fluct_s_w
-  end
+  # ---- stage 1: the predictor. ξ is drawn straight into the predictor's fluctuation arrays, in
+  # the order droplets, ice, tracers.
+  _advance_radii!(x★.droplets, x.droplets, Δt, F.droplets)
+  _advance_radii!(x★.ice,      x.ice,      Δt, F.ice)
+  _draw!(rng, _fluctuations(x★.droplets)); _draw!(rng, _fluctuations(x★.ice)); _draw!(rng, _fluctuations(x★.tracers))
+  ξ_w, ξ_i, ξ_t = _fluctuations(x★.droplets), _fluctuations(x★.ice), _fluctuations(x★.tracers)
+  _transition!(ξ_w, _fluctuations(x.droplets), α, c, Δt, _field(G, :droplets), ξ_w)
+  _transition!(ξ_i, _fluctuations(x.ice),      α, c, Δt, _field(G, :ice),      ξ_i)
+  _transition!(ξ_t, _fluctuations(x.tracers),  α, c, Δt, _field(G, :tracers),  ξ_t)
   x★.u_vert = x.u_vert
   _complete!(x★, generator, x.h, Δt)
 
   # ---- stage 2: the whole right-hand side at the predictor, from the generator, at t + Δt. Its
-  # growth part lands in the scheme's rhs registers, its sink part in the cache's drift slots taken
-  # as scratch (G_n is consumed into the state first, freeing them); the closure slot is taken too,
-  # the generator re-estimating the closure at the predictor inside `rhs!`.
+  # growth part lands in the scheme's rhs arrays, its sink part in the cache's drift arrays taken
+  # as working storage (G_n is consumed into the state first, freeing them); the closure is taken
+  # too, the generator re-estimating the closure at the predictor inside `rhs!`.
+  _corrector_start!(_fluctuations(x.droplets), ξ_w, half * α, _field(G, :droplets))
+  _corrector_start!(_fluctuations(x.ice),      ξ_i, half * α, _field(G, :ice))
+  _corrector_start!(_fluctuations(x.tracers),  ξ_t, half * α, _field(G, :tracers))
   if nonstationary
-    x.droplets.fluct_s_w .= x★.droplets.fluct_s_w .- (half * α) .* G.droplets
-    x.ice.fluct_s_w      .= x★.ice.fluct_s_w      .- (half * α) .* G.ice
-    x.tracers.fluct_s_w  .= x★.tracers.fluct_s_w  .- (half * α) .* G.tracers
     take_closure!(cache)
     G★ = take_drift!(cache)
   else
-    x.droplets.fluct_s_w .= x★.droplets.fluct_s_w
-    x.ice.fluct_s_w      .= x★.ice.fluct_s_w
     G★ = nothing
   end
   R = buffers.rhs
   # A rate carries no concentration: the concentrations are constant.
-  d★ = (droplets = PhaseSample(R.droplets, nonstationary ? G★.droplets : nothing, nothing),
-        ice      = PhaseSample(R.ice,      nonstationary ? G★.ice      : nothing, nothing),
+  d★ = (droplets = _rates(R.droplets, _field(G★, :droplets)),
+        ice      = _rates(R.ice,      _field(G★, :ice)),
         tracers  = nonstationary ? PhaseSample(nothing, G★.tracers, nothing) : nothing)
   rhs!(d★, generator, x★)
   # The trapezoid: r² by the mean of the two growth rates, s by the mean of the two sinks.
-  x.droplets.r .= _advance_radius.(x.droplets.r, half .* (F.droplets .+ R.droplets))
-  x.ice.r      .= _advance_radius.(x.ice.r,      half .* (F.ice      .+ R.ice))
+  _advance_radii!(x.droplets, x.droplets, half, F.droplets, R.droplets)
+  _advance_radii!(x.ice,      x.ice,      half, F.ice,      R.ice)
   if nonstationary
-    x.droplets.fluct_s_w .+= half .* G★.droplets
-    x.ice.fluct_s_w      .+= half .* G★.ice
-    x.tracers.fluct_s_w  .+= half .* G★.tracers
+    _add_half_sink!(_fluctuations(x.droplets), half, G★.droplets)
+    _add_half_sink!(_fluctuations(x.ice),      half, G★.ice)
+    _add_half_sink!(_fluctuations(x.tracers),  half, G★.tracers)
   end
   _complete!(x, generator, x.h, Δt)
 
@@ -324,27 +350,27 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
   return state
 end
 
+# The derivative a phase's rates are written into; an absent phase has none.
+_rates(::Nothing, drift) = nothing
+_rates(growth::AbstractVector, drift) = PhaseSample(growth, drift, nothing)
+
 function step!(::IFEuler, state::LangevinState, generator::LangevinGenerator,
                buffers::LangevinBuffers, cache::LangevinCache, t, dt; rng::AbstractRNG)
   buffers.noise === nothing && throw(ArgumentError("these `LangevinBuffers` carry no arrays for the Gaussian increments: they were not built for `IFEuler` (use `allocate_buffers(IFEuler(), state)`)"))
   x, ξ = state, buffers.noise
-  T = eltype(x.droplets.r)
+  T = typeof(x.mean_s_w)
   Δt = T(dt)
   α, c = fluctuation_transition(generator, x, t, Δt)
   F = growth_rates(cache)
-  x.droplets.r .= _advance_radius.(x.droplets.r, Δt .* F.droplets)
-  x.ice.r      .= _advance_radius.(x.ice.r,      Δt .* F.ice)
-  randn!(rng, ξ.droplets); randn!(rng, ξ.ice)
-  if x.tracers !== nothing
-    G = fluctuation_drift(cache)
-    randn!(rng, ξ.tracers)
-    x.droplets.fluct_s_w .= α .* (x.droplets.fluct_s_w .+ Δt .* G.droplets) .+ c .* ξ.droplets
-    x.ice.fluct_s_w      .= α .* (x.ice.fluct_s_w      .+ Δt .* G.ice)      .+ c .* ξ.ice
-    x.tracers.fluct_s_w  .= α .* (x.tracers.fluct_s_w  .+ Δt .* G.tracers)  .+ c .* ξ.tracers
-  else
-    x.droplets.fluct_s_w .= α .* x.droplets.fluct_s_w .+ c .* ξ.droplets
-    x.ice.fluct_s_w      .= α .* x.ice.fluct_s_w      .+ c .* ξ.ice
-  end
+  _advance_radii!(x.droplets, x.droplets, Δt, F.droplets)
+  _advance_radii!(x.ice,      x.ice,      Δt, F.ice)
+  _draw!(rng, ξ.droplets); _draw!(rng, ξ.ice)
+  G = x.tracers === nothing ? nothing : fluctuation_drift(cache)
+  _draw!(rng, ξ.tracers)
+  s_w, s_i, s_t = _fluctuations(x.droplets), _fluctuations(x.ice), _fluctuations(x.tracers)
+  _transition!(s_w, s_w, α, c, Δt, _field(G, :droplets), ξ.droplets)
+  _transition!(s_i, s_i, α, c, Δt, _field(G, :ice),      ξ.ice)
+  _transition!(s_t, s_t, α, c, Δt, _field(G, :tracers),  ξ.tracers)
   _complete!(x, generator, x.h, Δt)
   advance_epoch!(cache)
   return state

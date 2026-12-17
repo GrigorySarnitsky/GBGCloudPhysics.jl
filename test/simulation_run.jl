@@ -158,6 +158,39 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
     @test_throws ArgumentError Simulation(nslm; conditions, state = s.state)              # none on the nonstationary one
     @test_throws ArgumentError Simulation(slm(); conditions, state = s.state, air)        # the state alone
   end
+
+  @testset "a Langevin model runs with a phase absent" begin
+    w, i = cloud(16).droplets, cloud(16).ice
+    kde = NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = ConditionalRatesKDE(), dt = 0.05)
+    for model in (slm(), nslm, kde), scheme in (IFHeun(), IFEuler()), (droplets, ice) in ((w, nothing), (nothing, i), (nothing, nothing))
+      m = model isa StationaryLangevin ? StationaryLangevin(; var_s_w = model.var_s_w, τ_s_w = 60.0, dt = 0.05, integration_scheme = scheme) :
+          NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = model.closure, dt = 0.05, integration_scheme = scheme)
+      a = model isa StationaryLangevin ? GasPhase(; s_w = 0.001, u_vert = 0.5) : GasPhase(; s_w = 0.001, u_vert = 0.5, var_s_w = 0.02^2, number_of_tracers = 16)
+      sim = Simulation(m; conditions, air = a, droplets, ice, rng = Xoshiro(1))
+      record = LangevinRecord(sim; t_stop = 2.0, dt_save = 0.5)
+      run!(record, sim)
+      p = sim.generator.conditions
+      # The absent phase has no particles, holds no water, and is not read.
+      @test size(record.r_w, 1) == (droplets === nothing ? 0 : 16) && size(record.r_i, 1) == (ice === nothing ? 0 : 16)
+      droplets === nothing && @test all(iszero, record.LWC) && growth_rates(sim.cache).droplets === nothing
+      ice === nothing && @test all(iszero, record.IWC) && growth_rates(sim.cache).ice === nothing
+      ice === nothing && @test_throws ArgumentError mean_cubed_radius(sim.cache, :ice)
+      # The supersaturation budget closes on the phases present.
+      @test all(isapprox.(record.mean_s_w .+ p.A_2_w .* record.LWC ./ p.ρ_0 .+ p.A_2_i .* record.IWC ./ p.ρ_0,
+                          sim.generator.s_w_inv .+ p.A_1 * p.g .* record.h; rtol = 0, atol = 1e-15))
+      @test record(1.25).mean_s_w ≈ (record.mean_s_w[3] + record.mean_s_w[4]) / 2 rtol = 1e-3
+    end
+    # With no droplets there are none left to evaporate: the criterion stops at once.
+    sim = Simulation(slm(); conditions, air, ice = i)
+    run!(GlaciationCriterion(; t_max = 10.0), sim)
+    @test current_step(sim) == 0
+    # At a negligible variance, the stationary model with the ice absent is the parcel with the droplets alone.
+    a, droplets = GasPhase(; s_w = 0.001, u_vert = 0.5), CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 4)
+    parcel = simulate(ParcelModel(); conditions, air = a, droplets, stop = nothing, t_stop = 20.0)
+    langevin = simulate(slm(; σ_s_w = 1e-15); conditions, air = a, droplets, t_stop = 20.0, dt_save = 1.0)
+    @test langevin.r_w[1, end] ≈ parcel.r_w[end] rtol = 1e-6
+    @test langevin.mean_s_w[end] ≈ parcel.mean_s_w[end] rtol = 1e-5
+  end
 end
 
 end # module TestSimulationRun

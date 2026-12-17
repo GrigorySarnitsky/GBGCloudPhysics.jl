@@ -93,7 +93,7 @@ using Statistics
     placed = CondensedPhase(; n = 20e6, r = 5e-6, positions = PointSet(zeros(10, 3)))
     @test_throws ArgumentError Simulation(slm; conditions, air, droplets = placed, ice)                      # no positions on a Langevin model
     @test_throws ArgumentError Simulation(ParcelModel(); conditions, air, droplets = placed)
-    @test_throws ArgumentError Simulation(slm; conditions, air, droplets = nothing, ice)                    # both phases, for now
+    @test Simulation(slm; conditions, air, ice).state.droplets === nothing                                 # an absent phase is `nothing`
   end
 
   @testset "a direct numerical simulation's particles" begin

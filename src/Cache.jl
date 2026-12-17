@@ -169,11 +169,17 @@ mutable struct LangevinCache{T, W, I, C, D}
   epoch         :: Int
 end
 
+# A phase's arrays, `nothing` for an absent phase.
+_similar_radii(::Nothing) = nothing
+_similar_radii(phase::PhaseSample) = similar(phase.r)
+_similar_fluctuations(::Nothing) = nothing
+_similar_fluctuations(phase::PhaseSample) = similar(phase.fluct_s_w)
+
 function LangevinCache(state::LangevinState; closure = nothing)
-  T = eltype(state.droplets.r)
-  growth_w, growth_i = similar(state.droplets.r), similar(state.ice.r)
+  T = typeof(state.mean_s_w)
+  growth_w, growth_i = _similar_radii(state.droplets), _similar_radii(state.ice)
   drift = state.tracers === nothing ? nothing :
-    (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
+    (droplets = _similar_fluctuations(state.droplets), ice = _similar_fluctuations(state.ice),
      tracers = similar(state.tracers.fluct_s_w))
   return LangevinCache(T(NaN), T(NaN), T(NaN), T(NaN), T(NaN), growth_w, growth_i, closure, drift,
                        NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
@@ -224,15 +230,16 @@ mean_s_i(cache::LangevinCache) = (_checked(cache, cache.numbers_epoch, "mean sup
 The mean cubed radius ``\\langle r^3 \\rangle`` [m³] of one condensed phase of a Langevin run,
 averaged over its population and stored in the [`LangevinCache`](@ref) `cache` at the end of the
 latest step; it is what the mean supersaturations are reconstructed from. `phase` is
-`:droplets` or `:ice` — any other symbol throws an `ArgumentError`. Throws an `ErrorException` if
-the value is out of date (the state has advanced past it) or was never stored; nothing is recomputed
-on a read.
+`:droplets` or `:ice` — any other symbol, or a phase the run does not have, throws an
+`ArgumentError`. Throws an `ErrorException` if the value is out of date (the state has advanced
+past it) or was never stored; nothing is recomputed on a read.
 """
 function mean_cubed_radius(cache::LangevinCache, phase::Symbol)
+  phase in (:droplets, :ice) || throw(ArgumentError("`phase` must be `:droplets` or `:ice`, got `$phase`"))
+  (phase === :droplets ? cache.growth_rate_w : cache.growth_rate_i) === nothing &&
+    throw(ArgumentError("this run has no $phase, so no mean cubed radius of them is computed"))
   _checked(cache, cache.numbers_epoch, "mean cubed radius")
-  phase === :droplets && return cache.mean_r_w_cubed
-  phase === :ice && return cache.mean_r_i_cubed
-  throw(ArgumentError("`phase` must be `:droplets` or `:ice`, got `$phase`"))
+  return phase === :droplets ? cache.mean_r_w_cubed : cache.mean_r_i_cubed
 end
 
 """
@@ -256,7 +263,7 @@ end
 The growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the droplets and of the ice, as stored in
 `cache` at the end of the latest step, returned as the named tuple `(; droplets, ice)`. From an
 [`LangevinCache`](@ref) the two entries are arrays, the rate of every droplet and of every ice
-particle; from a [`ParcelCache`](@ref) they are the two numbers ``\\mathrm{d}r_\\text{w}^2/\\mathrm{d}t``
+particle, or `nothing` for a phase the run does not have; from a [`ParcelCache`](@ref) they are the two numbers ``\\mathrm{d}r_\\text{w}^2/\\mathrm{d}t``
 and ``\\mathrm{d}r_\\text{i}^2/\\mathrm{d}t`` [m²/s] of the parcel-mean radii. Throws if the value is
 out of date, is part-way through being overwritten by the scheme, or was never stored. The arrays of
 an [`LangevinCache`](@ref) are read-only: the next step computes into those same arrays.

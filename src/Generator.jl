@@ -843,9 +843,18 @@ const LinearGenerator = LangevinGenerator{<:NonstationaryLangevin{ConditionalRat
 # scheme completes the predictor and every new state with it.
 function mean_water_supersaturation(generator::LangevinGenerator, x::LangevinState)
   p = generator.conditions
-  return mean_water_supersaturation(generator.s_w_inv, liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p),
-                                    ice_water_mixing_ratio(x.ice.n, x.ice.r, p), x.h, p)
+  none = zero(x.mean_s_w)
+  return mean_water_supersaturation(generator.s_w_inv, _liquid_water(x.droplets, p, none), _ice_water(x.ice, p, none), x.h, p)
 end
+
+# The water a condensed phase of a Langevin state holds, and its mean cubed radius; an absent phase
+# (`nothing`) holds no water and has no mean radius, which the cache stores as NaN and refuses to read.
+_liquid_water(::Nothing, p, none) = none
+_liquid_water(phase::PhaseSample, p, none) = liquid_water_mixing_ratio(phase.n, phase.r, p)
+_ice_water(::Nothing, p, none) = none
+_ice_water(phase::PhaseSample, p, none) = ice_water_mixing_ratio(phase.n, phase.r, p)
+_mean_cubed(::Nothing, none) = none / none
+_mean_cubed(phase::PhaseSample, none) = mean_cubed_radius(phase.r)
 
 """
     growth_rhs!(dstate, generator, state, s_w, s_i)
@@ -870,9 +879,11 @@ right-hand side alone, and it takes the mean supersaturations as given; [`rhs!`]
 whole right-hand side and reconstructs the means itself.
 """
 function growth_rhs!(d, generator::LangevinGenerator, x::LangevinState, s_w, s_i)
-  p = _typed(generator.conditions, eltype(x.droplets.r))
-  d.droplets.r .= dr²dt.(Ref(p.droplet_growth), p.λ_3_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r)
-  d.ice.r      .= dr²dt.(Ref(p.ice_growth),     p.λ_3_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r)
+  p = _typed(generator.conditions, typeof(x.mean_s_w))
+  x.droplets === nothing ||
+    (d.droplets.r .= dr²dt.(Ref(p.droplet_growth), p.λ_3_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r))
+  x.ice === nothing ||
+    (d.ice.r      .= dr²dt.(Ref(p.ice_growth),     p.λ_3_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r))
   return d
 end
 
@@ -933,12 +944,12 @@ The arguments are:
 
 Returns the named tuple `(; mean_s_w, mean_s_i, mean_r_w_cubed, mean_r_i_cubed, closure)`: the two
 mean supersaturations, the mean cubed radii ``\\langle r^3 \\rangle`` [m³] of the droplets and of
-the ice, and the closure estimate (`nothing` for the stationary model). `dstate` must not alias
-`state`.
+the ice (`NaN` for a phase the state does not have), and the closure estimate (`nothing` for the
+stationary model). `dstate` must not alias `state`.
 """
 function rhs!(d, generator::LangevinGenerator, x::LangevinState)
   p = generator.conditions
-  r_w_cubed, r_i_cubed = mean_cubed_radius(x.droplets.r), mean_cubed_radius(x.ice.r)
+  r_w_cubed, r_i_cubed = _mean_cubed(x.droplets, zero(x.mean_s_w)), _mean_cubed(x.ice, zero(x.mean_s_w))
   s_w = x.mean_s_w
   s_i = mean_ice_supersaturation(s_w, p.A_4)
   growth_rhs!(d, generator, x, s_w, s_i)
@@ -1033,8 +1044,8 @@ function deposit!(cache::LangevinCache, state::LangevinState, generator::Langevi
   nonstationary = state.tracers !== nothing
   g = take_growth!(cache)
   d = nonstationary ? take_drift!(cache) : nothing
-  derivatives = (droplets = PhaseSample(g.droplets, nonstationary ? d.droplets : nothing, nothing),
-                 ice      = PhaseSample(g.ice,      nonstationary ? d.ice      : nothing, nothing),
+  derivatives = (droplets = _derivative(g.droplets, nonstationary ? d.droplets : nothing),
+                 ice      = _derivative(g.ice,      nonstationary ? d.ice      : nothing),
                  tracers  = nonstationary ? PhaseSample(nothing, d.tracers, nothing) : nothing)
   r = rhs!(derivatives, generator, state)
   deposit_numbers!(cache, r.mean_s_w, r.mean_s_i, r.mean_r_w_cubed, r.mean_r_i_cubed,
@@ -1044,6 +1055,11 @@ function deposit!(cache::LangevinCache, state::LangevinState, generator::Langevi
   nonstationary && deposit_drift!(cache)
   return cache
 end
+
+# The derivative of one phase: its growth rates and, on the nonstationary model, its drift; an
+# absent phase has none. A rate carries no concentration.
+_derivative(::Nothing, drift) = nothing
+_derivative(growth::AbstractVector, drift) = PhaseSample(growth, drift, nothing)
 
 function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGenerator)
   deposit_numbers!(cache, _parcel_means(generator, state)...)
@@ -1075,14 +1091,19 @@ function empty_closure(generator::KDEGenerator, x::LangevinState)
   lo, hi = -one(T), one(T)
   fluctuations() = Histogram1D(lo, hi, c.bins)
   joint() = Histogram2D(lo, hi, c.bins, zero(T), one(T), 8)
+  # An absent phase has no summaries and no bandwidth, as in an estimate.
+  fluctuations(::Nothing) = nothing; fluctuations(::PhaseSample) = fluctuations()
+  joint(::Nothing) = nothing;        joint(::PhaseSample) = joint()
+  width(::Nothing) = nothing;        width(::PhaseSample) = one(T)
   grid = range(lo, hi, length = c.query_points)
-  return KDEConditionalRates(fluctuations(), fluctuations(), fluctuations(), joint(), joint(), one(T), one(T), one(T),
-                             grid, zeros(T, c.query_points), zeros(T, c.query_points), p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)
+  return KDEConditionalRates(fluctuations(), fluctuations(x.droplets), fluctuations(x.ice), joint(x.droplets), joint(x.ice),
+                             one(T), width(x.droplets), width(x.ice), grid, zeros(T, c.query_points), zeros(T, c.query_points),
+                             p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)
 end
 
 function empty_closure(generator::LinearGenerator, x::LangevinState)
   p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
-  return LinearConditionalRates(promote(zero(eltype(x.droplets.r)), zero(eltype(x.tracers.fluct_s_w)),
+  return LinearConditionalRates(promote(zero(x.mean_s_w), zero(eltype(x.tracers.fluct_s_w)),
                                         p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)...)
 end
 
@@ -1112,18 +1133,21 @@ that package's readout, gives the conditional mean radius with its standard erro
 - `droplets_joint`, `ice_joint` — the `GBGStreamingStatistics.Histogram2D` of the
   (fluctuation, radius) pairs.
 - `h_tracers`, `h_w`, `h_i` — the normal-reference bandwidths of the three fluctuation histograms.
+
+A phase the ensemble does not have has no histograms and no bandwidth (`nothing`), and its rate is
+zero on the whole grid.
 - `grid` — the query grid; `C_w`, `C_i` — the rates tabulated on it.
 - `A_2_w`, `A_2_i` — the coefficients with which the two rates enter the supersaturation sink.
 """
-struct KDEConditionalRates{H1, H2, T, G}
+struct KDEConditionalRates{H1, HW, HI, JW, JI, T, BW, BI, G}
   tracers        :: H1
-  droplets       :: H1
-  ice            :: H1
-  droplets_joint :: H2
-  ice_joint      :: H2
+  droplets       :: HW
+  ice            :: HI
+  droplets_joint :: JW
+  ice_joint      :: JI
   h_tracers      :: T
-  h_w            :: T
-  h_i            :: T
+  h_w            :: BW
+  h_i            :: BI
   grid           :: G
   C_w            :: Vector{T}
   C_i            :: Vector{T}
@@ -1171,15 +1195,12 @@ estimate_closure(::StationaryGenerator, x::LangevinState, s_w, s_i) = nothing
 
 function estimate_closure(generator::KDEGenerator, x::LangevinState, s_w, s_i)
   p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
-  return conditional_condensation_rates(_closure(generator), x.droplets.r, x.ice.r, x.droplets.fluct_s_w,
-                                        x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p, x.droplets.n, x.ice.n)
+  return conditional_condensation_rates(_closure(generator), x.droplets, x.ice, x.tracers.fluct_s_w, s_w, s_i, p)
 end
 
 function estimate_closure(generator::LinearGenerator, x::LangevinState, s_w, s_i)
   p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
-  slope_w, slope_i = linear_conditional_condensation_rate_factors(x.droplets.r, x.ice.r, x.droplets.fluct_s_w,
-                                                                  x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p,
-                                                                  x.droplets.n, x.ice.n)
+  slope_w, slope_i = linear_conditional_condensation_rate_factors(x.droplets, x.ice, x.tracers.fluct_s_w, s_w, s_i, p)
   return LinearConditionalRates(promote(slope_w, slope_i, p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)...)
 end
 
@@ -1227,8 +1248,8 @@ function fluctuation_sink! end
 fluctuation_sink!(d, ::StationaryGenerator, x::LangevinState, closure) = d
 
 function fluctuation_sink!(d, ::LangevinGenerator, x::LangevinState, closure)
-  d.droplets.fluct_s_w .= .-conditional_sink.(Ref(closure), x.droplets.fluct_s_w)
-  d.ice.fluct_s_w      .= .-conditional_sink.(Ref(closure), x.ice.fluct_s_w)
+  x.droplets === nothing || (d.droplets.fluct_s_w .= .-conditional_sink.(Ref(closure), x.droplets.fluct_s_w))
+  x.ice === nothing      || (d.ice.fluct_s_w      .= .-conditional_sink.(Ref(closure), x.ice.fluct_s_w))
   d.tracers.fluct_s_w  .= .-conditional_sink.(Ref(closure), x.tracers.fluct_s_w)
   return d
 end
@@ -1248,60 +1269,65 @@ function _radius_moments(radii, fluct, mean_s, factor)
   return sum_r / length(radii), sum_rs / length(radii)
 end
 
-# The common box of the three fluctuation populations, padded by 1 % of its width (a degenerate
-# box — all fluctuations equal — is widened to a unit interval so the summaries stay well-formed).
-function _fluctuation_box(a, b, c)
-  lo = min(minimum(a), minimum(b), minimum(c)); hi = max(maximum(a), maximum(b), maximum(c))
+# The common box of the fluctuation populations — the tracers' and those of the phases present —
+# padded by 1 % of its width (a degenerate box — all fluctuations equal — is widened to a unit
+# interval so the summaries stay well-formed).
+_fluctuations_present(a, ::Nothing, ::Nothing) = (a,)
+_fluctuations_present(a, b::PhaseSample, ::Nothing) = (a, b.fluct_s_w)
+_fluctuations_present(a, ::Nothing, c::PhaseSample) = (a, c.fluct_s_w)
+_fluctuations_present(a, b::PhaseSample, c::PhaseSample) = (a, b.fluct_s_w, c.fluct_s_w)
+function _fluctuation_box(populations::Tuple)
+  lo = minimum(minimum, populations); hi = maximum(maximum, populations)
   width = hi - lo
   width > 0 || (lo -= one(lo) / 2; hi += one(hi) / 2; width = hi - lo)
   return lo - width / 100, hi + width / 100
 end
 
+# One phase's part of the kernel closure: its fluctuation summary, its joint summary with the radii
+# (the radius axis needs few cells: the conditional mean is exact in the cell power sums), its
+# bandwidth, and ⟨C_φ' | s⟩ tabulated on the query grid against the tracers' density `f`. An absent
+# phase has none of them and a rate of zero.
+function _phase_rates(::Nothing, lo, hi, nbins, grid, f, mean_s, factor, ρ, A_3, p, ::Type{T}) where {T}
+  return (fluctuations = nothing, joint = nothing, h = nothing, C = zeros(T, length(grid)))
+end
+function _phase_rates(phase::PhaseSample, lo, hi, nbins, grid, f, mean_s, factor, ρ, A_3, p, ::Type{T}) where {T}
+  fluctuations = Histogram1D(lo, hi, nbins); observe!(fluctuations, phase.fluct_s_w)
+  r_max = T(maximum(phase.r))
+  joint = Histogram2D(lo, hi, nbins, zero(T), max(r_max, eps(T)) * (1 + T(1e-3)), 8)
+  observe_pairs!(joint, phase.fluct_s_w, phase.r)
+  h = T(bandwidth(fluctuations))
+  var"⟨r⟩", var"⟨r s⟩" = _radius_moments(phase.r, phase.fluct_s_w, mean_s, factor)
+  prefactor = 4 * ρ / p.ρ_0 * A_3 * phase.n * π            # π last: the product stays in the ensemble's type
+  f_φ = density(fluctuations, grid; h); m_φ = conditional_mean(joint, grid; h)
+  C = Vector{T}(undef, length(grid))
+  @inbounds for k in eachindex(grid)
+    s = grid[k]
+    tail = !(f[k] > 1e-2)                                    # the tails, and any undefined readout
+    C[k] = (tail || iszero(var"⟨r⟩") || !isfinite(m_φ[k]) || !isfinite(f_φ[k])) ? zero(T) :
+      T(prefactor * (m_φ[k] * f_φ[k] / f[k] * (mean_s + factor * s) - var"⟨r s⟩"))
+  end
+  return (fluctuations = fluctuations, joint = joint, h = h, C = C)
+end
+
 # Conditional condensation/deposition rates ⟨C' | s_w'⟩ estimated from the ensemble by kernel
 # smoothing of GBGStreamingStatistics summaries (the full nSLM closure), tabulated on a query grid.
 # For phase φ, ⟨C_φ' | s⟩ = 4π (ρ_φ/ρ_0) A_3,φ n_φ · [ f_φ(s) ⟨r_φ | s⟩ / f(s) · (⟨s_φ⟩ + s_φ) − ⟨r_φ s_φ⟩ ],
-# with the conditions `p` in the ensemble's element type and the concentrations n_w, n_i the state's;
+# with the conditions `p` in the ensemble's element type and the concentration n_φ the phase's;
 # with f the tracers' fluctuation density, f_φ the phase's, ⟨r_φ | s⟩ the conditional mean radius
 # of the phase given its fluctuation, and s_φ the fluctuation over the phase's own surface (A_4 s
 # for ice). Where the tracers' density is below 1e-2 — the tails — the rate is zero.
-function conditional_condensation_rates(closure::ConditionalRatesKDE, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,
-                                        mean_s_w, mean_s_i, p, n_w, n_i)
+function conditional_condensation_rates(closure::ConditionalRatesKDE, droplets, ice, fluct_s_w, mean_s_w, mean_s_i, p)
   T = promote_type(eltype(fluct_s_w), typeof(mean_s_w))
   nbins, nquery = closure.bins, closure.query_points
-  lo, hi = _fluctuation_box(fluct_s_w, fluct_s_w_w, fluct_s_w_i)
-  # The three fluctuation summaries over the common box, and the two joint summaries with the radii
-  # (the radius axis needs few cells: the conditional mean is exact in the cell power sums).
-  tracers  = Histogram1D(lo, hi, nbins); observe!(tracers, fluct_s_w)
-  droplets = Histogram1D(lo, hi, nbins); observe!(droplets, fluct_s_w_w)
-  ice      = Histogram1D(lo, hi, nbins); observe!(ice, fluct_s_w_i)
-  r_w_max = T(maximum(r_w))
-  r_i_max = T(maximum(r_i))
-  droplets_joint = Histogram2D(lo, hi, nbins, zero(T), max(r_w_max, eps(T)) * (1 + T(1e-3)), 8)
-  ice_joint      = Histogram2D(lo, hi, nbins, zero(T), max(r_i_max, eps(T)) * (1 + T(1e-3)), 8)
-  observe_pairs!(droplets_joint, fluct_s_w_w, r_w)
-  observe_pairs!(ice_joint,      fluct_s_w_i, r_i)
-  h_t = T(bandwidth(tracers)); h_w = T(bandwidth(droplets)); h_i = T(bandwidth(ice))
-
-  var"⟨r_w⟩", var"⟨r_w s_w⟩" = _radius_moments(r_w, fluct_s_w_w, mean_s_w, one(T))
-  var"⟨r_i⟩", var"⟨r_i s_i⟩" = _radius_moments(r_i, fluct_s_w_i, mean_s_i, T(p.A_4))
-  prefactor_C_w = 4 * p.ρ_w / p.ρ_0 * p.A_3_w * n_w * π            # π last: the product stays in the ensemble's type
-  prefactor_C_i = 4 * p.ρ_i / p.ρ_0 * p.A_3_i * n_i * π
-
+  lo, hi = _fluctuation_box(_fluctuations_present(fluct_s_w, droplets, ice))
+  tracers = Histogram1D(lo, hi, nbins); observe!(tracers, fluct_s_w)
+  h_t = T(bandwidth(tracers))
   # The post-hoc readouts on the query grid, and the rates tabulated there.
   grid = range(lo, hi, length = nquery)
-  f   = density(tracers, grid; h = h_t)
-  f_w = density(droplets, grid; h = h_w); m_w = conditional_mean(droplets_joint, grid; h = h_w)
-  f_i = density(ice, grid; h = h_i);      m_i = conditional_mean(ice_joint, grid; h = h_i)
-  C_w = Vector{T}(undef, nquery); C_i = Vector{T}(undef, nquery)
-  @inbounds for k in 1:nquery
-    s = grid[k]
-    tail = !(f[k] > 1e-2)                                    # the tails, and any undefined readout
-    C_w[k] = (tail || iszero(var"⟨r_w⟩") || !isfinite(m_w[k]) || !isfinite(f_w[k])) ? zero(T) :
-      T(prefactor_C_w * (m_w[k] * f_w[k] / f[k] * (mean_s_w + s) - var"⟨r_w s_w⟩"))
-    C_i[k] = (tail || iszero(var"⟨r_i⟩") || !isfinite(m_i[k]) || !isfinite(f_i[k])) ? zero(T) :
-      T(prefactor_C_i * (m_i[k] * f_i[k] / f[k] * (mean_s_i + p.A_4 * s) - var"⟨r_i s_i⟩"))
-  end
-  return KDEConditionalRates(tracers, droplets, ice, droplets_joint, ice_joint, h_t, h_w, h_i, grid, C_w, C_i,
+  f = density(tracers, grid; h = h_t)
+  w = _phase_rates(droplets, lo, hi, nbins, grid, f, mean_s_w, one(T), p.ρ_w, p.A_3_w, p, T)
+  i = _phase_rates(ice,      lo, hi, nbins, grid, f, mean_s_i, T(p.A_4), p.ρ_i, p.A_3_i, p, T)
+  return KDEConditionalRates(tracers, w.fluctuations, i.fluctuations, w.joint, i.joint, h_t, w.h, i.h, grid, w.C, i.C,
                              T(p.λ_2_w * p.A_2_w), T(p.λ_2_i * p.A_2_i))
 end
 
@@ -1318,14 +1344,17 @@ function _condensation_slope(radii, fluct, mean_s, factor, pref, variance)
   N = length(radii)
   return (sum_Cs / N - sum_C / N * sum_s / N) / variance
 end
+# An absent phase condenses nothing: its slope is zero.
+_condensation_slope(::Nothing, mean_s, factor, ρ, A_3, p, variance) = zero(mean_s)
+_condensation_slope(phase::PhaseSample, mean_s, factor, ρ, A_3, p, variance) =
+  _condensation_slope(phase.r, phase.fluct_s_w, mean_s, factor, 4 * ρ / p.ρ_0 * A_3 * phase.n * π, variance)
 
 # Linear (Gaussian-closure) approximation of the conditional rates: the regression slopes
 # ⟨C' s_w'⟩ / ⟨s_w'²⟩ used by the fast condensation model.
-function linear_conditional_condensation_rate_factors(r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p,
-                                                      n_w, n_i)
+function linear_conditional_condensation_rate_factors(droplets, ice, fluct_s_w, mean_s_w, mean_s_i, p)
   var"⟨s_w'²⟩" = var(fluct_s_w)
-  slope_w = _condensation_slope(r_w, fluct_s_w_w, mean_s_w, one(mean_s_w), 4 * p.ρ_w / p.ρ_0 * p.A_3_w * n_w * π, var"⟨s_w'²⟩")
-  slope_i = _condensation_slope(r_i, fluct_s_w_i, mean_s_i, p.A_4,            4 * p.ρ_i / p.ρ_0 * p.A_3_i * n_i * π, var"⟨s_w'²⟩")
+  slope_w = _condensation_slope(droplets, mean_s_w, one(mean_s_w), p.ρ_w, p.A_3_w, p, var"⟨s_w'²⟩")
+  slope_i = _condensation_slope(ice,      mean_s_i, p.A_4,         p.ρ_i, p.A_3_i, p, var"⟨s_w'²⟩")
   return slope_w, slope_i
 end
 

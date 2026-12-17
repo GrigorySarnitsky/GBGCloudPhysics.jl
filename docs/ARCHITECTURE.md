@@ -2264,6 +2264,20 @@ the fixed phases become first-class (§5).
       the DNS continued from stage 3's initial states under ready-built controllers bitwise in four
       cases (still, rising, forced, forced and rising); the parcel benchmark 297 steps, the
       glaciation time unchanged, 0.057 against 0.055–0.057 ms/run; the suite; the docs build.
+    - **Stage 4, a phase absent on the Langevin models.** As on the parcel and the DNS, a phase
+      left out of the descriptions is `nothing` wherever it would have storage: in the
+      `LangevinState`, the cache's growth rates and drift, the schemes' arrays and the kernel
+      closure's summaries. A verb given `nothing` skips the phase: the mixing ratio of an absent
+      phase is zero, its mean cubed radius is not read (the cache refuses it), its conditional rate
+      is zero on the kernel grid and its slope zero in the linear closure, and its rows in
+      `LangevinRecord` are none, at a concentration of zero. With no droplets every droplet has
+      evaporated, so the glaciation criterion stops at once. The random draws keep their order,
+      droplets, ice, tracers, an absent phase drawing nothing. Check: the 0-D fingerprints and the
+      `Float32` runs bitwise against the front's change; a Langevin step allocates nothing with
+      either phase absent; every model, scheme and closure with the droplets, the ice or both
+      absent, the supersaturation budget closed to $10^{-15}$; at a negligible variance the stationary
+      model with the ice absent against the parcel with the droplets alone, to $10^{-7}$ relative
+      at 20 s; the suite; the docs build.
 
 ## 14. References
 

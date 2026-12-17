@@ -31,7 +31,7 @@ using ..State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
                      ice_water_mixing_ratio, water_content, ice_fraction, mean_water_supersaturation, supersaturation_invariant
 using ..Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, LangevinModel,
-                   ParcelGenerator, LangevinGenerator, empty_closure
+                   ParcelGenerator, LangevinGenerator, empty_closure, _liquid_water, _ice_water
 using ..Cache: ParcelCache, LangevinCache, check_deposits, advance_epoch!, growth_rates
 import ..Generator: deposit!
 using ..Propagator: allocate_buffers, step!, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
@@ -195,10 +195,17 @@ end
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 # The Langevin models.
 
-# A Langevin model holds both phases; an absent one is not yet represented on these models.
-_langevin_phase(phase::CondensedPhase, name) = phase
-_langevin_phase(::Nothing, name) =
-  throw(ArgumentError("the Langevin models are run with both phases: give `$name`"))
+# A phase's sample, drawn from the run's stream; an absent phase is `nothing` and draws nothing.
+_langevin_sample(::Nothing, from, rng, T) = nothing
+_langevin_sample(phase::CondensedPhase, from, rng, T) = PhaseSample(phase; from..., rng, element_type = T)
+
+# The water of a Langevin state, for the invariant; an absent phase holds none.
+_langevin_invariant(state, conditions) =
+  supersaturation_invariant(state.mean_s_w, _liquid_water(state.droplets, conditions, zero(state.mean_s_w)),
+                            _ice_water(state.ice, conditions, zero(state.mean_s_w)), state.h, conditions)
+
+_finite(::Nothing) = true
+_finite(phase::PhaseSample) = (phase.r === nothing || all(isfinite, phase.r)) && all(isfinite, phase.fluct_s_w)
 
 function _langevin_air(model::StationaryLangevin, air::GasPhase)
   air.fluct_s_w === nothing && air.number_of_tracers === nothing ||
@@ -244,18 +251,17 @@ function Simulation(model::LangevinModel; conditions::Conditions, state = nothin
   rng = _run_rng(rng)
   if state === nothing
     _langevin_air(model, air)
-    droplets, ice = _langevin_phase(droplets, "droplets"), _langevin_phase(ice, "ice")
     from = _particle_fluctuations(model, air)
     # Drawn in this order — the droplets, the ice, the air's sample — from the run's stream.
-    w = PhaseSample(droplets; from..., rng, element_type = T)
-    i = PhaseSample(ice; from..., rng, element_type = T)
+    w = _langevin_sample(droplets, from, rng, T)
+    i = _langevin_sample(ice, from, rng, T)
     state = LangevinState(w, i, _tracer_sample(model, air, rng, T), T(air.s_w), T(air.h), T(air.u_vert))
   else
-    state isa LangevinState && eltype(state.droplets.r) === T ||
+    state isa LangevinState && typeof(state.mean_s_w) === T ||
       throw(ArgumentError("a Langevin model of element type $T continues a `LangevinState` in $T, got a $(typeof(state))"))
     _matching_tracers(model, state)
   end
-  s_w_inv = _invariant(state.mean_s_w, state.droplets.n, state.droplets.r, state.ice.n, state.ice.r, state.h, conditions)
+  s_w_inv = _langevin_invariant(state, conditions)
   generator = LangevinGenerator(conditions, model, s_w_inv)
   state.mean_s_w = mean_water_supersaturation(generator, state)
   cache = deposit!(_langevin_cache(model, state, generator), state, generator)   # the seeding deposit
@@ -366,8 +372,7 @@ function advance!(sim::Simulation{<:LangevinGenerator}; dt = nothing, t_stop = I
   deposit!(sim.cache, sim.state, sim.generator)                      # the closing deposit
   check_deposits(sim.cache)
   x = sim.state
-  all(isfinite, x.droplets.r) && all(isfinite, x.ice.r) && all(isfinite, x.droplets.fluct_s_w) && all(isfinite, x.ice.fluct_s_w) &&
-    (x.tracers === nothing || all(isfinite, x.tracers.fluct_s_w)) ||
+  _finite(x.droplets) && _finite(x.ice) && _finite(x.tracers) ||
     error("the ensemble is not finite after the step to t = $(sim.clock.time)")
   return sim
 end
@@ -465,9 +470,11 @@ function (criterion::GlaciationCriterion)(sim::Simulation)
 end
 
 # Glaciation on each rung's own state: the mean droplet, or every sampled droplet, evaporated
-# completely — at radius zero.
+# completely — at radius zero; an ensemble with no droplets has none left.
 glaciated(sim::Simulation{<:ParcelGenerator}) = sim.state.r_w ≤ 0
-glaciated(sim::Simulation{<:LangevinGenerator}) = all(≤(0), sim.state.droplets.r)
+glaciated(sim::Simulation{<:LangevinGenerator}) = _evaporated(sim.state.droplets)
+_evaporated(::Nothing) = true
+_evaporated(droplets::PhaseSample) = all(≤(0), droplets.r)
 
 
 #####################################################
@@ -639,9 +646,10 @@ The arguments are:
 - `r_w`, `r_i`, `fluct_s_w_w`, `fluct_s_w_i`, `fluct_s_w` — the ensemble, one column per snapshot:
   `r_w` and `fluct_s_w_w` are ``N_\\text{w} \\times N_t`` matrices, `r_i` and `fluct_s_w_i` are
   ``N_\\text{i} \\times N_t``, and `fluct_s_w` is ``N \\times N_t``, with ``N_t`` the number of
-  snapshots, `t_stop / dt_save + 1`.
+  snapshots, `t_stop / dt_save + 1`. A phase the run does not have has no rows.
 - `generator` — the run's [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator).
-- `n_w`, `n_i` — the number concentrations [m⁻³] of the droplets and of the ice, the run's.
+- `n_w`, `n_i` — the number concentrations [m⁻³] of the droplets and of the ice, the run's; zero
+  for a phase the run does not have.
 
 # Examples
 With `conditions` and `cloud` as in [`simulate`](@ref):
@@ -678,13 +686,19 @@ end
 function LangevinRecord(sim::Simulation{<:LangevinGenerator}; t_stop, dt_save = sim.step_policy.dt)
   save_every, n_saves = _cadence(t_stop, sim.step_policy.dt, dt_save)
   x = sim.state
-  T = eltype(x.droplets.r)
+  T = typeof(x.mean_s_w)
   N_t = n_saves + 1
+  # An absent phase is recorded as no particles at a concentration of zero.
   columns(v) = Matrix{T}(undef, length(v), N_t)
+  columns(::Nothing) = Matrix{T}(undef, 0, N_t)
+  radii(phase) = phase === nothing ? nothing : phase.r
+  fluctuations(phase) = phase === nothing ? nothing : phase.fluct_s_w
+  concentration(phase) = phase === nothing ? zero(T) : phase.n
   tracers = x.tracers === nothing ? nothing : columns(x.tracers.fluct_s_w)
-  return LangevinRecord(sim.generator, x.droplets.n, x.ice.n, save_every, save_every * n_saves, zeros(N_t), zeros(T, N_t), zeros(T, N_t),
-                          zeros(T, N_t), zeros(T, N_t), zeros(T, N_t), zeros(T, N_t),
-                          columns(x.droplets.r), columns(x.ice.r), columns(x.droplets.fluct_s_w), columns(x.ice.fluct_s_w), tracers)
+  return LangevinRecord(sim.generator, concentration(x.droplets), concentration(x.ice), save_every, save_every * n_saves,
+                        zeros(N_t), zeros(T, N_t), zeros(T, N_t), zeros(T, N_t), zeros(T, N_t), zeros(T, N_t), zeros(T, N_t),
+                        columns(radii(x.droplets)), columns(radii(x.ice)), columns(fluctuations(x.droplets)),
+                        columns(fluctuations(x.ice)), tracers)
 end
 
 # A snapshot at every `save_every`-th iteration into column k ÷ save_every + 1 (the initial
@@ -698,10 +712,11 @@ function (record::LangevinRecord)(sim::Simulation{<:LangevinGenerator})
     record.mean_s_w[j] = mean_s_w(sim.cache); record.mean_s_i[j] = mean_s_i(sim.cache)
     record.h[j] = x.h
     p = sim.generator.conditions
-    water = _water(liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p), ice_water_mixing_ratio(x.ice.n, x.ice.r, p), p)
+    none = zero(x.mean_s_w)
+    water = _water(_liquid_water(x.droplets, p, none), _ice_water(x.ice, p, none), p)
     record.LWC[j] = water.LWC; record.IWC[j] = water.IWC; record.ice_fraction[j] = water.ice_fraction
-    record.r_w[:, j] .= x.droplets.r; record.r_i[:, j] .= x.ice.r
-    record.fluct_s_w_w[:, j] .= x.droplets.fluct_s_w; record.fluct_s_w_i[:, j] .= x.ice.fluct_s_w
+    x.droplets === nothing || (record.r_w[:, j] .= x.droplets.r; record.fluct_s_w_w[:, j] .= x.droplets.fluct_s_w)
+    x.ice === nothing      || (record.r_i[:, j] .= x.ice.r;      record.fluct_s_w_i[:, j] .= x.ice.fluct_s_w)
     record.fluct_s_w === nothing || (record.fluct_s_w[:, j] .= x.tracers.fluct_s_w)
   end
   return k < record.n_steps
@@ -716,11 +731,13 @@ function (record::LangevinRecord{T})(t::Real) where {T}
   fluct_s_w = record.fluct_s_w === nothing ? nothing : lerp(record.fluct_s_w)
   tracers = fluct_s_w === nothing ? nothing : PhaseSample(nothing, fluct_s_w, nothing)
   height = (1 - θ) * record.h[k] + θ * record.h[k + 1]          # linear in time: exact in a steady updraft
-  state = LangevinState(PhaseSample(r_w, fluct_s_w_w, record.n_w), PhaseSample(r_i, fluct_s_w_i, record.n_i), tracers,
+  # A phase recorded with no particles is absent.
+  phase(r, fluct, n) = isempty(r) ? nothing : PhaseSample(r, fluct, n)
+  state = LangevinState(phase(r_w, fluct_s_w_w, record.n_w), phase(r_i, fluct_s_w_i, record.n_i), tracers,
                                zero(T), height, zero(T))
   p = record.generator.conditions
   s_w = mean_water_supersaturation(record.generator, state)
-  water = _water(liquid_water_mixing_ratio(record.n_w, r_w, p), ice_water_mixing_ratio(record.n_i, r_i, p), p)
+  water = _water(_liquid_water(state.droplets, p, zero(T)), _ice_water(state.ice, p, zero(T)), p)
   return (mean_s_w = s_w, mean_s_i = mean_ice_supersaturation(s_w, p.A_4), h = height, r_w = r_w, r_i = r_i,
           LWC = water.LWC, IWC = water.IWC, ice_fraction = water.ice_fraction,
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
