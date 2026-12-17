@@ -317,21 +317,21 @@ simple case stays clean.
 
 ```julia
 equilibrium_supersaturation(::Nothing, r, args...) = zero(r)   # no curvature/solute
-kinetic_factor(::Nothing, r, args...)              = one(r)    # the continuum limit
+accommodation_factor(::Nothing, r, args...)        = one(r)    # the continuum limit
 
 struct KöhlerKelvin end                                        # this term is active
 equilibrium_supersaturation(::KöhlerKelvin, r, κ, r_dry, r_σ) =
   (r^3 - r_dry^3) / (r^3 - r_dry^3 * (1 - κ)) * exp(r_σ / r) - 1
 
-struct DiffusionalGrowth{E, K}
-  equilibrium :: E    # Nothing | KöhlerKelvin
-  kinetic     :: K    # Nothing | KineticCorrection
+struct DiffusionalGrowth{E, A}
+  equilibrium_supersaturation :: E    # Nothing | KöhlerKelvin
+  accommodation_factor        :: A    # Nothing | AccommodationCorrection
 end
 
 # the ONE representation-independent kernel — written per particle, run per population
 growth_rate(g::DiffusionalGrowth, A₃, s, r, params) =
-  2 * A₃ * kinetic_factor(g.kinetic, r, params) *
-           (s - equilibrium_supersaturation(g.equilibrium, r, params))
+  2 * A₃ * accommodation_factor(g.accommodation_factor, r, params) *
+           (s - equilibrium_supersaturation(g.equilibrium_supersaturation, r, params))
 ```
 
 (The signature is refined in §7 to *query* the state rather than take a bare supersaturation and
@@ -2206,6 +2206,11 @@ the fixed phases become first-class (§5).
       mean differs by 9e-9 in still and rising air and 2.4e-12 in forced air at zero mean (the
       zero-mode integration against the closed form), the fluctuation's variance by up to 23 % in
       forced, rising air started at a mean of 0.01 (the controller's fix); still air against the parcel as before; the suite.
+    - **Stage 4, the renames that change no behaviour**, each its own change: `DiffusionalGrowth`'s
+      fields `equilibrium`, `kinetic` become `equilibrium_supersaturation`, `accommodation_factor`
+      (the quantities they model), `kinetic_factor` becomes `accommodation_factor`, and
+      `KineticCorrection(r_A3)` becomes `AccommodationCorrection(r_A_3)`, after the notes'
+      condensation accommodation correction and their length $r_{A_3}$.
 
 ## 14. References
 

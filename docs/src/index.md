@@ -167,7 +167,7 @@ way round, from the scenario to the model to the run, so the names it used appea
   state.
 - [`Processes`](api/Processes.md): the rate laws by which water moves between the phases — today
   `DiffusionalGrowth`, with an optional curvature-and-solute term (`KöhlerKelvin`) and an optional
-  kinetic factor (`KineticCorrection`), and the per-particle `growth_rate`; collection kernels are
+  accommodation factor (`AccommodationCorrection`), and the per-particle `growth_rate`; collection kernels are
   to follow once collisions are described.
 - [`Systems`](api/Systems.md): the scenario, independent of how it is afterwards simulated — the
   `CloudSystem`, built from a `ReferenceThermodynamicState`, the vapor-carrying `GasPhase`, the

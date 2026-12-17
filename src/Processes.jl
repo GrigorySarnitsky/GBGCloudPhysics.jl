@@ -5,23 +5,23 @@ The rate laws by which water is exchanged between the phases of a cloud: today t
 diffusional particle growth, and collection kernels once collisions are described.
 
 A growth law is assembled from a diffusional-growth term and two optional corrections — the
-curvature-and-solute (Köhler/Kelvin) equilibrium supersaturation and a kinetic (accommodation)
-factor — each its own type, with `nothing` meaning that the correction is not included.
+curvature-and-solute (Köhler/Kelvin) equilibrium supersaturation and the condensation
+accommodation factor — each its own type, with `nothing` meaning that the correction is not included.
 [`growth_rate`](@ref) gives the rate for a single particle and is broadcast over a population; the
 same law is evaluated by every model of the package, from the parcel model to the Langevin models
 and to the direct numerical simulation to come.
 
 - [`DiffusionalGrowth`](@ref) — the growth law and its corrections.
 - [`KöhlerKelvin`](@ref) — the curvature-and-solute equilibrium correction.
-- [`KineticCorrection`](@ref) — the kinetic / accommodation correction.
+- [`AccommodationCorrection`](@ref) — the condensation accommodation correction.
 - [`growth_rate`](@ref) — the growth rate of one particle.
 - [`equilibrium_supersaturation`](@ref) — the Köhler curve.
-- [`kinetic_factor`](@ref) — the kinetic factor.
+- [`accommodation_factor`](@ref) — the accommodation factor.
 """
 module Processes
 
-export DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
-       growth_rate, equilibrium_supersaturation, kinetic_factor
+export DiffusionalGrowth, KöhlerKelvin, AccommodationCorrection,
+       growth_rate, equilibrium_supersaturation, accommodation_factor
 
 
 #####################################################
@@ -74,22 +74,22 @@ equilibrium_supersaturation(e::KöhlerKelvin, r) =
 
 
 #####################################################
-#      Kinetic / accommodation prefactor a_3(r)     #
+#      Condensation accommodation factor a_3(r)     #
 #####################################################
 
 """
-    kinetic_factor(model, r)
+    accommodation_factor(model, r)
 
-Dimensionless kinetic (accommodation) correction ``a_3(r) \\in (0, 1]`` to the growth rate of a
+Dimensionless condensation accommodation correction ``a_3(r) \\in (0, 1]`` to the growth rate of a
 particle of radius `r` [m], accounting for the breakdown of the continuum-diffusion picture at small
-radii. Passing `nothing` disables it (``a_3 = 1``, the continuum limit); see [`KineticCorrection`](@ref).
+radii. Passing `nothing` disables it (``a_3 = 1``, the continuum limit); see [`AccommodationCorrection`](@ref).
 """
-kinetic_factor(::Nothing, r) = one(r)
+accommodation_factor(::Nothing, r) = one(r)
 
 """
-    KineticCorrection(r_A3)
+    AccommodationCorrection(r_A_3)
 
-Kinetic/accommodation correction to particle growth, in the single-length parametrization
+Condensation accommodation correction to particle growth, in the single-length parametrization
 ```math
   a_3(r) = \\biggl(1 + \\frac{r_{A_3}}{r}\\biggr)^{-1},
 ```
@@ -97,13 +97,13 @@ which suppresses the growth of small particles (``a_3 \\to 1`` as ``r \\to \\inf
 ``r_{A_3}`` is set by the condensation accommodation coefficient.
 
 # Fields
-- `r_A3`: kinetic length ``r_{A_3}`` [m].
+- `r_A_3`: the accommodation length ``r_{A_3}`` [m].
 """
-struct KineticCorrection{T}
-  r_A3 :: T
+struct AccommodationCorrection{T}
+  r_A_3 :: T
 end
 
-kinetic_factor(k::KineticCorrection, r) = inv(1 + k.r_A3 / r)
+accommodation_factor(a::AccommodationCorrection, r) = inv(1 + a.r_A_3 / r)
 
 
 #####################################################
@@ -111,7 +111,8 @@ kinetic_factor(k::KineticCorrection, r) = inv(1 + k.r_A3 / r)
 #####################################################
 
 """
-    DiffusionalGrowth(; equilibrium = nothing, kinetic = nothing)
+    DiffusionalGrowth(; equilibrium_supersaturation = nothing,
+                        accommodation_factor = nothing)
 
 Diffusional growth law for a single condensed-phase particle, assembled from optional corrections.
 A correction given as `nothing` is left out of the expression entirely and costs nothing to
@@ -121,10 +122,10 @@ solute and accommodation effects to be negligible; ``A_3`` [m²/s] is the diffus
 coefficient of the phase and ``s`` the supersaturation the particle sees.
 
 The arguments are:
-- `equilibrium` — `nothing` (the default) or a [`KöhlerKelvin`](@ref) model of the equilibrium
+- `equilibrium_supersaturation` — `nothing` (the default) or a [`KöhlerKelvin`](@ref) model of the equilibrium
   supersaturation ``s_\\text{K}(r)`` at the particle surface. `nothing` means
   ``s_\\text{K} = 0``, so that the particle grows whenever the ambient supersaturation is positive.
-- `kinetic` — `nothing` (the default) or a [`KineticCorrection`](@ref) giving the dimensionless
+- `accommodation_factor` — `nothing` (the default) or an [`AccommodationCorrection`](@ref) giving the dimensionless
   accommodation factor ``a_3(r) \\in (0, 1]``. `nothing` means ``a_3 = 1``, the continuum limit.
 
 The law describes how vapor diffuses to one particle, and nothing else. The two dimensionless
@@ -133,13 +134,13 @@ rate, and `sink_scale`, multiplying the supersaturation sink the growing particl
 setting the Damköhler numbers of the phase change — are not properties of the law: they are given to
 the condensation or deposition process that carries it. See [`growth_rate`](@ref).
 """
-struct DiffusionalGrowth{E, K}
-  equilibrium :: E
-  kinetic     :: K
+struct DiffusionalGrowth{E, A}
+  equilibrium_supersaturation :: E
+  accommodation_factor        :: A
 end
 
-DiffusionalGrowth(; equilibrium = nothing, kinetic = nothing) =
-  DiffusionalGrowth(equilibrium, kinetic)
+DiffusionalGrowth(; equilibrium_supersaturation = nothing, accommodation_factor = nothing) =
+  DiffusionalGrowth(equilibrium_supersaturation, accommodation_factor)
 
 """
     growth_rate(law, A_3, s, r)
@@ -163,7 +164,7 @@ or deposition process is not applied here: each model multiplies it onto the rat
 growth term.
 """
 growth_rate(law::DiffusionalGrowth, A_3, s, r) =
-  2 * A_3 * kinetic_factor(law.kinetic, r) * (s - equilibrium_supersaturation(law.equilibrium, r))
+  2 * A_3 * accommodation_factor(law.accommodation_factor, r) * (s - equilibrium_supersaturation(law.equilibrium_supersaturation, r))
 
 
 end # module Processes

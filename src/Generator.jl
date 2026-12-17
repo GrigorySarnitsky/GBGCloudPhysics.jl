@@ -341,7 +341,7 @@ both cubed radii and of ``h`` (``\\partial \\langle s_\\text{w} \\rangle / \\par
 
 the ``s``-derivative of the law being exact (the law is linear in ``s``) and its ``r``-derivative at
 fixed ``s`` exactly zero for the uncorrected law and a central difference where curvature, solute
-or kinetic corrections are present. A phase that has vanished (``r = 0``) has a zero row.
+or accommodation corrections are present. A phase that has vanished (``r = 0``) has a zero row.
 
 In this variable the uncorrected law's diagonal entry is exactly minus the phase relaxation rate,
 ``\\partial f_\\text{w} / \\partial r_\\text{w}^2 = -4\\pi (\\rho_\\text{w}/\\rho_0) A_{2,\\text{w}} A_{3,\\text{w}} n_\\text{w} r_\\text{w} = -1/\\tau_\\text{phase}``,

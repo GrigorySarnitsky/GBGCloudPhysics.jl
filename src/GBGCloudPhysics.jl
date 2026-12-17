@@ -30,7 +30,7 @@ drive it with `run!` and a callback, or take single steps with `advance!`.
 The modules:
 
 - [`Thermodynamics`](@ref GBGCloudPhysics.Thermodynamics) — physical constants and the thermodynamic relations of moist air, evaluated at a reference state;
-- [`Processes`](@ref GBGCloudPhysics.Processes) — the particle growth laws, with optional curvature, solute and kinetic corrections;
+- [`Processes`](@ref GBGCloudPhysics.Processes) — the particle growth laws, with optional curvature, solute and accommodation corrections;
 - [`Systems`](@ref GBGCloudPhysics.Systems) — the scenario: `CloudSystem`, and the phases and processes it is built from;
 - [`SimulationDomain`](@ref GBGCloudPhysics.SimulationDomain) — the periodic grid a direct numerical simulation lives on;
 - [`Observables`](@ref GBGCloudPhysics.Observables) — quantities computed from a state, such as the mean supersaturations, the mean cubed radius and the energy of a resolved flow;
@@ -45,8 +45,8 @@ The modules:
 module GBGCloudPhysics
 
 export thermodynamic_parameters,
-       DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
-       growth_rate, equilibrium_supersaturation, kinetic_factor,
+       DiffusionalGrowth, KöhlerKelvin, AccommodationCorrection,
+       growth_rate, equilibrium_supersaturation, accommodation_factor,
        ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, SupersaturationFluctuations, ForcedTurbulence, PeriodicBox,
        Process, Condensation, Deposition, CloudSystem,
        ParcelModel, simulate,
@@ -95,8 +95,8 @@ include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
 
 include("Processes.jl")
-using .Processes: DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
-                  growth_rate, equilibrium_supersaturation, kinetic_factor
+using .Processes: DiffusionalGrowth, KöhlerKelvin, AccommodationCorrection,
+                  growth_rate, equilibrium_supersaturation, accommodation_factor
 
 include("Systems.jl")
 using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
