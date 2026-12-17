@@ -46,7 +46,7 @@ function integrate(model, û0, φ̂0, dt, nsteps)
   for _ in 1:nsteps
     advance!(sim; dt)
   end
-  return sim.state.velocity_spectral, sim.state.scalar_spectral
+  return sim.state.velocity_spectral, sim.state.fluct_s_w_spectral
 end
 
 # A velocity written by formula, put into the cache the way the field step and its deposit put
@@ -305,7 +305,7 @@ end
   end
 
   @testset "the cache refuses stale, taken and never-deposited reads" begin
-    @test_throws ErrorException velocity_physical(ObservablesCache(box; scalar = true))   # never deposited
+    @test_throws ErrorException velocity_physical(ObservablesCache(box; fluct_s_w = true))   # never deposited
     sim = fields_run(unforced, û0, new_scalar_field_spectral(box))
     cache = sim.cache
     @test velocity_physical(cache) === cache.velocity_physical

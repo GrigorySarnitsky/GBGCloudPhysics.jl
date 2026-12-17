@@ -35,8 +35,9 @@ the fields counter rises with each step, and the particles counter with each adv
 particles; a stored value is readable exactly while its epoch equals the counter its observable
 depends on.
 - [`ObservablesCache`](@ref) — the cache itself, holding the values, their epochs, and the two counters.
-- [`velocity_physical`](@ref), [`vorticity_physical`](@ref), [`scalar_physical`](@ref) — the checked
-  reads of the stored fields (the velocity, vorticity, and scalar in physical representation).
+- [`velocity_physical`](@ref), [`vorticity_physical`](@ref),
+  [`water_supersaturation_fluctuation_physical`](@ref) — the checked reads of the stored fields (the
+  velocity, the vorticity and the supersaturation fluctuation in physical representation).
 - [`max_speed`](@ref GBGCloudPhysics.Observables.max_speed) — the stored largest flow speed, the
   number the time-step choice reads; the same function measures it on the field.
 - [`velocity_at_droplets_trail`](@ref), [`velocity_at_ice_trail`](@ref),
@@ -63,7 +64,7 @@ import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius,
 
 export LangevinCache, ParcelCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
        growth_jacobian,
-       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical,
+       ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical,
        velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
        water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail
 
@@ -478,14 +479,14 @@ end
 
 
 """
-    ObservablesCache(domain; scalar = false,
+    ObservablesCache(domain; fluct_s_w = false,
                      droplets = nothing, ice = nothing, tracers = nothing,
                      particle_integration_scheme = nothing)
 
 The observables cache of a run is the storage where each iteration deposits, at its end, the
 observables its own schedule produces: the velocity ``\\boldsymbol{u}`` and vorticity
-``\\boldsymbol{\\omega}`` in physical representation, the scalar ``\\varphi`` in physical
-representation when the run carries one, the fastest flow speed on the grid (the
+``\\boldsymbol{\\omega}`` in physical representation, the supersaturation fluctuation
+``s_\\text{w}'`` in physical representation when the run carries the supersaturation, the fastest flow speed on the grid (the
 [`max_speed`](@ref GBGCloudPhysics.Observables.max_speed) number the next timestep choice
 reads), and — for each set of particles the run advects — the flow velocity at the particle
 positions ``\\boldsymbol{X}``, ``\\boldsymbol{u}(t, \\boldsymbol{X}(t))``, at the current time and at
@@ -504,7 +505,8 @@ and seeds one for you.
 
 # Arguments
 - `domain` — the `FixedDomain` the run lives on; it sizes every field cached value.
-- `scalar = false` — pass `true` when the run evolves a passive scalar, which adds the scalar's cached value.
+- `fluct_s_w = false` — pass `true` when the run carries the supersaturation, which adds the cached
+  supersaturation fluctuation and the trails of the supersaturation at the droplets and the ice.
 - `droplets`, `ice`, `tracers` — the [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles)
   the run advects, each sizing the trail of the velocity at its particles, or `nothing` for a set
   the run does not carry.
@@ -512,7 +514,7 @@ and seeds one for you.
   many samples each trail keeps. Give it exactly when at least one set is given.
 
 Read through the accessors — [`velocity_physical`](@ref), [`vorticity_physical`](@ref),
-[`scalar_physical`](@ref), [`velocity_at_droplets_trail`](@ref) and its two siblings, and `max_speed` — each of which
+[`water_supersaturation_fluctuation_physical`](@ref), [`velocity_at_droplets_trail`](@ref) and its two siblings, and `max_speed` — each of which
 returns the deposited value or throws.
 Nothing in the cache is ever recomputed: a read that finds a cached value stale, *taken* (in use as the
 step's own working storage mid-iteration), or never deposited throws an `ErrorException` naming the cached value
@@ -534,7 +536,8 @@ depends on.
   representation. Mid-iteration the step also writes each stage's velocity and vorticity *into
   these same arrays*, which is why they are not readable then.
 
-- `scalar_physical` — the cached scalar in physical representation, or `nothing` for a scalar-free run.
+- `fluct_s_w_physical` — the cached supersaturation fluctuation in physical representation, or
+  `nothing` for a run without the supersaturation.
 
 - `max_speed` — the cached fastest flow speed (a host number in the field's own element type).
 
@@ -547,7 +550,7 @@ depends on.
   the velocity, or `nothing` for a phase the run does not carry or a run without the
   supersaturation.
 
-- `velocity_epoch`, `vorticity_epoch`, `scalar_epoch`, `max_speed_epoch` — the epoch each cached value's
+- `velocity_epoch`, `vorticity_epoch`, `fluct_s_w_epoch`, `max_speed_epoch` — the epoch each cached value's
   value was deposited at, or a sentinel (never deposited / in use as working storage).
 
 - `velocity_at_particles_epoch` — the particles epoch every trail's newest samples were taken at.
@@ -561,7 +564,7 @@ depends on.
 mutable struct ObservablesCache{PV, PS, TW, TI, TT, SW, SI, T <: AbstractFloat}
   const velocity_physical::PV
   const vorticity_physical::PV
-  const scalar_physical::PS
+  const fluct_s_w_physical::PS
   # The velocity at each set of particles, as the trail of its last few samples: the newest is the
   # current observable, the earlier ones are what a multistep scheme integrates over and what a time
   # derivative along the trajectories is taken from. One particles epoch dates all three: the sets
@@ -575,7 +578,7 @@ mutable struct ObservablesCache{PV, PS, TW, TI, TT, SW, SI, T <: AbstractFloat}
   const s_w_at_ice_trail::SI
   velocity_epoch::Int
   vorticity_epoch::Int
-  scalar_epoch::Int
+  fluct_s_w_epoch::Int
   max_speed::T
   max_speed_epoch::Int
   velocity_at_particles_epoch::Int
@@ -583,7 +586,7 @@ mutable struct ObservablesCache{PV, PS, TW, TI, TT, SW, SI, T <: AbstractFloat}
   particles_epoch::Int
 end
 
-function ObservablesCache(domain::FixedDomain; scalar::Bool = false,
+function ObservablesCache(domain::FixedDomain; fluct_s_w::Bool = false,
                           droplets::Union{Nothing, PhaseParticles} = nothing,
                           ice::Union{Nothing, PhaseParticles} = nothing,
                           tracers::Union{Nothing, PhaseParticles} = nothing,
@@ -604,10 +607,10 @@ function ObservablesCache(domain::FixedDomain; scalar::Bool = false,
   # to it.
   trail(particles) = particles === nothing ? nothing :
     _new_trail(new_vector_point_values, particles, trail_capacity(particle_integration_scheme), true)
-  s_trail(particles) = (particles === nothing || !scalar) ? nothing :
+  s_trail(particles) = (particles === nothing || !fluct_s_w) ? nothing :
     _new_trail(new_scalar_point_values, particles, trail_capacity(particle_integration_scheme), true)
   return ObservablesCache(velocity, new_vector_field_physical(domain),
-                          scalar ? new_scalar_field_physical(domain) : nothing,
+                          fluct_s_w ? new_scalar_field_physical(domain) : nothing,
                           trail(droplets), trail(ice), trail(tracers), s_trail(droplets), s_trail(ice),
                           NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED,
                           T(NaN), NEVER_DEPOSITED, NEVER_DEPOSITED, 1, 1)
@@ -664,18 +667,19 @@ end
 
 
 """
-    scalar_physical(cache)
+    water_supersaturation_fluctuation_physical(cache)
 
-It returns the scalar ``\\varphi`` in physical representation at the current epoch, the checked
-read of the [`ObservablesCache`](@ref) `cache`'s scalar cached value, on [`velocity_physical`](@ref)'s terms (the
+It returns the fluctuation of the supersaturation over water ``s_\\text{w}'`` in physical
+representation at the current epoch (the field without its mean, the state's `mean_s_w`), the
+checked read of the [`ObservablesCache`](@ref) `cache`, on [`velocity_physical`](@ref)'s terms (the
 deposited field or a throw; never a recomputation; read-only) plus one of its own: it throws an
-`ArgumentError` when the run carries no scalar, so there is no cached value to read.
+`ArgumentError` when the run carries no supersaturation, so there is no cached value to read.
 """
-function scalar_physical(cache::ObservablesCache)
-  cache.scalar_physical === nothing &&
-    throw(ArgumentError("this run carries no passive scalar, so the cache has no scalar slot"))
-  _checked(cache, cache.scalar_epoch, "scalar")
-  return cache.scalar_physical
+function water_supersaturation_fluctuation_physical(cache::ObservablesCache)
+  cache.fluct_s_w_physical === nothing &&
+    throw(ArgumentError("this run carries no supersaturation, so the cache holds no supersaturation fluctuation"))
+  _checked(cache, cache.fluct_s_w_epoch, "supersaturation fluctuation")
+  return cache.fluct_s_w_physical
 end
 
 
@@ -766,13 +770,13 @@ end
 # take and the next deposit throws instead of returning a stage intermediate.
 take_velocity!(cache::ObservablesCache) = (cache.velocity_epoch = SCRATCH; cache.velocity_physical)
 take_vorticity!(cache::ObservablesCache) = (cache.vorticity_epoch = SCRATCH; cache.vorticity_physical)
-take_scalar!(cache::ObservablesCache) = (cache.scalar_epoch = SCRATCH; cache.scalar_physical)
+take_fluct_s_w!(cache::ObservablesCache) = (cache.fluct_s_w_epoch = SCRATCH; cache.fluct_s_w_physical)
 
 # Mark a slot as holding the observable at the current fields epoch. The producer writes the value
 # into the slot's array first, then sets the epoch.
 deposit_velocity!(cache::ObservablesCache) = (cache.velocity_epoch = cache.fields_epoch; cache.velocity_physical)
 deposit_vorticity!(cache::ObservablesCache) = (cache.vorticity_epoch = cache.fields_epoch; cache.vorticity_physical)
-deposit_scalar!(cache::ObservablesCache) = (cache.scalar_epoch = cache.fields_epoch; cache.scalar_physical)
+deposit_fluct_s_w!(cache::ObservablesCache) = (cache.fluct_s_w_epoch = cache.fields_epoch; cache.fluct_s_w_physical)
 deposit_max_speed!(cache::ObservablesCache{PV, PS, TW, TI, TT, SW, SI, T}, value::Real) where {PV, PS, TW, TI, TT, SW, SI, T} =
   (cache.max_speed = T(value); cache.max_speed_epoch = cache.fields_epoch; value)
 
@@ -878,8 +882,8 @@ function check_deposits(cache::ObservablesCache)
     error("iteration closed with the velocity slot undeposited — a solver scheduling bug")
   cache.vorticity_epoch == cache.fields_epoch ||
     error("iteration closed with the vorticity slot undeposited — a solver scheduling bug")
-  cache.scalar_physical === nothing || cache.scalar_epoch == cache.fields_epoch ||
-    error("iteration closed with the scalar slot undeposited — a solver scheduling bug")
+  cache.fluct_s_w_physical === nothing || cache.fluct_s_w_epoch == cache.fields_epoch ||
+    error("iteration closed with the supersaturation fluctuation undeposited — a solver scheduling bug")
   cache.max_speed_epoch == cache.fields_epoch ||
     error("iteration closed with the maximum speed undeposited — a solver scheduling bug")
   all(isnothing, _particle_trails(cache)) ||
@@ -906,14 +910,14 @@ advance_particles_epoch!(cache::ObservablesCache) = (cache.particles_epoch += 1;
 # carries what a consumer refuses on: the velocity cached value (grid, element type, storage — the library's
 # spelling), the optional scalar cached value and the particle trails through their own displays — a trail's
 # carries the count a particle set is matched on and the capacity a particle scheme is matched on.
-# An absent cached value is said aloud as `no scalar` / `no particles`, the package's one spelling
+# An absent cached value is said aloud as `no supersaturation` / `no particles`, the package's one spelling
 # of an absent companion. The REPL form adds each cached value's standing, read off the epochs exactly as the
 # checked reads decide it — and reads nothing, so it prints where a read would throw.
 
 function Base.show(io::IO, cache::ObservablesCache)
   print(io, "ObservablesCache(", cache.velocity_physical)
-  isnothing(cache.scalar_physical) ? print(io, ", no scalar") :
-    print(io, ", scalar_physical ", cache.scalar_physical)
+  isnothing(cache.fluct_s_w_physical) ? print(io, ", no supersaturation") :
+    print(io, ", water_supersaturation_fluctuation_physical ", cache.fluct_s_w_physical)
   trails = _particle_trails(cache)
   all(isnothing, trails) && print(io, ", no particles")
   for name in keys(trails)
@@ -946,8 +950,8 @@ function Base.show(io::IO, ::MIME"text/plain", cache::ObservablesCache)
   print(io, "ObservablesCache (fields epoch ", now, ", particles epoch ", cache.particles_epoch, ")")
   slot("velocity_physical", cache.velocity_physical, _standing(cache.velocity_epoch, now))
   slot("vorticity_physical", cache.vorticity_physical, _standing(cache.vorticity_epoch, now))
-  isnothing(cache.scalar_physical) ? absent("scalar_physical", "no scalar") :
-    slot("scalar_physical", cache.scalar_physical, _standing(cache.scalar_epoch, now))
+  isnothing(cache.fluct_s_w_physical) ? absent("fluct_s_w_physical", "no supersaturation") :
+    slot("fluct_s_w_physical", cache.fluct_s_w_physical, _standing(cache.fluct_s_w_epoch, now))
   slot("max_speed", cache.max_speed, _standing(cache.max_speed_epoch, now))
   trails = _particle_trails(cache)
   for name in keys(trails)

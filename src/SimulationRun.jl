@@ -43,7 +43,7 @@ using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, ne
                           new_scalar_field_spectral, max_resolved_wavenumber
 using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
                PhaseParticles, ParticleTraversal, rebuild_traversal!, DNSState
-using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_deposits as check_field_deposits,
+using ..Cache: ObservablesCache, velocity_physical, water_supersaturation_fluctuation_physical, check_deposits as check_field_deposits,
                velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 using ..Forcing: AbstractForcing, NoForcing, DeferredForcing, StochasticOU, StochasticOUState, initial_forcing_state,
                  kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _stated_variance, _takes_design
@@ -839,7 +839,7 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
       throw(ArgumentError("the given state lives on a different storage backend than the model's domain"))
     _check_reality(state.velocity_spectral, "velocity")
   end
-  carries = air !== nothing || (state !== nothing && state.scalar_spectral !== nothing)
+  carries = air !== nothing || (state !== nothing && state.fluct_s_w_spectral !== nothing)
   phases = (droplets, ice, state === nothing ? nothing : state.droplets, state === nothing ? nothing : state.ice)
   carries || all(isnothing, phases) ||
     throw(ArgumentError("droplets and ice grow from the supersaturation: give the `air`, or a state that carries it"))
@@ -864,7 +864,7 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
     φ̂ = _supersaturation_field(model, air, supersaturation_forcing, domain, rng)
     mean_s_w, h, u_vert = T(air.s_w), T(air.h), T(air.u_vert)
   elseif carries
-    φ̂ = state.scalar_spectral
+    φ̂ = state.fluct_s_w_spectral
     _check_reality(φ̂, "supersaturation")
     mean_mode = Array(field_data(φ̂)[1:1, 1:1, 1:1])[1]
     abs(mean_mode) ≤ 64 * eps(T) * maximum(abs, field_data(φ̂)) ||
@@ -882,7 +882,7 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
   velocity_forcing_state = _forcing_state(velocity_forcing, state === nothing ? nothing : state.velocity_forcing_state, û, domain,
                                           "velocity forcing")
   supersaturation_forcing_state = φ̂ === nothing ? nothing :
-    _forcing_state(supersaturation_forcing, (state === nothing || air !== nothing) ? nothing : state.scalar_forcing_state, φ̂,
+    _forcing_state(supersaturation_forcing, (state === nothing || air !== nothing) ? nothing : state.supersaturation_forcing_state, φ̂,
                    domain, "supersaturation forcing")
   state = DNSState(û, φ̂, velocity_forcing_state, supersaturation_forcing_state, w, i, tr, mean_s_w, h, u_vert)
 
@@ -908,11 +908,11 @@ _built(model::DNS, velocity_forcing, supersaturation_forcing) =
 function _assemble(model::DNS, conditions::Conditions, state::DNSState, s_w_inv, rng::Xoshiro, clock::Clock;
                    restore! = nothing)
   domain = model.domain
-  carries = state.scalar_spectral !== nothing
+  carries = state.fluct_s_w_spectral !== nothing
   w, i, tr = state.droplets, state.ice, state.tracers
   generator = DNSGenerator(conditions, model, domain, w, i, s_w_inv)
   carries && (state.mean_s_w = mean_water_supersaturation(generator, state))   # the closed form, to the last bit
-  cache = ObservablesCache(domain; scalar = carries, droplets = w, ice = i, tracers = tr,
+  cache = ObservablesCache(domain; fluct_s_w = carries, droplets = w, ice = i, tracers = tr,
                            particle_integration_scheme = all(isnothing, (w, i, tr)) ? nothing : model.particle_integration_scheme)
   traversal(::Nothing) = nothing
   traversal(particles::PhaseParticles) = model.traversal_mode === :none ? nothing :
@@ -939,9 +939,9 @@ function cfl_timestep(sim::Simulation{<:DNSGenerator})
   advective = speed > 0 ? policy.cfl * Δ / speed : Inf
   conditions = sim.generator.conditions
   κ_min = 2π / Float64(domain.grid.domain_size[1])
-  diffusivity = sim.state.scalar_spectral === nothing ? Float64(conditions.ν) : max(Float64(conditions.ν), Float64(conditions.ϰ))
+  diffusivity = sim.state.fluct_s_w_spectral === nothing ? Float64(conditions.ν) : max(Float64(conditions.ν), Float64(conditions.ϰ))
   resolution = 1 / (diffusivity * κ_min^2)
-  phase = sim.state.scalar_spectral === nothing ? Inf :
+  phase = sim.state.fluct_s_w_spectral === nothing ? Inf :
     _real_axis_interval(sim.generator.model.particle_integration_scheme) * phase_relaxation_time(sim.state, conditions)
   Δt = min(advective, resolution, phase, policy.max_dt)
   return min(Δt, _startup_bound(sim, Δt))
@@ -1046,7 +1046,7 @@ function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing)
   end
   check_field_deposits(sim.cache)
   isfinite(max_speed(sim.cache)) || error("non-finite velocity at step $(sim.clock.step + 1): the run appears to have blown up")
-  state.scalar_spectral === nothing || (isfinite(state.mean_s_w) && isfinite(scalar_variance(state.scalar_spectral))) ||
+  state.fluct_s_w_spectral === nothing || (isfinite(state.mean_s_w) && isfinite(scalar_variance(state.fluct_s_w_spectral))) ||
     error("non-finite supersaturation at step $(sim.clock.step + 1): the run appears to have blown up")
   (_finite_radii(state.droplets) && _finite_radii(state.ice)) || error("non-finite radius at step $(sim.clock.step + 1)")
   sim.clock.time += Δt

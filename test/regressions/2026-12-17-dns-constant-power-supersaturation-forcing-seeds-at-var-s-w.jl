@@ -20,12 +20,12 @@ using GBGCloudPhysics.Observables: scalar_variance
   dns = DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = forcing, var_s_w = 1e-4)
   @test dns.var_s_w == 1e-4
   sim = Simulation(dns; conditions, air = GasPhase(; s_w = 0.01), rng = Xoshiro(1))
-  @test scalar_variance(sim.state.scalar_spectral) ≈ 1e-4 rtol = 1e-12
+  @test scalar_variance(sim.state.fluct_s_w_spectral) ≈ 1e-4 rtol = 1e-12
   @test sim.generator.model.var_s_w == 1e-4                 # kept beside the built forcing: it states no variance
   for _ in 1:3
     advance!(sim)
   end
-  @test isfinite(scalar_variance(sim.state.scalar_spectral))
+  @test isfinite(scalar_variance(sim.state.fluct_s_w_spectral))
   # Without `var_s_w` the field has no level to be seeded at: refused by name.
   bare = DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = forcing)
   @test_throws ArgumentError Simulation(bare; conditions, air = GasPhase(; s_w = 0.01))

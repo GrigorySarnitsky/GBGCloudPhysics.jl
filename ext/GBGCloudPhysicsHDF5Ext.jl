@@ -310,13 +310,13 @@ end
 function write_state(parent::HDF5.H5DataStore, name::AbstractString, state::DNSState)
   g, a = _tagged_group(parent, name, "DNSState")
   write_field(g, "velocity_spectral", state.velocity_spectral)
-  state.scalar_spectral === nothing || write_field(g, "fluct_s_w_spectral", state.scalar_spectral)
+  state.fluct_s_w_spectral === nothing || write_field(g, "fluct_s_w_spectral", state.fluct_s_w_spectral)
   _write_forcing_state(g, "velocity_forcing_state", state.velocity_forcing_state)
-  _write_forcing_state(g, "supersaturation_forcing_state", state.scalar_forcing_state)
+  _write_forcing_state(g, "supersaturation_forcing_state", state.supersaturation_forcing_state)
   for key in (:droplets, :ice, :tracers)
     getfield(state, key) === nothing || _write_particles(g, string(key), getfield(state, key))
   end
-  if state.scalar_spectral !== nothing
+  if state.fluct_s_w_spectral !== nothing
     a["mean_s_w"], a["h"], a["u_vert"] = state.mean_s_w, state.h, state.u_vert
   end
   return g

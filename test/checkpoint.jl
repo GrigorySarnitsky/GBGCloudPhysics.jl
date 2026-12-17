@@ -34,8 +34,8 @@ plain(x::PhaseParticles) = (point_positions(x.positions), plain(x.r), x.n,
                             x.unwrapped_positions === nothing ? nothing : point_positions(x.unwrapped_positions))
 plain(x::StochasticOUState) = (Array(field_data(x.process)), x.draws)
 plain(x::DNSState) = (Array(field_data(x.velocity_spectral)),
-                      x.scalar_spectral === nothing ? nothing : Array(field_data(x.scalar_spectral)),
-                      plain(x.velocity_forcing_state), plain(x.scalar_forcing_state),
+                      x.fluct_s_w_spectral === nothing ? nothing : Array(field_data(x.fluct_s_w_spectral)),
+                      plain(x.velocity_forcing_state), plain(x.supersaturation_forcing_state),
                       plain(x.droplets), plain(x.ice), plain(x.tracers), x.mean_s_w, x.h, x.u_vert)
 
 same(a, b) = isequal(a, b) && typeof(a) == typeof(b)

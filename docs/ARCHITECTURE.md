@@ -2635,6 +2635,20 @@ the fixed phases become first-class (§5).
     `Linear` on both, the steady-rate route; `StochasticOU` with `ConstantPower` under
     `IFLowStorageRK4`). Check: those fingerprints; `test/dns_fields.jl` 48/48; the suite.
 
+63. **The supersaturation's fields named for what they hold.** *(2026-12-17; the spec's names
+    table, owner, 2026-11-08: "Rename both."; 2026-11-10: "Yes, keep water. No misreads.";
+    2026-12-12: "Yes, let's rename scalar_forcing into supersaturation_forcing and so on.")* HT's
+    scalar is the supersaturation's fluctuation wherever the DNS holds it, so its names say so:
+    `DNSState`'s `scalar_spectral` and `scalar_forcing_state` are `fluct_s_w_spectral` and
+    `supersaturation_forcing_state`; the cache's `scalar_physical` is `fluct_s_w_physical`, its
+    keyword `scalar` is `fluct_s_w`, and its checked read `scalar_physical(cache)` is
+    `water_supersaturation_fluctuation_physical(cache)` (the internal stampers and epoch follow the
+    field). What knows only a scalar keeps the word: the forcings (the owner's rule), the field
+    reductions (`scalar_variance`, `scalar_dissipation`), the seeder `random_scalar_spectral!` and
+    the field scheme's `FieldIntegratorBuffers.scalar` with its `allocate_buffers(…; scalar)`. The
+    checkpoint's group names were already the new ones. What moved: no run's numbers (the five DNS
+    fingerprints of decision 62, bitwise). Check: those fingerprints; the suite; the docs build.
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).

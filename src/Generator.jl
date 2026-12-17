@@ -1655,11 +1655,11 @@ Returns `generator`.
 function prepare!(generator::DNSGenerator, state, domain::FixedDomain, dt::Real)
   generator.displaced_velocity_source = nothing     # a new step opens with the displaced working storage stale
   generator.velocity_forcing_state = state.velocity_forcing_state
-  generator.supersaturation_forcing_state = state.scalar_forcing_state
+  generator.supersaturation_forcing_state = state.supersaturation_forcing_state
   model = generator.model
   prepare_forcing!(model.velocity_forcing, state.velocity_forcing_state, state.velocity_spectral, domain, dt)
-  state.scalar_spectral === nothing ||
-    prepare_forcing!(model.supersaturation_forcing, state.scalar_forcing_state, state.scalar_spectral, domain, dt)
+  state.fluct_s_w_spectral === nothing ||
+    prepare_forcing!(model.supersaturation_forcing, state.supersaturation_forcing_state, state.fluct_s_w_spectral, domain, dt)
   return generator
 end
 
@@ -1685,7 +1685,7 @@ Returns `state`.
 """
 function finalize!(generator::DNSGenerator, state, domain::FixedDomain)
   project_forcing!(generator.model.velocity_forcing, state.velocity_spectral, domain)
-  state.scalar_spectral === nothing || project_forcing!(generator.model.supersaturation_forcing, state.scalar_spectral, domain)
+  state.fluct_s_w_spectral === nothing || project_forcing!(generator.model.supersaturation_forcing, state.fluct_s_w_spectral, domain)
   return state
 end
 
@@ -1958,14 +1958,14 @@ end
 function _scalar_nonlinear!(::PhaseShift, nonlinear, generator, û, φ̂, u_consumed, φ, domain::FixedDomain,
                             displaced_velocity_current::Bool = false)
   phase_shift = generator.phase_shift
-  # The generator's `scalar` keyword gates the displaced-scalar scratch as well as the forcing-rate
-  # array, so a generator built without it has nowhere to recover φ̂ on the displaced grid. Reaching
+  # A generator built for a run without the supersaturation (`s_w_inv = nothing`) holds no
+  # displaced-grid storage for it, so it has nowhere to recover φ̂ on the displaced grid. Reaching
   # that here surfaced as a `MethodError` from inside the field library, naming a dependency's
-  # internals rather than the keyword the caller set.
+  # internals rather than what the caller set.
   phase_shift.scalar_shifted === nothing &&
-    throw(ArgumentError("this generator was built with `scalar = false`, so it carries no " *
-                        "displaced-scalar scratch and cannot assemble a scalar right-hand side " *
-                        "under `PhaseShift` dealiasing. Rebuild it with `scalar = true`."))
+    throw(ArgumentError("this generator was built for a run without the supersaturation (`s_w_inv = nothing`), " *
+                        "so it holds no storage for the supersaturation on the shifted grid and cannot " *
+                        "assemble its right-hand side under `PhaseShift` dealiasing"))
   product_spectral = generator.product_spectral
   T = field_scalar_type(nonlinear)
   _scalar_flux_divergence!(nonlinear, u_consumed, φ, domain, product_spectral, domain.dealias, -1)   # primary −𝔻∇·(uφ)

@@ -588,7 +588,8 @@ The trails a run keeps for the velocity at each set of particles, read through
 siblings, are filled by the run alone and refuse `push!`.
 
 # Examples
-The scalar along the trajectories and its rate of change, sampled once per iteration:
+The supersaturation fluctuation along the trajectories and its rate of change, sampled once per
+iteration:
 
 ```julia
 tracers = sim.state.tracers
@@ -597,7 +598,8 @@ trail = ParticleTrail(new_scalar_point_values, tracers, 3)
 rate = new_scalar_point_values(tracers)
 run!(sim) do s
     push!(trail, current_time(s)) do value
-        interpolate_at_particles!(value, scalar_physical(s.cache), tracers, scheme)
+        s′ = water_supersaturation_fluctuation_physical(s.cache)
+        interpolate_at_particles!(value, s′, tracers, scheme)
     end
     length(trail) == 3 && time_derivative!(rate, trail)
     current_step(s) < 100
@@ -903,8 +905,8 @@ Base.show(io::IO, traversal::ParticleTraversal) =
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 """
-    DNSState(velocity_spectral, scalar_spectral,
-             velocity_forcing_state, scalar_forcing_state,
+    DNSState(velocity_spectral, fluct_s_w_spectral,
+             velocity_forcing_state, supersaturation_forcing_state,
              droplets, ice, tracers, mean_s_w, h, u_vert)
 
 The state a DNS advances: the velocity ``\\hat{\\boldsymbol{u}}`` and the fluctuation of the
@@ -921,9 +923,9 @@ The mean supersaturation is never stepped: after every step it is the closed for
 supersaturation budget at the new radii and height.
 
 # Fields
-- `velocity_spectral`, `scalar_spectral` — the two fields in spectral representation, the second
+- `velocity_spectral`, `fluct_s_w_spectral` — the two fields in spectral representation, the second
   the fluctuation of the supersaturation over water.
-- `velocity_forcing_state`, `scalar_forcing_state` — the state a forcing carries from step to
+- `velocity_forcing_state`, `supersaturation_forcing_state` — the state a forcing carries from step to
   step, or `nothing` for a forcing without one.
 - `droplets`, `ice` — the droplets and the ice particles, each a [`PhaseParticles`](@ref) with
   radii, or `nothing` when the box holds none.
@@ -933,16 +935,16 @@ supersaturation budget at the new radii and height.
   [m/s].
 """
 mutable struct DNSState{UH, PH, VF, SF, W, I, TR, T}
-  const velocity_spectral      :: UH
-  const scalar_spectral        :: PH
-  const velocity_forcing_state :: VF
-  const scalar_forcing_state   :: SF
-  const droplets               :: W
-  const ice                    :: I
-  const tracers                :: TR
-  mean_s_w                     :: T
-  h                            :: T
-  u_vert                       :: T
+  const velocity_spectral             :: UH
+  const fluct_s_w_spectral            :: PH
+  const velocity_forcing_state        :: VF
+  const supersaturation_forcing_state :: SF
+  const droplets                      :: W
+  const ice                           :: I
+  const tracers                       :: TR
+  mean_s_w                            :: T
+  h                                   :: T
+  u_vert                              :: T
 end
 
 

@@ -27,7 +27,7 @@ using Test
                    tracers = Tracers(; number_of_particles = 20), rng = Xoshiro(5))
   sample, variances = every_time(0.25), Float64[]
   run!(sim) do s
-    sample(s) && push!(variances, scalar_variance(s.state.scalar_spectral))
+    sample(s) && push!(variances, scalar_variance(s.state.fluct_s_w_spectral))
     return current_time(s) < 0.75
   end
   @test length(variances) == 4

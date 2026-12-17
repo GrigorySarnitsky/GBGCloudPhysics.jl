@@ -138,7 +138,7 @@ sim = Simulation(dns; conditions, cloud..., every...)
 each_second, variance = every_time(1.0), Float64[]
 
 run!(sim) do sim
-  each_second(sim) && push!(variance, scalar_variance(sim.state.scalar_spectral))
+  each_second(sim) && push!(variance, scalar_variance(sim.state.fluct_s_w_spectral))
   return current_time(sim) < 100.0
 end
 sim.state.mean_s_w                                # the mean supersaturation at 100 s

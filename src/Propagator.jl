@@ -75,9 +75,9 @@ import ..Generator: ParcelModel, StationaryLangevin, NonstationaryLangevin, DNS
 using ..SimulationDomain: TwoThirds
 using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
                tracer_variance, take_closure!, take_drift!, advance_epoch!,
-               ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, advance_fields_epoch!,
-               take_velocity!, take_vorticity!, take_scalar!,
-               deposit_velocity!, deposit_vorticity!, deposit_scalar!, deposit_max_speed!,
+               ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, advance_fields_epoch!,
+               take_velocity!, take_vorticity!, take_fluct_s_w!,
+               deposit_velocity!, deposit_vorticity!, deposit_fluct_s_w!, deposit_max_speed!,
                trails_for_particle_step, deposit_velocity_at_particles!,
                advance_particles_epoch!, _any_trail,
                velocity_at_droplets_trail, velocity_at_ice_trail,
@@ -1077,16 +1077,16 @@ function deposit!(cache::ObservablesCache, state::DNSState, domain::FixedDomain,
   # Only this direction is checked. The reverse — a cache slot no state fills — is already caught
   # when the iteration closes, as an undeposited slot; this one is the silent one, because a skipped
   # deposit leaves nothing behind to notice.
-  state.scalar_spectral === nothing || cache.scalar_physical !== nothing ||
-    throw(ArgumentError("this state carries a passive scalar but the cache has no scalar slot to " *
-                        "receive it, so the scalar would be evolved and never observed. Build the " *
-                        "cache with `scalar = true`."))
+  state.fluct_s_w_spectral === nothing || cache.fluct_s_w_physical !== nothing ||
+    throw(ArgumentError("this state carries the supersaturation but the cache has no place for its " *
+                        "fluctuation, which would be evolved and never observed. Build the cache " *
+                        "with `fluct_s_w = true`."))
   # …and the same mispairing on the buffers leg: `allocate_buffers` defaults to `scalar = false`,
   # so the hand-assembled route reaches the scalar recovery with no scalar scratch and used to die
   # as a MethodError inside a private helper, naming nothing the caller typed.
-  state.scalar_spectral === nothing || cache.scalar_physical === nothing || buffers.scalar !== nothing ||
-    throw(ArgumentError("this state and cache carry a passive scalar but the `FieldIntegratorBuffers` " *
-                        "were built without one, so the scalar cannot be recovered for the " *
+  state.fluct_s_w_spectral === nothing || cache.fluct_s_w_physical === nothing || buffers.scalar !== nothing ||
+    throw(ArgumentError("this state and cache carry the supersaturation but the `FieldIntegratorBuffers` " *
+                        "were built without a scalar, so its fluctuation cannot be recovered for the " *
                         "deposit. Build the buffers with `allocate_buffers(scheme, domain; " *
                         "scalar = true)`."))
   u = take_velocity!(cache)
@@ -1095,10 +1095,10 @@ function deposit!(cache::ObservablesCache, state::DNSState, domain::FixedDomain,
   ω = take_vorticity!(cache)
   vorticity_physical!(ω, state.velocity_spectral, domain, _recovery_scratch(buffers))
   deposit_vorticity!(cache)
-  if state.scalar_spectral !== nothing && cache.scalar_physical !== nothing
-    φ = take_scalar!(cache)
-    to_physical!(φ, state.scalar_spectral, domain.transform_plans, _recovery_scratch(buffers.scalar))
-    deposit_scalar!(cache)
+  if state.fluct_s_w_spectral !== nothing && cache.fluct_s_w_physical !== nothing
+    φ = take_fluct_s_w!(cache)
+    to_physical!(φ, state.fluct_s_w_spectral, domain.transform_plans, _recovery_scratch(buffers.scalar))
+    deposit_fluct_s_w!(cache)
   end
   deposit_max_speed!(cache, max_speed(u))
   return cache
@@ -1407,8 +1407,8 @@ function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenera
   traversals = (droplets = droplet_traversal, ice = ice_traversal, tracers = tracer_traversal)
   # The supersaturation over water at the droplets and the ice: the fluctuation interpolated there
   # plus the mean (the stencil's weights sum to one), read at the same positions and time.
-  fill_s_w! = state.scalar_spectral === nothing ? nothing : function (value, set)
-    interpolate!(value, scalar_physical(cache), _pick(state, set).positions, scheme; traversal = _order(_pick(traversals, set)))
+  fill_s_w! = state.fluct_s_w_spectral === nothing ? nothing : function (value, set)
+    interpolate!(value, water_supersaturation_fluctuation_physical(cache), _pick(state, set).positions, scheme; traversal = _order(_pick(traversals, set)))
     point_values(value) .+= state.mean_s_w
     return value
   end
@@ -1518,7 +1518,7 @@ supersaturation the closed form at the new radii. The positions do not move here
 function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, generator::DNSGenerator,
                buffers::DNSBuffers, cache::ObservablesCache, dt; droplet_traversal = nothing, ice_traversal = nothing)
   domain = generator.model.domain
-  û, φ̂ = state.velocity_spectral, state.scalar_spectral
+  û, φ̂ = state.velocity_spectral, state.fluct_s_w_spectral
   T = real(eltype(field_data(û)))
   a, b, d = _tableau(scheme, T)
   S = length(a)
@@ -1554,15 +1554,15 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     if i == 1
       u = velocity_physical(cache)
       ω = vorticity_physical(cache)
-      φ = carries ? scalar_physical(cache) : nothing
-      take_vorticity!(cache); take_velocity!(cache); carries && take_scalar!(cache)
+      φ = carries ? water_supersaturation_fluctuation_physical(cache) : nothing
+      take_vorticity!(cache); take_velocity!(cache); carries && take_fluct_s_w!(cache)
       stage_φ̂ = φ̂                                # the depletion is zero at the step's start
     else
       u, ω = take_velocity!(cache), take_vorticity!(cache)
       to_physical!(u, û, domain.transform_plans, fb.nonlinear)
       vorticity_physical!(ω, û, domain, fb.nonlinear)
       if carries
-        φ = take_scalar!(cache)
+        φ = take_fluct_s_w!(cache)
         if couples
           field_data(ŝ) .= field_data(φ̂) .- field_data(D̂)   # the stage's fluctuation: the sum less the depletion
           stage_φ̂ = ŝ
@@ -1735,10 +1735,10 @@ scheme's per-step storage (a particle scheme has none of its own), the
 coupling — sized to `state` (a [`DNSState`](@ref)) on `domain`.
 """
 function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::FixedDomain)
-  field = allocate_buffers(scheme, domain; scalar = state.scalar_spectral !== nothing)
+  field = allocate_buffers(scheme, domain; scalar = state.fluct_s_w_spectral !== nothing)
   phase(::Nothing) = nothing
-  phase(particles::PhaseParticles) = state.scalar_spectral === nothing ? nothing : PhaseBuffers(particles)
-  couples = state.scalar_spectral !== nothing && !(state.droplets === nothing && state.ice === nothing)
+  phase(particles::PhaseParticles) = state.fluct_s_w_spectral === nothing ? nothing : PhaseBuffers(particles)
+  couples = state.fluct_s_w_spectral !== nothing && !(state.droplets === nothing && state.ice === nothing)
   return DNSBuffers(field, phase(state.droplets), phase(state.ice),
                     couples ? new_scalar_field_spectral(domain) : nothing, couples ? new_scalar_field_spectral(domain) : nothing)
 end

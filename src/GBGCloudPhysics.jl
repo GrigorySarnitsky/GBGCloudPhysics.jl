@@ -76,7 +76,7 @@ export thermodynamic_parameters,
        integral_length, kinetic_energy_and_dissipation_below_scale, taylor_length, kolmogorov_length, kolmogorov_time,
        kolmogorov_velocity, reynolds_box, reynolds_taylor,
        random_solenoidal_velocity_spectral!, random_scalar_spectral!,
-       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
+       ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
        water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail,
        AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
        StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
@@ -122,7 +122,7 @@ using .State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase,
 
 include("Cache.jl")
 using .Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
-              tracer_variance, ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
+              tracer_variance, ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
                  water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail
 
 include("Forcing.jl")

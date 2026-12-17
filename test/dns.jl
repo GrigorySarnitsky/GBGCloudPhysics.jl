@@ -43,7 +43,7 @@ function at_tracers(sim)
   x = sim.state
   x.tracers === nothing && return Float64[]
   s = ScalarPointValues(zeros(npoints(x.tracers.positions)))
-  interpolate!(s, scalar_physical(sim.cache), x.tracers.positions, sim.generator.interpolation_scheme)
+  interpolate!(s, water_supersaturation_fluctuation_physical(sim.cache), x.tracers.positions, sim.generator.interpolation_scheme)
   return point_values(s) .+ x.mean_s_w                                     # the mean plus the fluctuation there
 end
 function snapshots(sim; t_stop, dt_save, particles = false)
@@ -59,7 +59,7 @@ function snapshots(sim; t_stop, dt_save, particles = false)
       push!(out.mean_r_w_cubed, _cubed(x.droplets)); push!(out.mean_r_i_cubed, _cubed(x.ice))
       push!(out.kinetic_energy, kinetic_energy(x.velocity_spectral))
       push!(out.dissipation, dissipation(x.velocity_spectral, s.domain, p.ν))
-      push!(out.s_w_variance, scalar_variance(x.scalar_spectral)); push!(out.s_w_tracers, at_tracers(s))
+      push!(out.s_w_variance, scalar_variance(x.fluct_s_w_spectral)); push!(out.s_w_tracers, at_tracers(s))
       if particles
         push!(out.r_w, copy(x.droplets.r)); push!(out.r_i, copy(x.ice.r))
         push!(out.s_w_w, copy(point_values(water_supersaturation_at_droplets_trail(s.cache)[0].value)))
@@ -154,7 +154,7 @@ end
     @test npoints(sim.state.tracers.positions) == 200 && sim.state.tracers.r === nothing
     dt = GBGCloudPhysics.SimulationRun.cfl_timestep(sim)
     @test dt > 0 && isfinite(dt)
-    @test kinetic_energy(sim.state.velocity_spectral) ≈ 4e-3 && scalar_variance(sim.state.scalar_spectral) ≈ 0.02^2   # seeded at the levels
+    @test kinetic_energy(sim.state.velocity_spectral) ≈ 4e-3 && scalar_variance(sim.state.fluct_s_w_spectral) ≈ 0.02^2   # seeded at the levels
     record = snapshots(sim; t_stop = 3.0, dt_save = 0.1)
     @test 3.0 ≤ current_time(sim) < 3.1 && length(record.t) == 31
     @test all(isfinite, record.kinetic_energy) && all(isfinite, record.dissipation) && all(record.dissipation .> 0)
@@ -194,7 +194,7 @@ end
       return sim
     end
     a, b = twelve_steps(0), twelve_steps(7)
-    @test field_data(a.state.scalar_spectral) == field_data(b.state.scalar_spectral)
+    @test field_data(a.state.fluct_s_w_spectral) == field_data(b.state.fluct_s_w_spectral)
     @test a.state.droplets.r == b.state.droplets.r && a.state.ice.r == b.state.ice.r
     @test point_positions(a.state.droplets.positions) == point_positions(b.state.droplets.positions)
     @test a.state.mean_s_w == b.state.mean_s_w
@@ -244,7 +244,7 @@ end
       @test sim.state.mean_s_w == 0.01
       @test sim.state.droplets.r .^ 2 ≈ fill((5e-6)^2 + 2 * p.A_3_w * 0.01 * t, 160) rtol = 1e-12
       @test sim.state.ice.r .^ 2 ≈ fill((1e-6)^2 + 2 * p.A_3_i * (p.A_4 * 1.01 - 1) * t, 4) rtol = 1e-12
-      @test all(iszero, field_data(sim.state.scalar_spectral))
+      @test all(iszero, field_data(sim.state.fluct_s_w_spectral))
     end
 
     # (iii, v) The depletion a stage adds is, in its mean, the water the particles took between the two
@@ -309,7 +309,7 @@ end
       while current_time(sim) < T - 1e-12
         h = min(h, Δt, T - current_time(sim)); advance!(sim; dt = h); h = 2h
       end
-      return (r² = sim.state.droplets.r .^ 2, s = copy(field_data(sim.state.scalar_spectral)))
+      return (r² = sim.state.droplets.r .^ 2, s = copy(field_data(sim.state.fluct_s_w_spectral)))
     end
     ratios(k) = (fine = coupled(k, 0.0005); e(x) = (maximum(abs, x.r² .- fine.r²), maximum(abs, x.s .- fine.s));
                  e(coupled(k, 0.004)) ./ e(coupled(k, 0.002)))
@@ -325,7 +325,7 @@ end
     @test point_positions(with.state.droplets.positions) == point_positions(without.state.droplets.positions)
     @test point_positions(with.state.ice.positions) == point_positions(without.state.ice.positions)
     @test field_data(with.state.velocity_spectral) == field_data(without.state.velocity_spectral)
-    @test field_data(with.state.scalar_spectral) == field_data(without.state.scalar_spectral)
+    @test field_data(with.state.fluct_s_w_spectral) == field_data(without.state.fluct_s_w_spectral)
   end
 
   @testset "a model refuses what it cannot hold, and the state is checked" begin
@@ -345,7 +345,7 @@ end
     # A uniform start under a forced supersaturation: a zero field given overrides the forcing's seed.
     zero_field = new_scalar_field_physical(domain)
     flat = Simulation(forced(); conditions, scenario()..., air = GasPhase(; s_w = 0.0, fluct_s_w = zero_field))
-    @test scalar_variance(flat.state.scalar_spectral) == 0
+    @test scalar_variance(flat.state.fluct_s_w_spectral) == 0
   end
 
   # The stochastic forcing builds a companion grid of its own, in the domain's element type; no other
@@ -366,14 +366,14 @@ end
   @testset "the warm-up of the velocity alone, then the cloud beside its state" begin
     dns = forced()
     warm = Simulation(dns; conditions, rng = Xoshiro(9))
-    @test warm.state.scalar_spectral === nothing && warm.state.droplets === nothing && warm.generator.s_w_inv === nothing
+    @test warm.state.fluct_s_w_spectral === nothing && warm.state.droplets === nothing && warm.generator.s_w_inv === nothing
     run!(s -> current_time(s) < 0.05, warm)
     @test current_step(warm) > 0
     @test kinetic_energy(warm.state.velocity_spectral) ≈ 4e-3 rtol = 0.05
     cloud = Simulation(dns; conditions, state = warm.state, scenario(; u_vert = 1.0)..., rng = Xoshiro(10))
     @test cloud.state.velocity_spectral === warm.state.velocity_spectral       # the velocity adopted, not copied
     @test current_time(cloud) == 0.0 && cloud.state.u_vert == 1.0 && cloud.state.h == 0.0
-    @test scalar_variance(cloud.state.scalar_spectral) ≈ 0.02^2                # the supersaturation seeded at the model's level
+    @test scalar_variance(cloud.state.fluct_s_w_spectral) ≈ 0.02^2                # the supersaturation seeded at the model's level
     record = snapshots(cloud; t_stop = 0.1, dt_save = 0.05)
     for k in eachindex(record.t)
       @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
@@ -399,11 +399,11 @@ end
                      rng = Xoshiro(3))
     x = sim.state
     @test x.mean_s_w === mean_water_supersaturation(sim.generator, x) && x.h === 0.0 && x.u_vert === 1.0
-    @test field_data(x.scalar_spectral)[1, 1, 1] == 0
+    @test field_data(x.fluct_s_w_spectral)[1, 1, 1] == 0
     for _ in 1:20
       advance!(sim)
       @test x.mean_s_w === mean_water_supersaturation(sim.generator, x)
-      @test field_data(x.scalar_spectral)[1, 1, 1] == 0
+      @test field_data(x.fluct_s_w_spectral)[1, 1, 1] == 0
     end
     @test x.h ≈ current_time(sim) rtol = 1e-14                                  # h = u_vert t, summed step by step
     @test !hasproperty(sim.generator.conditions, :u_vert)                      # the updraft is the state's
