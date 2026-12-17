@@ -39,17 +39,30 @@ function deposit_prescribed_velocity!(write!, cache; step::Bool = true)
   deposit_velocity!(cache)
   return cache
 end
-function advect_in_prescribed_flow!(write!, scheme, tracers, domain, cache, steps; t0 = 0.0)
+function advect_in_prescribed_flow!(write!, scheme, state, generator, domain, cache, steps; t0 = 0.0)
   deposit_prescribed_velocity!(u -> write!(u, t0), cache; step = false)
-  deposit!(cache, tracers, t0)
+  deposit!(cache, state, generator, t0)
   t = t0
   for h in steps
     deposit_prescribed_velocity!(u -> write!(u, t + h), cache)
-    advect!(scheme, tracers, domain, cache, h)
+    advect!(scheme, state, generator, domain, cache, h)
     t += h
-    deposit!(cache, tracers, t)
+    deposit!(cache, state, generator, t)
   end
   return t
+end
+
+# A DNS state carrying empty tracers alone, sharing the given fields, with its generator: the
+# hand-assembled run the particle schemes' oracles drive. The cloud's numbers are never read.
+const tracer_cloud = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
+                                 air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 1.0, r = 1e-6),
+                                 ice = CondensedPhase(n = 1.0, r = 1e-6))
+function tracers_only(domain, conditions, positions::Matrix; interpolation_scheme = CatmullRom,
+                      û = new_vector_field_spectral(domain), φ̂ = new_scalar_field_spectral(domain))
+  state = DNSState(û, φ̂, nothing, nothing, nothing, nothing, PhaseParticles(PointSet(positions), nothing))
+  generator = DNSGenerator(domain, ResolvedGenerator(domain, conditions; scalar = true), Conditions(tracer_cloud), 0.0,
+                           nothing, nothing; interpolation_scheme)
+  return state, generator
 end
 
 diffnorm(a, b) = sqrt(sum(abs2, field_data(a) .- field_data(b)))
@@ -214,45 +227,50 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
   @testset "tracers: exact advection, second order, wrapping, sampling, allocation" begin
     X0 = [0.1 0.2 0.3; 1.0 2.0 3.0; 2.0 3.0 4.0]
     for scheme in (TrajectoryHeun(), AB(1), AB(3), ABM(3))
-      tracers = Tracers(domain; positions = PointSet(copy(X0)), interpolation_scheme = CatmullRom)
-      cache = ObservablesCache(domain; tracers, particle_integration_scheme = scheme)
-      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 0.5), scheme, tracers, domain, cache, fill(0.005, 20))
-      X = point_positions(tracers.positions)
+      state, generator = tracers_only(domain, unforced, copy(X0))
+      cache = ObservablesCache(domain; state.tracers, particle_integration_scheme = scheme)
+      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 0.5), scheme, state, generator, domain, cache, fill(0.005, 20))
+      X = point_positions(state.tracers.positions)
       @test X[:, 1] ≈ mod.(X0[:, 1] .+ 0.5 * 20 * 0.005, L) && X[:, 2] ≈ X0[:, 2] && X[:, 3] ≈ X0[:, 3]
     end
 
     ω = 1.0; Tfinal = 0.5
     exact_x = 1.0 + sin(ω * Tfinal) / ω
     final_x(nsteps) = begin
-      tr = Tracers(domain; positions = PointSet([1.0 1.0 1.0]), interpolation_scheme = CatmullRom)
-      c = ObservablesCache(domain; tracers = tr, particle_integration_scheme = TrajectoryHeun())
-      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, cos(ω * t)), TrajectoryHeun(), tr, domain, c,
+      state, generator = tracers_only(domain, unforced, [1.0 1.0 1.0])
+      c = ObservablesCache(domain; state.tracers, particle_integration_scheme = TrajectoryHeun())
+      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, cos(ω * t)), TrajectoryHeun(), state, generator, domain, c,
                                  fill(Tfinal / nsteps, nsteps))
-      point_positions(tr.positions)[1, 1]
+      point_positions(state.tracers.positions)[1, 1]
     end
     @test 3.0 < abs(final_x(8) - exact_x) / abs(final_x(16) - exact_x) < 6.0     # second order
 
-    near = Tracers(domain; positions = PointSet([6.2 6.2 6.2]), interpolation_scheme = CatmullRom)
-    c = ObservablesCache(domain; tracers = near, particle_integration_scheme = TrajectoryHeun())
-    advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), TrajectoryHeun(), near, domain, c, fill(0.02, 30))
-    @test all(0 .<= point_positions(near.positions) .< L)
+    near, generator = tracers_only(domain, unforced, [6.2 6.2 6.2])
+    c = ObservablesCache(domain; near.tracers, particle_integration_scheme = TrajectoryHeun())
+    advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), TrajectoryHeun(), near, generator, domain, c, fill(0.02, 30))
+    @test all(0 .<= point_positions(near.tracers.positions) .< L)
 
     for scheme in (CatmullRom, LagrangeSpline(2))
-      tr = Tracers(domain; number_of_particles = 50, interpolation_scheme = scheme, rng = MersenneTwister(1))
-      c = ObservablesCache(domain; tracers = tr, particle_integration_scheme = TrajectoryHeun())
-      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), TrajectoryHeun(), tr, domain, c, fill(0.01, 10))
-      @test all(isfinite, point_positions(tr.positions)) && all(0 .<= point_positions(tr.positions) .< L)
+      state, generator = tracers_only(domain, unforced, rand(MersenneTwister(1), 50, 3) .* L; interpolation_scheme = scheme)
+      c = ObservablesCache(domain; state.tracers, particle_integration_scheme = TrajectoryHeun())
+      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), TrajectoryHeun(), state, generator, domain, c, fill(0.01, 10))
+      X = point_positions(state.tracers.positions)
+      @test all(isfinite, X) && all(0 .<= X .< L)
     end
 
-    tr = Tracers(domain; number_of_particles = 40, interpolation_scheme = CatmullRom, rng = MersenneTwister(2))
+    tr = PhaseParticles(PointSet(rand(MersenneTwister(2), 40, 3) .* L), nothing)
     samples = new_scalar_point_values(tr)
-    interpolate_at_particles!(samples, ScalarFieldPhysical(Array, (x, y, z) -> 2.5, domain.grid), tr)
+    interpolate_at_particles!(samples, ScalarFieldPhysical(Array, (x, y, z) -> 2.5, domain.grid), tr, CatmullRom)
     @test all(≈(2.5), point_values(samples))
 
     # In a cuboid the seeding fills the whole box, each coordinate up to its own side.
-    tall = Domain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = (8, 8, 16))
-    tr = Tracers(tall; number_of_particles = 2000, interpolation_scheme = CatmullRom, rng = MersenneTwister(3))
-    Xt = point_positions(tr.positions)
+    tall_box = PeriodicBox(1.0, 1.0, 2.0)
+    tall = Domain(tall_box; grid_points_per_axis = (8, 8, 16))
+    tall_cloud = CloudSystem(reference_thermodynamic_state = tracer_cloud.reference_thermodynamic_state,
+                             air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 1.0, r = 1e-6),
+                             ice = CondensedPhase(n = 1.0, r = 1e-6), box = tall_box)
+    seeded = GBGCloudPhysics.State.dns_particles(tall_cloud, tall; N_tracers = 2000, rng = MersenneTwister(3))
+    Xt = point_positions(seeded.tracers.positions)
     @test maximum(Xt[:, 3]) > 1.5 && maximum(Xt[:, 1]) < 1.0 && all(0 .<= Xt)
 
     # A real flow: the particle step and its closing deposit allocate nothing at the tracer scale.
@@ -260,25 +278,25 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
                             velocity_forcing = VarianceRescaling(domain; target = 0.5, over = :band), scalar_forcing = NoForcing())
     fb = allocate_buffers(IFLowStorageRK3(), domain; scalar = true)
     û = new_vector_field_spectral(domain); copyto!(field_data(û), field_data(û0))
-    state = ResolvedFields(û, new_scalar_field_spectral(domain))
-    generator = ResolvedGenerator(domain, forced; scalar = true)
-    tr = Tracers(domain; number_of_particles = 200, interpolation_scheme = CatmullRom, rng = MersenneTwister(5))
-    cache = ObservablesCache(domain; scalar = true, tracers = tr, particle_integration_scheme = TrajectoryHeun())
-    deposit!(cache, state, domain, fb)
-    deposit!(cache, tr, 0.0)
+    fields = ResolvedFields(û, new_scalar_field_spectral(domain))
+    resolved = ResolvedGenerator(domain, forced; scalar = true)
+    state, generator = tracers_only(domain, forced, rand(MersenneTwister(5), 200, 3) .* L; û, φ̂ = fields.scalar_spectral)
+    cache = ObservablesCache(domain; scalar = true, state.tracers, particle_integration_scheme = TrajectoryHeun())
+    deposit!(cache, fields, domain, fb)
+    deposit!(cache, state, generator, 0.0)
     t = 0.0
     for _ in 1:50
       dt = 0.4 * (L / N) / max(max_speed(cache), 1e-6)
-      step!(IFLowStorageRK3(), state, generator, domain, fb, cache, dt)
-      deposit!(cache, state, domain, fb)
-      advect!(TrajectoryHeun(), tr, domain, cache, dt)
+      step!(IFLowStorageRK3(), fields, resolved, domain, fb, cache, dt)
+      deposit!(cache, fields, domain, fb)
+      advect!(TrajectoryHeun(), state, generator, domain, cache, dt)
       t += dt
-      deposit!(cache, tr, t)
+      deposit!(cache, state, generator, t)
     end
-    @test all(isfinite, point_positions(tr.positions)) && all(isfinite, point_values(velocity_at_particles_trail(cache)[0].value))
-    step!(IFLowStorageRK3(), state, generator, domain, fb, cache, 0.001)
-    deposit!(cache, state, domain, fb)
-    bytes = @allocated (advect!(TrajectoryHeun(), tr, domain, cache, 0.001); deposit!(cache, tr, t + 0.001))
+    @test all(isfinite, point_positions(state.tracers.positions)) && all(isfinite, point_values(velocity_at_tracers_trail(cache)[0].value))
+    step!(IFLowStorageRK3(), fields, resolved, domain, fb, cache, 0.001)
+    deposit!(cache, fields, domain, fb)
+    bytes = @allocated (advect!(TrajectoryHeun(), state, generator, domain, cache, 0.001); deposit!(cache, state, generator, t + 0.001))
     @test bytes < 4096
   end
 

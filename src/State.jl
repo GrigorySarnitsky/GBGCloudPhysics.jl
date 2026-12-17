@@ -15,21 +15,20 @@ combination of supersaturation and condensed water (`mean_s_w`).
 - [`TracerSamples`](@ref) — the empty tracers' fluctuations (nonstationary Langevin model).
 
 A direct numerical simulation advances resolved fields and the particles carried through them:
-- [`DNSState`](@ref) — the fields and the particles together.
-- [`ResolvedFields`](@ref) — the velocity and the supersaturation in spectral representation, and
-  any forcing's evolving state; the physical fields are recovered from it, never held in it.
+- [`DNSState`](@ref) — the fields, the forcings' states and the three sets of particles together.
+- [`ResolvedFields`](@ref) — the velocity and a passive scalar in spectral representation, and any
+  forcing's evolving state, for a resolved flow without particles advanced by hand.
 - [`random_solenoidal_velocity_spectral!`](@ref), [`random_scalar_spectral!`](@ref) — the random
   initial conditions (a divergence-free velocity, a mean-zero scalar) that seed it.
-- [`CloudParticles`](@ref) — the droplets, ice particles and empty tracers: one set of positions, and
-  a radius per particle.
-- [`Tracers`](@ref) — the positions (a `PointSet`), a selectable interpolation scheme, and opt-in
-  unwrapped positions read by [`unwrapped_positions`](@ref).
+- [`PhaseParticles`](@ref) — one set of particles: the droplets, the ice particles or the empty
+  tracers, their positions (a `PointSet`), their radii, and opt-in unwrapped positions read by
+  [`unwrapped_positions`](@ref).
 - [`interpolate_at_particles!`](@ref) — read a field at the particle positions;
   [`new_vector_point_values`](@ref) and [`new_scalar_point_values`](@ref) allocate the arrays it fills.
 - [`ParticleTrail`](@ref) — the last few samples of one quantity at the particles, each with its
   time; [`time_derivative!`](@ref) and [`time_derivative`](@ref) differentiate it in time along the
-  trajectories. The run keeps one for the velocity, read through
-  [`velocity_at_particles_trail`](@ref GBGCloudPhysics.Cache.velocity_at_particles_trail).
+  trajectories. The run keeps one for the velocity at each set, read through
+  [`velocity_at_droplets_trail`](@ref GBGCloudPhysics.Cache.velocity_at_droplets_trail) and its siblings.
 - [`ParticleTraversal`](@ref) — the memory-locality order the gathers visit the particles in, which
   changes no value; [`rebuild_traversal!`](@ref) refreshes it from the current positions.
 """
@@ -49,10 +48,10 @@ using ..Observables: mean_s_w_from_cubed_radii,
 
 export ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
-       Tracers, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
+       PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
        ParticleTrail, time_derivative!, time_derivative,
-       CloudParticles, DNSState
+       DNSState
 
 # The state stores the radius; an integration scheme is free to advance whatever function of it its
 # own arithmetic prefers (`Propagator` works in r², in which diffusional growth is non-stiff).
@@ -170,8 +169,7 @@ holds no derived copies, nothing in it can fall out of date. The
 physical representations into the
 [`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache).
 
-The positional form wraps existing fields without copying them, which is how a state is handed to
-[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) to adopt.
+The positional form wraps existing fields without copying them.
 
 # Arguments
 - `domain` — the [`Domain`](@ref) to build the fields on, in the first form.
@@ -179,7 +177,7 @@ The positional form wraps existing fields without copying them, which is how a s
 - `velocity_spectral`, `scalar_spectral` — existing fields in spectral representation, in the second
   form, wrapped as they are; `scalar_spectral` is `nothing` for a run without a scalar.
 - `velocity_forcing_state`, `scalar_forcing_state` — the forcing states, in the second form. The first form, and the second without them,
-  leave them empty; a `Simulation` fills them from its forcings, starting any forcing state the record does not already carry.
+  leave them empty.
 
 # Fields
 - `velocity_spectral` — the velocity in spectral representation, ``\\hat{\\boldsymbol{u}}``.
@@ -364,154 +362,70 @@ end
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
-# Particles — the Lagrangian particles a run carries, as state and as a place to measure. Tracers are
-# positions in the periodic box; any physical field can be sampled at them through the package's
-# grid→point interpolation (a selectable `GBGPeriodicFields` spline scheme; `LalescuSpline(6)` by default in a run,
-# `CatmullRom` the narrower one), and a `ParticleTrail` keeps the last few
+# Particles — the Lagrangian particles a run carries, as state and as a place to measure. Each set
+# (droplets, ice, empty tracers) is positions in the periodic box with, for the condensed phases,
+# radii; any physical field can be sampled at them through the package's grid→point interpolation (a
+# selectable `GBGPeriodicFields` spline scheme, `CatmullRom` by default in a run), and a `ParticleTrail` keeps the last few
 # samples of one quantity with their times, so that its time derivative along the trajectories can
 # be taken. Accumulating statistics over the samples is the caller's analysis, not this package's.
 #
-# What advances the positions in time is not here: the schemes and the step live in
-# `ParticlePropagator`, which loads after the observables cache it reads. This module loads before
-# the cache, because the cache holds a trail of the velocity at the particles.
+# What advances the positions in time is not here: the schemes and the step live in `Propagator`,
+# which loads after the observables cache it reads. This module loads before the cache, because the
+# cache holds a trail of the velocity at each set of particles.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 """
-    Tracers(domain; number_of_particles, interpolation_scheme, unwrapped = false,
-            rng = default_rng())
-    Tracers(domain; positions, interpolation_scheme, unwrapped = false)
+    PhaseParticles(positions, r; unwrapped = false)
+    PhaseParticles(positions, r, unwrapped_positions)
 
-Build a set of Lagrangian tracers on `domain`'s backend and element type.
-
-Give exactly one of the two. The `number_of_particles` form seeds that many tracers uniformly
-at random in the periodic box. The `positions` form supplies the tracer positions as a [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)
-`PointSet`, copied to `domain`'s
-backend and element type. Supplying both, or neither, raises an `ArgumentError`, and so does a raw
-array in place of the `PointSet`: coordinates cross into the package only through the
-`GBGPeriodicFields` point types.
-
-The `interpolation_scheme` is the `GBGPeriodicFields` scheme used to evaluate the velocity — and any
-sampled field — at the tracer positions.
-`CatmullRom`, the narrow
-``C^1`` scheme, is a ready-made value passed bare; a run defaults to the ``C^2`` `LalescuSpline(6)`. `LalescuSpline`
-and `LagrangeSpline`
-offer higher smoothness or interpolation order at a wider stencil — useful for derivative-sensitive
-readouts such as acceleration statistics. Each takes its stencil width in grid points per axis
-(`CatmullRom` is `LalescuSpline(4)`), and `LalescuSpline` also takes its order of continuity as the
-`smoothness` keyword.
+The computational particles of one phase in a direct numerical simulation: their positions in
+the periodic box and, for droplets and ice, their radii. The empty tracers — the air's
+instruments, which neither grow nor condense — are the same type with `r = nothing`.
 
 # Arguments
-
-- `domain` — the [`Domain`](@ref) whose backend, element type and box the set is built on.
-- `number_of_particles` — seed this many tracers uniformly at random in the box.
-- `positions` — or copy this `PointSet` in instead; give exactly one of the two.
-- `interpolation_scheme` — the scheme used to evaluate a field at the tracer positions.
-- `unwrapped = false` — set to `true` to also track the winding-preserving unwrapped positions
-  [`unwrapped_positions`](@ref) serves; the wrapped positions stay the dynamical state either way.
-- `rng` — the random stream seeding the positions (used with `number_of_particles`, ignored with
-  `positions`); defaults to `Random.default_rng()`.
-
-# Examples
-
-A direct numerical simulation carries its droplets, ice particles and empty tracers as one set,
-`sim.state.particles.tracers`; [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!) moves
-them with the fields and stores the velocity at the particles at the end of every step, so both
-reads below are current between steps:
-
-```julia
-sim = Simulation(DNS(), system; domain, N_tracers = 100)
-advance!(sim)
-
-tracers = sim.state.particles.tracers
-X = point_positions(tracers.positions)               # one row per particle
-v = velocity_at_particles_trail(sim.cache)[0].value  # the newest velocity sample
-
-out = new_scalar_point_values(tracers)               # allocate once, reuse every step
-interpolate_at_particles!(out, scalar_physical(sim.cache), tracers)
-```
-
-Building a set directly places tracers deliberately rather than at random:
-
-```julia
-tracers = Tracers(domain; positions = PointSet([0.1 0.2 0.3; 1.0 1.0 1.0]),
-                  interpolation_scheme = CatmullRom)
-```
-
-Read the particle state straight off the struct's fields — the positions are
-`PointSet`s, and raw arrays and
-counts come from `GBGPeriodicFields`'
-`point_positions` and
-`npoints`, never from accessors of
-this package. Passing `unwrapped = true` additionally tracks the winding-preserving
-unwrapped positions `unwrapped_positions` serves — the wrapped positions stay the dynamical
-state either way. The velocities at the tracers are not tracer state: the particle form
-of [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) writes them into the run's
-[observables cache](@ref GBGCloudPhysics.Cache.ObservablesCache) at the end of each iteration, and
-[`velocity_at_particles_trail`](@ref GBGCloudPhysics.Cache.velocity_at_particles_trail) reads them there.
+- `positions` — the particle positions, a [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)
+  `PointSet`: always wrapped into the box, the dynamical state. `point_positions` serves its
+  `(N, 3)` matrix, with ``N`` the number of particles.
+- `r` — the radius ``r`` [m] of every particle, a vector of length ``N`` on the positions' backend,
+  or `nothing` for the empty tracers.
+- `unwrapped = false` — whether to keep the unwrapped positions as well (below).
 
 # Fields
-- `positions` — the tracer positions, as the
-  `PointSet` every operation takes:
-  the one storage, always wrapped — the dynamical state. `GBGPeriodicFields`' `point_positions`
-  serves its `(M, 3)` matrix view, with ``M`` the tracer count.
-- `interpolation_scheme` — the scheme used to evaluate a field at the tracer positions.
-- `unwrapped_positions` — the opt-in unwrapped positions (`unwrapped = true`) as a `PointSet`, advanced
-  at every particle step by the same displacement as `positions`, never reduced to the box; `nothing`
-  when untracked. Read it through `unwrapped_positions`.
+- `positions`, `r` — as above.
+- `unwrapped_positions` — the opt-in unwrapped positions, a `PointSet` advanced at every particle
+  step by the same displacement as `positions` and never reduced to the box; `nothing` when not
+  kept. Read it through [`unwrapped_positions`](@ref).
+
+A run builds its particles itself, uniformly at random in the box, the radii those the scenario's
+phases give.
 """
-struct Tracers{PSX, S, UP}
-  positions::PSX      # PointSet — the (always wrapped) dynamical state; the ONE storage
-  interpolation_scheme::S
-  unwrapped_positions::UP      # PointSet (the opt-in unwrapped positions, winding kept), or nothing
+struct PhaseParticles{P, R, U}
+  positions           :: P      # PointSet — the (always wrapped) dynamical state
+  r                   :: R      # the radii [m], or nothing for the empty tracers
+  unwrapped_positions :: U      # PointSet (winding kept), or nothing
 end
 
-
-# The two forms (given `positions`, or a `number_of_particles` to seed) are ONE method, not two.
-# They are told apart by which keyword is supplied, since Julia dispatches on positional arguments
-# only. Hence the explicit either/or check, which also gives a better error than a missing-keyword
-# one would.
-function Tracers(domain::Domain; interpolation_scheme, positions = nothing,
-                 number_of_particles = nothing, unwrapped::Bool = false,
-                 rng = Random.default_rng())
-  count(!isnothing, (positions, number_of_particles)) == 1 ||
-    throw(ArgumentError("give exactly one of `positions` (a `PointSet` of tracer positions) or " *
-                        "`number_of_particles` (a count to seed at random)"))
-  T = _real_type(domain)
-  if isnothing(positions)
-    M = Int(number_of_particles)
-    pos = domain.array_family{T}(undef, M, 3)
-    # Drawn on the host so one seed gives the same positions on every backend (decision 107), and
-    # scaled in place: on the CPU the kept array IS host memory and takes the draw directly; on a
-    # device one host array is drawn into and moved.
-    host = domain.array_family === Array ? pos : Array{T}(undef, M, 3)
-    rand!(rng, host)
-    # Uniform in the box, each coordinate scaled by its own side: the box may be a cuboid.
-    host .*= reshape(collect(T.(domain.grid.domain_size)), 1, 3)
-    host === pos || copyto!(pos, host)
-  else
-    positions isa PointSet ||
-      throw(ArgumentError("`positions` must be a `GBGPeriodicFields` `PointSet` (wrap an (M, 3) " *
-                          "array with `PointSet(array)`); got a $(typeof(positions)). Raw arrays " *
-                          "cross into the package only through the `GBGPeriodicFields` point types."))
-    supplied = point_positions(positions)
-    pos = domain.array_family{T}(undef, size(supplied)...)    # the domain's backend + element type
-    copyto!(pos, supplied)
-  end
-  # The unwrapped record starts equal to the wrapped positions and thereafter receives the same
-  # displacements WITHOUT the periodic reduction (the grid-free `displace!` — PF's universal-cover
-  # lift), so the two can never disagree on a step, only on the winding the wrap discards.
-  return Tracers(PointSet(pos), interpolation_scheme,
-                 unwrapped ? PointSet(copy(pos)) : nothing)
+# The unwrapped record starts equal to the wrapped positions and thereafter receives the same
+# displacements without the periodic reduction (the grid-free `displace!`), so the two can never
+# disagree on a step, only on the winding the wrap discards.
+function PhaseParticles(positions::PointSet, r; unwrapped::Bool = false)
+  r === nothing || length(r) == npoints(positions) ||
+    throw(ArgumentError("`r` holds $(length(r)) radii for $(npoints(positions)) positions: give one radius per particle"))
+  return PhaseParticles(positions, r, unwrapped ? PointSet(copy(point_positions(positions))) : nothing)
 end
+
+# The number of particles of a set, zero for an absent one.
+_count(::Nothing) = 0
+_count(particles::PhaseParticles) = npoints(particles.positions)
 
 
 """
-    ParticleTraversal(domain, tracers; automatic = true)
+    ParticleTraversal(domain, particles; automatic = true)
 
-Build the memory-locality order in which a field is gathered at the tracers: a
+Build the memory-locality order in which a field is gathered at a set of particles: a
 `PointTraversalOrder`
-over the tracer set `tracers` on the grid of `domain` (a [`Domain`](@ref)), with the working storage
-that lets it be rebuilt in place. Tracers seeded at random, or mixed by the flow, visit the
+over the [`PhaseParticles`](@ref) `particles` on the grid of `domain` (a [`Domain`](@ref)), with the working storage
+that lets it be rebuilt in place. Particles seeded at random, or mixed by the flow, visit the
 grid in no order at all, so each interpolation stencil is a cache miss; visiting them
 tile-by-tile turns the gather into a sweep, and `GBGPeriodicFields`' `interpolate!` accepts such an
 order through its `traversal` keyword. The order only reorders the visits — it changes no value,
@@ -519,35 +433,36 @@ so a run with and without it produces to the last bit-identical trajectories and
 
 A run builds one for you: the `ordered_interpolation` keyword of its
 [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) decides whether, and the run
-rebuilds it before each advance.
+rebuilds it, one for each set of particles, before each advance.
 A caller's own gather takes it through the `traversal` keyword of
-[`interpolate_at_particles!`](@ref); on a run, that is `sim.buffers.traversal`.
+[`interpolate_at_particles!`](@ref); on a run, those are `sim.buffers.traversals.droplets`,
+`.ice` and `.tracers`.
 
 # Arguments
 
 - `domain` — the `Domain` whose grid the tiles are laid over.
-- `tracers` — the [`Tracers`](@ref) whose positions are ordered; the order is sized to their count
-  and built from their current positions.
+- `particles` — the [`PhaseParticles`](@ref) whose positions are ordered; the order is sized to
+  their count and built from their current positions.
 - `automatic = true` — whether a run rebuilds the order every iteration (`true`) or leaves the
   rebuilding to the caller, through [`rebuild_traversal!`](@ref) (`false`). A rebuild costs a small
   fraction of the gather it accelerates, so every iteration is the default; a stale order is never
-  wrong, only progressively less useful as the flow mixes the tracers away from it.
+  wrong, only progressively less useful as the flow mixes the particles away from it.
 
 !!! note "One order serves every gather of the step"
     `GBGPeriodicFields` accepts any same-length order for a point set of the same count, so the one
-    order built from the tracer positions is also passed to the gather at the predicted positions
-    a predictor–corrector step makes; those sit a step's displacement from the tracers, well inside the
+    order built from a set's positions is also passed to the gather at the predicted positions
+    a predictor–corrector step makes; those sit a step's displacement from the particles, well inside the
     tiles the order groups.
 
 # Fields
-- `order` — the `PointTraversalOrder`: one `Int32` index per tracer, a permutation of the visits.
+- `order` — the `PointTraversalOrder`: one `Int32` index per particle, a permutation of the visits.
 - `working storage` — the
   `PointTraversalOrderScratch`
-  the in-place rebuild sorts in: the per-tracer tile keys and the per-tile counts and offsets.
+  the in-place rebuild sorts in: the per-particle tile keys and the per-tile counts and offsets.
 - `automatic` — whether a run rebuilds the order every iteration.
 """
 struct ParticleTraversal{O, S}
-  order::O           # PointTraversalOrder — the Int32 permutation the gathers visit the tracers in
+  order::O           # PointTraversalOrder — the Int32 permutation the gathers visit the particles in
   scratch::S         # PointTraversalOrderScratch — the counting-sort working storage of the in-place rebuild
   automatic::Bool    # a run rebuilds every iteration (true), or the caller does through rebuild_traversal!
 end
@@ -556,48 +471,49 @@ end
 # Built through the in-place rebuild with the working storage the run keeps: the allocating
 # `point_traversal_order` would make a second, temporary sorting working storage beside it. The identity
 # permutation is the starting order the rebuild overwrites.
-function ParticleTraversal(domain::Domain, tracers::Tracers; automatic::Bool = true)
-  coordinates = point_positions(tracers.positions)
-  scratch = PointTraversalOrderScratch(domain.grid, tracers.positions)
+function ParticleTraversal(domain::Domain, particles::PhaseParticles; automatic::Bool = true)
+  coordinates = point_positions(particles.positions)
+  scratch = PointTraversalOrderScratch(domain.grid, particles.positions)
   identity = similar(coordinates, Int32, size(coordinates, 1))
   identity .= Int32(1):Int32(length(identity))
-  order = point_traversal_order!(PointTraversalOrder(identity), domain.grid, tracers.positions, scratch)
+  order = point_traversal_order!(PointTraversalOrder(identity), domain.grid, particles.positions, scratch)
   return ParticleTraversal(order, scratch, automatic)
 end
 
 
 """
-    rebuild_traversal!(traversal, domain, tracers) -> traversal
+    rebuild_traversal!(traversal, domain, particles) -> traversal
 
-Rebuild the tracer traversal order from the current tracer positions, in place.
+Rebuild a traversal order from the current positions of `particles`, in place.
 
 # Arguments
 - `traversal` — the [`ParticleTraversal`](@ref) to rebuild.
 - `domain` — the [`Domain`](@ref) whose grid the order is taken on.
-- `tracers` — the tracer set whose positions are ordered.
+- `particles` — the [`PhaseParticles`](@ref) whose positions are ordered.
 
 Call it from a loop written by hand, at whatever cadence you choose; a run rebuilds its own
 traversal before every advance, so there the call is never needed. The rebuild allocates nothing
-at the tracer scale.
+at the particle scale.
 """
 function rebuild_traversal! end
 
 # The order a gather hands to the field library: the `traversal` keyword takes the `ParticleTraversal`
-# itself, or `nothing` for a gather in tracer order.
+# itself, or `nothing` for a gather in particle order.
 _order(::Nothing) = nothing
 _order(traversal::ParticleTraversal) = traversal.order
 
 
-function rebuild_traversal!(traversal::ParticleTraversal, domain::Domain, tracers::Tracers)
-  point_traversal_order!(traversal.order, domain.grid, tracers.positions, traversal.scratch)
+function rebuild_traversal!(traversal::ParticleTraversal, domain::Domain, particles::PhaseParticles)
+  point_traversal_order!(traversal.order, domain.grid, particles.positions, traversal.scratch)
   return traversal
 end
 
 
 """
-    interpolate_at_particles!(out, field, tracers; traversal = nothing) -> out
+    interpolate_at_particles!(out, field, particles, interpolation_scheme;
+                              traversal = nothing) -> out
 
-Sample a physical field at the current tracer positions. This is how a field is gathered along the
+Sample a physical field at the current positions of a set of particles. This is how a field is gathered along the
 trajectories; what is then accumulated over those values is the caller's own analysis.
 
 # Arguments
@@ -606,66 +522,68 @@ trajectories; what is then accumulated over those values is the caller's own ana
   velocity, a `ScalarPointValues`
   for the scalar ``\\varphi``.
 - `field` — the field in physical representation.
-- `tracers` — the tracer set, whose positions and interpolation scheme are used.
-- `traversal = nothing` — a [`ParticleTraversal`](@ref), to gather in its memory-locality order
-  (on a run, `sim.buffers.traversal`); `nothing` gathers in tracer order, with identical values.
+- `particles` — the [`PhaseParticles`](@ref) whose positions are used.
+- `interpolation_scheme` — the `GBGPeriodicFields` grid-to-point scheme: `CatmullRom`, the narrow
+  ``C^1`` scheme a run uses by default, or a wider `LalescuSpline` or `LagrangeSpline`, of higher
+  smoothness or order, useful for derivative-sensitive readouts such as acceleration statistics.
+- `traversal = nothing` — a [`ParticleTraversal`](@ref) built over `particles`, to gather in its
+  memory-locality order; `nothing` gathers in particle order, with identical values.
 """
-function interpolate_at_particles!(out, field, tracers::Tracers; traversal = nothing)
-  interpolate!(out, field, tracers.positions, tracers.interpolation_scheme; traversal = _order(traversal))
+function interpolate_at_particles!(out, field, particles::PhaseParticles, interpolation_scheme; traversal = nothing)
+  interpolate!(out, field, particles.positions, interpolation_scheme; traversal = _order(traversal))
   return out
 end
 
 
 """
-    unwrapped_positions(tracers)
+    unwrapped_positions(particles)
 
-Return the *unwrapped* positions of the tracer set `tracers`, as a
+Return the *unwrapped* positions of the [`PhaseParticles`](@ref) `particles`, as a
 `PointSet` — the trajectory with its
 winding kept, each coordinate the literal sum of every displacement since seeding, never reduced to
 the periodic box. These are the positions a mean-square-displacement or dispersion diagnostic
 needs: those are functions of the displacement ``\\boldsymbol{X}(t) - \\boldsymbol{X}(0)``, with
-``\\boldsymbol{X}`` a tracer's position, which box-wrapped
+``\\boldsymbol{X}`` a particle's position, which box-wrapped
 positions cannot supply across a crossing. Accumulating such statistics over them — on the raw
-per-tracer array `GBGPeriodicFields`'
+per-particle array `GBGPeriodicFields`'
 `point_positions` extracts —
 is the caller's analysis.
 
-The unwrapped positions exist only when the tracer set was built with `unwrapped = true`; reading
+The unwrapped positions exist only when the set was built with `unwrapped = true`; reading
 an untracked set throws an `ArgumentError` (which is why this throwing read exists while the plain
 state is read straight off the struct's fields). The wrapped positions remain the dynamical state either
 way — the dynamics always advance wrapped, since a coordinate that grows with winding loses
 absolute floating-point resolution, while the unwrapped positions only ever feed differences,
 whose *relative* accuracy the growth does not touch.
 """
-function unwrapped_positions(tracers::Tracers)
-  tracers.unwrapped_positions === nothing &&
-    throw(ArgumentError("this tracer set carries no unwrapped positions: build it with " *
-                        "`unwrapped = true` (a `Tracers` keyword, forwarded by `Simulation`) " *
-                        "to track winding alongside the wrapped positions"))
-  return tracers.unwrapped_positions
+function unwrapped_positions(particles::PhaseParticles)
+  particles.unwrapped_positions === nothing &&
+    throw(ArgumentError("this particle set carries no unwrapped positions: build it with " *
+                        "`unwrapped = true` to track winding alongside the wrapped positions"))
+  return particles.unwrapped_positions
 end
 
 
 """
-    new_vector_point_values(tracers)
+    new_vector_point_values(particles)
 
 Allocate a `VectorPointValues` of
-shape `(M, 3)`, with `M` the number of tracers in `tracers`, as the `out` of
-[`interpolate_at_particles!`](@ref) when sampling the velocity at the tracers.
+shape `(N, 3)`, with `N` the number of particles in the [`PhaseParticles`](@ref) `particles`, as
+the `out` of [`interpolate_at_particles!`](@ref) when sampling the velocity at them.
 """
-new_vector_point_values(tracers::Tracers) = VectorPointValues(similar(point_positions(tracers.positions)))
+new_vector_point_values(particles::PhaseParticles) = VectorPointValues(similar(point_positions(particles.positions)))
 
 """
-    new_scalar_point_values(tracers)
+    new_scalar_point_values(particles)
 
 Allocate a `ScalarPointValues` of
-length ``M``, the number of tracers in the set `tracers`, for use as the `out` of
+length ``N``, the number of particles in the [`PhaseParticles`](@ref) `particles`, for use as the `out` of
 [`interpolate_at_particles!`](@ref) when sampling the scalar ``\\varphi`` at the particle positions.
 """
-new_scalar_point_values(tracers::Tracers) =
-  ScalarPointValues(similar(point_positions(tracers.positions),
-                            eltype(point_positions(tracers.positions)),
-                            npoints(tracers.positions)))
+new_scalar_point_values(particles::PhaseParticles) =
+  ScalarPointValues(similar(point_positions(particles.positions),
+                            eltype(point_positions(particles.positions)),
+                            npoints(particles.positions)))
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
@@ -675,7 +593,7 @@ new_scalar_point_values(tracers::Tracers) =
 # (never filled, or handed out to be written) is reachable by no public call.
 
 """
-    ParticleTrail(allocator, tracers, capacity)
+    ParticleTrail(allocator, particles, capacity)
 
 Build a trail of the last few samples of one quantity at the particles, each kept with its
 simulation time: the record a time derivative along the trajectories is computed from
@@ -684,10 +602,10 @@ time. The trail keeps at most `capacity` of them, and adding one to a full trail
 it serves derivatives, and a long history is the caller's to keep, more sparsely.
 
 # Arguments
-- `allocator` — a function of `tracers` that returns one fresh point-values object:
+- `allocator` — a function of `particles` that returns one fresh point-values object:
   [`new_scalar_point_values`](@ref) or [`new_vector_point_values`](@ref). It is called `capacity`
   times, so the trail owns all of its storage and adding a sample allocates nothing.
-- `tracers` — the [`Tracers`](@ref) the values are sized to.
+- `particles` — the [`PhaseParticles`](@ref) the values are sized to.
 - `capacity` — the largest number of samples kept, at least 1.
 
 A sample is read by its offset in steps from the newest: `trail[0]` is the newest, `trail[-1]` the
@@ -703,24 +621,25 @@ throws, no sample is added, and a full trail has by then given up its oldest:
 
 ```julia
 push!(trail, t) do value
-    interpolate_at_particles!(value, field, tracers)
+    interpolate_at_particles!(value, field, particles, CatmullRom)
 end
 ```
 
-The trail a run keeps for the velocity, read through
-[`velocity_at_particles_trail`](@ref GBGCloudPhysics.Cache.velocity_at_particles_trail),
-is filled by the run alone and refuses `push!`.
+The trails a run keeps for the velocity at each set of particles, read through
+[`velocity_at_droplets_trail`](@ref GBGCloudPhysics.Cache.velocity_at_droplets_trail) and its two
+siblings, are filled by the run alone and refuse `push!`.
 
 # Examples
 The scalar along the trajectories and its rate of change, sampled once per iteration:
 
 ```julia
-tracers = sim.state.particles.tracers
+tracers = sim.state.tracers
+scheme = sim.generator.interpolation_scheme
 trail = ParticleTrail(new_scalar_point_values, tracers, 3)
 rate = new_scalar_point_values(tracers)
 run!(sim) do s
     push!(trail, current_time(s)) do value
-        interpolate_at_particles!(value, scalar_physical(s.cache), tracers)
+        interpolate_at_particles!(value, scalar_physical(s.cache), tracers, scheme)
     end
     length(trail) == 3 && time_derivative!(rate, trail)
     current_step(s) < 100
@@ -750,25 +669,25 @@ mutable struct ParticleTrail{V <: AbstractPointValues}
   const weights::Matrix{Float64}
 end
 
-function _new_trail(allocator, tracers::Tracers, capacity::Integer, cache_owned::Bool)
+function _new_trail(allocator, particles::PhaseParticles, capacity::Integer, cache_owned::Bool)
   capacity >= 1 ||
     throw(ArgumentError("`capacity` must be at least 1, got $capacity: a trail holds at least " *
                         "its newest sample"))
-  first_slot = allocator(tracers)
+  first_slot = allocator(particles)
   first_slot isa AbstractPointValues ||
-    throw(ArgumentError("`allocator(tracers)` must return a `GBGPeriodicFields` point-values " *
+    throw(ArgumentError("`allocator(particles)` must return a `GBGPeriodicFields` point-values " *
                         "object — pass `new_scalar_point_values` or `new_vector_point_values`; " *
                         "it returned a $(typeof(first_slot))"))
   values = typeof(first_slot)[first_slot]
   for _ in 2:capacity
-    push!(values, allocator(tracers))
+    push!(values, allocator(particles))
   end
   return ParticleTrail(values, zeros(Float64, capacity), 0, 0, cache_owned,
                        zeros(Float64, capacity), zeros(Float64, capacity, capacity))
 end
 
-ParticleTrail(allocator, tracers::Tracers, capacity::Integer) =
-  _new_trail(allocator, tracers, capacity, false)
+ParticleTrail(allocator, particles::PhaseParticles, capacity::Integer) =
+  _new_trail(allocator, particles, capacity, false)
 
 # The capacity a particle integration scheme needs of the run's velocity trail. The generic is here,
 # where the trail is, so that the cache can size its trail from the scheme; the schemes add their
@@ -818,7 +737,7 @@ function Base.push!(fill_value!::Function, trail::ParticleTrail, t::Real)
   trail.cache_owned &&
     throw(ArgumentError("this trail belongs to a run's observables cache, and the particle " *
                         "deposit closing each iteration is its only writer; keep a trail of " *
-                        "your own with `ParticleTrail(allocator, tracers, capacity)`"))
+                        "your own with `ParticleTrail(allocator, particles, capacity)`"))
   return _push!(fill_value!, trail, t)
 end
 
@@ -983,24 +902,24 @@ end
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
-# Display (the convention is stated once, at `SimulationDomain`'s display section). A tracer set
-# is its positions through the field library's `show` (count, element type, storage — what a run
-# refuses a tracer set on), its interpolation scheme, and the unwrapped record, which the unwrapped
-# read refuses on — through its own display when kept, `no unwrapped positions` when not.
+# Display (the convention is stated once, at `SimulationDomain`'s display section). A particle set
+# is its positions through the field library's `show` (count, element type, storage), whether it
+# carries radii, and the unwrapped record, which the unwrapped read refuses on — through its own
+# display when kept, `no unwrapped positions` when not.
 
-function Base.show(io::IO, tracers::Tracers)
-  print(io, "Tracers(", tracers.positions, ", ", tracers.interpolation_scheme)
-  isnothing(tracers.unwrapped_positions) ? print(io, ", no unwrapped positions") :
-    print(io, ", unwrapped_positions ", tracers.unwrapped_positions)
+function Base.show(io::IO, particles::PhaseParticles)
+  print(io, "PhaseParticles(", particles.positions, particles.r === nothing ? ", no radii" : ", radii")
+  isnothing(particles.unwrapped_positions) ? print(io, ", no unwrapped positions") :
+    print(io, ", unwrapped_positions ", particles.unwrapped_positions)
   print(io, ")")
 end
 
-function Base.show(io::IO, ::MIME"text/plain", tracers::Tracers)
+function Base.show(io::IO, ::MIME"text/plain", particles::PhaseParticles)
   row(name, value) = print(io, "\n  ", rpad(name, 22), value)
-  print(io, "Tracers")
-  row("positions", tracers.positions)
-  row("interpolation_scheme", tracers.interpolation_scheme)
-  row("unwrapped_positions", something(tracers.unwrapped_positions, "nothing (no unwrapped positions)"))
+  print(io, "PhaseParticles")
+  row("positions", particles.positions)
+  row("r", particles.r === nothing ? "nothing (empty tracers)" : summary(particles.r))
+  row("unwrapped_positions", something(particles.unwrapped_positions, "nothing (no unwrapped positions)"))
 end
 
 # A trail is its values' kind and count through the field library's display of one cached value, the
@@ -1026,55 +945,39 @@ Base.show(io::IO, traversal::ParticleTraversal) =
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 """
-    CloudParticles(tracers, radii, droplets, ice, empty, multiplicity_w, multiplicity_i)
+    DNSState(velocity_spectral, scalar_spectral,
+             velocity_forcing_state, scalar_forcing_state,
+             droplets, ice, tracers)
 
-The particles of a DNS, as one set: the droplets, the ice particles and the empty tracers share
-one [`Tracers`](@ref GBGCloudPhysics.State.Tracers) — one array of positions, one
-interpolation scheme, one advection — and one array of radii, indexed by population through the
-ranges `droplets`, `ice` and `empty` (a tracer's radius is zero and never grows). Each
-computational droplet stands for `multiplicity_w` physical ones — the number concentration times
-the box volume over the number sampled — and each ice particle for `multiplicity_i`; the
-multiplicities weight the condensation scattered to the field, so a subsampled population
-depletes the supersaturation as the whole population would.
+The state a DNS advances: the velocity ``\\hat{\\boldsymbol{u}}`` and the supersaturation over
+water ``\\hat{s}_\\text{w}`` in spectral representation, the evolving state of each forcing, and
+the three sets of particles. The velocity and the supersaturation in physical representation are
+recovered into the run's cache at the end of every step, never held here.
 
 # Fields
-- `tracers`: the positions of every particle, with the interpolation scheme.
-- `radii`: the radius [m] of every particle, a `ScalarPointValues`; zero for a tracer.
-- `droplets`, `ice`, `empty`: the index ranges of the three populations.
-- `multiplicity_w`, `multiplicity_i`: physical particles per computational one.
+- `velocity_spectral`, `scalar_spectral` — the two fields in spectral representation, the second
+  the supersaturation over water.
+- `velocity_forcing_state`, `scalar_forcing_state` — the state a forcing carries from step to
+  step, or `nothing` for a forcing without one.
+- `droplets`, `ice` — the droplets and the ice particles, each a [`PhaseParticles`](@ref) with
+  radii, or `nothing` when the box holds none.
+- `tracers` — the empty tracers, a [`PhaseParticles`](@ref) with `r = nothing`, or `nothing`
+  when the run carries none.
 """
-struct CloudParticles{TR, R, T}
-  tracers        :: TR
-  radii          :: R
-  droplets       :: UnitRange{Int}
-  ice            :: UnitRange{Int}
-  empty          :: UnitRange{Int}
-  multiplicity_w :: T
-  multiplicity_i :: T
-end
-
-npoints_total(particles::CloudParticles) = npoints(particles.tracers.positions)
-
-
-"""
-    DNSState(fields, particles)
-
-The state a DNS advances: the velocity and supersaturation in spectral representation
-([`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields), its scalar the
-supersaturation ``s_\\text{w}``) and the [`CloudParticles`](@ref) — positions and radii. The
-velocity and the supersaturation in physical representation are recovered into the run's cache at
-the end of every step, never held here.
-"""
-struct DNSState{F, P}
-  fields    :: F
-  particles :: P
+struct DNSState{UH, PH, VF, SF, W, I, TR}
+  velocity_spectral      :: UH
+  scalar_spectral        :: PH
+  velocity_forcing_state :: VF
+  scalar_forcing_state   :: SF
+  droplets               :: W
+  ice                    :: I
+  tracers                :: TR
 end
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
-# Building the particles and the fields from a scenario: the lowering of the initial data
-# (positions uniform in the box at the requested sample sizes, the radii the populations give,
-# the mean supersaturation of the air with fluctuations of the stated spread).
+# Building the particles from a scenario: the lowering of the initial data (positions uniform in the
+# box at the requested sample sizes, the radii the populations give).
 
 # The number of computational particles of a population: the physical number n·V, or the sample
 # size asked for. The multiplicity is what makes the two the same population for the field.
@@ -1088,19 +991,14 @@ function _population_count(n, volume, N, name)
   return Int(N)
 end
 
-"""
-    CloudParticles(system, domain; N_w = nothing, N_i = nothing, N_tracers = 0,
-                   interpolation_scheme = CatmullRom, rng = Random.default_rng())
-
-The particles of a DNS of `system` on `domain`, seeded uniformly at random in the box: the
-droplets and ice particles with the radii their [`CondensedPhase`](@ref GBGCloudPhysics.Systems.CondensedPhase)
-gives (one radius for every particle, or the radii themselves), and `N_tracers` empty tracers. The
-numbers `N_w`, `N_i` default to the physical ones — the concentration times the box's volume,
-rounded — and a smaller sample carries the corresponding multiplicity; a population that gives
-its radii one by one fixes its own number.
-"""
-function CloudParticles(system::CloudSystem, domain::Domain; N_w = nothing, N_i = nothing, N_tracers::Integer = 0,
-                        interpolation_scheme = CatmullRom, rng::AbstractRNG = default_rng())
+# The particles of a DNS of `system` on `domain`, seeded uniformly at random in the box: the droplets
+# and ice particles with the radii their `CondensedPhase` gives (one radius for every particle, or
+# the radii themselves), and `N_tracers` empty tracers. The numbers `N_w`, `N_i` default to the
+# physical ones, the concentration times the box's volume, rounded; a population that gives its
+# radii one by one fixes its own number. A set with no particle is `nothing`. The positions of all
+# three sets are one draw of N_w + N_i + N_tracers points, split by rows in that order.
+function dns_particles(system::CloudSystem, domain::Domain; N_w = nothing, N_i = nothing, N_tracers::Integer = 0,
+                       unwrapped::Bool = false, rng::AbstractRNG = default_rng())
   T = _real_type(domain)
   box = periodic_box(system)
   volume = prod(T.(box.sides))
@@ -1111,23 +1009,23 @@ function CloudParticles(system::CloudSystem, domain::Domain; N_w = nothing, N_i 
   M_w, M_i = length(r_w), length(r_i)
   M = M_w + M_i + Int(N_tracers)
   M ≥ 1 || throw(ArgumentError("the DNS carries no particles at all: the box holds fewer than one droplet and one ice particle, and no tracers were asked for"))
-  tracers = Tracers(domain; number_of_particles = M, interpolation_scheme, rng)
-  radii = fill!(domain.array_family{T}(undef, M), zero(T))
-  copyto!(view(radii, 1:M_w), r_w)
-  copyto!(view(radii, M_w + 1:M_w + M_i), r_i)
-  multiplicity(n, count) = count == 0 ? zero(T) : T(n) * volume / count
-  return CloudParticles(tracers, ScalarPointValues(radii), 1:M_w, M_w + 1:M_w + M_i, M_w + M_i + 1:M,
-                        multiplicity(droplets.n, M_w), multiplicity(ice.n, M_i))
+  # Drawn on the host so one seed gives the same positions on every backend, and scaled in place,
+  # each coordinate by its own side: the box may be a cuboid.
+  host = Array{T}(undef, M, 3)
+  rand!(rng, host)
+  host .*= reshape(collect(T.(domain.grid.domain_size)), 1, 3)
+  function set(rows, radii)
+    isempty(rows) && return nothing
+    positions = domain.array_family{T}(undef, length(rows), 3)
+    copyto!(positions, host[rows, :])
+    r = radii === nothing ? nothing : copyto!(domain.array_family{T}(undef, length(radii)), radii)
+    return PhaseParticles(PointSet(positions), r; unwrapped)
+  end
+  return (droplets = set(1:M_w, r_w), ice = set(M_w + 1:M_w + M_i, r_i), tracers = set(M_w + M_i + 1:M, nothing))
 end
 
-# The mean cubed radius of a population, for the records and the oracles: a method of the
-# observable on the DNS particles.
-function mean_cubed_radius(particles::CloudParticles, population::Symbol)
-  range = population === :droplets ? particles.droplets : population === :ice ? particles.ice :
-          throw(ArgumentError("population must be :droplets or :ice, got $population"))
-  r = point_values(particles.radii)
-  isempty(range) && return zero(eltype(r))
-  return mean(x -> x^3, view(r, range))
-end
+# The mean cubed radius of a set of droplets or ice particles, for the records and the oracles: a
+# method of the observable on the DNS particles.
+mean_cubed_radius(particles::PhaseParticles) = mean(x -> x^3, particles.r)
 
 end # module State

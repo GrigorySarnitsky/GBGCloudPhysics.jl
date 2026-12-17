@@ -17,7 +17,6 @@ GBGCloudPhysics.State.TracerSamples
 
 ```@docs
 GBGCloudPhysics.State.DNSState
-GBGCloudPhysics.State.CloudParticles
 GBGCloudPhysics.State.ResolvedFields
 GBGCloudPhysics.State.random_solenoidal_velocity_spectral!
 GBGCloudPhysics.State.random_scalar_spectral!
@@ -26,7 +25,7 @@ GBGCloudPhysics.State.random_scalar_spectral!
 ## The particles and what is measured at them
 
 ```@docs
-GBGCloudPhysics.State.Tracers
+GBGCloudPhysics.State.PhaseParticles
 GBGCloudPhysics.State.unwrapped_positions
 GBGCloudPhysics.State.interpolate_at_particles!
 GBGCloudPhysics.State.new_vector_point_values

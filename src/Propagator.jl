@@ -58,7 +58,7 @@ using ..SimulationDomain: Domain, _retained_nyquist_fraction,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..Observables: max_speed, vorticity_physical!
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
-               ResolvedFields, Tracers, ParticleTrail, ParticleTraversal, _order, DNSState, CloudParticles
+               ResolvedFields, PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
 import ..State: trail_capacity
 using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition,
                    ResolvedGenerator, prepare!, finalize!, velocity_rhs!, scalar_rhs!,
@@ -72,8 +72,8 @@ using ..Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian,
                ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, advance_fields_epoch!,
                take_velocity!, take_vorticity!, take_scalar!,
                deposit_velocity!, deposit_vorticity!, deposit_scalar!, deposit_max_speed!,
-               trail_for_particle_step, take_velocity_at_particles!, deposit_velocity_at_particles!,
-               advance_particles_epoch!, _particle_trail
+               trails_for_particle_step, take_velocity_at_particles!, deposit_velocity_at_particles!,
+               advance_particles_epoch!, _any_trail
 
 export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
        IntegratorBuffers, allocate_buffers, step!, propose, order, crosses, land_on_crossing,
@@ -823,8 +823,8 @@ end
 # `allocate_buffers(scheme, domain; scalar = false) -> FieldIntegratorBuffers` — the field form of the
 # package's generic (its docstring is the home, in `Propagator`): IFLowStorageRK3, IFLowStorageRK4
 # and IFSSPRK3 allocate `stage1` and `nonlinear`; IFHeun allocates `stage1`, `stage2` and
-# `velocity_predictor_spectral`. The particle form, `allocate_buffers(scheme, tracers, cache)`, is
-# in `Particles`. A scheme with no method here is a hard error; there is no over-allocating fallback.
+# `velocity_predictor_spectral`. The DNS form, `allocate_buffers(scheme, state, cache, domain; …)`, is
+# below. A scheme with no method here is a hard error; there is no over-allocating fallback.
 
 # `step!(scheme, state, generator, domain, buffers, cache, dt)` — the field form of the package's
 # generic `step!`, whose docstring is the home:
@@ -1375,8 +1375,9 @@ _recovery_scratch(sb::ScalarBuffers) =
 # observables — the velocity, vorticity and (when carried) scalar recoveries in physical
 # representation, then the maximum-speed reduction — into `cache`, each cached value recorded at the current
 # fields epoch. Every recovery is work the next iteration's first stage would have done anyway. The
-# particle form, `deposit!(cache, tracers, t; traversal)`, is in `ParticlePropagator`. Returns `cache`.
-function deposit!(cache::ObservablesCache, state::ResolvedFields, domain::Domain,
+# particle form, `deposit!(cache, state, generator, t; …traversal)`, is below. A DNS state is
+# deposited by this same method: its fields are read by the names a `ResolvedFields` has. Returns `cache`.
+function deposit!(cache::ObservablesCache, state::Union{ResolvedFields, DNSState}, domain::Domain,
                   buffers::FieldIntegratorBuffers)
   # A scalar-carrying state paired with a scalar-less cache used to deposit the velocity and the
   # vorticity and simply SKIP the scalar — leaving no slot to read, no error, and a run whose scalar
@@ -1573,9 +1574,9 @@ run's timestep changes from one iteration to the next.
 Against `AB(k + 1)`, which has the same order and keeps the same number of samples, this scheme
 interpolates twice per step and makes a smaller error.
 
-The run's trail of the velocity at the particles
-([`velocity_at_particles_trail`](@ref GBGCloudPhysics.Cache.velocity_at_particles_trail))
-keeps ``k + 1`` samples under this scheme. The scheme has no samples to work from at the start, so
+The run's trails of the velocity at the particles
+([`velocity_at_droplets_trail`](@ref GBGCloudPhysics.Cache.velocity_at_droplets_trail) and its siblings)
+keep ``k + 1`` samples under this scheme. The scheme has no samples to work from at the start, so
 the first ``k - 1`` steps are taken with `ABM(1)`, …, `ABM(k - 1)`. Those lower-order steps leave
 an error of third order behind, and every step between the trail's samples is a full one after
 ``2k - 1`` iterations: a measurement that needs the full accuracy discards those iterations.
@@ -1650,9 +1651,9 @@ with the weights ``b_j`` re-solved each step by integrating, over the step, the 
 the samples at their actual times (Hairer, Nørsett & Wanner 1993). The steps are not assumed uniform, since the run's timestep changes
 every iteration.
 
-The run's trail of the velocity at the particles
-([`velocity_at_particles_trail`](@ref GBGCloudPhysics.Cache.velocity_at_particles_trail))
-keeps ``k`` samples under this scheme. The scheme has no samples to work from at the start, so the
+The run's trails of the velocity at the particles
+([`velocity_at_droplets_trail`](@ref GBGCloudPhysics.Cache.velocity_at_droplets_trail) and its siblings)
+keep ``k`` samples under this scheme. The scheme has no samples to work from at the start, so the
 first ``k - 1`` steps are taken with `ABM(1)`, …, `ABM(k - 1)`. Those lower-order steps leave
 an error of third order behind, and every step between the trail's samples is a full one after
 ``2k - 2`` iterations: a measurement that needs the full accuracy discards those iterations.
@@ -1744,9 +1745,8 @@ end
 # Adams–Moulton and the Adams–Bashforth sums, which is the same update written so that no second
 # set of positions is needed. The unwrapped positions take the same terms through the grid-free
 # form, so the two records share every displacement by construction.
-function _advance_positions!(::Val{J}, corrected::Bool, tracers::Tracers, u, domain::Domain,
-                             cache::ObservablesCache, trail::ParticleTrail, h::Float64,
-                             traversal) where {J}
+function _advance_positions!(::Val{J}, corrected::Bool, particles::PhaseParticles, interpolation_scheme,
+                             u, domain::Domain, trail::ParticleTrail, h::Float64, traversal) where {J}
   newest = trail[0]
   T = eltype(newest.value)
   samples = ntuple(i -> trail[1 - i].value, Val(J))
@@ -1754,94 +1754,115 @@ function _advance_positions!(::Val{J}, corrected::Bool, tracers::Tracers, u, dom
   b = _adams_weights(nodes, h)
   # ONE fused J-term displacement, wrap included (PF decision 73).
   prediction = ntuple(i -> (T(b[i]), samples[i]), Val(J))
-  displace!(tracers.positions, domain.grid, prediction...)
-  tracers.unwrapped_positions === nothing || displace!(tracers.unwrapped_positions, prediction...)
-  corrected || return tracers
+  displace!(particles.positions, domain.grid, prediction...)
+  particles.unwrapped_positions === nothing || displace!(particles.unwrapped_positions, prediction...)
+  corrected || return particles
   # f* is evaluated at the PREDICTED positions and is a stage value, never a sample — and it must
   # never be kept as the next step's newest sample: the two differ only by the predictor's error,
   # but that reuse would corrupt the recorded observable the Lagrangian statistics accumulate (never
   # approximate the thing you measure). It is written into the cached value the closing deposit fills, which
-  # no read reaches meanwhile. The traversal order built over the tracers serves this gather too:
+  # no read reaches meanwhile. The traversal order built over the particles serves this gather too:
   # the predicted positions sit one step's displacement from them, inside the tiles the order
   # groups, and the field library admits any same-length order.
-  f★ = take_velocity_at_particles!(cache)
-  interpolate!(f★, u, tracers.positions, tracers.interpolation_scheme; traversal = _order(traversal))
+  f★ = take_velocity_at_particles!(trail)
+  interpolate!(f★, u, particles.positions, interpolation_scheme; traversal = _order(traversal))
   β = _adams_weights((h, nodes...), h)
   correction = ((T(β[1]), f★), ntuple(i -> (T(β[i + 1] - b[i]), samples[i]), Val(J))...)
-  displace!(tracers.positions, domain.grid, correction...)
-  tracers.unwrapped_positions === nothing || displace!(tracers.unwrapped_positions, correction...)
-  return tracers
+  displace!(particles.positions, domain.grid, correction...)
+  particles.unwrapped_positions === nothing || displace!(particles.unwrapped_positions, correction...)
+  return particles
 end
 
 
 """
-    advect!(scheme, tracers, domain, cache, dt; traversal = nothing) -> tracers
+    advect!(scheme, state, generator, domain, cache, dt;
+            droplet_traversal = nothing, ice_traversal = nothing,
+            tracer_traversal = nothing) -> state
 
-Advance the positions of a tracer set by one step, in place, under the particle integration
-scheme `scheme`, whose docstring gives the update.
+Advance the positions of every set of particles of a DNS by one step, in place, under the particle
+integration scheme `scheme`, whose docstring gives the update: the droplets, the ice particles and
+the empty tracers all move by the same equation,
+``\\mathrm{d}\\boldsymbol{X}/\\mathrm{d}t = \\boldsymbol{u}(t, \\boldsymbol{X})``.
 
-# Arguments
+The arguments are:
 - `scheme` — the particle integration scheme, an [`AbstractParticleIntegrator`](@ref).
-- `tracers` — the [`Tracers`](@ref GBGCloudPhysics.State.Tracers) whose positions advance.
+- `state` — the [`DNSState`](@ref GBGCloudPhysics.State.DNSState) whose particles move.
+- `generator` — the run's [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator), which
+  supplies the scheme that interpolates the velocity to the particles.
 - `domain` — the [`Domain`](@ref), which supplies the box side the positions are wrapped into.
 - `cache` — the run's [`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache). The
   step reads two things from it: the velocity field at the end of the step, which the field form of
   [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) has just left there, and the
-  trail of the velocity at the particles, whose samples it integrates over.
+  trails of the velocity at the particles, whose samples it integrates over.
 - `dt` — the step size ``\\Delta t``, positive.
-- `traversal = nothing` — a
-  [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal), to gather the
-  velocity in its memory-locality order; `nothing` gathers in tracer order, with identical values.
+- `droplet_traversal`, `ice_traversal`, `tracer_traversal` — a
+  [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) for each set, to gather the
+  velocity in its memory-locality order; `nothing` gathers in particle order, with identical values.
 
 The step refuses to run, with an `ErrorException`, unless the fields have taken exactly one step
-past the tracer positions and the trail's newest sample was taken at those positions: otherwise it
-would move the tracers with a velocity from the wrong time. A `dt` that is not positive and finite,
-a cache built without tracers, and one whose trail does not keep the number of samples `scheme`
-works from, are each an `ArgumentError`. The step advances the cache's particles
-epoch, the version of the positions, so a read of the trail throws as stale until the particle
-`deposit!` closing the iteration adds the sample at the new positions.
+past the particle positions and the trails' newest samples were taken at those positions: otherwise
+it would move the particles with a velocity from the wrong time. A `dt` that is not positive and
+finite, a cache built without particles, and one whose trails do not keep the number of samples
+`scheme` works from, are each an `ArgumentError`. The step advances the cache's particles epoch,
+the version of the positions, so a read of a trail throws as stale until the particle `deposit!`
+closing the iteration adds the samples at the new positions.
 
-While the trail holds fewer samples than the scheme integrates over, the step is taken with the
+While the trails hold fewer samples than the scheme integrates over, the step is taken with the
 member of the [`ABM`](@ref) family that the samples present allow.
 """
-function advect!(scheme::AbstractParticleIntegrator, tracers::Tracers, domain::Domain,
-                 cache::ObservablesCache, dt::Real; traversal = nothing)
+function advect!(scheme::AbstractParticleIntegrator, state::DNSState, generator::DNSGenerator, domain::Domain,
+                 cache::ObservablesCache, dt::Real;
+                 droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   # A non-positive step would put the new sample at a repeated or earlier time, and the weights
   # divide by the differences of the times.
   (isfinite(dt) && dt > 0) ||
     throw(ArgumentError("`dt` must be positive and finite, got $dt: the samples a particle scheme " *
                         "integrates over must lie at increasing times"))
-  trail = trail_for_particle_step(cache, trail_capacity(scheme))
+  trails = trails_for_particle_step(cache, trail_capacity(scheme))
   u = velocity_physical(cache)
+  _advect_set!(scheme, state.droplets, trails.droplets, generator.interpolation_scheme, u, domain, Float64(dt), droplet_traversal)
+  _advect_set!(scheme, state.ice, trails.ice, generator.interpolation_scheme, u, domain, Float64(dt), ice_traversal)
+  _advect_set!(scheme, state.tracers, trails.tracers, generator.interpolation_scheme, u, domain, Float64(dt), tracer_traversal)
+  # The positions changed, so the particles counter moves, once for the three sets, and the trails
+  # read stale until the closing particle deposit.
+  advance_particles_epoch!(cache)
+  return state
+end
+
+_advect_set!(scheme, ::Nothing, trail, interpolation_scheme, u, domain, h, traversal) = nothing
+function _advect_set!(scheme::AbstractParticleIntegrator, particles::PhaseParticles, trail::ParticleTrail,
+                      interpolation_scheme, u, domain::Domain, h::Float64, traversal)
   if length(trail) >= _steps(scheme)
     # The full step: its number of samples is the scheme's own, known to the compiler.
-    _advance_positions!(Val(_steps(scheme)), _corrects(scheme), tracers, u, domain, cache, trail,
-                        Float64(dt), traversal)
+    _advance_positions!(Val(_steps(scheme)), _corrects(scheme), particles, interpolation_scheme, u, domain,
+                        trail, h, traversal)
   else
     # Short of samples the step is the predictor–corrector the samples present allow, whatever the
     # scheme: it is one order more accurate than the uncorrected step on the same samples.
-    _advance_positions!(Val(length(trail)), true, tracers, u, domain, cache, trail, Float64(dt),
+    _advance_positions!(Val(length(trail)), true, particles, interpolation_scheme, u, domain, trail, h,
                         traversal)
   end
-  # The positions changed, so the particles counter moves (decision 76) and the trail reads stale
-  # until the closing particle deposit.
-  advance_particles_epoch!(cache)
-  return tracers
+  return particles
 end
 
 
 # The particle method of `deposit!` — the generic, and the one docstring covering all its forms,
-# live in `Propagator`. The cache checks that the field and the positions belong to one time, hands
-# out the trail's next cached value, and stamps the sample; this method supplies the interpolation.
-function deposit!(cache::ObservablesCache, tracers::Tracers, t::Real; traversal = nothing)
-  _particle_trail(cache)                 # a cache without tracers is refused by name, first
+# live in `Generator`. The cache checks that the field and the positions belong to one time, hands
+# out each trail's next cached value, and stamps the samples once; this method supplies the
+# interpolation, set by set.
+function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, t::Real;
+                  droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
+  _any_trail(cache)                      # a cache without particles is refused by name, first
   u = velocity_physical(cache)
-  deposit_velocity_at_particles!(cache, t) do value
-    interpolate!(value, u, tracers.positions, tracers.interpolation_scheme;
-                 traversal = _order(traversal))
+  scheme = generator.interpolation_scheme
+  traversals = (droplets = droplet_traversal, ice = ice_traversal, tracers = tracer_traversal)
+  deposit_velocity_at_particles!(cache, t) do value, set
+    interpolate!(value, u, _pick(state, set).positions, scheme; traversal = _order(_pick(traversals, set)))
   end
   return cache
 end
+
+_pick(x, ::Val{set}) where {set} = getfield(x, set)
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
@@ -1858,18 +1879,20 @@ Base.show(io::IO, ::AB{k}) where {k} = print(io, "AB(", k, ")")
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 """
-    DNSBuffers(field, traversal, radii_accumulator)
+    DNSBuffers(field, traversals, radii_accumulators)
 
 The per-step storage of a DNS: the field scheme's
 [`FieldIntegratorBuffers`](@ref GBGCloudPhysics.Propagator.FieldIntegratorBuffers),
 the [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) the gathers and
-scatters visit the particles in (or `nothing`), and the Runge–Kutta accumulator of the radii —
-the radii ride the field scheme's stages, so their accumulator sits beside the fields'.
+scatters visit each set of particles in (a named tuple `(; droplets, ice, tracers)`, each entry
+`nothing` for a set without one), and the Runge–Kutta accumulators of the radii of the droplets and
+the ice particles (a named tuple `(; droplets, ice)`) — the radii ride the field scheme's stages,
+so their accumulators sit beside the fields'.
 """
 struct DNSBuffers{FB, TV, RA}
-  field             :: FB
-  traversal         :: TV
-  radii_accumulator :: RA
+  field              :: FB
+  traversals         :: TV
+  radii_accumulators :: RA
 end
 
 _traversal_order(::Nothing) = nothing
@@ -1885,29 +1908,27 @@ or [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4) — with
 right-hand sides of `generator` (a [`DNSGenerator`](@ref)), the per-step storage `buffers` (a
 [`DNSBuffers`](@ref)) and the run's cache. The velocity and the supersaturation advance as the
 resolved flow's schemes advance them, and at every stage the supersaturation is interpolated to
-the particles, each radius takes its growth for that stage, and the condensation is scattered
-back and enters the supersaturation's right-hand side at the same stage — so the coupling between
-particles and field is of the scheme's order, not a step behind. The positions do not move here:
-the particles are advected after the step, on the velocity at its two ends. Returns `state`.
+the droplets and the ice particles, each radius takes its growth for that stage, and the
+condensation is scattered back and enters the supersaturation's right-hand side at the same stage
+— so the coupling between particles and field is of the scheme's order, not a step behind. The
+positions do not move here: the particles are advected after the step, on the velocity at its two
+ends. Returns `state`.
 """
 function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, generator::DNSGenerator,
                buffers::DNSBuffers, cache::ObservablesCache, t, dt)
   domain, resolved = generator.domain, generator.resolved
-  fields, particles = state.fields, state.particles
-  û, φ̂ = fields.velocity_spectral, fields.scalar_spectral
+  û, φ̂ = state.velocity_spectral, state.scalar_spectral
   T = real(eltype(field_data(û)))
   a, b, d = _tableau(scheme, T)
   S = length(a)
   dt_T = T(dt)
   fb = buffers.field
   sb = fb.scalar
-  hu, hφ, hr = fb.stage1, sb.stage1, buffers.radii_accumulator
-  r = point_values(particles.radii)
-  rates = point_values(generator.growth_rates)
-  order = _traversal_order(buffers.traversal)
-  positions, interpolation = particles.tracers.positions, particles.tracers.interpolation_scheme
+  hu, hφ = fb.stage1, sb.stage1
+  droplet_order = _traversal_order(buffers.traversals.droplets)
+  ice_order = _traversal_order(buffers.traversals.ice)
 
-  prepare!(resolved, fields, domain, dt)
+  prepare!(resolved, state, domain, dt)
 
   for i in 1:S
     if i == 1
@@ -1924,22 +1945,23 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     end
     # The particles see the stage's supersaturation: gathered here, before the flux assembly consumes
     # the velocity's array and before the scalar's right-hand side is formed.
-    interpolate!(generator.s_at_particles, φ, positions, interpolation; traversal = order)
-    _growth_and_condensation!(generator, particles)
+    _gather_supersaturation!(generator.s_at_particles.droplets, φ, state.droplets, generator.interpolation_scheme, droplet_order)
+    _gather_supersaturation!(generator.s_at_particles.ice, φ, state.ice, generator.interpolation_scheme, ice_order)
+    _growth_and_condensation!(generator, state)
 
     velocity_rhs!(fb.nonlinear, resolved, û, u, ω, domain)
     scalar_rhs!(sb.nonlinear, resolved, û, φ̂, u, φ, domain; displaced_velocity_current = true)
-    _add_condensation_sink!(sb.nonlinear, generator, particles, order)
+    _add_condensation_sink!(sb.nonlinear, generator, state, droplet_order, ice_order)
 
     if i == 1
       multiply!(hu, dt_T, fb.nonlinear)
       multiply!(hφ, dt_T, sb.nonlinear)
-      hr .= dt_T .* rates
     else
       combine!(hu, a[i], hu, dt_T, fb.nonlinear)
       combine!(hφ, a[i], hφ, dt_T, sb.nonlinear)
-      hr .= a[i] .* hr .+ dt_T .* rates
     end
+    _accumulate_radii!(buffers.radii_accumulators.droplets, generator.growth_rates.droplets, i == 1, a[i], dt_T)
+    _accumulate_radii!(buffers.radii_accumulators.ice, generator.growth_rates.ice, i == 1, a[i], dt_T)
     ℰ = velocity_integrating_factor(resolved, d[i] * dt)
     _exponential_update!(û, one(T), û, b[i], hu, domain, ℰ)
     i < S && _exponential_rotate!(hu, domain, ℰ)
@@ -1947,10 +1969,11 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)
     i < S && _exponential_rotate!(hφ, domain, ℰφ)
     # The radii advance in r², landing on zero rather than overshooting a complete evaporation.
-    r .= _advance_radius.(r, b[i] .* hr)
+    _advance_radii!(state.droplets, buffers.radii_accumulators.droplets, b[i])
+    _advance_radii!(state.ice, buffers.radii_accumulators.ice, b[i])
   end
 
-  finalize!(resolved, fields, domain)
+  finalize!(resolved, state, domain)
   helmholtz_projection!(û, û, domain.multipliers)
   reality_projection!(û)
   reality_projection!(φ̂)
@@ -1958,20 +1981,42 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   return state
 end
 
+# The per-phase pieces of the step, each a no-op for an absent phase.
+_gather_supersaturation!(s, φ, ::Nothing, interpolation_scheme, order) = nothing
+_gather_supersaturation!(s, φ, particles::PhaseParticles, interpolation_scheme, order) =
+  interpolate!(s, φ, particles.positions, interpolation_scheme; traversal = order)
+
+_accumulate_radii!(::Nothing, rates, first::Bool, a, dt) = nothing
+function _accumulate_radii!(hr, rates, first::Bool, a, dt)
+  if first
+    hr .= dt .* point_values(rates)
+  else
+    hr .= a .* hr .+ dt .* point_values(rates)
+  end
+  return hr
+end
+
+_advance_radii!(::Nothing, hr, b) = nothing
+_advance_radii!(particles::PhaseParticles, hr, b) = (particles.r .= _advance_radius.(particles.r, b .* hr); particles)
+
 
 """
-    allocate_buffers(scheme, state, cache, domain; traversal)
+    allocate_buffers(scheme, state, cache, domain;
+                     droplet_traversal = nothing, ice_traversal = nothing,
+                     tracer_traversal = nothing)
 
 The DNS form of the package's `allocate_buffers`: the [`DNSBuffers`](@ref) of a run — the field
-scheme's per-step storage (a particle scheme has none of its own), the traversal order, and the radii's
-Runge–Kutta accumulator — sized to `state` (a [`DNSState`](@ref)) on `domain`.
+scheme's per-step storage (a particle scheme has none of its own), the traversal order of each set
+of particles, and the radii's Runge–Kutta accumulators — sized to `state` (a [`DNSState`](@ref)) on
+`domain`.
 """
 function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::Domain;
-                          traversal = nothing)
+                          droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   field = allocate_buffers(scheme, domain; scalar = true)
-  accumulator = similar(point_values(state.particles.radii))
-  fill!(accumulator, zero(eltype(accumulator)))
-  return DNSBuffers(field, traversal, accumulator)
+  accumulator(::Nothing) = nothing
+  accumulator(particles::PhaseParticles) = fill!(similar(particles.r), zero(eltype(particles.r)))
+  return DNSBuffers(field, (droplets = droplet_traversal, ice = ice_traversal, tracers = tracer_traversal),
+                    (droplets = accumulator(state.droplets), ice = accumulator(state.ice)))
 end
 
 
@@ -1980,13 +2025,14 @@ end
 
 The DNS form of the package's `deposit!`: close a step by recovering the velocity, vorticity and
 supersaturation of `state` (a [`DNSState`](@ref)) into `cache` in physical representation, with
-the fastest flow speed, and then the velocity at every particle as the newest sample of its trail,
-labelled with the time `t` — the field deposit of the resolved flow followed by the particle
+the fastest flow speed, and then the velocity at every particle as the newest sample of its set's
+trail, labelled with the time `t` — the field deposit of the resolved flow followed by the particle
 deposit. Returns `cache`.
 """
 function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real)
-  deposit!(cache, state.fields, generator.domain, buffers.field)
-  deposit!(cache, state.particles.tracers, t; traversal = buffers.traversal)
+  deposit!(cache, state, generator.domain, buffers.field)
+  deposit!(cache, state, generator, t; droplet_traversal = buffers.traversals.droplets,
+           ice_traversal = buffers.traversals.ice, tracer_traversal = buffers.traversals.tracers)
   return cache
 end
 

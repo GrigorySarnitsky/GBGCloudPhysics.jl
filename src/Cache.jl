@@ -39,8 +39,9 @@ depends on.
   reads of the stored fields (the velocity, vorticity, and scalar in physical representation).
 - [`max_speed`](@ref GBGCloudPhysics.Observables.max_speed) — the stored largest flow speed, the
   number the time-step choice reads; the same function measures it on the field.
-- [`velocity_at_particles_trail`](@ref) — the checked read of the velocity sampled along each
-  trajectory, its last few samples with their times.
+- [`velocity_at_droplets_trail`](@ref), [`velocity_at_ice_trail`](@ref),
+  [`velocity_at_tracers_trail`](@ref) — the checked reads of the velocity sampled along the
+  trajectories of each set of particles, its last few samples with their times.
 
 The stored fields are written by [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) at the end of
 every step, from the time-stepping scheme's working arrays; the trail of the velocity at the
@@ -52,14 +53,15 @@ using GBGPeriodicFields: field_scalar_type
 
 using ..SimulationDomain: Domain, new_vector_field_physical, new_scalar_field_physical
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
-               Tracers, ParticleTrail, new_vector_point_values, trail_capacity,
-               _new_trail, _next_slot!, _check_time, _push!, _empty!, _capacity
+               PhaseParticles, ParticleTrail, new_vector_point_values, trail_capacity,
+               _new_trail, _next_slot!, _check_time, _push!, _capacity
 import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius,
                       max_speed           # one generic: the field reduction there, the cached read here
 
 export StochasticModelCache, ParcelCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
        growth_jacobian,
-       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles_trail
+       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical,
+       velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 
 # The two generics shared with the generator, homed here in the lower module (the one-generic
 # rule: the same name reads the deposited value off a cache and evaluates it on a state through a
@@ -463,7 +465,8 @@ end
 
 
 """
-    ObservablesCache(domain; scalar = false, tracers = nothing,
+    ObservablesCache(domain; scalar = false,
+                     droplets = nothing, ice = nothing, tracers = nothing,
                      particle_integration_scheme = nothing)
 
 The observables cache of a run is the storage where each iteration deposits, at its end, the
@@ -471,15 +474,15 @@ observables its own schedule produces: the velocity ``\\boldsymbol{u}`` and vort
 ``\\boldsymbol{\\omega}`` in physical representation, the scalar ``\\varphi`` in physical
 representation when the run carries one, the fastest flow speed on the grid (the
 [`max_speed`](@ref GBGCloudPhysics.Observables.max_speed) number the next timestep choice
-reads), and — when the run advects tracers — the flow velocity at the tracer positions
-``\\boldsymbol{X}``, ``\\boldsymbol{u}(t, \\boldsymbol{X}(t))``, at the current time and at the
-few earlier times the particle integration scheme works from.
+reads), and — for each set of particles the run advects — the flow velocity at the particle
+positions ``\\boldsymbol{X}``, ``\\boldsymbol{u}(t, \\boldsymbol{X}(t))``, at the current time and at
+the few earlier times the particle integration scheme works from.
 
 The contents are automatic, derived from the configuration: the cache holds
 exactly what the iteration computes, materializes, and leaves alive at its end, and nothing more.
 The cache allocates and owns every cached value, the velocity at the particles included — that sample is an
 observable of the flow, not particle state (a tracer has no velocity of its own), so its storage
-lives here and the tracer advance writes into it exactly as the step writes into the field cached values.
+lives here and the particle advance writes into it exactly as the step writes into the field cached values.
 
 Build it on a [`Domain`](@ref) `domain`. [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds, wires,
 and seeds one for you.
@@ -487,13 +490,14 @@ and seeds one for you.
 # Arguments
 - `domain` — the `Domain` the run lives on; it sizes every field cached value.
 - `scalar = false` — pass `true` when the run evolves a passive scalar, which adds the scalar's cached value.
-- `tracers = nothing` — the [`Tracers`](@ref GBGCloudPhysics.State.Tracers) the run
-  advects; they size the trail of the velocity at the particles.
-- `particle_integration_scheme = nothing` — the scheme that advances those tracers, which fixes how
-  many samples the trail keeps. Give both of these or neither.
+- `droplets`, `ice`, `tracers` — the [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles)
+  the run advects, each sizing the trail of the velocity at its particles, or `nothing` for a set
+  the run does not carry.
+- `particle_integration_scheme = nothing` — the scheme that advances the particles, which fixes how
+  many samples each trail keeps. Give it exactly when at least one set is given.
 
 Read through the accessors — [`velocity_physical`](@ref), [`vorticity_physical`](@ref),
-[`scalar_physical`](@ref), [`velocity_at_particles_trail`](@ref), and `max_speed` — each of which
+[`scalar_physical`](@ref), [`velocity_at_droplets_trail`](@ref) and its two siblings, and `max_speed` — each of which
 returns the deposited value or throws.
 Nothing in the cache is ever recomputed: a read that finds a cached value stale, *taken* (in use as the
 step's own working storage mid-iteration), or never deposited throws an `ErrorException` naming the cached value
@@ -519,29 +523,32 @@ depends on.
 
 - `max_speed` — the cached fastest flow speed (a host number in the field's own element type).
 
-- `velocity_at_particles_trail` — the
+- `velocity_at_droplets_trail`, `velocity_at_ice_trail`, `velocity_at_tracers_trail` — the
   [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) of the velocity sampled
-  at the particle positions, or `nothing` for a tracer-free run.
+  at the positions of each set of particles, or `nothing` for a set the run does not carry.
 
 - `velocity_epoch`, `vorticity_epoch`, `scalar_epoch`, `max_speed_epoch` — the epoch each cached value's
   value was deposited at, or a sentinel (never deposited / in use as working storage).
 
-- `velocity_at_particles_epoch` — the particles epoch the trail's newest sample was taken at.
+- `velocity_at_particles_epoch` — the particles epoch the trails' newest samples were taken at.
 
 - `fields_epoch` — the resolved fields' counter, advanced by every completed step. A field-derived
   cached value is readable exactly when its epoch equals this.
 
-- `particles_epoch` — the tracer positions' counter, advanced by every tracer advance,
+- `particles_epoch` — the particle positions' counter, advanced by every particle advance,
   [`advect!`](@ref GBGCloudPhysics.Propagator.advect!).
 """
-mutable struct ObservablesCache{PV, PS, TR, T <: AbstractFloat}
+mutable struct ObservablesCache{PV, PS, TW, TI, TT, T <: AbstractFloat}
   const velocity_physical::PV
   const vorticity_physical::PV
   const scalar_physical::PS
-  # The velocity at the particles, as the trail of its last few samples: the newest is the current
-  # observable, the earlier ones are what a multistep scheme integrates over and what a time
-  # derivative along the trajectories is taken from.
-  const velocity_at_particles_trail::TR
+  # The velocity at each set of particles, as the trail of its last few samples: the newest is the
+  # current observable, the earlier ones are what a multistep scheme integrates over and what a time
+  # derivative along the trajectories is taken from. One particles epoch dates all three: the sets
+  # move together, in one advance.
+  const velocity_at_droplets_trail::TW
+  const velocity_at_ice_trail::TI
+  const velocity_at_tracers_trail::TT
   velocity_epoch::Int
   vorticity_epoch::Int
   scalar_epoch::Int
@@ -553,12 +560,14 @@ mutable struct ObservablesCache{PV, PS, TR, T <: AbstractFloat}
 end
 
 function ObservablesCache(domain::Domain; scalar::Bool = false,
-                          tracers::Union{Nothing, Tracers} = nothing,
+                          droplets::Union{Nothing, PhaseParticles} = nothing,
+                          ice::Union{Nothing, PhaseParticles} = nothing,
+                          tracers::Union{Nothing, PhaseParticles} = nothing,
                           particle_integration_scheme = nothing)
-  (tracers === nothing) == (particle_integration_scheme === nothing) ||
-    throw(ArgumentError("give `tracers` and `particle_integration_scheme` together, or neither: " *
-                        "the tracers size the trail of the velocity at the particles and the " *
-                        "scheme fixes how many samples it keeps"))
+  all(isnothing, (droplets, ice, tracers)) == (particle_integration_scheme === nothing) ||
+    throw(ArgumentError("give `particle_integration_scheme` exactly when a set of particles is given: " *
+                        "the particles size the trails of the velocity at them and the " *
+                        "scheme fixes how many samples each keeps"))
   velocity = new_vector_field_physical(domain)
   # The speed slot takes the field's own element type, read off the velocity slot beside it: a
   # hardwired `Float64` promoted a Float32 run's timestep arithmetic and broke the element-type
@@ -569,10 +578,11 @@ function ObservablesCache(domain::Domain; scalar::Bool = false,
   # the flow, not particle state, so its storage lives with the observables), built by the
   # constructor a caller's own trail is built by, and marked so that only the particle deposit adds
   # to it.
-  trail = tracers === nothing ? nothing :
-          _new_trail(new_vector_point_values, tracers, trail_capacity(particle_integration_scheme), true)
+  trail(particles) = particles === nothing ? nothing :
+    _new_trail(new_vector_point_values, particles, trail_capacity(particle_integration_scheme), true)
   return ObservablesCache(velocity, new_vector_field_physical(domain),
-                          scalar ? new_scalar_field_physical(domain) : nothing, trail,
+                          scalar ? new_scalar_field_physical(domain) : nothing,
+                          trail(droplets), trail(ice), trail(tracers),
                           NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED,
                           T(NaN), NEVER_DEPOSITED, NEVER_DEPOSITED, 1, 1)
 end
@@ -652,35 +662,43 @@ end
 
 
 """
-    velocity_at_particles_trail(cache)
+    velocity_at_droplets_trail(cache)
+    velocity_at_ice_trail(cache)
+    velocity_at_tracers_trail(cache)
 
-It returns the flow velocity at the tracer positions ``\\boldsymbol{X}``,
-``\\boldsymbol{u}(t, \\boldsymbol{X}(t))``, which is the genuine Lagrangian velocity and the input
-to the caller's statistics, as a
+It returns the flow velocity at the positions ``\\boldsymbol{X}`` of the droplets, of the ice
+particles or of the empty tracers, ``\\boldsymbol{u}(t, \\boldsymbol{X}(t))``, which is the genuine
+Lagrangian velocity and the input to the caller's statistics, as a
 [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) of its last few samples.
-For `trail = velocity_at_particles_trail(cache)`, `trail[0].value` is the velocity at the current time ``t_n``, one vector
-per tracer, and `trail[0].time` is that time; `trail[-1]` is the sample one iteration back. How
-many samples the trail keeps is fixed by the run's particle integration scheme, whose docstring
-states it. Treat every value as read-only — it is the cache's own storage, and the tracer advance
-writes into it mid-iteration.
+For `trail = velocity_at_tracers_trail(cache)`, `trail[0].value` is the velocity at the current
+time ``t_n``, one vector per tracer, and `trail[0].time` is that time; `trail[-1]` is the sample
+one iteration back. How many samples a trail keeps is fixed by the run's particle integration
+scheme, whose docstring states it. Treat every value as read-only — it is the cache's own storage,
+and the particle advance writes into it mid-iteration.
 
-It is the checked read of the [`ObservablesCache`](@ref) `cache`: it serves the deposited
+Each is the checked read of the [`ObservablesCache`](@ref) `cache`: it serves the deposited
 samples or throws an `ErrorException`, like every cached read. The samples belong to the
 particles' time, so they are current exactly while the positions have not moved since the newest
-was taken. Throws an `ArgumentError` when the run advects no tracers.
+was taken. Throws an `ArgumentError` when the run carries no such particles.
 """
-function velocity_at_particles_trail(cache::ObservablesCache)
-  trail = cache.velocity_at_particles_trail
+velocity_at_droplets_trail(cache::ObservablesCache) = _checked_trail(cache, cache.velocity_at_droplets_trail, "droplets")
+
+@doc (@doc velocity_at_droplets_trail)
+velocity_at_ice_trail(cache::ObservablesCache) = _checked_trail(cache, cache.velocity_at_ice_trail, "ice particles")
+
+@doc (@doc velocity_at_droplets_trail)
+velocity_at_tracers_trail(cache::ObservablesCache) = _checked_trail(cache, cache.velocity_at_tracers_trail, "empty tracers")
+
+function _checked_trail(cache::ObservablesCache, trail, name::String)
   trail === nothing &&
-    throw(ArgumentError("this run advects no tracers, so the cache has no trail of the velocity " *
-                        "at the particles"))
+    throw(ArgumentError("this run carries no $name, so the cache has no trail of the velocity at them"))
   cache.velocity_at_particles_epoch == NEVER_DEPOSITED &&
     error("the cached velocity at the particles was never deposited: the schedule of this run " *
           "does not fill it before this read (a fresh cache is seeded by its deposit at construction)")
   # The particles counter alone: a sample is u(t, X(t)) at the time the positions were at X, so a
   # field step taken since does not date it — only a move of the positions does.
   cache.velocity_at_particles_epoch == cache.particles_epoch ||
-    error("the cached velocity at the particles is stale: the tracer positions have advanced " *
+    error("the cached velocity at the particles is stale: the particle positions have advanced " *
           "past the newest sample, and nothing in the cache is ever recomputed; read " *
           "between iterations, after the closing deposit")
   return trail
@@ -703,7 +721,7 @@ take_scalar!(cache::ObservablesCache) = (cache.scalar_epoch = SCRATCH; cache.sca
 deposit_velocity!(cache::ObservablesCache) = (cache.velocity_epoch = cache.fields_epoch; cache.velocity_physical)
 deposit_vorticity!(cache::ObservablesCache) = (cache.vorticity_epoch = cache.fields_epoch; cache.vorticity_physical)
 deposit_scalar!(cache::ObservablesCache) = (cache.scalar_epoch = cache.fields_epoch; cache.scalar_physical)
-deposit_max_speed!(cache::ObservablesCache{PV, PS, TR, T}, value::Real) where {PV, PS, TR, T} =
+deposit_max_speed!(cache::ObservablesCache{PV, PS, TW, TI, TT, T}, value::Real) where {PV, PS, TW, TI, TT, T} =
   (cache.max_speed = T(value); cache.max_speed_epoch = cache.fields_epoch; value)
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
@@ -716,86 +734,81 @@ deposit_max_speed!(cache::ObservablesCache{PV, PS, TR, T}, value::Real) where {P
 #
 #     start: fields n, particles n → field step: n + 1, n → particle step: n + 1, n + 1 → sample.
 
-function _particle_trail(cache::ObservablesCache)
-  cache.velocity_at_particles_trail === nothing &&
+# The trails of the sets the run carries, by name; `nothing` for a set it does not.
+_particle_trails(cache::ObservablesCache) =
+  (droplets = cache.velocity_at_droplets_trail, ice = cache.velocity_at_ice_trail,
+   tracers = cache.velocity_at_tracers_trail)
+
+function _any_trail(cache::ObservablesCache)
+  all(isnothing, _particle_trails(cache)) &&
     throw(ArgumentError("this cache carries no trail of the velocity at the particles: build it " *
-                        "with the run's `tracers` and `particle_integration_scheme`"))
-  return cache.velocity_at_particles_trail
+                        "with the run's sets of particles and `particle_integration_scheme`"))
+  return cache
 end
 
 # The read the particle step makes, with the check that belongs to it: the fields have taken
-# exactly one step past the positions, and the newest sample was taken at these positions. The
-# velocity field the step then interpolates is read through its own checked accessor.
-function trail_for_particle_step(cache::ObservablesCache, capacity::Integer)
-  trail = _particle_trail(cache)
-  _capacity(trail) == capacity ||
-    throw(ArgumentError("this cache's trail of the velocity at the particles keeps " *
-                        "$(_capacity(trail)) sample(s), but the particle integration scheme " *
-                        "works from $capacity: build the cache with the scheme that advances the tracers"))
+# exactly one step past the positions, and the newest samples were taken at these positions. The
+# velocity field the step then interpolates is read through its own checked accessor. Returns the
+# trails by name.
+function trails_for_particle_step(cache::ObservablesCache, capacity::Integer)
+  _any_trail(cache)
+  map(trail -> _check_capacity(trail, capacity), _particle_trails(cache))
   cache.velocity_at_particles_epoch == cache.particles_epoch ||
     error("the particle step has no current velocity sample to start from: the particle deposit " *
           "that closes the previous advance was not made")
   cache.fields_epoch == cache.particles_epoch + 1 ||
-    error("the particle step needs the fields exactly one step ahead of the tracer positions, " *
+    error("the particle step needs the fields exactly one step ahead of the particle positions, " *
           "and they are $(cache.fields_epoch - cache.particles_epoch) ahead: advance the fields " *
-          "once, deposit, then advance the tracers")
-  return trail
+          "once, deposit, then advance the particles")
+  return _particle_trails(cache)
 end
 
-# The particle side as it stands between iterations, which is where an iteration must start: the
-# newest sample taken at the current positions, and the positions level with the fields. Returns the
-# trail.
-function trail_between_iterations(cache::ObservablesCache)
-  trail = velocity_at_particles_trail(cache)
-  cache.particles_epoch == cache.fields_epoch ||
-    error("the fields have taken $(cache.fields_epoch - cache.particles_epoch) step(s) that the " *
-          "tracers have not, so the two belong to different times. A run that has let them part " *
-          "cannot be repaired; build a new one from its state and tracers")
-  return trail
+_check_capacity(::Nothing, capacity) = nothing
+function _check_capacity(trail::ParticleTrail, capacity::Integer)
+  _capacity(trail) == capacity ||
+    throw(ArgumentError("this cache's trails of the velocity at the particles keep " *
+                        "$(_capacity(trail)) sample(s), but the particle integration scheme " *
+                        "works from $capacity: build the cache with the scheme that advances the particles"))
+  return nothing
 end
 
-# The storage the particle step may use as working storage for the velocity at its predicted positions: the
-# cached value the closing deposit will fill, which no read can reach meanwhile.
-take_velocity_at_particles!(cache::ObservablesCache) = _next_slot!(_particle_trail(cache))
+# The storage the particle step may use as working storage for the velocity at a set's predicted
+# positions: the cached value the closing deposit will fill, which no read can reach meanwhile.
+take_velocity_at_particles!(trail::ParticleTrail) = _next_slot!(trail)
 
-# The particle deposit, around the interpolation the caller supplies as `fill_value!`: check that
-# the field and the positions belong to one time, add the sample at time `t`, and stamp it.
+# The particle deposit, around the interpolation the caller supplies as `fill_value!(value, set)`,
+# called once for each set the run carries with that set's next cached value and `Val(:droplets)`,
+# `Val(:ice)` or `Val(:tracers)`: check that the field and the positions belong to one time, add the
+# samples at time `t` to every trail, and stamp them once.
 function deposit_velocity_at_particles!(fill_value!, cache::ObservablesCache, t::Real)
-  trail = _particle_trail(cache)
-  _check_time(trail, t)                    # refused before anything is changed
+  _any_trail(cache)
+  trails = _particle_trails(cache)
+  map(trail -> trail === nothing || _check_time(trail, t), trails)    # refused before anything is changed
   if cache.velocity_at_particles_epoch == NEVER_DEPOSITED
     # The first sample starts the pairing: fields stepped alone before any tracking began leave the
-    # counters apart, and from here on they must move together. Asked of the stamp, not of the
-    # trail's being empty: a trail of one cached value is empty again whenever a sample fails to be written.
+    # counters apart, and from here on they must move together.
     cache.particles_epoch = cache.fields_epoch
   else
     lead = cache.fields_epoch - cache.particles_epoch
     lead == 0 ||
-      error("the velocity cannot be sampled at the particles: the fields and the tracer " *
+      error("the velocity cannot be sampled at the particles: the fields and the particle " *
             "positions belong to different times (" *
-            (lead > 0 ? "the fields are $lead step(s) ahead of the tracer positions" :
-                        "the tracer positions are $(-lead) step(s) ahead of the fields") *
-            "). A run that has let them part cannot be repaired; build a new one from its " *
-            "state and tracers")
+            (lead > 0 ? "the fields are $lead step(s) ahead of the particle positions" :
+                        "the particle positions are $(-lead) step(s) ahead of the fields") *
+            "). A run that has let them part cannot be repaired; build a new one")
     cache.velocity_at_particles_epoch == cache.particles_epoch &&
       error("the velocity at the particles is already sampled at these positions; the next " *
             "sample follows the next particle step")
   end
-  _push!(fill_value!, trail, t)
+  _push_set!(fill_value!, trails.droplets, t, Val(:droplets))
+  _push_set!(fill_value!, trails.ice, t, Val(:ice))
+  _push_set!(fill_value!, trails.tracers, t, Val(:tracers))
   cache.velocity_at_particles_epoch = cache.particles_epoch
   return cache
 end
 
-# The checkpoint's restore: empty the trail, so that the stored earlier samples can be put back in
-# time order (`restore_velocity_at_particles!`) before the ordinary deposit adds the newest.
-function reset_velocity_at_particles!(cache::ObservablesCache)
-  _empty!(_particle_trail(cache))
-  cache.velocity_at_particles_epoch = NEVER_DEPOSITED
-  return cache
-end
-
-restore_velocity_at_particles!(fill_value!, cache::ObservablesCache, t::Real) =
-  (_push!(fill_value!, _particle_trail(cache), t); cache)
+_push_set!(fill_value!, ::Nothing, t, set) = nothing
+_push_set!(fill_value!, trail::ParticleTrail, t, set) = _push!(value -> fill_value!(value, set), trail, t)
 
 
 # The deposit-completeness check: every slot the configuration carries must sit at the
@@ -811,7 +824,7 @@ function check_deposits(cache::ObservablesCache)
     error("iteration closed with the scalar slot undeposited — a solver scheduling bug")
   cache.max_speed_epoch == cache.fields_epoch ||
     error("iteration closed with the maximum speed undeposited — a solver scheduling bug")
-  cache.velocity_at_particles_trail === nothing ||
+  all(isnothing, _particle_trails(cache)) ||
     (cache.velocity_at_particles_epoch == cache.particles_epoch &&
      cache.particles_epoch == cache.fields_epoch) ||
     error("iteration closed with the velocity sample undeposited — a solver scheduling bug")
@@ -825,16 +838,16 @@ end
 advance_fields_epoch!(cache::ObservablesCache) = (cache.fields_epoch += 1; cache)
 
 
-# The run's tracer advance: every `advect!` push calls this, so the trail of the velocity at the
-# particles reads as stale until the closing particle deposit adds the sample at the new positions.
+# The run's particle advance: every `advect!` calls this once, so the trails of the velocity at the
+# particles read as stale until the closing particle deposit adds the samples at the new positions.
 advance_particles_epoch!(cache::ObservablesCache) = (cache.particles_epoch += 1; cache)
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 # Display (the convention is stated once, at `SimulationDomain`'s display section). The one line
 # carries what a consumer refuses on: the velocity cached value (grid, element type, storage — the library's
-# spelling), the optional scalar cached value and the particle trail through their own displays — the trail's
-# carries the count a tracer set is matched on and the capacity a particle scheme is matched on.
+# spelling), the optional scalar cached value and the particle trails through their own displays — a trail's
+# carries the count a particle set is matched on and the capacity a particle scheme is matched on.
 # An absent cached value is said aloud as `no scalar` / `no particles`, the package's one spelling
 # of an absent companion. The REPL form adds each cached value's standing, read off the epochs exactly as the
 # checked reads decide it — and reads nothing, so it prints where a read would throw.
@@ -843,8 +856,11 @@ function Base.show(io::IO, cache::ObservablesCache)
   print(io, "ObservablesCache(", cache.velocity_physical)
   isnothing(cache.scalar_physical) ? print(io, ", no scalar") :
     print(io, ", scalar_physical ", cache.scalar_physical)
-  isnothing(cache.velocity_at_particles_trail) ? print(io, ", no particles") :
-    print(io, ", velocity_at_particles_trail ", cache.velocity_at_particles_trail)
+  trails = _particle_trails(cache)
+  all(isnothing, trails) && print(io, ", no particles")
+  for name in keys(trails)
+    trails[name] === nothing || print(io, ", velocity_at_", name, "_trail ", trails[name])
+  end
   print(io, ")")
 end
 
@@ -860,7 +876,7 @@ end
 function _particle_standing(cache::ObservablesCache)
   cache.velocity_at_particles_epoch == NEVER_DEPOSITED && return "never deposited"
   cache.velocity_at_particles_epoch == cache.particles_epoch && return "current"
-  return "stale (the tracer positions have advanced past the newest sample)"
+  return "stale (the particle positions have advanced past the newest sample)"
 end
 
 function Base.show(io::IO, ::MIME"text/plain", cache::ObservablesCache)
@@ -873,8 +889,11 @@ function Base.show(io::IO, ::MIME"text/plain", cache::ObservablesCache)
   isnothing(cache.scalar_physical) ? absent("scalar_physical", "no scalar") :
     slot("scalar_physical", cache.scalar_physical, _standing(cache.scalar_epoch, now))
   slot("max_speed", cache.max_speed, _standing(cache.max_speed_epoch, now))
-  isnothing(cache.velocity_at_particles_trail) ? absent("velocity_at_particles_trail", "no particles") :
-    slot("velocity_at_particles_trail", cache.velocity_at_particles_trail, _particle_standing(cache))
+  trails = _particle_trails(cache)
+  for name in keys(trails)
+    field = "velocity_at_$(name)_trail"
+    trails[name] === nothing ? absent(field, "no $name") : slot(field, trails[name], _particle_standing(cache))
+  end
 end
 
 end # module Cache

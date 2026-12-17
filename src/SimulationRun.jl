@@ -45,12 +45,13 @@ import GBGPeriodicFields: mean as field_mean
 using Statistics: var, cor
 using ..Systems: ForcedTurbulence, periodic_box, forced_turbulence
 import ..Systems: SupersaturationFluctuations
-using ..SimulationDomain: Domain, _real_type, new_scalar_field_physical
-using ..State: ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
-               Tracers, ParticleTraversal, rebuild_traversal!, CloudParticles, DNSState
-using ..Cache: ObservablesCache, velocity_physical, scalar_physical, velocity_at_particles_trail, check_deposits as check_field_deposits
+using ..SimulationDomain: Domain, _real_type, new_scalar_field_physical, new_vector_field_spectral, new_scalar_field_spectral
+using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
+               PhaseParticles, ParticleTraversal, rebuild_traversal!, DNSState, dns_particles
+using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_deposits as check_field_deposits,
+               velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 using ..Forcing: NoForcing, VarianceController
-using ..Generator: Conditions, FlowConditions, ResolvedGenerator, DNS, DNSGenerator, supersaturation_at_particles, _invariant
+using ..Generator: Conditions, FlowConditions, ResolvedGenerator, DNS, DNSGenerator, _invariant
 using ..Propagator: IFLowStorageRK3, IFLowStorageRK4, recommended_cfl, TrajectoryHeun, AbstractParticleIntegrator, advect!,
                     DNSBuffers, _traversal_order
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance
@@ -751,7 +752,7 @@ end
 
 function initial_state(model::DNS, system::CloudSystem; domain::Domain, precision::Type = _real_type(domain),
                        N_w = nothing, N_i = nothing, N_tracers = 0, rng::AbstractRNG = default_rng(),
-                       interpolation_scheme = CatmullRom, peak_shell = nothing, velocity = nothing)
+                       peak_shell = nothing, velocity = nothing)
   T = _real_type(domain)
   precision === T ||
     throw(ArgumentError("the run's `precision` ($precision) and the domain's ($T) disagree: the DNS runs in the domain's, so leave `precision` at its default"))
@@ -759,23 +760,23 @@ function initial_state(model::DNS, system::CloudSystem; domain::Domain, precisio
   all(T.(box.sides) .≈ T.(domain.grid.domain_size)) ||
     throw(ArgumentError("the domain's box $(domain.grid.domain_size) is not the scenario's $(box.sides): build the domain on `system.box`"))
   turbulence = forced_turbulence(system)
-  fields = ResolvedFields(domain; scalar = true)
+  velocity_spectral, scalar_spectral = new_vector_field_spectral(domain), new_scalar_field_spectral(domain)
   # √2 times the box's fundamental of the shortest side: the envelope the package seeded with before
   # HT counted the peak by its shell (HT 0.2.0), the same up to one rounding of its rate.
   shell = peak_shell === nothing ? sqrt(2) * Float64(domain.grid.domain_size[1]) / Float64(minimum(box.sides)) : peak_shell
   if velocity !== nothing
     velocity.grid == domain.grid ||
       throw(ArgumentError("the given `velocity` lives on a different grid than the domain"))
-    copyto!(field_data(fields.velocity_spectral), field_data(velocity))
+    copyto!(field_data(velocity_spectral), field_data(velocity))
   elseif turbulence !== nothing
-    random_solenoidal_velocity_spectral!(fields.velocity_spectral, domain, turbulence.kinetic_energy;
+    random_solenoidal_velocity_spectral!(velocity_spectral, domain, turbulence.kinetic_energy;
                                          peak_shell = shell, rng)
   end                                             # still air: the velocity stays zero
   σ = turbulence === nothing ? zero(T) : T(turbulence.σ_s_w)
-  σ > 0 && random_scalar_spectral!(fields.scalar_spectral, domain, σ^2; peak_shell = shell, rng)
-  _add_uniform!(fields.scalar_spectral, T(system.phases.air.s_w))
-  particles = CloudParticles(system, domain; N_w, N_i, N_tracers, interpolation_scheme, rng)
-  return DNSState(fields, particles)
+  σ > 0 && random_scalar_spectral!(scalar_spectral, domain, σ^2; peak_shell = shell, rng)
+  _add_uniform!(scalar_spectral, T(system.phases.air.s_w))
+  particles = dns_particles(system, domain; N_w, N_i, N_tracers, rng)
+  return DNSState(velocity_spectral, scalar_spectral, nothing, nothing, particles.droplets, particles.ice, particles.tracers)
 end
 
 
@@ -811,16 +812,20 @@ function Simulation(model::DNS, system::CloudSystem; domain::Domain, precision::
     throw(ArgumentError("a DNS advances with `IFLowStorageRK3()` (the default) or `IFLowStorageRK4()`, got $(typeof(scheme))"))
   isfinite(cfl) && cfl > 0 || throw(ArgumentError("`cfl` must be a positive, finite number, got $cfl"))
   max_dt > 0 || throw(ArgumentError("`max_dt` must be positive, got $max_dt"))
-  state = initial_state(model, system; domain, precision, N_w, N_i, N_tracers, rng, interpolation_scheme, peak_shell, velocity)
+  state = initial_state(model, system; domain, precision, N_w, N_i, N_tracers, rng, peak_shell, velocity)
   T = _real_type(domain)
   conditions = Conditions(system; precision = T)
   velocity_forcing, scalar_forcing = _forcings(forced_turbulence(system), domain)
   flow = FlowConditions(; viscosity = conditions.ν, diffusivity = conditions.ϰ, velocity_forcing, scalar_forcing)
   resolved = ResolvedGenerator(domain, flow; scalar = true)
-  generator = DNSGenerator(domain, resolved, conditions, _invariant(conditions, system.phases.air.s_w, state.particles), state.particles)
-  cache = ObservablesCache(domain; scalar = true, tracers = state.particles.tracers, particle_integration_scheme = particle_scheme)
-  traversal = ordered_interpolation ? ParticleTraversal(domain, state.particles.tracers) : nothing
-  buffers = allocate_buffers(scheme, state, cache, domain; traversal)
+  s_w_inv = _invariant(conditions, system.phases.air.s_w, state.droplets, state.ice)
+  generator = DNSGenerator(domain, resolved, conditions, s_w_inv, state.droplets, state.ice; interpolation_scheme)
+  cache = ObservablesCache(domain; scalar = true, state.droplets, state.ice, state.tracers,
+                           particle_integration_scheme = particle_scheme)
+  traversal(::Nothing) = nothing
+  traversal(particles::PhaseParticles) = ordered_interpolation ? ParticleTraversal(domain, particles) : nothing
+  buffers = allocate_buffers(scheme, state, cache, domain; droplet_traversal = traversal(state.droplets),
+                             ice_traversal = traversal(state.ice), tracer_traversal = traversal(state.tracers))
   deposit!(cache, state, generator, buffers, 0.0)                      # the seeding deposit
   sim = Simulation(model, state, generator, cache, buffers, scheme, CFLStep(Float64(cfl), Float64(max_dt), particle_scheme),
                    rng, NaN, Clock(0.0, 0))
@@ -841,14 +846,21 @@ function cfl_timestep(sim::Simulation{<:DNS})
   conditions = sim.generator.conditions
   κ_min = 2π / Float64(maximum(domain.grid.domain_size))
   resolution = 1 / (max(Float64(conditions.ν), Float64(conditions.ϰ)) * κ_min^2)
-  r = point_values(sim.state.particles.radii)
-  rates = point_values(sim.generator.growth_rates)
+  growth = min(_growth_bound(sim.state.droplets, sim.generator.growth_rates.droplets),
+               _growth_bound(sim.state.ice, sim.generator.growth_rates.ice))
+  return min(advective, resolution, growth, sim.controller.max_dt)
+end
+
+_growth_bound(::Nothing, rates) = Inf
+function _growth_bound(particles::PhaseParticles, rates)
+  r = particles.r
+  ρ = point_values(rates)
   growth = Inf
   @inbounds for k in eachindex(r)
-    (r[k] > 0 && rates[k] != 0) || continue
-    growth = min(growth, Float64(r[k]^2 / (2 * abs(rates[k]))))
+    (r[k] > 0 && ρ[k] != 0) || continue
+    growth = min(growth, Float64(r[k]^2 / (2 * abs(ρ[k]))))
   end
-  return min(advective, resolution, growth, sim.controller.max_dt)
+  return growth
 end
 
 function advance!(sim::Simulation{<:DNS}; dt = nothing, t_stop = Inf)
@@ -856,26 +868,45 @@ function advance!(sim::Simulation{<:DNS}; dt = nothing, t_stop = Inf)
   Δt = min(Δt, Float64(t_stop) - sim.clock.time)
   isfinite(Δt) && Δt > 0 || throw(ArgumentError("the timestep must be positive and finite, got $Δt" *
                                                 (dt === nothing ? " (the run stands at t_stop = $t_stop, or the adaptive step degenerated)" : "")))
-  velocity_at_particles_trail(sim.cache)                             # the checked read: the newest sample is current
-  step!(sim.scheme, sim.state, sim.generator, sim.buffers, sim.cache, sim.clock.time, Δt)
-  domain = sim.generator.domain
-  particles = sim.state.particles
-  deposit!(sim.cache, sim.state.fields, domain, sim.buffers.field)  # the fields' closing deposit
-  traversal = sim.buffers.traversal
-  (traversal !== nothing && traversal.automatic) && rebuild_traversal!(traversal, domain, particles.tracers)
-  advect!(sim.controller.particle_scheme, particles.tracers, domain, sim.cache, Δt; traversal)
-  deposit!(sim.cache, particles.tracers, sim.clock.time + Δt; traversal)
+  state, domain = sim.state, sim.generator.domain
+  _current_samples(sim.cache, state)                                # the checked reads: the newest samples are current
+  step!(sim.scheme, state, sim.generator, sim.buffers, sim.cache, sim.clock.time, Δt)
+  deposit!(sim.cache, state, domain, sim.buffers.field)             # the fields' closing deposit
+  traversals = sim.buffers.traversals
+  _rebuild!(traversals.droplets, domain, state.droplets)
+  _rebuild!(traversals.ice, domain, state.ice)
+  _rebuild!(traversals.tracers, domain, state.tracers)
+  traversal_keywords = (droplet_traversal = traversals.droplets, ice_traversal = traversals.ice,
+                        tracer_traversal = traversals.tracers)
+  advect!(sim.controller.particle_scheme, state, sim.generator, domain, sim.cache, Δt; traversal_keywords...)
+  deposit!(sim.cache, state, sim.generator, sim.clock.time + Δt; traversal_keywords...)
   check_field_deposits(sim.cache)
   isfinite(max_speed(sim.cache)) || error("non-finite velocity at step $(sim.clock.step + 1): the run appears to have blown up")
-  isfinite(scalar_variance(sim.state.fields.scalar_spectral)) || error("non-finite supersaturation at step $(sim.clock.step + 1): the run appears to have blown up")
-  all(isfinite, point_values(particles.radii)) || error("non-finite radius at step $(sim.clock.step + 1)")
+  isfinite(scalar_variance(state.scalar_spectral)) || error("non-finite supersaturation at step $(sim.clock.step + 1): the run appears to have blown up")
+  (_finite_radii(state.droplets) && _finite_radii(state.ice)) || error("non-finite radius at step $(sim.clock.step + 1)")
   sim.clock.time += Δt
   sim.clock.step += 1
   sim.dt = cfl_timestep(sim)
   return sim
 end
 
-glaciated(sim::Simulation{<:DNS}) = all(≤(0), view(point_values(sim.state.particles.radii), sim.state.particles.droplets))
+glaciated(sim::Simulation{<:DNS}) = sim.state.droplets === nothing || all(≤(0), sim.state.droplets.r)
+
+# A traversal is rebuilt before each advance from the positions it orders, unless its caller rebuilds it.
+_rebuild!(::Nothing, domain, particles) = nothing
+_rebuild!(traversal::ParticleTraversal, domain, particles) =
+  traversal.automatic && rebuild_traversal!(traversal, domain, particles)
+
+# The checked reads of the trails a run carries: each throws unless its newest sample is current.
+function _current_samples(cache, state)
+  state.droplets === nothing || velocity_at_droplets_trail(cache)
+  state.ice === nothing || velocity_at_ice_trail(cache)
+  state.tracers === nothing || velocity_at_tracers_trail(cache)
+  return nothing
+end
+
+_finite_radii(::Nothing) = true
+_finite_radii(particles::PhaseParticles) = all(isfinite, particles.r)
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
@@ -938,45 +969,50 @@ end
 function DNSRecord(sim::Simulation{<:DNS}; t_stop, dt_save, particles::Bool = false)
   isfinite(t_stop) && t_stop > 0 || throw(ArgumentError("`t_stop` must be a positive, finite time [s], got $t_stop"))
   isfinite(dt_save) && dt_save > 0 || throw(ArgumentError("`dt_save` must be a positive, finite time [s], got $dt_save"))
-  T = eltype(point_values(sim.state.particles.radii))
+  T = _real_type(sim.generator.domain)
   return DNSRecord(sim.generator, Float64(dt_save), Float64(t_stop), particles, 0.0, Float64[],
                    T[], T[], T[], T[], T[], T[], T[], T[], T[], T[],
                    Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[])
 end
 
-# The supersaturation every particle sees at the recorded instant, gathered from the deposited field
-# at the current positions (the generator's own values are those of the last stage, at the
-# positions before the push).
-function _gather_supersaturation!(sim::Simulation{<:DNS})
-  particles = sim.state.particles
-  interpolate!(sim.generator.s_at_particles, scalar_physical(sim.cache), particles.tracers.positions,
-               particles.tracers.interpolation_scheme; traversal = _traversal_order(sim.buffers.traversal))
-  return point_values(sim.generator.s_at_particles)
+# The supersaturation the particles of one set see at the recorded instant, gathered from the
+# deposited field at their current positions (the generator's own values are those of the last
+# stage, at the positions before the push); an empty vector for a set the run does not carry.
+_gather_supersaturation(sim, ::Nothing, traversal, ::Type{T}) where {T} = T[]
+function _gather_supersaturation(sim::Simulation{<:DNS}, particles::PhaseParticles, traversal, ::Type{T}) where {T}
+  s = ScalarPointValues(similar(point_positions(particles.positions), T, npoints(particles.positions)))
+  interpolate!(s, scalar_physical(sim.cache), particles.positions, sim.generator.interpolation_scheme;
+               traversal = _traversal_order(traversal))
+  return Vector{T}(point_values(s))
 end
+
+_radii(::Nothing, ::Type{T}) where {T} = T[]
+_radii(particles::PhaseParticles, ::Type{T}) where {T} = Vector{T}(particles.r)
+_cubed_radius(::Nothing, ::Type{T}) where {T} = zero(T)
+_cubed_radius(particles::PhaseParticles, ::Type{T}) where {T} = T(mean_cubed_radius(particles))
 
 function (record::DNSRecord{T})(sim::Simulation{<:DNS}) where {T}
   t = current_time(sim)
   if t ≥ record.next
     record.next = (floor(t / record.dt_save) + 1) * record.dt_save
     p = sim.generator.conditions
-    particles = sim.state.particles
-    s = _gather_supersaturation!(sim)
+    state, traversals = sim.state, sim.buffers.traversals
     s_w = T(field_mean(scalar_physical(sim.cache)))
     push!(record.t, t)
     push!(record.mean_s_w, s_w); push!(record.mean_s_i, mean_s_i(s_w, p))
-    r_w_cubed = T(mean_cubed_radius(particles, :droplets))
-    r_i_cubed = T(mean_cubed_radius(particles, :ice))
+    r_w_cubed = _cubed_radius(state.droplets, T)
+    r_i_cubed = _cubed_radius(state.ice, T)
     push!(record.mean_r_w_cubed, r_w_cubed); push!(record.mean_r_i_cubed, r_i_cubed)
     push!(record.LWC, liquid_water_content(r_w_cubed, p)); push!(record.IWC, ice_water_content(r_i_cubed, p))
     push!(record.ice_fraction, ice_fraction(r_w_cubed, r_i_cubed, p))
-    push!(record.kinetic_energy, T(kinetic_energy(sim.state.fields.velocity_spectral)))
-    push!(record.dissipation, T(dissipation(sim.state.fields.velocity_spectral, sim.generator.domain, p.ν)))
-    push!(record.s_w_variance, T(scalar_variance(sim.state.fields.scalar_spectral) - s_w^2))
-    push!(record.s_w_tracers, Vector{T}(view(s, particles.empty)))
+    push!(record.kinetic_energy, T(kinetic_energy(state.velocity_spectral)))
+    push!(record.dissipation, T(dissipation(state.velocity_spectral, sim.generator.domain, p.ν)))
+    push!(record.s_w_variance, T(scalar_variance(state.scalar_spectral) - s_w^2))
+    push!(record.s_w_tracers, _gather_supersaturation(sim, state.tracers, traversals.tracers, T))
     if record.particles
-      r = point_values(particles.radii)
-      push!(record.r_w, Vector{T}(view(r, particles.droplets))); push!(record.r_i, Vector{T}(view(r, particles.ice)))
-      push!(record.s_w_w, Vector{T}(view(s, particles.droplets))); push!(record.s_w_i, Vector{T}(view(s, particles.ice)))
+      push!(record.r_w, _radii(state.droplets, T)); push!(record.r_i, _radii(state.ice, T))
+      push!(record.s_w_w, _gather_supersaturation(sim, state.droplets, traversals.droplets, T))
+      push!(record.s_w_i, _gather_supersaturation(sim, state.ice, traversals.ice, T))
     end
   end
   return t < record.t_stop

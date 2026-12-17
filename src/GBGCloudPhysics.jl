@@ -78,18 +78,18 @@ export thermodynamic_parameters,
        integral_length, kinetic_energy_and_dissipation_below_scale, taylor_length, kolmogorov_length, kolmogorov_time,
        kolmogorov_velocity, reynolds_box, reynolds_taylor,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
-       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles_trail,
+       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
        AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
        StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
        add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction,
        FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
        velocity_integrating_factor, scalar_integrating_factor, finalize!,
        IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
-       Tracers, AbstractParticleIntegrator, TrajectoryHeun, ABM, AB,
+       PhaseParticles, AbstractParticleIntegrator, TrajectoryHeun, ABM, AB,
        ParticleTraversal, rebuild_traversal!, advect!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
        ParticleTrail, time_derivative!, time_derivative,
-       CloudParticles, DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles
+       DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -118,13 +118,13 @@ using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_r
 include("State.jl")
 using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
               ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
-              Tracers, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
+              PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
               unwrapped_positions, new_vector_point_values, new_scalar_point_values,
-              ParticleTrail, time_derivative!, time_derivative, CloudParticles, DNSState
+              ParticleTrail, time_derivative!, time_derivative, DNSState
 
 include("Cache.jl")
 using .Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
-              tracer_variance, ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles_trail
+              tracer_variance, ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 
 include("Forcing.jl")
 using .Forcing: AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,

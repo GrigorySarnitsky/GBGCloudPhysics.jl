@@ -188,15 +188,15 @@ way round, from the scenario to the model to the run, so the names it used appea
   (`ParcelState`), or a sampled ensemble (`StochasticModelState`) of `PhaseSamples`, each particle's
   radius and the supersaturation fluctuation it sees, and `TracerSamples` for particles carrying no
   condensed phase; or, for the direct numerical simulation, the `DNSState` — the velocity and
-  supersaturation fields (`ResolvedFields`) with their random seeding, and the droplets, ice
-  particles and empty tracers carried through them (`CloudParticles`, `Tracers`), with the
-  `ParticleTrail` of a quantity sampled along their paths.
+  supersaturation fields with their random seeding, and the droplets, ice particles and empty
+  tracers carried through them, one `PhaseParticles` each, with the `ParticleTrail` of a quantity
+  sampled along their paths.
 - [`Cache`](api/Cache.md): `ParcelCache`, `StochasticModelCache` and the direct numerical
   simulation's `ObservablesCache` — the observables computed at the latest iteration, kept for the
   next one and for your callback to read: the mean supersaturations, the growth rates and, on the
   nonstationary model, the closure estimate and the variance of the fluctuations, or the fields in
   physical representation and the velocity along the particle paths. `growth_rates`,
-  `conditional_rates`, `tracer_variance`, `velocity_physical` and `velocity_at_particles_trail` read them.
+  `conditional_rates`, `tracer_variance`, `velocity_physical` and `velocity_at_tracers_trail` read them.
 - [`Forcing`](api/Forcing.md): the forcing strategies that hold a resolved flow's kinetic energy or
   a field's variance — `VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`,
   `StochasticOU` and `NoForcing`.

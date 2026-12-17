@@ -39,5 +39,7 @@ GBGCloudPhysics.Cache.ObservablesCache
 GBGCloudPhysics.Cache.velocity_physical
 GBGCloudPhysics.Cache.vorticity_physical
 GBGCloudPhysics.Cache.scalar_physical
-GBGCloudPhysics.Cache.velocity_at_particles_trail
+GBGCloudPhysics.Cache.velocity_at_droplets_trail
+GBGCloudPhysics.Cache.velocity_at_ice_trail
+GBGCloudPhysics.Cache.velocity_at_tracers_trail
 ```

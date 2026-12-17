@@ -56,11 +56,12 @@ reconstructed(record, k) = mean_s_w_from_cubed_radii(record.mean_r_w_cubed[k], r
 
     # The physical particle numbers: n·V droplets, and the multiplicity is one.
     sim = Simulation(DNS(), still; domain, N_i = 4)
-    cp = sim.state.particles
-    @test length(cp.droplets) == round(Int, 20e6 * 0.02^3) && length(cp.ice) == 4 && isempty(cp.empty)
-    @test cp.multiplicity_w ≈ 1 && cp.multiplicity_i ≈ 0.1e6 * 0.02^3 / 4
-    @test all(point_values(cp.radii)[cp.droplets] .== 5e-6) && all(point_values(cp.radii)[cp.ice] .== 1e-6)
-    @test all(0 .<= point_positions(cp.tracers.positions) .< 0.02)
+    x = sim.state
+    @test length(x.droplets.r) == round(Int, 20e6 * 0.02^3) && length(x.ice.r) == 4 && x.tracers === nothing
+    @test npoints(x.droplets.positions) == length(x.droplets.r) && npoints(x.ice.positions) == 4
+    @test sim.generator.multiplicity_w ≈ 1 && sim.generator.multiplicity_i ≈ 0.1e6 * 0.02^3 / 4
+    @test all(x.droplets.r .== 5e-6) && all(x.ice.r .== 1e-6)
+    @test all(0 .<= point_positions(x.droplets.positions) .< 0.02) && all(0 .<= point_positions(x.ice.positions) .< 0.02)
   end
 
   @testset "a subsample carries its multiplicity, and the invariant still holds" begin
@@ -88,16 +89,15 @@ reconstructed(record, k) = mean_s_w_from_cubed_radii(record.mean_r_w_cubed[k], r
     Random.seed!(4)
     sim = Simulation(DNS(), dry; domain, N_i = 4)
     run!(GlaciationCriterion(; t_max = 20.0), sim)
-    r = point_values(sim.state.particles.radii)
-    @test all(==(0), r[sim.state.particles.droplets])                          # landed on zero exactly
-    @test all(r[sim.state.particles.ice] .> 0) && current_time(sim) < 20.0
+    @test all(==(0), sim.state.droplets.r)                                     # landed on zero exactly
+    @test all(sim.state.ice.r .> 0) && current_time(sim) < 20.0
   end
 
   @testset "forced turbulence: the targets are held, the fluctuations are measured" begin
     turbulent = scenario(; turbulence = ForcedTurbulence(kinetic_energy = 4e-3, σ_s_w = 0.02))
     Random.seed!(5)
     sim = Simulation(DNS(), turbulent; domain, N_i = 4, N_tracers = 200)
-    @test length(sim.state.particles.empty) == 200
+    @test npoints(sim.state.tracers.positions) == 200 && sim.state.tracers.r === nothing
     @test sim.dt > 0 && isfinite(sim.dt)
     record = DNSRecord(sim; t_stop = 3.0, dt_save = 0.1)
     run!(record, sim; t_stop = 3.0)
@@ -121,8 +121,10 @@ reconstructed(record, k) = mean_s_w_from_cubed_radii(record.mean_r_w_cubed[k], r
     slm = simulate(StationaryLangevin(), langevin; N_w = 100, N_i = 100, t_stop = 1.0, dt = 0.01, dt_save = 0.5)
     @test slm isa StochasticModelRecord
     # The velocity at the particles and the supersaturation they see are readable between steps.
-    @test all(isfinite, point_values(velocity_at_particles_trail(sim.cache)[0].value))
-    @test length(supersaturation_at_particles(sim.generator)) == npoints(sim.state.particles.tracers.positions)
+    @test all(isfinite, point_values(velocity_at_tracers_trail(sim.cache)[0].value))
+    @test all(isfinite, point_values(velocity_at_droplets_trail(sim.cache)[0].value))
+    @test length(supersaturation_at_particles(sim.generator).droplets) == length(sim.state.droplets.r)
+    @test length(supersaturation_at_particles(sim.generator).ice) == 4
     @test string(record) == "DNSRecord: 31 snapshots from t = 0.0 to 3.0 s"
   end
 

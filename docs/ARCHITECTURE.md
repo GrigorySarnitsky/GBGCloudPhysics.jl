@@ -214,8 +214,8 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Systems`** | The declarative physical scenario: the phases and the processes that exchange water between them, the reference state, the environment. Representation-independent — what the user specifies. |
 | **`SimulationDomain`** | The discretized periodic box of the DNS (`Domain`: the scenario's `PeriodicBox` — a cuboid of cubic cells — with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). On the DNS, the measured functions of the resolved fields: kinetic energy, dissipation, scalar variance, the spectrum, the scales (HT's `Observables`, decision 46). Before `State`, whose seeders rescale by them. |
-| **`State`** | The evolving state a rung advances, as a bare struct with every operation external: `ParcelState` (the parcel means) and `StochasticModelState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). On the DNS, `DNSState`: the fields (`ResolvedFields`, their random seeders) and the particles (`CloudParticles` over one `Tracers` set, with `ParticleTrail` and `ParticleTraversal`) (decision 46). |
-| **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation and the trail of the velocity at the particles, under a fields counter and a particles counter (decision 46). |
+| **`State`** | The evolving state a rung advances, as a bare struct with every operation external: `ParcelState` (the parcel means) and `StochasticModelState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). On the DNS, `DNSState`, flat: the two fields in spectral representation, the forcings' states, and three `PhaseParticles` — the droplets, the ice and the empty tracers (`r = nothing`), each `nothing` when absent — with `ParticleTrail` and `ParticleTraversal`; `ResolvedFields` and the seeders serve a resolved flow without particles (decision 46). |
+| **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation and one trail of the velocity at each set of particles, under a fields counter and one particles counter (decision 46). |
 | **`Forcing`** | The forcing strategies of the resolved flow (`VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`, `StochasticOU`, `NoForcing`) and the four points of the step they act through; HT's module of the same name, before `Generator`, whose `FlowConditions` holds them (decision 46). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, and the coupling — the supersaturation interpolated to the particles and their condensation scattered back (decision 46). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable struct: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams schemes of the particle paths (`TrajectoryHeun`, `AB(k)`, `ABM(k)`, `advect!`), and the DNS `step!` with its `DNSBuffers`, the radii riding the field scheme's stages (decision 46). |
@@ -471,10 +471,10 @@ not thin glue:
   mean and the condensation sinks scattered from the particles, and every droplet and ice particle
   followed as a Lagrangian point carrying a radius — grown by the same `growth_rate` as the other
   rungs at the supersaturation interpolated to its position, on the field scheme's own Runge–Kutta
-  stages, so the two-way coupling is of the scheme's order. Its state is `DNSState` (the
-  `ResolvedFields` and the `CloudParticles`: one point set for droplets, ice and empty tracers, one
-  radius array), its generator `DNSGenerator` (the resolved flow's `ResolvedGenerator` beside the
-  cloud's `Conditions` and the coupling's working storage), its step the lifted low-storage
+  stages, so the two-way coupling is of the scheme's order. Its state is `DNSState` (flat: the two
+  spectral fields, the forcings' states, and one `PhaseParticles` each for the droplets, the ice and
+  the empty tracers), its generator `DNSGenerator` (the resolved flow's `ResolvedGenerator` beside the
+  cloud's `Conditions`, the interpolation scheme, the multiplicities and the coupling's working storage), its step the lifted low-storage
   Runge–Kutta with the radii riding along. The exchange of vapor between particles and fields is
   the interpolate/anterpolate pair of §11, with the conserved supersaturation combination of the
   whole box (the mean-field invariant) holding exactly through it — the DNS's first oracle.
@@ -2076,6 +2076,27 @@ the fixed phases become first-class (§5).
       number is gone from the docstrings, the package taking the diffusivity itself. Check: the
       suite 578/578; every series of the fixed parcel, Langevin and DNS runs bitwise against the
       first part; the strict docs build.
+    - *Stage 2(a): the DNS's particles split into three sets, the state made flat.* Today's one
+      `CloudParticles` (one `Tracers` set holding droplets, ice and empty tracers, one radius array
+      indexed by population ranges) is three `PhaseParticles(positions, r, unwrapped_positions)` —
+      `droplets`, `ice`, `tracers` (`r = nothing`) — fields of a flat `DNSState(velocity_spectral,
+      scalar_spectral, velocity_forcing_state, scalar_forcing_state, droplets, ice, tracers)`; a set
+      with no particle is `nothing`. HT's `Tracers` goes: the positions and the unwrapped positions are
+      the state's, the interpolation scheme the generator's (`DNSGenerator.interpolation_scheme`), the
+      multiplicities the generator's until the concentrations reach the state (stage 2(b)). The cache
+      keeps one trail per set (`velocity_at_droplets_trail`, `velocity_at_ice_trail`,
+      `velocity_at_tracers_trail`) under one particles epoch; `advect!(scheme, state, generator,
+      domain, cache, dt; droplet_traversal, ice_traversal, tracer_traversal)` moves every set and
+      advances the epoch once, and the particle `deposit!(cache, state, generator, t; …)` samples every
+      set and stamps once; the traversals are one per set; the coupling gathers and scatters at the
+      droplets and the ice only (the tracers' zero condensation was scattered before). The field names
+      `scalar_spectral`, `scalar_forcing_state` stay HT's until the field holds the fluctuation (stage
+      3), so HT's `prepare!`, `finalize!` and field `deposit!` read the state unchanged. The
+      positions of the three sets are still one draw, split by rows. The unused checkpoint helpers of
+      the trail and `trail_between_iterations` go. Check: with `ordered_interpolation = false` the
+      three fixed DNS runs (every series, the tracers' supersaturation included) bitwise against
+      stage 0; with the ordered traversal they differ at round-off (relative 1.6e-13 at worst, on a
+      mean supersaturation near zero), the per-set order summing the scatter differently; the suite.
 
 ## 14. References
 

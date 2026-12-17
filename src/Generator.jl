@@ -36,7 +36,7 @@ particles and the supersaturation field.
 - [`velocity_integrating_factor`](@ref), [`scalar_integrating_factor`](@ref) — each field's viscous
   or diffusive integrating factor, with any linear forcing rate folded in.
 - [`finalize!`](@ref) — apply the post-step forcing projections.
-- [`supersaturation_at_particles`](@ref) — the supersaturation each particle saw at the last step.
+- [`supersaturation_at_particles`](@ref) — the supersaturation each droplet and ice particle saw at the last step.
 """
 module Generator
 
@@ -49,7 +49,7 @@ using ..Processes: DiffusionalGrowth, growth_rate
 using ..Systems: CloudSystem, process_onto, CondensedPhase, SupersaturationFluctuations, supersaturation_fluctuations, in_precision
 using ..SimulationDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
-using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState, CloudParticles, npoints_total
+using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState, PhaseParticles, DNSState
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii, vorticity_physical!
 import ..Cache: growth_rates, growth_jacobian
 using ..Cache: StochasticModelCache, ParcelCache, take_growth!, take_drift!, deposit_growth!, deposit_closure!, deposit_drift!,
@@ -1725,42 +1725,60 @@ struct DNS end
 
 
 """
-    DNSGenerator(system, domain, resolved, conditions; particles)
+    DNSGenerator(domain, resolved, conditions, s_w_inv, droplets, ice;
+                 interpolation_scheme)
 
 The right-hand sides of a DNS on `domain` (a [`Domain`](@ref GBGCloudPhysics.SimulationDomain.Domain)):
 the resolved flow's ([`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator),
 `resolved` — the Navier–Stokes and scalar-advection terms with their forcings), the cloud's
 coefficients ([`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), `conditions` — the
 thermodynamic coefficients, the growth laws, the concentrations), the conserved supersaturation
-combination `s_w_inv` fixed by the initial state, and the working storage of the coupling: the
-supersaturation interpolated to the particles, their growth rates, the condensation each gives
-back, and the sink field in both representations. `Simulation` builds one.
+combination `s_w_inv` fixed by the initial state, the grid-to-point scheme every gather and scatter
+at the particles uses, and the working storage of the coupling: the supersaturation interpolated to
+the droplets and the ice particles, their growth rates, the condensation each gives back, and the
+sink field in both representations. `droplets` and `ice` are the state's
+[`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles), or `nothing` for a phase the box
+does not hold; they size the storage. `Simulation` builds one.
 
 # Fields
-- `domain`, `resolved`, `conditions`, `s_w_inv` — as above.
-- `s_at_particles`, `growth_rates`, `condensation` — one value per particle: the supersaturation it
-  sees, its ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s], and the weight it scatters to the sink field.
+- `domain`, `resolved`, `conditions`, `s_w_inv`, `interpolation_scheme` — as above.
+- `multiplicity_w`, `multiplicity_i` — the physical particles each computational droplet or ice
+  particle stands for: the concentration times the box's volume over the number of particles.
+- `s_at_particles`, `growth_rates`, `condensation` — each a named tuple `(; droplets, ice)` with one
+  value per particle: the supersaturation it sees, its ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s], and
+  the weight it scatters to the sink field; `nothing` for an absent phase.
 - `sink_physical`, `sink_spectral` — the field ``A_1 g u_\\text{vert} - A_{2,\\text{w}} C_\\text{w} - A_{2,\\text{i}} C_\\text{i}`` assembled at a stage, in the two representations.
 - `cell_volume` — the volume [m³] of one grid cell, which turns a scattered quantity into a density.
 """
-struct DNSGenerator{D, RG, C, T, PV, SP, SS}
-  domain         :: D
-  resolved       :: RG
-  conditions     :: C
-  s_w_inv        :: T
-  s_at_particles :: PV
-  growth_rates   :: PV
-  condensation   :: PV
-  sink_physical  :: SP
-  sink_spectral  :: SS
-  cell_volume    :: T
+struct DNSGenerator{D, RG, C, T, S, SA, GR, CO, SP, SS}
+  domain               :: D
+  resolved             :: RG
+  conditions           :: C
+  s_w_inv              :: T
+  interpolation_scheme :: S
+  multiplicity_w       :: T
+  multiplicity_i       :: T
+  s_at_particles       :: SA
+  growth_rates         :: GR
+  condensation         :: CO
+  sink_physical        :: SP
+  sink_spectral        :: SS
+  cell_volume          :: T
 end
 
-function DNSGenerator(domain::Domain, resolved::ResolvedGenerator, conditions::Conditions, s_w_inv, particles::CloudParticles)
+function DNSGenerator(domain::Domain, resolved::ResolvedGenerator, conditions::Conditions, s_w_inv,
+                      droplets::Union{Nothing, PhaseParticles}, ice::Union{Nothing, PhaseParticles};
+                      interpolation_scheme)
   T = _real_type(domain)
-  M = npoints_total(particles)
-  values() = ScalarPointValues(fill!(domain.array_family{T}(undef, M), zero(T)))
-  return DNSGenerator(domain, resolved, conditions, T(s_w_inv), values(), values(), values(),
+  volume = prod(T.(domain.grid.domain_size))
+  values(::Nothing) = nothing
+  values(particles::PhaseParticles) = ScalarPointValues(fill!(domain.array_family{T}(undef, length(particles.r)), zero(T)))
+  per_phase() = (droplets = values(droplets), ice = values(ice))
+  multiplicity(n, ::Nothing) = zero(T)
+  multiplicity(n, particles::PhaseParticles) = n * volume / length(particles.r)
+  return DNSGenerator(domain, resolved, conditions, T(s_w_inv), interpolation_scheme,
+                      multiplicity(conditions.n_w, droplets), multiplicity(conditions.n_i, ice),
+                      per_phase(), per_phase(), per_phase(),
                       new_scalar_field_physical(domain), new_scalar_field_spectral(domain), T(prod(domain.grid.grid_spacing)))
 end
 
@@ -1768,48 +1786,56 @@ end
 """
     supersaturation_at_particles(generator)
 
-The supersaturation over water each particle saw at the last evaluation of the right-hand side —
-the values the [`DNSGenerator`](@ref) `generator` interpolated to the particle positions at the
-final stage of the last step — as a vector indexed like the particles (droplets, ice, then the
-empty tracers). Read it between steps; a run's record uses it for the fluctuations along the
-particle paths.
+The supersaturation over water each droplet and ice particle saw at the last evaluation of the
+right-hand side — the values the [`DNSGenerator`](@ref) `generator` interpolated to their
+positions at the final stage of the last step — as a named tuple `(; droplets, ice)` of vectors,
+`nothing` for an absent phase. Read it between steps.
 """
-supersaturation_at_particles(generator::DNSGenerator) = point_values(generator.s_at_particles)
+supersaturation_at_particles(generator::DNSGenerator) =
+  map(v -> v === nothing ? nothing : point_values(v), generator.s_at_particles)
 
 
 # The per-particle growth and the condensation each returns, from the supersaturation just
 # interpolated. For a droplet the rate is the growth law at s_w; for an ice particle at
-# s_i = A_4 (1 + s_w) − 1; a tracer neither grows nor condenses. The scattered weight is
+# s_i = A_4 (1 + s_w) − 1. The scattered weight is
 # −A_2 (4/3)π (ρ/ρ_0) · multiplicity · d r³/dt / V_cell with d r³/dt = (3/2) r d r²/dt: summed over
 # the stencil with weights adding to one, it deposits the sink density the note's C_φ field carries.
-function _growth_and_condensation!(generator::DNSGenerator, particles::CloudParticles)
+function _growth_and_condensation!(generator::DNSGenerator, state::DNSState)
   p = generator.conditions
   T = typeof(p.A_3_w)
-  s = point_values(generator.s_at_particles)
-  rates = point_values(generator.growth_rates)
-  q = point_values(generator.condensation)
-  r = point_values(particles.radii)
-  w, i = particles.droplets, particles.ice
-  @views begin
-    rates[w] .= dr²dt.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s[w], r[w])
-    rates[i] .= dr²dt.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, p.A_4 .* (one(T) .+ s[i]) .- one(T), r[i])
-    c_w = -T(2) * p.A_2_w * p.ρ_w / p.ρ_0 * particles.multiplicity_w / generator.cell_volume * T(π)   # π last: `2π` alone is Float64
-    c_i = -T(2) * p.A_2_i * p.ρ_i / p.ρ_0 * particles.multiplicity_i / generator.cell_volume * T(π)
-    q[w] .= c_w .* r[w] .* rates[w]
-    q[i] .= c_i .* r[i] .* rates[i]
+  if state.droplets !== nothing
+    s = point_values(generator.s_at_particles.droplets)
+    rates = point_values(generator.growth_rates.droplets)
+    r = state.droplets.r
+    rates .= dr²dt.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s, r)
+    c_w = -T(2) * p.A_2_w * p.ρ_w / p.ρ_0 * generator.multiplicity_w / generator.cell_volume * T(π)   # π last: `2π` alone is Float64
+    point_values(generator.condensation.droplets) .= c_w .* r .* rates
+  end
+  if state.ice !== nothing
+    s = point_values(generator.s_at_particles.ice)
+    rates = point_values(generator.growth_rates.ice)
+    r = state.ice.r
+    rates .= dr²dt.(Ref(p.ice_growth), p.rate_scale_i, p.A_3_i, p.A_4 .* (one(T) .+ s) .- one(T), r)
+    c_i = -T(2) * p.A_2_i * p.ρ_i / p.ρ_0 * generator.multiplicity_i / generator.cell_volume * T(π)
+    point_values(generator.condensation.ice) .= c_i .* r .* rates
   end
   return generator
 end
 
 
 # Assemble the sink field at a stage — the uniform updraft drive plus the condensation scattered
-# from every particle — transform it, dealias it, and add it to the scalar's right-hand side.
-function _add_condensation_sink!(N̂, generator::DNSGenerator, particles::CloudParticles, traversal)
+# from the droplets and the ice particles — transform it, dealias it, and add it to the scalar's
+# right-hand side.
+function _add_condensation_sink!(N̂, generator::DNSGenerator, state::DNSState, droplet_order, ice_order)
   p = generator.conditions
   T = typeof(p.A_3_w)
   fill!(field_data(generator.sink_physical), p.A_1 * p.g * p.u_vert)
-  anterpolate!(generator.sink_physical, particles.tracers.positions, generator.condensation,
-               particles.tracers.interpolation_scheme, one(T), one(T); traversal)
+  state.droplets === nothing ||
+    anterpolate!(generator.sink_physical, state.droplets.positions, generator.condensation.droplets,
+                 generator.interpolation_scheme, one(T), one(T); traversal = droplet_order)
+  state.ice === nothing ||
+    anterpolate!(generator.sink_physical, state.ice.positions, generator.condensation.ice,
+                 generator.interpolation_scheme, one(T), one(T); traversal = ice_order)
   to_spectral!(generator.sink_spectral, generator.sink_physical, generator.domain.transform_plans)
   convolve!(N̂, generator.sink_spectral, generator.domain.dealias, one(T), one(T))   # N̂ ← N̂ + dealias(sink)
   return N̂
@@ -1819,11 +1845,10 @@ end
 # The conserved supersaturation combination of the whole box: the mean supersaturation plus the
 # condensed water and ice as the mean-field parcel counts them, the population means of r³ weighted
 # by the concentrations the scenario states.
-function _invariant(conditions::Conditions, s_w_0, particles::CloudParticles)
-  r = point_values(particles.radii)
+function _invariant(conditions::Conditions, s_w_0, droplets, ice)
   T = typeof(conditions.A_3_w)
-  r_w_cubed = isempty(particles.droplets) ? zero(T) : T(mean(x -> x^3, view(r, particles.droplets)))
-  r_i_cubed = isempty(particles.ice)      ? zero(T) : T(mean(x -> x^3, view(r, particles.ice)))
+  r_w_cubed = droplets === nothing ? zero(T) : T(mean(x -> x^3, droplets.r))
+  r_i_cubed = ice === nothing      ? zero(T) : T(mean(x -> x^3, ice.r))
   return supersaturation_invariant(conditions, T(s_w_0), r_w_cubed, r_i_cubed)
 end
 
