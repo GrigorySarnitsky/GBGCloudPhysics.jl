@@ -2,14 +2,16 @@
     State
 
 The evolving state a model advances. There are two representations: [`ParcelState`](@ref), the
-parcel-mean radii, and [`StochasticModelState`](@ref), the particle ensemble of the Langevin models,
+parcel means, and [`StochasticModelState`](@ref), the particle ensemble of the Langevin models,
 assembled from one [`PhaseSamples`](@ref) per condensed phase together with the optional
-[`TracerSamples`](@ref). A state holds only what is integrated, in the variable the physics is
-written in — the radius ``r`` [m] itself, not some numerically convenient function of it. The mean
-supersaturation is *not* part of the state: it is reconstructed at any instant from a conserved
-combination of supersaturation and condensed water (`mean_s_w`).
+[`TracerSamples`](@ref). The radii are held in the variable the physics is written in — the radius
+``r`` [m] itself, not some numerically convenient function of it. Each state also holds the mean
+supersaturation over water, the height the parcel has risen and the updraft; the mean is never
+stepped, but completed after every step by the closed form of the supersaturation budget at the
+new radii and height
+([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 
-- [`ParcelState`](@ref) — the parcel means, two radii.
+- [`ParcelState`](@ref) — the parcel: the mean supersaturation, two radii, the height, the updraft.
 - [`StochasticModelState`](@ref) — the particle ensemble of a Langevin model.
 - [`PhaseSamples`](@ref) — one condensed phase's samples: radii and supersaturation fluctuations.
 - [`TracerSamples`](@ref) — the empty tracers' fluctuations (nonstationary Langevin model).
@@ -42,9 +44,8 @@ using Statistics: mean
 using ..Systems: CloudSystem, periodic_box, initial_radii
 using ..SimulationDomain: Domain, max_retained_wavenumber, new_vector_field_spectral, new_vector_field_physical,
                           new_scalar_field_spectral, new_scalar_field_physical, _real_type
-import ..Observables: mean_s_w, mean_cubed_radius
-using ..Observables: mean_water_supersaturation, liquid_water_mixing_ratio, ice_water_mixing_ratio,
-                     kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
+import ..Observables: mean_cubed_radius
+using ..Observables: kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
 
 export ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
@@ -115,24 +116,27 @@ struct TracerSamples{S}
 end
 
 """
-    StochasticModelState(droplets, ice, tracers)
+    StochasticModelState(droplets, ice, tracers, mean_s_w, h, u_vert)
 
-The state of a Langevin model: the [`PhaseSamples`](@ref) of the `droplets` and of the `ice`, and
-the [`TracerSamples`](@ref) `tracers` — or `nothing` for the stationary model, which carries no
-tracers. An absent field has type `Nothing`, so a tracer-free run costs nothing at runtime.
+The state of a Langevin model: the [`PhaseSamples`](@ref) of the `droplets` and of the `ice`, the
+[`TracerSamples`](@ref) `tracers` — or `nothing` for the stationary model, which carries no
+tracers — the mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` `mean_s_w`, the
+height ``h`` [m] the parcel has risen since the run's start, and the updraft ``u_\\text{vert}``
+[m/s] lifting it. A step advances the samples' arrays in place and writes the mean and the height;
+the samples themselves are never replaced. An absent field has type `Nothing`, so a tracer-free run
+costs nothing at runtime.
+
+The mean supersaturation is never stepped: after every step it is the closed form of the
+supersaturation budget at the new radii and height.
 """
-struct StochasticModelState{W, I, T}
-  droplets :: W
-  ice      :: I
-  tracers  :: T
+mutable struct StochasticModelState{W, I, Tr, T}
+  const droplets :: W
+  const ice      :: I
+  const tracers  :: Tr
+  mean_s_w       :: T
+  h              :: T
+  u_vert         :: T
 end
-
-# The state-typed methods of the observables, here where the structs are visible (HT's order:
-# `Observables` before `State`).
-mean_s_w(state::StochasticModelState, t, p, s_w_inv) =
-  (T = typeof(s_w_inv);
-   mean_water_supersaturation(s_w_inv, liquid_water_mixing_ratio(state.droplets.n, state.droplets.r, p),
-                              ice_water_mixing_ratio(state.ice.n, state.ice.r, p), T(p.u_vert) * T(t), p))
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 # State — the DNS realization of the Mori–Zwanzig State role: `ResolvedFields` (the evolving spectral

@@ -24,10 +24,10 @@ run, records it and returns the record.
 """
 module SimulationRun
 
-using Random: AbstractRNG, default_rng, randn
+using Random: AbstractRNG, Xoshiro, default_rng, randn
 using Statistics: mean
 
-using ..Systems: CloudSystem, initial_radii, supersaturation_fluctuations
+using ..Systems: CloudSystem, initial_radii, supersaturation_fluctuations, in_precision
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
                      ice_water_mixing_ratio, water_content, ice_fraction, mean_water_supersaturation, supersaturation_invariant
@@ -91,8 +91,9 @@ precision run); only the clock stays `Float64`. The others follow the model:
   and ice particles to sample when a population gives one radius for every particle (omitted when
   it gives the radii themselves, which fix the number); on the nonstationary model `N_tracers`
   (required, at least 2), the number of empty tracers sampling the air; `scheme = ExponentialHeun()`;
-  `rng = Random.default_rng()` (the random stream both the initial ensemble and the noise are drawn
-  from, so seeding it reproduces a run). The initial state is the ensemble sampled from the
+  `rng`, the run's own random stream, a `Random.Xoshiro`, which both the initial ensemble and the
+  noise are drawn from and which the run advances; by default a fresh one seeded from one draw of
+  `Random.default_rng()`, so `Random.seed!` before the run reproduces it. The initial state is the ensemble sampled from the
   populations, with the supersaturation fluctuations drawn Gaussian with the
   ``\\sigma_{s_\\text{w}}`` of the air's turbulence; an air that states no turbulence is
   refused. The nonstationary model brings its own closure.
@@ -109,7 +110,7 @@ through [`current_time`](@ref) / [`current_step`](@ref).
   current state, the scheme's workspace arrays, and the scheme itself.
 - `controller` — the [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) of a parcel
   run, `nothing` on a Langevin run.
-- `rng` — the random stream of a Langevin run, `nothing` on the parcel.
+- `rng` — the random stream of a Langevin run, its own `Random.Xoshiro`; `nothing` on the parcel.
 - `dt` — the next step [s]: the proposed step on the parcel, the fixed step on a Langevin run.
 - `clock` — the elapsed time and the step count.
 """
@@ -164,8 +165,10 @@ function initial_state(model::StationaryLangevin, system::CloudSystem; precision
   σ = T(supersaturation_fluctuations(system).σ_s_w)
   r_w = initial_radii(system.phases.droplets, T; count = _sample_count(N_w, "N_w"))
   r_i = initial_radii(system.phases.ice,      T; count = _sample_count(N_i, "N_i"))
+  air = system.phases.air
   return StochasticModelState(PhaseSamples(r_w, σ * randn(rng, T, length(r_w)), T(system.phases.droplets.n)),
-                              PhaseSamples(r_i, σ * randn(rng, T, length(r_i)), T(system.phases.ice.n)), nothing)
+                              PhaseSamples(r_i, σ * randn(rng, T, length(r_i)), T(system.phases.ice.n)), nothing,
+                              T(air.s_w), zero(T), T(air.u_vert))
 end
 
 function initial_state(model::NonstationaryLangevin, system::CloudSystem; precision::Type{T} = Float64,
@@ -179,8 +182,10 @@ function initial_state(model::NonstationaryLangevin, system::CloudSystem; precis
   fluct_s_w_i = σ * randn(rng, T, length(r_i))
   fluct_s_w   = σ * randn(rng, T, N_tracers)
   fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
+  air = system.phases.air
   return StochasticModelState(PhaseSamples(r_w, fluct_s_w_w, T(system.phases.droplets.n)),
-                              PhaseSamples(r_i, fluct_s_w_i, T(system.phases.ice.n)), TracerSamples(fluct_s_w))
+                              PhaseSamples(r_i, fluct_s_w_i, T(system.phases.ice.n)), TracerSamples(fluct_s_w),
+                              T(air.s_w), zero(T), T(air.u_vert))
 end
 
 # A sample count is a positive integer, or `nothing` — then the phase must give the radii themselves.
@@ -206,24 +211,46 @@ function Simulation(model::ParcelModel, system::CloudSystem; precision::Type = F
                     nothing, Float64(dt), Clock(0.0, 0))
 end
 
+# The run's own random stream: a given `Xoshiro`, used and advanced as the run's; by default a fresh
+# one seeded from one draw of the default stream, so seeding that reproduces the run. Anything
+# else is refused: the run must own the stream its increments come from.
+_run_rng(::Nothing) = Xoshiro(rand(default_rng(), UInt64))
+_run_rng(rng::Xoshiro) = rng
+_run_rng(rng) = throw(ArgumentError("`rng` must be a `Random.Xoshiro`, the run's own random stream, or omitted for a fresh one seeded from `Random.default_rng()`; got a $(typeof(rng))"))
+
+# The Langevin generator, built from the initial state: the conditions and the turbulence the
+# system states, the closure, and the invariant fixed by the state at h = 0 — whose mean is then
+# completed by the closed form, as every step completes it, so the two never disagree.
+function _langevin_generator(system, closure, state)
+  conditions = _conditions(system)
+  T = eltype(state.droplets.r)
+  turbulence = in_precision(supersaturation_fluctuations(system), T)
+  s_w_inv = supersaturation_invariant(state.mean_s_w, liquid_water_mixing_ratio(state.droplets.n, state.droplets.r, conditions),
+                                      ice_water_mixing_ratio(state.ice.n, state.ice.r, conditions), state.h, conditions)
+  generator = LangevinGenerator(conditions, turbulence, closure, s_w_inv)
+  state.mean_s_w = mean_water_supersaturation(generator, state)
+  return generator
+end
+
 function Simulation(model::StationaryLangevin, system::CloudSystem; dt, precision::Type = Float64, N_w = nothing, N_i = nothing,
-                    scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
+                    scheme::AbstractIntegrator = ExponentialHeun(), rng = nothing)
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
+  rng = _run_rng(rng)
   state = initial_state(model, system; precision, N_w, N_i, rng)
-  generator = LangevinGenerator(system, StationaryFluctuations(), state.droplets.r, state.ice.r)
-  cache = deposit!(StochasticModelCache(state), state, generator, 0.0)   # the seeding deposit
+  generator = _langevin_generator(system, StationaryFluctuations(), state)
+  cache = deposit!(StochasticModelCache(state), state, generator)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end
 
 function Simulation(model::NonstationaryLangevin, system::CloudSystem; dt, precision::Type = Float64,
                     N_w = nothing, N_i = nothing, N_tracers = nothing,
-                    scheme::AbstractIntegrator = ExponentialHeun(), rng::AbstractRNG = default_rng())
+                    scheme::AbstractIntegrator = ExponentialHeun(), rng = nothing)
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
+  rng = _run_rng(rng)
   state = initial_state(model, system; precision, N_w, N_i, N_tracers, rng)
-  closure = model.closure
-  generator = LangevinGenerator(system, closure, state.droplets.r, state.ice.r)
-  cache = deposit!(StochasticModelCache(state; closure = empty_closure(generator, state)), state, generator, 0.0)   # the seeding deposit
+  generator = _langevin_generator(system, model.closure, state)
+  cache = deposit!(StochasticModelCache(state; closure = empty_closure(generator, state)), state, generator)   # the seeding deposit
   return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
                     rng, Float64(dt), Clock(0.0, 0))
 end
@@ -326,7 +353,7 @@ function advance!(sim::Simulation{<:LangevinModel}; dt = nothing, t_stop = Inf)
   # A fixed-step run's clock is `step · dt` — one rounding — rather than an accumulation of `dt`s,
   # so a stored instant reads as the multiple it is; a clipped or hand-given step accumulates.
   sim.clock.time = (dt === nothing && Δt == sim.dt) ? sim.clock.step * sim.dt : sim.clock.time + Δt
-  deposit!(sim.cache, sim.state, sim.generator, sim.clock.time)       # the closing deposit
+  deposit!(sim.cache, sim.state, sim.generator)                      # the closing deposit
   check_deposits(sim.cache)
   x = sim.state
   all(isfinite, x.droplets.r) && all(isfinite, x.ice.r) && all(isfinite, x.droplets.fluct_s_w) && all(isfinite, x.ice.fluct_s_w) &&
@@ -594,7 +621,8 @@ The arguments are:
 
 # Fields
 - `t` — the snapshots' instants [s] (`Float64`, the clock); everything else is in the run's precision.
-- `mean_s_w`, `mean_s_i`, `LWC`, `IWC`, `ice_fraction` — one entry per snapshot.
+- `mean_s_w`, `mean_s_i`, `h`, `LWC`, `IWC`, `ice_fraction` — one entry per snapshot; `h` [m] is
+  the height the parcel has risen.
 - `r_w`, `r_i`, `fluct_s_w_w`, `fluct_s_w_i`, `fluct_s_w` — the ensemble, one column per snapshot:
   `r_w` and `fluct_s_w_w` are ``N_\\text{w} \\times N_t`` matrices, `r_i` and `fluct_s_w_i` are
   ``N_\\text{i} \\times N_t``, and `fluct_s_w` is ``N \\times N_t``, with ``N_t`` the number of
@@ -622,6 +650,7 @@ struct StochasticModelRecord{T, G, S}
   t            :: Vector{Float64}
   mean_s_w     :: Vector{T}
   mean_s_i     :: Vector{T}
+  h            :: Vector{T}
   LWC          :: Vector{T}
   IWC          :: Vector{T}
   ice_fraction :: Vector{T}
@@ -640,7 +669,7 @@ function StochasticModelRecord(sim::Simulation{<:LangevinModel}; t_stop, dt_save
   columns(v) = Matrix{T}(undef, length(v), N_t)
   tracers = x.tracers === nothing ? nothing : columns(x.tracers.fluct_s_w)
   return StochasticModelRecord(sim.generator, x.droplets.n, x.ice.n, save_every, save_every * n_saves, zeros(N_t), zeros(T, N_t), zeros(T, N_t),
-                          zeros(T, N_t), zeros(T, N_t), zeros(T, N_t),
+                          zeros(T, N_t), zeros(T, N_t), zeros(T, N_t), zeros(T, N_t),
                           columns(x.droplets.r), columns(x.ice.r), columns(x.droplets.fluct_s_w), columns(x.ice.fluct_s_w), tracers)
 end
 
@@ -653,6 +682,7 @@ function (record::StochasticModelRecord)(sim::Simulation{<:LangevinModel})
     x = sim.state
     record.t[j] = current_time(sim)                                 # the clock, not a nominal j·dt_save
     record.mean_s_w[j] = mean_s_w(sim.cache); record.mean_s_i[j] = mean_s_i(sim.cache)
+    record.h[j] = x.h
     p = sim.generator.conditions
     water = _water(liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p), ice_water_mixing_ratio(x.ice.n, x.ice.r, p), p)
     record.LWC[j] = water.LWC; record.IWC[j] = water.IWC; record.ice_fraction[j] = water.ice_fraction
@@ -671,9 +701,11 @@ function (record::StochasticModelRecord{T})(t::Real) where {T}
   fluct_s_w_w, fluct_s_w_i = lerp(record.fluct_s_w_w), lerp(record.fluct_s_w_i)
   fluct_s_w = record.fluct_s_w === nothing ? nothing : lerp(record.fluct_s_w)
   tracers = fluct_s_w === nothing ? nothing : TracerSamples(fluct_s_w)
-  state = StochasticModelState(PhaseSamples(r_w, fluct_s_w_w, record.n_w), PhaseSamples(r_i, fluct_s_w_i, record.n_i), tracers)
+  height = (1 - θ) * record.h[k] + θ * record.h[k + 1]          # linear in time: exact in a steady updraft
+  state = StochasticModelState(PhaseSamples(r_w, fluct_s_w_w, record.n_w), PhaseSamples(r_i, fluct_s_w_i, record.n_i), tracers,
+                               zero(T), height, zero(T))
   p = record.generator.conditions
-  s_w = mean_s_w(state, t, p, record.generator.s_w_inv)
+  s_w = mean_water_supersaturation(record.generator, state)
   water = _water(liquid_water_mixing_ratio(record.n_w, r_w, p), ice_water_mixing_ratio(record.n_i, r_i, p), p)
   return (mean_s_w = s_w, mean_s_i = mean_ice_supersaturation(s_w, p.A_4), r_w = r_w, r_i = r_i,
           LWC = water.LWC, IWC = water.IWC, ice_fraction = water.ice_fraction,

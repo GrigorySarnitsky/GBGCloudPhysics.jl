@@ -1,14 +1,13 @@
 """
     Observables
 
-The measured quantities computed from a state: the parcel-mean supersaturations, which are
-*reconstructed* from a conserved combination of supersaturation and condensed water instead of
-being integrated alongside the radii, the mean cubed radius they are built on, and how much water
-the cloud holds in each phase. Each observable is a pure function of a state and of the run's
+The measured quantities computed from a state: the parcel-mean supersaturations, which are the
+closed form of a conserved combination of supersaturation and condensed water instead of being
+integrated alongside the radii, the mean cubed radius they are built on, and how much water the
+cloud holds in each phase. Each observable is a pure function of a state and of the run's
 thermodynamic conditions.
 
-- [`mean_s_w`](@ref) — the parcel-mean supersaturation over water of a state, reconstructed from the conserved combination.
-- [`mean_water_supersaturation`](@ref) — the same reconstruction from the mixing ratios of the condensed phases.
+- [`mean_water_supersaturation`](@ref) — the mean supersaturation over water, from the conserved combination, the height and the mixing ratios of the condensed phases.
 - [`supersaturation_invariant`](@ref) — the conserved combination itself, from a supersaturation and the mixing ratios.
 - [`mean_ice_supersaturation`](@ref) — the mean supersaturation over ice, from the one over water.
 - [`mean_cubed_radius`](@ref) — the mean cubed radius ``\\langle r^3 \\rangle`` of a phase.
@@ -71,30 +70,10 @@ mean_cubed_radius(r::Real) = r^3
 mean_cubed_radius(r::AbstractVector) = mapreduce(x -> x^3, +, r) / length(r)
 mean_cubed_radius(phase::CondensedPhase) = mean_cubed_radius(phase.r)
 
-"""
-    mean_s_w(state, t, conditions, s_w_inv)
-
-The mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` of a Langevin model's
-`state` at time `t` [s], obtained from its radii and concentrations without ever having been
-integrated: the [`mean_water_supersaturation`](@ref) of the state's mixing ratios
-``q_\\text{w}``, ``q_\\text{i}`` ([`liquid_water_mixing_ratio`](@ref),
-[`ice_water_mixing_ratio`](@ref)) at the height ``h = u_\\text{vert} t`` the updraft has lifted
-the parcel to,
-
-```math
-\\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g u_\\text{vert} t
-  - \\lambda_{2,\\text{w}} A_{2,\\text{w}} q_\\text{w} - \\lambda_{2,\\text{i}} A_{2,\\text{i}} q_\\text{i} .
-```
-
-The arguments are:
-- `state` — a [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState), supplying the radii and the concentrations.
-- `t` — the time [s].
-- `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
-- `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}`` fixed by the run's initial state.
-"""
-function mean_s_w end   # its methods on the state types are in `State`, which comes after this module (HT's order)
-
-# The cached read of the mean supersaturation over ice; its methods and docstrings are the caches'.
+# The cached reads of the mean supersaturations over water and over ice; their methods and
+# docstrings are the caches'. A state holds its own mean, `state.s_w` on the parcel and
+# `state.mean_s_w` on a Langevin model, which every step completes by `mean_water_supersaturation`.
+function mean_s_w end
 function mean_s_i end
 
 """

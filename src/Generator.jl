@@ -1,13 +1,13 @@
 """
     Generator
 
-The right-hand side of a model's equations, evaluated at a state and a time. A generator holds
-everything a simulation needs that does not change with the state — the reference state, the
-thermodynamic coefficients evaluated there, the growth laws and their multipliers, the updraft, the
-turbulence of the air a Langevin model evolves the fluctuations with, and the conserved
-supersaturation invariant fixed by the initial state — and computes from them the growth of every
-particle, the mean supersaturations, the turbulent closure and the sink on the fluctuations. A
-time-stepping scheme asks for these numbers and does only the arithmetic of its stages.
+The right-hand side of a model's equations, evaluated at a state. A generator holds everything a
+simulation needs that does not change with the state — the reference state, the thermodynamic
+coefficients evaluated there, the growth laws and their multipliers, the turbulence of the air a
+Langevin model evolves the fluctuations with, and the conserved supersaturation invariant fixed by
+the initial state — and computes from them the growth of every particle, the mean supersaturation
+in closed form, the turbulent closure and the sink on the fluctuations. A time-stepping scheme asks
+for these numbers and does only the arithmetic of its stages.
 
 The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
 [`LangevinGenerator`](@ref); both hold the physical constants and material properties in a
@@ -437,25 +437,20 @@ estimate at a given state is a [`LinearConditionalRates`](@ref).
 struct ConditionalRatesLinear end
 
 """
-    LangevinGenerator(system, closure, r_w, r_i)
+    LangevinGenerator(conditions, turbulence, closure, s_w_inv)
 
-The right-hand side of a Langevin model for `system` (a
-[`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) and a sampled ensemble whose initial
-droplet and ice radii are the vectors `r_w`, `r_i` [m], under the fluctuation `closure`
-([`StationaryFluctuations`](@ref), [`ConditionalRatesKDE`](@ref) or
-[`ConditionalRatesLinear`](@ref)). The turbulence it evolves the fluctuations with is the
-system's air's ([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations));
-an air that states none is refused. The floating-point type of the radii is the run's precision;
-the turbulence and the conserved combination are in it, the conditions in `Float64`.
-
-The arguments are:
-- `system` — the scenario, whose air states its turbulence.
-- `closure` — the closure for the supersaturation fluctuations.
-- `r_w`, `r_i` — the initial radii [m] of the droplets and of the ice particles, in the run's
-  precision; with the concentrations the system's phases state, they fix the field `s_w_inv` below.
+The right-hand side of a Langevin model under `conditions` (a [`Conditions`](@ref)), evolving the
+supersaturation fluctuations with the statistics `turbulence` (a
+[`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations), in the
+run's floating-point type) under the fluctuation `closure` ([`StationaryFluctuations`](@ref),
+[`ConditionalRatesKDE`](@ref) or [`ConditionalRatesLinear`](@ref)), with `s_w_inv` the conserved
+combination of the mean supersaturation and the condensed water and ice that the initial state
+fixes ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)),
+in the same type. A [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds it; a
+cloud whose air states no turbulence is refused there.
 
 # Fields
-- `conditions`: the [`Conditions`](@ref) evaluated from the system.
+- `conditions`: the [`Conditions`](@ref).
 - `turbulence`: the air's
   [`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations), in the
   run's precision. Under [`StationaryFluctuations`](@ref) the variance is held at
@@ -463,28 +458,27 @@ The arguments are:
   closures the variance is read off the tracers and ``\\sigma_{s_\\text{w}}`` only sets the initial
   draw.
 - `closure`: the closure for the supersaturation fluctuations, as given.
-- `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``, fixed by the
-  initial mean cubed radii of the two populations; the mean supersaturation at any later time is
-  reconstructed from it.
+- `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``; the mean
+  supersaturation at any later state is the closed form from it
+  ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 """
 struct LangevinGenerator{C, K, T}
   conditions :: C
   turbulence :: SupersaturationFluctuations{T}
   closure    :: K
   s_w_inv    :: T
-  # Typed so that the field constructor cannot be confused with the one taking a system.
+  # Typed: the turbulence and the invariant in one floating-point type, the run's.
   LangevinGenerator(conditions::Conditions, turbulence::SupersaturationFluctuations{T}, closure, s_w_inv::T) where {T} =
     new{typeof(conditions), typeof(closure), T}(conditions, turbulence, closure, s_w_inv)
 end
 
-function LangevinGenerator(system::CloudSystem, closure, r_w, r_i)
-  T = promote_type(eltype(r_w), eltype(r_i))
-  p = _conditions(system)
-  turbulence = in_precision(supersaturation_fluctuations(system), T)
-  q_w = liquid_water_mixing_ratio(T(system.phases.droplets.n), r_w, p)
-  q_i = ice_water_mixing_ratio(T(system.phases.ice.n), r_i, p)
-  s_w_inv = supersaturation_invariant(T(system.phases.air.s_w), q_w, q_i, 0.0, p)
-  return LangevinGenerator(p, turbulence, closure, s_w_inv)
+# The mean supersaturation over water at a Langevin state or a predictor: the closed form of the
+# budget at the state's radii, concentrations and height, the state's own `mean_s_w` not read. The
+# scheme completes the predictor and every new state with it.
+function mean_water_supersaturation(generator::LangevinGenerator, x::StochasticModelState)
+  p = generator.conditions
+  return mean_water_supersaturation(generator.s_w_inv, liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p),
+                                    ice_water_mixing_ratio(x.ice.n, x.ice.r, p), x.h, p)
 end
 
 """
@@ -499,7 +493,7 @@ of its process, and gives zero for a particle that has evaporated or sublimated 
 (``r = 0``). Returns `dstate`.
 
 The arguments are:
-- `dstate` — the [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState) written into (its radius arrays).
+- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSamples`](@ref GBGCloudPhysics.State.PhaseSamples) and [`TracerSamples`](@ref GBGCloudPhysics.State.TracerSamples) (its radius arrays).
 - `generator` — the [`LangevinGenerator`](@ref).
 - `state` — the ensemble the rates are evaluated at.
 - `s_w`, `s_i` — the parcel-mean supersaturations over water and ice at that state.
@@ -509,7 +503,7 @@ schemes advance; it is also what is stored as `growth_rates(cache)`. This is the
 right-hand side alone, and it takes the mean supersaturations as given; [`rhs!`](@ref) computes the
 whole right-hand side and reconstructs the means itself.
 """
-function growth_rhs!(d::StochasticModelState, generator::LangevinGenerator, x::StochasticModelState, s_w, s_i)
+function growth_rhs!(d, generator::LangevinGenerator, x::StochasticModelState, s_w, s_i)
   p = _typed(generator.conditions, eltype(x.droplets.r))
   d.droplets.r .= dr²dt.(Ref(p.droplet_growth), p.λ_3_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r)
   d.ice.r      .= dr²dt.(Ref(p.ice_growth),     p.λ_3_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r)
@@ -554,35 +548,32 @@ noise_amplitude(generator::LangevinGenerator, tracer_variance) =
 
 
 """
-    rhs!(dstate, generator, state, t)
+    rhs!(dstate, generator, state)
 
 The whole right-hand side of a Langevin model at the state `state` (an
-[`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState)) and the time `t` [s], for the
+[`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState)), for the
 [`LangevinGenerator`](@ref) `generator`, written into `dstate`: the growth
 ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of every droplet and ice particle into its radius arrays and
 — when `dstate` carries tracer particles, that is for the nonstationary model — the sink from the
 conditional rates on every droplet's, ice particle's and tracer's fluctuation into its fluctuation
-arrays. The parcel-mean supersaturations are reconstructed from `state` at `t` and the closure is
-estimated from the ensemble, each once, and both parts of the right-hand side use them.
+arrays. The mean supersaturation over water is the state's own, the one over ice follows from
+it, and the closure is estimated from the ensemble once; both parts of the right-hand side use
+them.
 
 The arguments are:
-- `dstate` — the arrays written into: the radius arrays for the growth, the fluctuation arrays for the sink (present only where the model carries tracer particles).
+- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSamples`](@ref GBGCloudPhysics.State.PhaseSamples) and [`TracerSamples`](@ref GBGCloudPhysics.State.TracerSamples): the radius arrays for the growth, the fluctuation arrays for the sink (present only where the model carries tracer particles).
 - `generator` — the [`LangevinGenerator`](@ref).
 - `state` — the state the right-hand side is evaluated at.
-- `t` — the time [s] of that state.
 
 Returns the named tuple `(; mean_s_w, mean_s_i, mean_r_w_cubed, mean_r_i_cubed, closure)`: the two
 mean supersaturations, the mean cubed radii ``\\langle r^3 \\rangle`` [m³] of the droplets and of
 the ice, and the closure estimate (`nothing` for the stationary model). `dstate` must not alias
 `state`.
 """
-function rhs!(d::StochasticModelState, generator::LangevinGenerator, x::StochasticModelState, t)
+function rhs!(d, generator::LangevinGenerator, x::StochasticModelState)
   p = generator.conditions
   r_w_cubed, r_i_cubed = mean_cubed_radius(x.droplets.r), mean_cubed_radius(x.ice.r)
-  q_w = liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
-  q_i = ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
-  T = typeof(generator.s_w_inv)
-  s_w = mean_water_supersaturation(generator.s_w_inv, q_w, q_i, T(p.u_vert) * T(t), p)   # h = u_vert t, until the state holds h
+  s_w = x.mean_s_w
   s_i = mean_ice_supersaturation(s_w, p.A_4)
   growth_rhs!(d, generator, x, s_w, s_i)
   closure = estimate_closure(generator, x, s_w, s_i)
@@ -591,10 +582,10 @@ function rhs!(d::StochasticModelState, generator::LangevinGenerator, x::Stochast
 end
 
 """
-    fluctuation_transition(generator, tracer_variance, dt)
+    fluctuation_transition(generator, state, t, dt)
 
-The exact Ornstein–Uhlenbeck transition of a supersaturation fluctuation over a step `dt` [s], for
-the [`LangevinGenerator`](@ref) `generator`: the named tuple `(; decay, noise)` with
+The exact Ornstein–Uhlenbeck transition of a supersaturation fluctuation over the step from `t` to
+`t + dt` [s] that starts at `state`, for the [`LangevinGenerator`](@ref) `generator`: the named tuple `(; decay, noise)` with
 ``\\texttt{decay} = \\mathrm{e}^{\\lambda\\,\\Delta t}``, the factor by which the linear relaxation
 alone multiplies a fluctuation (``\\lambda`` being [`relaxation_rate`](@ref)), and
 ``\\texttt{noise}`` the standard deviation of the matching Gaussian increment. A scheme advances a
@@ -603,16 +594,16 @@ with ``\\xi \\sim \\mathcal{N}(0, 1)``.
 
 The arguments are:
 - `generator` — the [`LangevinGenerator`](@ref).
-- `tracer_variance` — the current variance ``\\langle s_\\text{w}'^2 \\rangle`` of the tracer particles' fluctuations, or `nothing` for the stationary model.
+- `state` — the [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState) at the step's start; under the nonstationary closures its tracers give the variance ``\\langle s_\\text{w}'^2 \\rangle`` of the fluctuations (the sample variance, `Statistics.var`).
+- `t` — the step's start [s]; the transition does not depend on it.
 - `dt` — the step [s], in the same floating-point type as the state.
 
 The increment's scale is fixed by the variance the transition must carry across the step:
 
 - under [`StationaryFluctuations`](@ref), ``\\texttt{noise}^2 = \\sigma_{s_\\text{w}}^2 (1 - \\texttt{decay}^2)``
-  — the stationary Ornstein–Uhlenbeck transition, exact in distribution for any step
-  (`tracer_variance` is ignored; pass `nothing`);
+  — the stationary Ornstein–Uhlenbeck transition, exact in distribution for any step;
 - under the nonstationary closures, ``\\texttt{noise}^2 = \\langle s_\\text{w}'^2 \\rangle \\bigl(\\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}} - \\texttt{decay}^2\\bigr)``
-  with ``\\langle s_\\text{w}'^2 \\rangle`` the `tracer_variance` at the start of the step — the scale that makes the
+  with ``\\langle s_\\text{w}'^2 \\rangle`` the tracers' variance at the start of the step — the scale that makes the
   step's mean-field variance recursion ``\\langle s_\\text{w}'^2 \\rangle \\to \\langle s_\\text{w}'^2 \\rangle\\, \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}``
   (the variance equation of [`NonstationaryLangevin`](@ref GBGCloudPhysics.StochasticModels.NonstationaryLangevin)
   without particles) **exact for any step**. Freezing the continuous-time amplitude
@@ -626,14 +617,15 @@ explicitly.
 """
 function fluctuation_transition end
 
-function fluctuation_transition(generator::LangevinGenerator{<:Any, StationaryFluctuations}, tracer_variance, dt)
+function fluctuation_transition(generator::LangevinGenerator{<:Any, StationaryFluctuations}, x::StochasticModelState, t, dt)
   λ = relaxation_rate(generator)
-  b = noise_amplitude(generator, tracer_variance)
+  b = noise_amplitude(generator, nothing)
   decay = exp(λ * dt)
   return (decay = decay, noise = b * sqrt((decay^2 - 1) / (2λ)))     # = σ √(1 − decay²)
 end
 
-function fluctuation_transition(generator::LangevinGenerator, tracer_variance, dt)
+function fluctuation_transition(generator::LangevinGenerator, x::StochasticModelState, t, dt)
+  tracer_variance = var(x.tracers.fluct_s_w)
   decay = exp(relaxation_rate(generator) * dt)
   carried = exp(-2 * dt / generator.turbulence.τ_ε_s_w)               # the variance's own decay over the step
   return (decay = decay, noise = sqrt(tracer_variance * max(carried - decay^2, zero(carried))))
@@ -645,28 +637,26 @@ end
 #####################################################
 
 """
-    deposit!(cache, state, generator, t)
     deposit!(cache, state, generator)
 
 Store in `cache` the observables of the `state` a step has just produced. On a Langevin model:
-the mean cubed radii and the mean supersaturations at time `t`, the per-particle growth rates, and
-— under a nonstationary closure — the variance of the tracer fluctuations, the closure estimate
-and the per-particle drift. On the parcel model, which takes no time: the mean supersaturations,
-the growth rates and their Jacobian at the state. The values are recorded as belonging to the
-current iteration, so that they can afterwards be read through the accessors of the cache.
+the mean cubed radii and the mean supersaturations, the per-particle growth rates, and — under a
+nonstationary closure — the variance of the tracer fluctuations, the closure estimate and the
+per-particle drift. On the parcel model: the mean supersaturations, the growth rates and their
+Jacobian. The values are recorded as belonging to the current iteration, so that they can
+afterwards be read through the accessors of the cache.
 
 The arguments are:
 - `cache` — the [`StochasticModelCache`](@ref GBGCloudPhysics.Cache.StochasticModelCache) or [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache) written into.
 - `state` — the state just produced.
 - `generator` — the generator of the model being advanced.
-- `t` — the time [s] the state stands at (Langevin models).
 
 A `Simulation` stores the observables of the initial state when it is built and calls this after
 every step. In a loop you write yourself, call it after each `step!`.
 
 Returns `cache`.
 """
-function deposit!(cache::StochasticModelCache, state::StochasticModelState, generator::LangevinGenerator, t)
+function deposit!(cache::StochasticModelCache, state::StochasticModelState, generator::LangevinGenerator)
   # A tracer-carrying state deposited into a cache built without drift slots would advance its
   # sink and never observe it; the mispairing is a construction mistake, named here.
   (state.tracers === nothing) == (cache.fluctuation_drift === nothing) ||
@@ -677,10 +667,10 @@ function deposit!(cache::StochasticModelCache, state::StochasticModelState, gene
   nonstationary = state.tracers !== nothing
   g = take_growth!(cache)
   d = nonstationary ? take_drift!(cache) : nothing
-  registers = StochasticModelState(PhaseSamples(g.droplets, nonstationary ? d.droplets : nothing, nothing),
-                            PhaseSamples(g.ice,      nonstationary ? d.ice      : nothing, nothing),
-                            nonstationary ? TracerSamples(d.tracers) : nothing)
-  r = rhs!(registers, generator, state, t)
+  derivatives = (droplets = PhaseSamples(g.droplets, nonstationary ? d.droplets : nothing, nothing),
+                 ice      = PhaseSamples(g.ice,      nonstationary ? d.ice      : nothing, nothing),
+                 tracers  = nonstationary ? TracerSamples(d.tracers) : nothing)
+  r = rhs!(derivatives, generator, state)
   deposit_numbers!(cache, r.mean_s_w, r.mean_s_i, r.mean_r_w_cubed, r.mean_r_i_cubed,
                    nonstationary ? var(state.tracers.fluct_s_w) : NaN)
   deposit_growth!(cache)
@@ -868,9 +858,9 @@ The arguments are:
 - `closure` — the estimate [`estimate_closure`](@ref) returned for that state."""
 function fluctuation_sink! end
 
-fluctuation_sink!(d::StochasticModelState, ::LangevinGenerator{<:Any, StationaryFluctuations}, x::StochasticModelState, closure) = d
+fluctuation_sink!(d, ::LangevinGenerator{<:Any, StationaryFluctuations}, x::StochasticModelState, closure) = d
 
-function fluctuation_sink!(d::StochasticModelState, ::LangevinGenerator, x::StochasticModelState, closure)
+function fluctuation_sink!(d, ::LangevinGenerator, x::StochasticModelState, closure)
   d.droplets.fluct_s_w .= .-conditional_sink.(Ref(closure), x.droplets.fluct_s_w)
   d.ice.fluct_s_w      .= .-conditional_sink.(Ref(closure), x.ice.fluct_s_w)
   d.tracers.fluct_s_w  .= .-conditional_sink.(Ref(closure), x.tracers.fluct_s_w)

@@ -3,7 +3,7 @@ module TestPropagator
 
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
-using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
+using GBGCloudPhysics.Generator: ParcelGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
                                  KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
 using GBGCloudPhysics.Cache: StochasticModelCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance
@@ -40,12 +40,17 @@ end
 const still  = scenario(σ_s_w = 0.0)
 const quiet  = scenario(turbulent = false)
 
+# The Langevin generator a run builds from a state — which completes the state's mean by the closed
+# form, as a run does.
+langevin_generator(system, closure, state) = GBGCloudPhysics.SimulationRun._langevin_generator(system, closure, state)
+
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
 function assemble(scheme; N = 1000, rng = MersenneTwister(1))
   r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
-  state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), nothing)
-  generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i)
-  cache = deposit!(StochasticModelCache(state), state, generator, 0.0)          # the run's seeding deposit
+  state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), nothing,
+                               0.0, 0.0, 0.0)
+  generator = langevin_generator(system, StationaryFluctuations(), state)
+  cache = deposit!(StochasticModelCache(state), state, generator)               # the run's seeding deposit
   return state, generator, cache, allocate_buffers(scheme, state)
 end
 
@@ -75,11 +80,12 @@ struct NoSuchScheme <: AbstractIntegrator end
     # rhs! returns the reconstruction the observables would make, and fills the registers the
     # part-verbs would fill.
     state, generator, cache, _ = assemble(ExponentialHeun(); N = 50)
-    d = StochasticModelState(PhaseSamples(similar(state.droplets.r), nothing, nothing), PhaseSamples(similar(state.ice.r), nothing, nothing), nothing)
-    r = GBGCloudPhysics.Generator.rhs!(d, generator, state, 0.0)
-    @test r.mean_s_w == mean_s_w(state, 0.0, generator.conditions, generator.s_w_inv) && r.closure === nothing
+    d = (droplets = PhaseSamples(similar(state.droplets.r), nothing, nothing), ice = PhaseSamples(similar(state.ice.r), nothing, nothing),
+         tracers = nothing)
+    r = GBGCloudPhysics.Generator.rhs!(d, generator, state)
+    @test r.mean_s_w == state.mean_s_w == mean_water_supersaturation(generator, state) && r.closure === nothing
     @test d.droplets.r == growth_rates(cache).droplets && d.ice.r == growth_rates(cache).ice
-    τ = GBGCloudPhysics.Generator.fluctuation_transition(generator, nothing, 0.5)
+    τ = GBGCloudPhysics.Generator.fluctuation_transition(generator, state, 0.0, 0.5)
     @test τ.decay ≈ exp(-0.5 / 60.0) && τ.noise ≈ 0.02 * sqrt(1 - τ.decay^2)   # the exact OU transition, σ = 0.02, τ = 60
   end
 
@@ -104,10 +110,10 @@ struct NoSuchScheme <: AbstractIntegrator end
     g = parcel_generator(system)
     @test g.conditions isa C && g.s_w_inv isa Float64 && !hasproperty(g, :turbulence) && !hasproperty(g, :r_w_initial)
     @test parcel_generator(quiet).s_w_inv == g.s_w_inv                            # the parcel ignores the turbulence
-    lg = LangevinGenerator(system, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4))
+    lg = Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05).generator
     @test lg.turbulence == system.phases.air.turbulence && lg.turbulence.τ_ε_s_w == τ
     @test GBGCloudPhysics.Generator.relaxation_rate(lg) == -1 / τ               # the stationary closure reads no τ_ε
-    @test_throws ArgumentError LangevinGenerator(quiet, StationaryFluctuations(), fill(5e-6, 4), fill(1e-6, 4))   # no turbulence stated
+    @test_throws ArgumentError Simulation(StationaryLangevin(), quiet; N_w = 4, N_i = 4, dt = 0.05)   # no turbulence stated
     @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = -0.02, τ_s_w = 60.0)
     @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 0.0)
     @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = -1.0)
@@ -130,7 +136,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     v = [var(state.droplets.fluct_s_w)]
     for n in 0:4
       step!(ExponentialHeun(), state, generator, buffers, cache, 2τ * n, 2τ; rng = MersenneTwister(n))
-      deposit!(cache, state, generator, 2τ * (n + 1))
+      deposit!(cache, state, generator)
       push!(v, var(state.droplets.fluct_s_w))
     end
     @test all(0.95 .< v ./ σ^2 .< 1.05)                       # sampling noise √(2/N) ≈ 1 %
@@ -178,12 +184,15 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "the fluctuation transition is exact in the mean-field variance at any step" begin
     σ, τ, τε, T = 0.02, 60.0, 60.0, 60.0
     empty = scenario(n_w = 0.0, n_i = 0.0, σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τε)
-    gen = Simulation(NonstationaryLangevin(closure = ConditionalRatesLinear()), empty;
-                     N_w = 2, N_i = 2, N_tracers = 4, dt = 0.05).generator
+    sim = Simulation(NonstationaryLangevin(closure = ConditionalRatesLinear()), empty;
+                     N_w = 2, N_i = 2, N_tracers = 4, dt = 0.05)
+    gen, x = sim.generator, sim.state
+    base = copy(x.tracers.fluct_s_w)
     for dt in (0.8, 0.05)
       v = σ^2
       for _ in 1:round(Int, T / dt)
-        tr = GBGCloudPhysics.Generator.fluctuation_transition(gen, v, dt)
+        x.tracers.fluct_s_w .= base .* sqrt(v / var(base))                  # the tracers carrying the variance v
+        tr = GBGCloudPhysics.Generator.fluctuation_transition(gen, x, 0.0, dt)
         v = tr.decay^2 * v + tr.noise^2
       end
       @test v ≈ σ^2 * exp(-2T / τε) rtol = 1e-12
@@ -215,19 +224,21 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "the cache refuses stale, taken, and never-deposited reads" begin
     state, generator, cache, buffers = assemble(ExponentialHeun(); N = 50)
-    @test mean_s_w(cache) ≈ mean_s_w(state, 0.0, generator.conditions, generator.s_w_inv)
+    @test mean_s_w(cache) == state.mean_s_w == mean_water_supersaturation(generator, state)
     @test mean_cubed_radius(cache, :droplets) ≈ mean_cubed_radius(state.droplets.r)
     @test growth_rates(cache).droplets isa AbstractVector
     @test_throws ArgumentError tracer_variance(cache)          # the stationary rung has none
     @test_throws ArgumentError fluctuation_drift(cache)
     @test_throws ArgumentError conditional_rates(cache)
-    step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05)
+    @test_throws UndefKeywordError step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05)   # the stream is required
+    step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05; rng = MersenneTwister(1))
     @test_throws ErrorException mean_s_w(cache)                # stale until the closing deposit
     @test_throws ErrorException growth_rates(cache)
     @test_throws ErrorException check_deposits(cache)
-    deposit!(cache, state, generator, 0.05)
+    deposit!(cache, state, generator)
     @test check_deposits(cache) === cache
-    @test mean_s_w(cache) ≈ mean_s_w(state, 0.05, generator.conditions, generator.s_w_inv)
+    @test mean_s_w(cache) == state.mean_s_w == mean_water_supersaturation(generator, state)
+    @test state.h == 0.05 * state.u_vert
   end
 
   @testset "the nonstationary cache carries the closure and the sink" begin
@@ -235,13 +246,14 @@ struct NoSuchScheme <: AbstractIntegrator end
     rng = MersenneTwister(2)
     r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
     tracers = σ * randn(rng, 2N); tracers .-= mean(tracers)
-    state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), TracerSamples(tracers))
+    state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), TracerSamples(tracers),
+                                 0.0, 0.0, 0.0)
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
-      generator = LangevinGenerator(system, closure, r_w, r_i)
+      generator = langevin_generator(system, closure, state)
       cache = StochasticModelCache(state; closure = empty_closure(generator, state))
       @test_throws ErrorException conditional_rates(cache)     # a fresh cache is unseeded: never deposited
       @test_throws ErrorException mean_s_w(cache)
-      deposit!(cache, state, generator, 0.0)                    # the run's seeding deposit
+      deposit!(cache, state, generator)                         # the run's seeding deposit
       @test conditional_rates(cache) isa estimate
       @test tracer_variance(cache) ≈ var(tracers)
       drift = fluctuation_drift(cache)
@@ -249,7 +261,7 @@ struct NoSuchScheme <: AbstractIntegrator end
       buffers = allocate_buffers(ExponentialHeun(), state)
       step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05; rng)
       @test_throws ErrorException conditional_rates(cache)     # rebuilt at the predictor, then stale
-      deposit!(cache, state, generator, 0.05)
+      deposit!(cache, state, generator)
       @test conditional_rates(cache) isa estimate
     end
   end
@@ -377,7 +389,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "a stationary step allocates nothing at the ensemble's scale" begin
     state, generator, cache, buffers = assemble(ExponentialHeun(); N = 4000)
     rng = MersenneTwister(5)
-    step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05; rng); deposit!(cache, state, generator, 0.05)
+    step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05; rng); deposit!(cache, state, generator)
     bytes = @allocated step!(ExponentialHeun(), state, generator, buffers, cache, 0.05, 0.05; rng)
     @test bytes < 4000 * sizeof(Float64)                       # less than one ensemble array
   end

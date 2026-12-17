@@ -22,8 +22,8 @@ using Statistics
     @test mono.phases.droplets.r === 5e-6
     x = initial_state(ParcelModel(), mono)
     @test (x.s_w, x.r_w, x.r_i, x.h, x.n_w, x.n_i, x.u_vert) === (0.0, 5e-6, 1e-6, 0.0, 20e6, 0.1e6, 0.0)
-    Random.seed!(7); a = Simulation(StationaryLangevin(), mono; N_w = 50, N_i = 20, dt = 0.05)
-    Random.seed!(7); b = initial_state(StationaryLangevin(), mono; N_w = 50, N_i = 20)
+    a = Simulation(StationaryLangevin(), mono; N_w = 50, N_i = 20, dt = 0.05, rng = Xoshiro(7))
+    b = initial_state(StationaryLangevin(), mono; N_w = 50, N_i = 20, rng = Xoshiro(7))
     @test a.state.droplets.r == b.droplets.r && a.state.droplets.fluct_s_w == b.droplets.fluct_s_w   # Simulation starts from initial_state, bitwise
   end
 

@@ -165,7 +165,7 @@ using Statistics
     # The fluctuations still decorrelate along trajectories at τ_s_w: only the *variance* is undrained.
     sim = Simulation(model, forced; N_w = 10, N_i = 10, N_tracers = 4000, dt = 0.05)
     @test relaxation_rate(sim.generator) ≈ -1 / 60.0                # 1/τ_s_w + 1/∞
-    @test all(isfinite, values(fluctuation_transition(sim.generator, σ^2, 0.05)))
+    @test all(isfinite, values(fluctuation_transition(sim.generator, sim.state, 0.0, 0.05)))
   end
 end
 

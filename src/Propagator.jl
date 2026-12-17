@@ -117,7 +117,7 @@ s_{n+1} &= s^{*} + \\tfrac{\\Delta t}{2}\\bigl(G^{*} - \\alpha G_n\\bigr),
 
 with ``F_n``, ``G_n`` evaluated at the start of the step (already computed and stored in the cache by
 the previous step), ``F^{*}``, ``G^{*}`` the whole right-hand side at the predictor, evaluated afresh
-at ``t + \\Delta t``, and one Gaussian increment ``\\eta = c\\, \\xi``,
+at the predictor's radii and its height ``h + u_\\text{vert} \\Delta t``, and one Gaussian increment ``\\eta = c\\, \\xi``,
 ``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector.
 
 Both ``\\alpha`` and the increment's scale ``c`` come from
@@ -133,9 +133,9 @@ Ornstein–Uhlenbeck transition over ``\\Delta t``: in the stationary model, whe
 fluctuation update is exact in distribution for *any* step. The growth is exact for the uncorrected
 law at constant supersaturation, where ``F`` is constant and ``r^2`` is linear in ``t``, for any step
 as well; what remains is the truncation error of the coupling — the variation of the supersaturation
-a particle sees within the step — which is what the corrector is second order in. The parcel-mean
-supersaturations are reconstructed at each stage's own state and time; the scheme itself never
-handles them.
+a particle sees within the step — which is what the corrector is second order in. The mean
+supersaturation of the predictor and of the new state is the closed form at their radii and height,
+which the step writes into each; it is never stepped.
 
 Two evaluations of the growth law (and of the closure) per step; the workspace is one predictor
 array per state array and one growth-rate array per condensed phase.
@@ -202,7 +202,7 @@ _similar_tracers(x::TracerSamples) = TracerSamples(similar(x.fluct_s_w))
 
 allocate_buffers(::ExponentialHeun, state::StochasticModelState) =
   IntegratorBuffers(StochasticModelState(_similar_samples(state.droplets), _similar_samples(state.ice),
-                                  _similar_tracers(state.tracers)),
+                                         _similar_tracers(state.tracers), state.mean_s_w, state.h, state.u_vert),
                     nothing, (droplets = similar(state.droplets.r), ice = similar(state.ice.r)))
 
 allocate_buffers(::ExponentialEuler, state::StochasticModelState) =
@@ -218,15 +218,17 @@ allocate_buffers(::ExponentialEuler, state::StochasticModelState) =
 # stays.
 _advance_radius(r, Δy) = (y = muladd(r, r, Δy); y > 0 ? sqrt(y) : zero(y))
 
-# The fluctuations' transition over this step, from the generator: its decay factor and noise scale
-# (the exact Ornstein–Uhlenbeck transition), at the deposited tracer variance when the run carries
-# tracers. A branch on the state's shape, never on the generator's type.
-_transition(generator, x::StochasticModelState, cache, Δt) =
-  fluctuation_transition(generator, x.tracers === nothing ? nothing : tracer_variance(cache), Δt)
+# The height and the mean supersaturation of a Langevin state the radii have just been advanced in:
+# the height lifted by the updraft over the step, the mean the closed form there.
+function _complete!(x::StochasticModelState, generator, h, Δt)
+  x.h = h + x.u_vert * Δt
+  x.mean_s_w = mean_water_supersaturation(generator, x)
+  return x
+end
 
 
 """
-    step!(scheme, state, generator, buffers, cache, t, dt; rng = Random.default_rng())
+    step!(scheme, state, generator, buffers, cache, t, dt; rng)
 
 Advance the ensemble `state` (an [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState)) from
 time `t` by one timestep `dt` [s] in place, under the concrete `scheme` (see
@@ -240,11 +242,14 @@ The arguments are:
 - `buffers` — the scheme's [`IntegratorBuffers`](@ref).
 - `cache` — the run's [`StochasticModelCache`](@ref GBGCloudPhysics.Cache.StochasticModelCache).
 - `t`, `dt` — the current time and the timestep.
-- `rng` — the random stream the Gaussian increments are drawn from.
+- `rng` — the random stream the Gaussian increments are drawn from, required: the run's own.
 
-The first stage reads the observables `cache` holds at the start of the step — the mean
-supersaturations, the growth rates, the sink, the tracer variance — and recomputes none of them;
-later stages are evaluated afresh from `generator`. Once the step completes, the values in `cache`
+The first stage reads the growth rates and the sink `cache` holds at the start of the step and
+recomputes neither; the fluctuations' transition over the step is
+[`fluctuation_transition`](@ref GBGCloudPhysics.Generator.fluctuation_transition) at the step's
+start, and later stages are evaluated afresh from `generator`. The step lifts the height by
+``u_\\text{vert} \\Delta t`` and completes the mean supersaturation of the predictor and of the
+new state by the closed form at their radii and height. Once the step completes, the values in `cache`
 describe the state at `t`, not the one just produced, and reading them throws until you recompute
 them with [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!): a loop you write yourself is
 `step!` then `deposit!`.
@@ -254,13 +259,13 @@ Returns `state`.
 function step! end
 
 function step!(::ExponentialHeun, state::StochasticModelState, generator::LangevinGenerator,
-               buffers::IntegratorBuffers, cache::StochasticModelCache, t, dt; rng::AbstractRNG = default_rng())
+               buffers::IntegratorBuffers, cache::StochasticModelCache, t, dt; rng::AbstractRNG)
   buffers.predictor === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no predictor: they were not built for `ExponentialHeun` (use `allocate_buffers(ExponentialHeun(), state)`)"))
   x, x★ = state, buffers.predictor
   T = eltype(x.droplets.r)
   Δt = T(dt); half = Δt / 2
   nonstationary = x.tracers !== nothing
-  α, c = _transition(generator, x, cache, Δt)
+  α, c = fluctuation_transition(generator, x, t, Δt)
   F = growth_rates(cache)                                         # d(r²)/dt at t_n, the deposited first stage
   G = nonstationary ? fluctuation_drift(cache) : nothing          # G_n, the deposited sink
 
@@ -277,6 +282,8 @@ function step!(::ExponentialHeun, state::StochasticModelState, generator::Langev
     x★.droplets.fluct_s_w .= α .* x.droplets.fluct_s_w .+ c .* x★.droplets.fluct_s_w
     x★.ice.fluct_s_w      .= α .* x.ice.fluct_s_w      .+ c .* x★.ice.fluct_s_w
   end
+  x★.u_vert = x.u_vert
+  _complete!(x★, generator, x.h, Δt)
 
   # ---- stage 2: the whole right-hand side at the predictor, from the generator, at t + Δt. Its
   # growth part lands in the scheme's rhs registers, its sink part in the cache's drift slots taken
@@ -295,10 +302,10 @@ function step!(::ExponentialHeun, state::StochasticModelState, generator::Langev
   end
   R = buffers.rhs
   # A rate carries no concentration: the concentrations are constant.
-  d★ = StochasticModelState(PhaseSamples(R.droplets, nonstationary ? G★.droplets : nothing, nothing),
-                     PhaseSamples(R.ice,      nonstationary ? G★.ice      : nothing, nothing),
-                     nonstationary ? TracerSamples(G★.tracers) : nothing)
-  rhs!(d★, generator, x★, t + Δt)
+  d★ = (droplets = PhaseSamples(R.droplets, nonstationary ? G★.droplets : nothing, nothing),
+        ice      = PhaseSamples(R.ice,      nonstationary ? G★.ice      : nothing, nothing),
+        tracers  = nonstationary ? TracerSamples(G★.tracers) : nothing)
+  rhs!(d★, generator, x★)
   # The trapezoid: r² by the mean of the two growth rates, s by the mean of the two sinks.
   x.droplets.r .= _advance_radius.(x.droplets.r, half .* (F.droplets .+ R.droplets))
   x.ice.r      .= _advance_radius.(x.ice.r,      half .* (F.ice      .+ R.ice))
@@ -307,18 +314,19 @@ function step!(::ExponentialHeun, state::StochasticModelState, generator::Langev
     x.ice.fluct_s_w      .+= half .* G★.ice
     x.tracers.fluct_s_w  .+= half .* G★.tracers
   end
+  _complete!(x, generator, x.h, Δt)
 
   advance_epoch!(cache)                       # the step advanced the state — the cache goes stale
   return state
 end
 
 function step!(::ExponentialEuler, state::StochasticModelState, generator::LangevinGenerator,
-               buffers::IntegratorBuffers, cache::StochasticModelCache, t, dt; rng::AbstractRNG = default_rng())
+               buffers::IntegratorBuffers, cache::StochasticModelCache, t, dt; rng::AbstractRNG)
   buffers.noise === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no arrays for the Gaussian increments: they were not built for `ExponentialEuler` (use `allocate_buffers(ExponentialEuler(), state)`)"))
   x, ξ = state, buffers.noise
   T = eltype(x.droplets.r)
   Δt = T(dt)
-  α, c = _transition(generator, x, cache, Δt)
+  α, c = fluctuation_transition(generator, x, t, Δt)
   F = growth_rates(cache)
   x.droplets.r .= _advance_radius.(x.droplets.r, Δt .* F.droplets)
   x.ice.r      .= _advance_radius.(x.ice.r,      Δt .* F.ice)
@@ -333,6 +341,7 @@ function step!(::ExponentialEuler, state::StochasticModelState, generator::Lange
     x.droplets.fluct_s_w .= α .* x.droplets.fluct_s_w .+ c .* ξ.droplets
     x.ice.fluct_s_w      .= α .* x.ice.fluct_s_w      .+ c .* ξ.ice
   end
+  _complete!(x, generator, x.h, Δt)
   advance_epoch!(cache)
   return state
 end

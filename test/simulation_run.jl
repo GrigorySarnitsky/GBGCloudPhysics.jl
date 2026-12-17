@@ -130,9 +130,15 @@ const quiet  = scenario(turbulent = false)     # no turbulence stated at all
     @test_throws MethodError Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, N = 8, dt = 0.05)   # the old name of `N_tracers`
     @test order(RosenbrockW34()) == 3                                # the scheme declares its order
     ens = Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05)
-    @test_throws ArgumentError step!(ExponentialHeun(), ens.state, ens.generator, allocate_buffers(ExponentialEuler(), ens.state), ens.cache, 0.0, 0.05)   # Euler's registers under Heun
+    @test_throws ArgumentError step!(ExponentialHeun(), ens.state, ens.generator, allocate_buffers(ExponentialEuler(), ens.state), ens.cache, 0.0, 0.05;
+                                     rng = ens.rng)                  # Euler's registers under Heun
     nst = Simulation(NonstationaryLangevin(closure = ConditionalRatesLinear()), system; N_w = 4, N_i = 4, N_tracers = 8, dt = 0.05)
-    @test_throws ArgumentError deposit!(ens.cache, nst.state, nst.generator, 0.0)   # a tracer state into a cache with no drift slots
+    @test_throws ArgumentError deposit!(ens.cache, nst.state, nst.generator)   # a tracer state into a cache with no drift slots
+    # The run owns its random stream: a `Xoshiro`, given or seeded from one draw of the default stream.
+    @test ens.rng isa Xoshiro
+    given = Xoshiro(5)
+    @test Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05, rng = given).rng === given
+    @test_throws ArgumentError Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05, rng = MersenneTwister(5))
   end
 
   @testset "simulate reproduces a hand-run loop on the nonstationary rung too" begin

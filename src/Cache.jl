@@ -200,8 +200,9 @@ end
 
 The mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` (dimensionless) of a Langevin
 run — the mean field each particle's fluctuation is measured from — as stored in the
-[`StochasticModelCache`](@ref) `cache` at the end of the latest step, where it was reconstructed from the
-mean cubed radii of the two condensed phases. Throws an `ErrorException` if the value is out of date
+[`StochasticModelCache`](@ref) `cache` at the end of the latest step, where it was read off the
+state, whose mean every step completes in closed form from the mean cubed radii of the two
+condensed phases and the height. Throws an `ErrorException` if the value is out of date
 (the state has advanced past it) or was never stored; nothing is recomputed on a read.
 """
 mean_s_w(cache::StochasticModelCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_w)

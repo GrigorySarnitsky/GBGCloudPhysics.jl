@@ -50,7 +50,8 @@ const system = CloudSystem(
       @test typeof(a(10.0).mean_s_w) === T && eltype(a(10.0).r_w) === T
       @test typeof(a.generator.turbulence.σ_s_w) === T && typeof(a.generator.turbulence.τ_s_w) === T   # the turbulence converted in
       sim = Simulation(StationaryLangevin(), system; precision = T, N_w = 10, N_i = 10, dt = 0.05)
-      τ = fluctuation_transition(sim.generator, nothing, T(0.05))
+      τ = fluctuation_transition(sim.generator, sim.state, 0.0, T(0.05))
+      @test typeof(sim.state.mean_s_w) === T && typeof(sim.state.h) === T && typeof(sim.state.u_vert) === T
       @test typeof(τ.decay) === T && typeof(τ.noise) === T
       for fast in (true, false)
         Random.seed!(2)
