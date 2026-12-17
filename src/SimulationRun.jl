@@ -9,7 +9,7 @@ current state, the scheme's workspace, the step policy, the random stream, and t
 [`run!`](@ref) drives the loop: it calls the callback you give it once at the initial instant and
 again after every step, and continues for as long as that callback returns `true`, so when a run
 stops is decided from what it shows rather than by a preset option. [`GlaciationCriterion`](@ref) is
-a ready-made callback that stops a run when the liquid is gone, and works with every model.
+the test of glaciation such a callback reads, on every model.
 
 The records [`ParcelRecord`](@ref), [`LangevinRecord`](@ref) and [`DNSRecord`](@ref) are callbacks
 that write the run's time series as it proceeds and afterwards **are** the result — readable as
@@ -18,7 +18,7 @@ assembles a run, records it and returns the record.
 
 - [`Simulation`](@ref) — assemble a run from a model, the conditions and the descriptions of the cloud.
 - [`advance!`](@ref), [`run!`](@ref) — one step; and the loop that observes and advances until the callback stops it.
-- [`GlaciationCriterion`](@ref) — a ready-made callback that stops a run at glaciation.
+- [`GlaciationCriterion`](@ref) — the test of glaciation, for a callback that stops a run there.
 - [`ParcelRecord`](@ref), [`LangevinRecord`](@ref), [`DNSRecord`](@ref) — record a run; [`simulate`](@ref) — the shorthand.
 - [`current_time`](@ref), [`current_step`](@ref) — the clock.
 """
@@ -403,14 +403,15 @@ The arguments are:
 A run stops when the callback says so, not on a preset schedule: a time budget compares
 [`current_time`](@ref) against a target — or is passed as `t_stop`, in which case the run lands on
 that time exactly and stops there whatever the callback would say next, so a budget combines with
-any other criterion; a step budget compares [`current_step`](@ref); glaciation is the ready-made
-[`GlaciationCriterion`](@ref), passed as the first argument with no `do` block at all.
+any other criterion; a step budget compares [`current_step`](@ref); glaciation is tested by
+[`GlaciationCriterion`](@ref).
 
 # Examples
 With `conditions` and `cloud` as in [`simulate`](@ref):
 ```julia
 sim = Simulation(ParcelModel(); conditions, cloud...)
-run!(GlaciationCriterion(), sim)                  # to glaciation
+glaciated = GlaciationCriterion(; ice_fraction = 1)
+run!(sim) do sim; !glaciated(sim) end             # to glaciation
 
 model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
 sim = Simulation(model; conditions, cloud...)
@@ -442,39 +443,81 @@ end
 
 
 """
-    GlaciationCriterion(; t_max = 1e6)
+    GlaciationCriterion(; ice_fraction)
 
-A ready-made callback for [`run!`](@ref) that stops a run at **glaciation** — the instant the
-liquid water is gone: on the parcel, when the mean droplet radius has reached zero; on a Langevin
-model, when every sampled droplet has evaporated completely. It is the same physical criterion in
-either case, read from that model's own state. Should the run reach `t_max` [s] with droplets still
-present, the criterion gives up: it warns and stops the run there. Pass it as the callback:
-`run!(GlaciationCriterion(), sim)`.
+The test of **glaciation**: `glaciated = GlaciationCriterion(; ice_fraction = 1)` builds it, and
+`glaciated(sim)` returns `true` once the cloud of the run `sim` is glaciated — when no liquid water
+is left, or when the ice holds at least the fraction `ice_fraction` of the condensed water,
+
+```math
+\\frac{\\mathrm{IWC}}{\\mathrm{LWC} + \\mathrm{IWC}} \\ge \\texttt{ice\\_fraction},
+```
+
+with ``\\mathrm{LWC}``, ``\\mathrm{IWC}`` [kg/m³] the liquid and ice water contents. A run to
+glaciation is `run!(sim) do sim; !glaciated(sim) end`. The liquid water running out with ice
+present is glaciation; with the ice gone first, or no ice at all, it is the complete evaporation of
+the cloud, at which the test returns `true` as well, so a run under it always ends.
+
+On the parcel model `ice_fraction = 1` stops the run at the instant the mean droplet evaporates
+completely, which the step locates. On the stochastic models and the DNS the last of the sampled
+droplets is an extreme of the sample, and the instant it evaporates moves with the sample size,
+while the ice fraction converges; there a threshold below 1, such as `0.99`, is the one that
+converges.
+
+The test is refused on a run without droplets, where it would hold from the start.
+
+# Examples
+With `conditions` and `cloud` as in [`simulate`](@ref):
+```julia
+sim = Simulation(ParcelModel(); conditions, cloud...)
+glaciated = GlaciationCriterion(; ice_fraction = 1)
+
+run!(sim) do sim
+  return !glaciated(sim)                          # continue until glaciated
+end
+
+current_time(sim)                                 # the glaciation time [s]
+```
 
 # Fields
-- `t_max` — the time [s] at which the criterion gives up, warns and stops the run. Stored as a
-  `Float64`, the type of the clock.
+- `ice_fraction` — the threshold, in ``(0, 1]``, stored as a `Float64`.
 """
 struct GlaciationCriterion
-  t_max :: Float64
+  ice_fraction :: Float64
+  function GlaciationCriterion(ice_fraction::Real)
+    0 < ice_fraction ≤ 1 ||
+      throw(ArgumentError("the ice fraction at which a cloud is glaciated lies in (0, 1]; got $ice_fraction"))
+    return new(Float64(ice_fraction))
+  end
 end
-GlaciationCriterion(; t_max = 1e6) = GlaciationCriterion(Float64(t_max))
+GlaciationCriterion(; ice_fraction) = GlaciationCriterion(ice_fraction)
 
 function (criterion::GlaciationCriterion)(sim::Simulation)
-  glaciated(sim) && return false
-  if current_time(sim) ≥ criterion.t_max
-    @warn "GlaciationCriterion gave up at t_max = $(criterion.t_max) s without glaciation (t = $(current_time(sim)) s); the run's droplets are still present"
-    return false
-  end
-  return true
+  q_w, q_i = _condensed_water(sim)
+  q_w > 0 || return true                                        # no liquid left: glaciated, or evaporated
+  return ice_fraction(q_w, q_i) ≥ criterion.ice_fraction
 end
 
-# Glaciation on each rung's own state: the mean droplet, or every sampled droplet, evaporated
-# completely — at radius zero; an ensemble with no droplets has none left.
-glaciated(sim::Simulation{<:ParcelGenerator}) = sim.state.r_w ≤ 0
-glaciated(sim::Simulation{<:LangevinGenerator}) = _evaporated(sim.state.droplets)
-_evaporated(::Nothing) = true
-_evaporated(droplets::PhaseSample) = all(≤(0), droplets.r)
+# The test returned true for "continue" until 2026-12; passed to `run!` as it is, it would now stop a
+# run at its first observation without a word, so that use is refused.
+run!(::GlaciationCriterion, ::Simulation; kwargs...) =
+  throw(ArgumentError("`GlaciationCriterion` returns `true` when the cloud is glaciated, and a callback of `run!` " *
+                      "returns `true` to continue: write `glaciated = GlaciationCriterion(; ice_fraction = 1)` and " *
+                      "`run!(sim) do sim; !glaciated(sim) end`"))
+
+# The mixing ratios of liquid water and of ice on each model's own state; a run without droplets has
+# no glaciation to reach.
+function _condensed_water(sim::Simulation{<:ParcelGenerator})
+  x, p = sim.state, sim.generator.conditions
+  return liquid_water_mixing_ratio(x.n_w, x.r_w, p), ice_water_mixing_ratio(x.n_i, x.r_i, p)
+end
+function _condensed_water(sim::Simulation)
+  x, p = sim.state, sim.generator.conditions
+  x.droplets === nothing &&
+    throw(ArgumentError("a run without droplets has no glaciation to reach: `GlaciationCriterion` would hold from the start"))
+  q_w = liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
+  return q_w, x.ice === nothing ? zero(q_w) : ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
+end
 
 
 #####################################################
@@ -524,9 +567,11 @@ With `conditions` and `cloud` as in [`simulate`](@ref):
 sim = Simulation(ParcelModel(); conditions, cloud...)
 record = ParcelRecord(sim)
 
+glaciated = GlaciationCriterion(; ice_fraction = 1)
+
 run!(sim) do sim
   record(sim)
-  return GlaciationCriterion()(sim)
+  return !glaciated(sim)
 end
 
 record.t[end]                                     # the glaciation time [s]
@@ -762,8 +807,8 @@ which go to [`Simulation`](@ref), and how long and how densely to record.
 function simulate end
 
 """
-    simulate(model::ParcelModel; conditions, stop = GlaciationCriterion(),
-             t_stop = Inf, kwargs...)
+    simulate(model::ParcelModel; conditions,
+             stop = GlaciationCriterion(; ice_fraction = 1), t_stop = Inf, kwargs...)
     simulate(model::StationaryLangevin; conditions, t_stop, dt_save = model.dt,
              kwargs...)
     simulate(model::NonstationaryLangevin; conditions, t_stop,
@@ -772,7 +817,7 @@ function simulate end
 Simulate the cloud with the given model and return what was recorded: the shorthand for assembling
 a [`Simulation`](@ref), driving it with [`run!`](@ref), and handing back the record. For the
 parcel model that is a [`ParcelRecord`](@ref), holding every accepted step; the run stops at the
-criterion `stop` (any callback on the run; `nothing` for none) and lands on `t_stop` [s] if it
+criterion `stop` (any function of the run returning `true` to stop it; `nothing` for none) and lands on `t_stop` [s] if it
 gets there. For a Langevin model it is a [`LangevinRecord`](@ref), holding a snapshot every
 `dt_save` [s], and the run ends at `t_stop`. The result is exactly what a loop you write yourself
 produces.
@@ -809,9 +854,10 @@ langevin_record(45.0).mean_s_w                    # the mean supersaturation the
 The parcel model reads one radius and the concentration of each phase; `number_of_particles` is
 a Langevin model's sample size, which the parcel model, holding no sample, does not read.
 """
-function simulate(model::ParcelModel; conditions::Conditions, stop = GlaciationCriterion(), t_stop = Inf, kwargs...)
+function simulate(model::ParcelModel; conditions::Conditions, stop = GlaciationCriterion(; ice_fraction = 1), t_stop = Inf,
+                  kwargs...)
   sim = Simulation(model; conditions, kwargs...)
-  return _record!(ParcelRecord(sim), stop === nothing ? Returns(true) : stop, sim, t_stop)
+  return _record!(ParcelRecord(sim), stop === nothing ? Returns(false) : stop, sim, t_stop)
 end
 
 function simulate(model::LangevinModel; conditions::Conditions, t_stop, dt_save = model.dt, kwargs...)
@@ -825,7 +871,7 @@ end
 function _record!(record, criterion, sim, t_stop)
   run!(sim; t_stop) do s
     record(s)
-    criterion(s)
+    !criterion(s)
   end
   return record
 end
@@ -1164,8 +1210,6 @@ function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing, t_stop = Inf)
   sim.clock.step += 1
   return sim
 end
-
-glaciated(sim::Simulation{<:DNSGenerator}) = sim.state.droplets === nothing || all(≤(0), sim.state.droplets.r)
 
 # A traversal is rebuilt before each advance from the positions it orders, unless its caller rebuilds it.
 _rebuild!(::Nothing, domain, particles) = nothing

@@ -118,14 +118,16 @@ run!(sim; t_stop = 100.0) do sim                  # the block is that function
 end
 
 growing[1], growing[end]                          # at the start, and at 100 s
-run!(GlaciationCriterion(), sim)                  # resume it, to glaciation
+glaciated = GlaciationCriterion(; ice_fraction = 0.99)
+run!(sim) do sim; !glaciated(sim) end             # resume it, to glaciation
 ```
 
 The mean supersaturation falls below zero as the ice grows at the droplets' expense, yet about half
 the droplets are growing at first and one in eight still is at 100 s: turbulent fluctuations keep
 them in locally supersaturated air. The parcel model, in which every droplet sees the same air, has
-no such fraction — it is what the stochastic model adds. Passing `GlaciationCriterion()` in place of
-a `do` block is that same first argument, ready made; `?run!` covers the rest.
+no such fraction — it is what the stochastic model adds. `GlaciationCriterion` is the test of
+glaciation such a block reads: `true` once the ice holds the given fraction of the condensed water,
+or no liquid is left; `?run!` covers the rest.
 
 A direct numerical simulation resolves the turbulence itself, on a grid in a periodic box. The
 model `DNS` takes the grid and the box, the forcing that sustains the flow and the level it holds —
@@ -218,7 +220,7 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
 - [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run
   from a model, the conditions and the descriptions, or continues one from a state; `advance!` and
   `run!`, the time loop and its callback;
-  `GlaciationCriterion`, the ready-made stopping rule; `current_time` and `current_step`; the records
+  `GlaciationCriterion`, the test of glaciation; `current_time` and `current_step`; the records
   `ParcelRecord`, `LangevinRecord` and `DNSRecord`, a run's time series — the radii, the mean
   supersaturations, the water contents and the ice fraction — and its interpolant; `simulate`,
   the shorthand for all of it; `predicted_stationary_state`, the stationary state a forcing of

@@ -88,7 +88,8 @@ end
     end
     dry = scenario(; s_w = -0.2, r_w = 0.3e-6)                                # tiny droplets in dry air evaporate
     sim = Simulation(still; conditions, dry..., rng = Xoshiro(4))
-    run!(GlaciationCriterion(; t_max = 20.0), sim)
+    glaciated = GlaciationCriterion(; ice_fraction = 1)
+    run!(s -> !glaciated(s) && current_time(s) < 20, sim)
     @test all(==(0), sim.state.droplets.r)                                     # landed on zero exactly
     @test all(sim.state.ice.r .> 0) && current_time(sim) < 20.0
   end

@@ -559,8 +559,10 @@ proceeds in three stages, and the three are three modules' business, not one fun
    the growth rates, the closure estimate, …) and records what it wants; **stopping is the caller's
    decision on observables, never a run option** — a time budget compares `current_time` against
    a target (and `t_stop` lands the run on it exactly), a step budget compares `current_step`,
-   glaciation is the packaged `GlaciationCriterion`, the *same* criterion on every rung, read off
-   each rung's own state (the parcel's mean droplet, or every sampled droplet, at zero). The
+   glaciation is tested by the packaged `GlaciationCriterion(; ice_fraction)`, the *same* test on
+   every rung, read off each rung's own state: `true` once no liquid water is left or the ice holds
+   at least `ice_fraction` of the condensed water (decision 52), so a run to glaciation is
+   `run!(sim) do sim; !glaciated(sim) end`. The
    packaged records — `ParcelRecord`, `LangevinRecord` — are recording observations that
    afterwards *are* the result: the series, and callable at a time for the interpolated state
    (there is no solution object; the 0-D rungs' `simulate` is one line of sugar handing the
@@ -2282,7 +2284,7 @@ the fixed phases become first-class (§5).
       at 20 s; the suite; the docs build.
     - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing), 48 (the
       tracers' mean fluctuation held at zero), 49 (the Langevin predictor's landing), 50 (the noise
-      correction), 51 (the closures' composed law). The parcel's
+      correction), 51 (the closures' composed law), 52 (the glaciation test). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
@@ -2399,6 +2401,29 @@ the fixed phases become first-class (§5).
     fingerprints bitwise; under the linear closure the uncorrected law moves at round-off
     ($3.5 \times 10^{-15}$); under the kernel closure the fingerprints' mean supersaturation by up to
     1.4 %; the suite.
+
+52. **`GlaciationCriterion` tests glaciation and returns `true` when the cloud is glaciated.**
+    *(2026-12-17; decision 46, stage 5; owner, 2026-12-16: "let it return true when it is
+    glaciated.")* `GlaciationCriterion(; ice_fraction)` (required, in $(0, 1]$) replaces
+    `GlaciationCriterion(; t_max)`: `glaciated(sim)` is `true` once no liquid water is left or the
+    ice fraction $\mathrm{IWC}/(\mathrm{LWC} + \mathrm{IWC})$ has reached the threshold, and a run to
+    glaciation is `run!(sim) do sim; !glaciated(sim) end`. The test was a callback returning `true`
+    to continue, and it gave up with a warning at `t_max`; neither remains. No liquid left is
+    glaciation with ice present and complete evaporation with none (the ice gone first, or absent),
+    so a run under the test always ends — the case that a criterion on the ice fraction alone would
+    never stop. On the parcel `ice_fraction = 1` is the located crossing of the droplets; on the
+    stochastic models and the DNS a threshold below 1 converges with the sample size, the last
+    droplet does not. A run without droplets refuses the test (it would hold from the start). Two
+    choices of mine: `run!(criterion, sim)` — the old idiom, which would now stop a run at its first
+    observation without a word — is refused with the new idiom in the message; and `simulate`'s
+    parcel `stop` now returns `true` to stop, as its name says (default
+    `GlaciationCriterion(; ice_fraction = 1)`), until stage 7 removes `simulate`. Check: the
+    fingerprints bitwise (the parcel's glaciation times in Float64 and Float32 among them); the
+    benchmark's glaciation time unchanged (137.7053240865416 s, 297 steps, 0.056 ms/run); in the
+    suite, a threshold of 0.9 stopping the parcel earlier with the ice fraction at or above it, the
+    ice-subsaturated parcel (the ice sublimating first) stopping at complete evaporation with both
+    radii zero, the refusals (a threshold outside $(0, 1]$, a run without droplets, the criterion
+    passed to `run!`).
 
 ## 14. References
 

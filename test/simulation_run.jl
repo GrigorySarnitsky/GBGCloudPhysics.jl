@@ -51,17 +51,31 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
   end
 
   @testset "GlaciationCriterion stops every model on its own state" begin
-    parcel = run!(GlaciationCriterion(), Simulation(ParcelModel(); parcel_cloud...))
+    glaciated = GlaciationCriterion(; ice_fraction = 1)
+    parcel = run!(s -> !glaciated(s), Simulation(ParcelModel(); parcel_cloud...))
     @test parcel.state.r_w == 0                                    # evaporated completely, exactly
     @test 100 < current_time(parcel) < 200
     # A deterministic ensemble (σ = 0) glaciates together, at the parcel's time; a stochastic one
     # keeps droplets that see positive fluctuations alive far longer, which is the physics.
     ensemble = Simulation(slm(σ_s_w = 0.0); conditions, air, cloud(50)...)
-    run!(GlaciationCriterion(; t_max = 400.0), ensemble)
+    run!(s -> !glaciated(s) && current_time(s) < 400, ensemble)
     @test all(==(0), ensemble.state.droplets.r)
     @test current_time(ensemble) ≈ current_time(parcel) atol = 0.1
-    budget = @test_logs (:warn, r"gave up at t_max") run!(GlaciationCriterion(; t_max = 1.0), Simulation(ParcelModel(); parcel_cloud...))
-    @test current_time(budget) ≥ 1.0                               # gave up at t_max, and said so
+    # The threshold below 1 fires earlier, when the ice holds that fraction of the water.
+    early = run!(s -> !GlaciationCriterion(; ice_fraction = 0.9)(s), Simulation(ParcelModel(); parcel_cloud...))
+    @test 0 < current_time(early) < current_time(parcel) && early.state.r_w > 0
+    q_w = liquid_water_mixing_ratio(early.state.n_w, early.state.r_w, conditions)
+    q_i = ice_water_mixing_ratio(early.state.n_i, early.state.r_i, conditions)
+    @test ice_fraction(q_w, q_i) ≥ 0.9
+    # Complete evaporation with no ice left also ends the run: the ice sublimes first in air
+    # subsaturated over ice, then the droplets evaporate.
+    dry = Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = -0.3), droplets = CondensedPhase(; n = 20e6, r = 5e-6),
+                     ice = CondensedPhase(; n = 0.1e6, r = 0.5e-6))
+    run!(s -> !glaciated(s), dry)
+    @test dry.state.r_w == 0 && dry.state.r_i == 0
+    @test_throws ArgumentError GlaciationCriterion(; ice_fraction = 0)
+    @test_throws ArgumentError GlaciationCriterion(; ice_fraction = 1.01)
+    @test_throws ArgumentError run!(glaciated, Simulation(ParcelModel(); parcel_cloud...))   # it says true when glaciated
   end
 
   @testset "a callback reads the cache between iterations" begin
@@ -80,7 +94,8 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
 
   @testset "simulate reproduces a hand-run loop" begin
     ps = simulate(ParcelModel(); parcel_cloud...)
-    sim = run!(GlaciationCriterion(), Simulation(ParcelModel(); parcel_cloud...))
+    glaciated = GlaciationCriterion(; ice_fraction = 1)
+    sim = run!(s -> !glaciated(s), Simulation(ParcelModel(); parcel_cloud...))
     @test current_time(sim) == ps.t[end] && current_step(sim) + 1 == length(ps.t)
     @test sim.state.r_i == ps.r_i[end]
     Random.seed!(42)
@@ -93,7 +108,8 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
   end
 
   @testset "a time budget composes with a criterion: lands on it and stops" begin
-    sim = run!(GlaciationCriterion(), Simulation(ParcelModel(); parcel_cloud...); t_stop = 50.0)
+    glaciated = GlaciationCriterion(; ice_fraction = 1)
+    sim = run!(s -> !glaciated(s), Simulation(ParcelModel(); parcel_cloud...); t_stop = 50.0)
     @test current_time(sim) == 50.0                                # not glaciated, not an error: the budget ended the run
     @test sim.state.r_w > 0
   end
@@ -180,10 +196,9 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
                           sim.generator.s_w_inv .+ p.A_1 * p.g .* record.h; rtol = 0, atol = 1e-15))
       @test record(1.25).mean_s_w ≈ (record.mean_s_w[3] + record.mean_s_w[4]) / 2 rtol = 1e-3
     end
-    # With no droplets there are none left to evaporate: the criterion stops at once.
+    # With no droplets there is no glaciation to reach: the test would hold from the start, and is refused.
     sim = Simulation(slm(); conditions, air, ice = i)
-    run!(GlaciationCriterion(; t_max = 10.0), sim)
-    @test current_step(sim) == 0
+    @test_throws ArgumentError GlaciationCriterion(; ice_fraction = 1)(sim)
     # At a negligible variance, the stationary model with the ice absent is the parcel with the droplets alone.
     a, droplets = GasPhase(; s_w = 0.001, u_vert = 0.5), CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 4)
     parcel = simulate(ParcelModel(); conditions, air = a, droplets, stop = nothing, t_stop = 20.0)
