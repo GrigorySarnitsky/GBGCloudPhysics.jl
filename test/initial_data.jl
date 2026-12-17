@@ -20,7 +20,7 @@ using Statistics
 
   @testset "the monodisperse specification is unchanged" begin
     @test mono.phases.droplets.r === 5e-6
-    @test initial_state(ParcelModel(), mono) == ParcelState(5e-6, 1e-6)
+    @test initial_state(ParcelModel(), mono) == ParcelState(5e-6, 1e-6, 20e6, 0.1e6)
     Random.seed!(7); a = Simulation(StationaryLangevin(), mono; N_w = 50, N_i = 20, dt = 0.05)
     Random.seed!(7); b = initial_state(StationaryLangevin(), mono; N_w = 50, N_i = 20)
     @test a.state.droplets.r == b.droplets.r && a.state.droplets.fluct_s_w == b.droplets.fluct_s_w   # Simulation starts from initial_state, bitwise

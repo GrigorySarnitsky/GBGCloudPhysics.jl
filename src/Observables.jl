@@ -7,11 +7,13 @@ being integrated alongside the radii, the mean cubed radius they are built on, a
 the cloud holds in each phase. Each observable is a pure function of a state and of the run's
 thermodynamic conditions.
 
-- [`mean_s_w`](@ref) — the parcel-mean supersaturation over water, reconstructed from the conserved combination.
-- [`mean_s_i`](@ref) — the one over ice, obtained from it.
+- [`mean_s_w`](@ref) — the parcel-mean supersaturation over water of a state, reconstructed from the conserved combination.
+- [`mean_water_supersaturation`](@ref) — the same reconstruction from the mixing ratios of the condensed phases.
+- [`supersaturation_invariant`](@ref) — the conserved combination itself, from a supersaturation and the mixing ratios.
+- [`mean_ice_supersaturation`](@ref) — the mean supersaturation over ice, from the one over water.
 - [`mean_cubed_radius`](@ref) — the mean cubed radius ``\\langle r^3 \\rangle`` of a phase.
-- [`mean_s_w_from_cubed_radii`](@ref) — the same reconstruction from already-averaged ``\\langle r^3 \\rangle`` values.
-- [`liquid_water_content`](@ref), [`ice_water_content`](@ref) — the mass of each condensed phase per volume of air.
+- [`liquid_water_mixing_ratio`](@ref), [`ice_water_mixing_ratio`](@ref) — the mass of each condensed phase per mass of air.
+- [`water_content`](@ref) — the mass of a condensed phase per volume of air, from its mixing ratio.
 - [`ice_fraction`](@ref) — the share of the condensed water that is ice.
 
 A direct numerical simulation is measured on its resolved velocity and supersaturation fields:
@@ -50,8 +52,8 @@ using Statistics: mean                    # the mapped mean — PF extends it, S
 using ..Systems: CondensedPhase
 using ..SimulationDomain: Domain, new_tensor_field_physical
 
-export mean_cubed_radius, mean_s_w, mean_s_i, mean_s_w_from_cubed_radii,
-       liquid_water_content, ice_water_content, ice_fraction,
+export mean_cubed_radius, mean_s_w, mean_s_i, mean_water_supersaturation, mean_ice_supersaturation,
+       supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
        kinetic_energy, dissipation, kinetic_energy_and_dissipation,
        kinetic_energy_and_dissipation_below_scale, max_speed, vorticity_physical!,
        scalar_variance, scalar_dissipation, scalar_variance_and_dissipation, derivative_skewness,
@@ -72,114 +74,164 @@ mean_cubed_radius(phase::CondensedPhase) = mean_cubed_radius(phase.r)
 """
     mean_s_w(state, t, conditions, s_w_inv)
 
-The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` at time `t` [s],
-obtained from the radii in `state` without ever having been integrated:
+The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` of `state` at time
+`t` [s], obtained from its radii and concentrations without ever having been integrated: the
+[`mean_water_supersaturation`](@ref) of the state's mixing ratios ``q_\\text{w}``, ``q_\\text{i}``
+([`liquid_water_mixing_ratio`](@ref), [`ice_water_mixing_ratio`](@ref)),
 
 ```math
 \\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g u_\\text{vert} t
-  - A_{2,\\text{w}} \\tfrac{4}{3}\\pi \\tfrac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\langle r_\\text{w}^3 \\rangle
-  - A_{2,\\text{i}} \\tfrac{4}{3}\\pi \\tfrac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\langle r_\\text{i}^3 \\rangle .
+  - \\lambda_{2,\\text{w}} A_{2,\\text{w}} q_\\text{w} - \\lambda_{2,\\text{i}} A_{2,\\text{i}} q_\\text{i} .
 ```
 
-This is the supersaturation equation integrated in closed form. Both of its terms are exact
-functions of time and of the radii: the updraft forcing ``A_1 g u_\\text{vert}`` accumulates
-linearly in `t`, while condensation and deposition deplete the vapor in proportion to the condensed
-water and ice mass, that is to ``\\langle r^3 \\rangle`` ([`mean_cubed_radius`](@ref)). What remains,
-``s_{\\text{w},\\text{inv}}``, is therefore a constant of the motion — fixed once and for all by the
-initial supersaturation and the initial radii, and passed in here as `s_w_inv`. Only the radii need
-to be advanced in time; the mean supersaturation follows from them at any instant.
-
 The arguments are:
-- `state` — a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState), supplying the mean cubed radii.
-- `t` — the time [s], converted here to the element type of the conditions.
-- `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): thermodynamic coefficients, densities and number concentrations.
+- `state` — a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState), supplying the radii and the concentrations.
+- `t` — the time [s].
+- `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
 - `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}`` fixed by the run's initial state.
 """
 function mean_s_w end   # its methods on the state types are in `State`, which comes after this module (HT's order)
 
-"""
-    mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, conditions, s_w_inv)
+# The cached read of the mean supersaturation over ice; its methods and docstrings are the caches'.
+function mean_s_i end
 
-The same reconstruction as [`mean_s_w`](@ref), taking the mean cubed radii
-``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle`` directly — the form to use
-when those two averages have already been formed for another purpose. The time `t` is converted to
-the element type of `conditions` here, the one place where the clock (always `Float64`) meets a
-state quantity, so that a run started in `Float32` stays in `Float32` throughout.
+"""
+    mean_water_supersaturation(s_w_inv, q_w, q_i, t, conditions)
+
+The parcel-mean supersaturation over water at time `t` [s], reconstructed from the conserved
+combination `s_w_inv` and the mixing ratios `q_w`, `q_i` [kg/kg] of liquid water and ice:
+
+```math
+\\langle s_\\text{w} \\rangle = s_{\\text{w},\\text{inv}} + A_1 g u_\\text{vert} t
+  - \\lambda_{2,\\text{w}} A_{2,\\text{w}} q_\\text{w} - \\lambda_{2,\\text{i}} A_{2,\\text{i}} q_\\text{i} .
+```
+
+This is the supersaturation equation integrated in closed form: the updraft forcing
+``A_1 g u_\\text{vert}`` accumulates linearly in `t`, and condensation and deposition deplete the
+vapor in proportion to the water and ice condensed. What remains, ``s_{\\text{w},\\text{inv}}``,
+is a constant of the motion, fixed by the initial supersaturation and the initial condensate
+([`supersaturation_invariant`](@ref)). The coefficients are read off `conditions` (a
+[`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)) and computed with in the floating-point
+type of `s_w_inv`.
 
 The arguments are:
-- `r_w_cubed`, `r_i_cubed` — the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle`` [m³].
+- `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}``.
+- `q_w`, `q_i` — the mixing ratios of liquid water and of ice.
 - `t` — the time [s].
-- `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
-- `s_w_inv` — the conserved combination fixed by the run's initial state."""
-mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p, s_w_inv) = (s_w_inv + p.A_1 * p.g * p.u_vert * oftype(p.A_1, t)
-  - p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * r_w_cubed
-  - p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * r_i_cubed)
+- `conditions` — the run's conditions.
+"""
+function mean_water_supersaturation(s_w_inv, q_w, q_i, t, p)
+  T = typeof(s_w_inv)
+  return (s_w_inv + T(p.A_1) * T(p.g) * T(p.u_vert) * T(t)
+          - T(p.λ_2_w) * T(p.A_2_w) * q_w
+          - T(p.λ_2_i) * T(p.A_2_i) * q_i)
+end
 
 """
-    mean_s_i(s_w, conditions)
+    supersaturation_invariant(s_w, q_w, q_i, t, conditions)
+
+The conserved combination of the mean supersaturation over water `s_w` at time `t` [s] and the
+mixing ratios `q_w`, `q_i` [kg/kg] of liquid water and ice,
+
+```math
+s_{\\text{w},\\text{inv}} = s_\\text{w} - A_1 g u_\\text{vert} t
+  + \\lambda_{2,\\text{w}} A_{2,\\text{w}} q_\\text{w} + \\lambda_{2,\\text{i}} A_{2,\\text{i}} q_\\text{i},
+```
+
+the inverse of [`mean_water_supersaturation`](@ref): the constant of the motion a run fixes from its
+initial state, in the floating-point type of `s_w`.
+
+The arguments are:
+- `s_w` — the mean supersaturation over water.
+- `q_w`, `q_i` — the mixing ratios of liquid water and of ice.
+- `t` — the time [s].
+- `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
+"""
+function supersaturation_invariant(s_w, q_w, q_i, t, p)
+  T = typeof(s_w)
+  return (s_w - T(p.A_1) * T(p.g) * T(p.u_vert) * T(t)
+          + T(p.λ_2_w) * T(p.A_2_w) * q_w
+          + T(p.λ_2_i) * T(p.A_2_i) * q_i)
+end
+
+"""
+    mean_ice_supersaturation(s_w, A_4)
 
 The parcel-mean supersaturation over ice ``\\langle s_\\text{i} \\rangle = A_4 (\\langle s_\\text{w} \\rangle + 1) - 1``
 from the mean supersaturation over water `s_w`: with a single supersaturation variable the two are
-related by ``A_4``, the ratio of the saturation vapor pressures over water and over ice, held in
-`conditions`.
+related by ``A_4`` ([`A_4`](@ref GBGCloudPhysics.Thermodynamics.A_4)), the ratio of the saturation
+vapor pressures over water and over ice, here a bare number (`conditions.A_4`), taken in the
+floating-point type of `s_w`.
 """
-mean_s_i(s_w, p) = p.A_4 * (s_w + 1) - 1
+mean_ice_supersaturation(s_w, A_4) = oftype(s_w, A_4) * (s_w + 1) - 1
 
 """
-    liquid_water_content(r_w_cubed, conditions)
+    liquid_water_mixing_ratio(n_w, r_w, conditions)
 
-The liquid water content ``\\mathrm{LWC}`` [kg/m³] — the mass of liquid water the cloud carries per
-volume of air — of a droplet population whose mean cubed radius is `r_w_cubed`
-``\\langle r_\\text{w}^3 \\rangle`` [m³]:
+The liquid water mixing ratio ``q_\\text{w}`` [kg/kg] — the mass of liquid water the cloud carries
+per mass of air — of droplets at the number concentration `n_w` [m⁻³] with the radius or radii
+`r_w` [m]:
 
 ```math
-\\mathrm{LWC} = \\frac{4}{3} \\pi \\rho_\\text{w} \\langle n_\\text{w} \\rangle \\langle r_\\text{w}^3 \\rangle,
+q_\\text{w} = \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\langle r_\\text{w}^3 \\rangle,
 ```
 
-with the density of liquid water ``\\rho_\\text{w}`` [kg/m³] and the droplet number concentration
-``\\langle n_\\text{w} \\rangle`` [m⁻³] taken from `conditions`. The mean cubed radius is what
-[`mean_cubed_radius`](@ref) returns, and every run's record carries the resulting series as `LWC`.
-
-Divide by a thousand for the grams per cubic metre clouds are usually quoted in.
+with the densities of liquid water ``\\rho_\\text{w}`` and of the air ``\\rho_0`` read off
+`conditions` (a [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)). `r_w` is one radius for
+every droplet, or the radii of a sample, whose cubes are averaged ([`mean_cubed_radius`](@ref)).
+The result is in the floating-point type of the radii.
 """
-liquid_water_content(r_w_cubed, p) = p.ρ_w * p.n_w * r_w_cubed * 4/3 * π
+liquid_water_mixing_ratio(n_w, r_w, p) = _mixing_ratio(n_w, r_w, p.ρ_w, p.ρ_0)
 
 """
-    ice_water_content(r_i_cubed, conditions)
+    ice_water_mixing_ratio(n_i, r_i, conditions)
 
-The ice water content ``\\mathrm{IWC}`` [kg/m³] of an ice population whose mean cubed radius is
-`r_i_cubed` ``\\langle r_\\text{i}^3 \\rangle`` [m³] — [`liquid_water_content`](@ref) for the other
+The ice water mixing ratio ``q_\\text{i}`` [kg/kg] of ice particles at the number concentration
+`n_i` [m⁻³] with the radius or radii `r_i` [m] — [`liquid_water_mixing_ratio`](@ref) for the other
 phase,
 
 ```math
-\\mathrm{IWC} = \\frac{4}{3} \\pi \\rho_\\text{i} \\langle n_\\text{i} \\rangle \\langle r_\\text{i}^3 \\rangle,
+q_\\text{i} = \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\langle r_\\text{i}^3 \\rangle,
 ```
 
-with the density of ice ``\\rho_\\text{i}`` [kg/m³] and the concentration
-``\\langle n_\\text{i} \\rangle`` [m⁻³] from `conditions`. Ice particles are counted as spheres of
-that density, the same approximation their growth law makes.
+with the density of ice ``\\rho_\\text{i}``. Ice particles are counted as spheres of that density,
+the same approximation their growth law makes.
 """
-ice_water_content(r_i_cubed, p) = p.ρ_i * p.n_i * r_i_cubed * 4/3 * π
+ice_water_mixing_ratio(n_i, r_i, p) = _mixing_ratio(n_i, r_i, p.ρ_i, p.ρ_0)
+
+function _mixing_ratio(n, r, ρ, ρ_0)
+  r³ = mean_cubed_radius(r)
+  T = typeof(r³)
+  return T(4π / 3) * (T(ρ) / T(ρ_0)) * n * r³
+end
 
 """
-    ice_fraction(r_w_cubed, r_i_cubed, conditions)
+    water_content(q, ρ_0)
+
+The water content [kg/m³] — the mass of a condensed phase per volume of air — of the phase whose
+mixing ratio is `q` [kg/kg], in air of density `ρ_0` [kg/m³] (`conditions.ρ_0`): ``\\rho_0 q``. It
+is the liquid water content LWC of the liquid water mixing ratio
+([`liquid_water_mixing_ratio`](@ref)) and the ice water content IWC of the ice one. Divide by a
+thousand for the grams per cubic metre clouds are usually quoted in.
+"""
+water_content(q, ρ_0) = oftype(q, ρ_0) * q
+
+"""
+    ice_fraction(q_w, q_i)
 
 The share of the cloud's condensed water that is ice,
 
 ```math
-f_\\text{i} = \\frac{\\mathrm{IWC}}{\\mathrm{LWC} + \\mathrm{IWC}},
+f_\\text{i} = \\frac{q_\\text{i}}{q_\\text{w} + q_\\text{i}},
 ```
 
-from the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle``
-[m³] of the two populations and the densities and concentrations in `conditions`. It runs from
-zero in a cloud of droplets alone to one the instant the last droplet has evaporated, which is the
-glaciation a mixed-phase run ends at; a threshold on it — nine tenths, say — is the usual practical
-definition of a glaciated cloud.
-
-Air holding no condensed water at all has no such share, and the value is `NaN` there.
+from the mixing ratios `q_w`, `q_i` of liquid water and of ice. It runs from zero in a cloud of
+droplets alone to one the instant the last droplet has evaporated, which is the glaciation a
+mixed-phase run ends at; a threshold on it — nine tenths, say — is the usual practical definition
+of a glaciated cloud. Air holding no condensed water at all has no such share, and the value is
+`NaN` there.
 """
-ice_fraction(r_w_cubed, r_i_cubed, p) =
-  (ice = ice_water_content(r_i_cubed, p); ice / (liquid_water_content(r_w_cubed, p) + ice))
+ice_fraction(q_w, q_i) = q_i / (q_w + q_i)
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 # Observables — the functions of the flow state that are measured: kinetic energy, dissipation, the

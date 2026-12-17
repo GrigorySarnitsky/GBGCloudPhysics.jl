@@ -54,13 +54,11 @@ end
 
 # A DNS state carrying empty tracers alone, sharing the given fields, with its generator: the
 # hand-assembled run the particle schemes' oracles drive. The cloud's numbers are never read.
-const tracer_cloud = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                                 air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 1.0, r = 1e-6),
-                                 ice = CondensedPhase(n = 1.0, r = 1e-6))
+const tracer_conditions = Conditions(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1, 0.0)
 function tracers_only(domain, conditions, positions::Matrix; interpolation_scheme = CatmullRom,
                       û = new_vector_field_spectral(domain), φ̂ = new_scalar_field_spectral(domain))
-  state = DNSState(û, φ̂, nothing, nothing, nothing, nothing, PhaseParticles(PointSet(positions), nothing))
-  generator = DNSGenerator(domain, ResolvedGenerator(domain, conditions; scalar = true), Conditions(tracer_cloud), 0.0,
+  state = DNSState(û, φ̂, nothing, nothing, nothing, nothing, PhaseParticles(PointSet(positions), nothing, nothing))
+  generator = DNSGenerator(domain, ResolvedGenerator(domain, conditions; scalar = true), tracer_conditions, 0.0,
                            nothing, nothing; interpolation_scheme)
   return state, generator
 end
@@ -258,7 +256,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
       @test all(isfinite, X) && all(0 .<= X .< L)
     end
 
-    tr = PhaseParticles(PointSet(rand(MersenneTwister(2), 40, 3) .* L), nothing)
+    tr = PhaseParticles(PointSet(rand(MersenneTwister(2), 40, 3) .* L), nothing, nothing)
     samples = new_scalar_point_values(tr)
     interpolate_at_particles!(samples, ScalarFieldPhysical(Array, (x, y, z) -> 2.5, domain.grid), tr, CatmullRom)
     @test all(≈(2.5), point_values(samples))
@@ -266,7 +264,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     # In a cuboid the seeding fills the whole box, each coordinate up to its own side.
     tall_box = PeriodicBox(1.0, 1.0, 2.0)
     tall = Domain(tall_box; grid_points_per_axis = (8, 8, 16))
-    tall_cloud = CloudSystem(reference_thermodynamic_state = tracer_cloud.reference_thermodynamic_state,
+    tall_cloud = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                              air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 1.0, r = 1e-6),
                              ice = CondensedPhase(n = 1.0, r = 1e-6), box = tall_box)
     seeded = GBGCloudPhysics.State.dns_particles(tall_cloud, tall; N_tracers = 2000, rng = MersenneTwister(3))

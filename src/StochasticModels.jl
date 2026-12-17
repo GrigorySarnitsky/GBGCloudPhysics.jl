@@ -19,7 +19,7 @@ snapshot at the requested cadence.
 """
 module StochasticModels
 
-using ..Systems: CloudSystem, SupersaturationFluctuations, simulate   # referenced by the docstrings
+using ..Systems: CloudSystem, SupersaturationFluctuations   # referenced by the docstrings
 using ..Generator: ConditionalRatesKDE, ConditionalRatesLinear
 
 export StationaryLangevin, NonstationaryLangevin

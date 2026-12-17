@@ -2,8 +2,8 @@
     Generator
 
 The right-hand side of a model's equations, evaluated at a state and a time. A generator holds
-everything a simulation needs that does not change with the state — the thermodynamic
-coefficients, the number concentrations, the growth laws and their scaling factors, the
+everything a simulation needs that does not change with the state — the reference state, the
+thermodynamic coefficients evaluated there, the growth laws and their multipliers, the updraft, the
 turbulence of the air a Langevin model evolves the fluctuations with, and the conserved
 supersaturation invariant fixed by the initial state — and computes from them the growth of every
 particle, the mean supersaturations, the turbulent closure and the sink on the fluctuations. A
@@ -44,13 +44,14 @@ using Statistics: mean, var
 using GBGStreamingStatistics: Histogram1D, Histogram2D, observe!, observe_pairs!, density, conditional_mean, bandwidth
 using GBGPeriodicFields
 
-using ..Thermodynamics: thermodynamic_parameters
+import ..Thermodynamics
 using ..Processes: DiffusionalGrowth, growth_rate
 using ..Systems: CloudSystem, process_onto, CondensedPhase, SupersaturationFluctuations, supersaturation_fluctuations, in_precision
 using ..SimulationDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState, PhaseParticles, DNSState
-using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii, vorticity_physical!
+using ..Observables: mean_s_w, mean_cubed_radius, vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
+                     mean_water_supersaturation, mean_ice_supersaturation, supersaturation_invariant
 import ..Cache: growth_rates, growth_jacobian
 using ..Cache: StochasticModelCache, ParcelCache, take_growth!, take_drift!, deposit_growth!, deposit_closure!, deposit_drift!,
                deposit_numbers!, deposit_jacobian!
@@ -73,102 +74,110 @@ export Conditions, ParcelGenerator, LangevinGenerator,
 #####################################################
 
 """
-    Conditions(system; precision = Float64)
+    Conditions(p_0, T_0, s_w_0, droplet_growth, ice_growth,
+               λ_3_w, λ_3_i, λ_2_w, λ_2_i, u_vert)
 
-The coefficients and material properties a simulation computes with, evaluated once from `system`
-(a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) at its reference state: the
-thermodynamic coefficients, in the floating-point type `precision` the run is carried out in
-(`Float64`, or `Float32`), the number
-concentrations of the condensed phases, and the growth laws of the condensation and deposition
-processes with their dimensionless scaling factors. Nothing stored here depends on the state, and
-nothing on the model: the turbulence of the air, which only a Langevin model consumes, is that
-model's generator's own.
+The coefficients and material properties a simulation computes with: the reference state, the
+growth laws of the droplets and of the ice, four dimensionless multipliers, the updraft, and the
+thermodynamic coefficients evaluated once at the reference state. Every number is stored in
+`Float64`; a computation in another floating-point type converts a coefficient where it meets the
+state. Nothing stored here depends on the state, and nothing on the model; the concentrations are
+the state's.
+
+The arguments are:
+- `p_0`, `T_0`, `s_w_0` — the reference pressure [Pa], temperature [K] and supersaturation over
+  water at which the coefficients are evaluated.
+- `droplet_growth`, `ice_growth` — the growth laws of the droplets and of the ice particles, each a
+  [`DiffusionalGrowth`](@ref GBGCloudPhysics.Processes.DiffusionalGrowth).
+- `λ_3_w`, `λ_3_i` — dimensionless multipliers of ``A_{3,\\text{w}}`` and ``A_{3,\\text{i}}`` in the
+  growth of the droplets and of the ice; 1 is the physical value.
+- `λ_2_w`, `λ_2_i` — dimensionless multipliers of ``A_{2,\\text{w}}`` and ``A_{2,\\text{i}}`` in the
+  supersaturation sink of the droplets and of the ice; 1 is the physical value.
+- `u_vert` — the updraft [m/s].
 
 Two of the thermodynamic coefficients carry the phase change and are worth naming: ``A_3`` [m²/s]
 sets how fast a particle grows by vapor diffusion, and ``A_2`` the rate at which the growing
-particles deplete the supersaturation. Each process's `sink_scale`, which multiplies its
-supersaturation sink, is already folded into the ``A_2`` stored here; its `rate_scale` is kept
-separately, in `rate_scale_w` and `rate_scale_i`.
+particles deplete the supersaturation. The stored ``A_2`` and ``A_3`` are the thermodynamic ones;
+the multipliers are applied where the coefficients are used, never folded into them.
 
-The constructor rejects a non-finite updraft and a negative or non-finite concentration or scaling
-factor, naming the field and the value in the error.
+The constructor rejects a non-finite reference state or updraft and a negative or non-finite
+multiplier, naming the argument and the value in the error.
 
 # Fields
-- `p_0`, `T_0`, `s_w_0`, `q_v_0`, `ρ_0`, `ρ_w`, `ρ_i`, `A_1`, `A_2_w`, `A_2_i`, `A_3_w`, `A_3_i`,
-  `A_4`, `ν`, `ϰ`, `R_a`, `R_v`, `g` — the reference state and the thermodynamic coefficients
-  evaluated there, the ones computed by
-  [`thermodynamic_parameters`](@ref GBGCloudPhysics.Thermodynamics.thermodynamic_parameters).
-  Among them ``A_{3,\\text{w}}``, ``A_{3,\\text{i}}`` [m²/s] are the diffusional growth
-  coefficients of a droplet and of an ice particle
-  ([`A_3_w`](@ref GBGCloudPhysics.Thermodynamics.A_3_w),
-  [`A_3_i`](@ref GBGCloudPhysics.Thermodynamics.A_3_i)) and ``A_{2,\\text{w}}``,
-  ``A_{2,\\text{i}}`` the coefficients with which each phase depletes the supersaturation
-  ([`A_2_w`](@ref GBGCloudPhysics.Thermodynamics.A_2_w),
-  [`A_2_i`](@ref GBGCloudPhysics.Thermodynamics.A_2_i)), scaled by the `sink_scale` of the process.
-- `u_vert`, `n_w`, `n_i` — the updraft [m/s] and the number concentrations [m⁻³].
-- `droplet_growth`, `ice_growth` — the growth laws of the condensation and deposition processes.
-- `rate_scale_w`, `rate_scale_i` — the dimensionless factors multiplying ``A_{3,\\text{w}}`` and
-  ``A_{3,\\text{i}}``, and with them the growth rate of the droplets and of the ice.
+- `p_0`, `T_0`, `s_w_0`, `droplet_growth`, `ice_growth`, `λ_3_w`, `λ_3_i`, `λ_2_w`, `λ_2_i`,
+  `u_vert` — as above.
+- `A_1`, `A_2_w`, `A_2_i`, `A_3_w`, `A_3_i`, `A_4` — the coefficients of the supersaturation
+  equation at the reference state ([`A_1`](@ref GBGCloudPhysics.Thermodynamics.A_1),
+  [`A_2_w`](@ref GBGCloudPhysics.Thermodynamics.A_2_w), [`A_2_i`](@ref GBGCloudPhysics.Thermodynamics.A_2_i),
+  [`A_3_w`](@ref GBGCloudPhysics.Thermodynamics.A_3_w), [`A_3_i`](@ref GBGCloudPhysics.Thermodynamics.A_3_i),
+  [`A_4`](@ref GBGCloudPhysics.Thermodynamics.A_4)).
+- `ρ_0`, `ν`, `ϰ` — the density [kg/m³], kinematic viscosity [m²/s] and vapor diffusivity [m²/s] of
+  the air at the reference state.
+- `ρ_w`, `ρ_i`, `g` — the densities of liquid water and of ice [kg/m³] and the gravitational
+  acceleration [m/s²].
 """
-struct Conditions{T, LW, LI}
-  p_0   :: T
-  T_0   :: T
-  s_w_0 :: T
-  q_v_0 :: T
-  ρ_0   :: T
-  ρ_w   :: T
-  ρ_i   :: T
-  A_1   :: T
-  A_2_w :: T
-  A_2_i :: T
-  A_3_w :: T
-  A_3_i :: T
-  A_4   :: T
-  ν     :: T
-  ϰ     :: T
-  R_a   :: T
-  R_v   :: T
-  g     :: T
-  u_vert :: T
-  n_w    :: T
-  n_i    :: T
-  droplet_growth :: LW
-  ice_growth     :: LI
-  rate_scale_w :: T
-  rate_scale_i :: T
-  function Conditions(p_0::T, T_0::T, s_w_0::T, q_v_0::T, ρ_0::T, ρ_w::T, ρ_i::T, A_1::T, A_2_w::T, A_2_i::T, A_3_w::T, A_3_i::T, A_4::T,
-                      ν::T, ϰ::T, R_a::T, R_v::T, g::T, u_vert::T, n_w::T, n_i::T, droplet_growth::LW, ice_growth::LI,
-                      rate_scale_w::T, rate_scale_i::T) where {T, LW, LI}
+struct Conditions{DG, IG}
+  p_0            :: Float64
+  T_0            :: Float64
+  s_w_0          :: Float64
+  droplet_growth :: DG
+  ice_growth     :: IG
+  λ_3_w          :: Float64
+  λ_3_i          :: Float64
+  λ_2_w          :: Float64
+  λ_2_i          :: Float64
+  u_vert         :: Float64
+  A_1            :: Float64
+  A_2_w          :: Float64
+  A_2_i          :: Float64
+  A_3_w          :: Float64
+  A_3_i          :: Float64
+  A_4            :: Float64
+  ρ_0            :: Float64
+  ν              :: Float64
+  ϰ              :: Float64
+  ρ_w            :: Float64
+  ρ_i            :: Float64
+  g              :: Float64
+  function Conditions(p_0::Real, T_0::Real, s_w_0::Real, droplet_growth::DG, ice_growth::IG,
+                      λ_3_w::Real, λ_3_i::Real, λ_2_w::Real, λ_2_i::Real, u_vert::Real) where {DG, IG}
+    isfinite(p_0) && p_0 > 0 || throw(ArgumentError("`p_0` must be a positive, finite pressure [Pa], got $p_0"))
+    isfinite(T_0) && T_0 > 0 || throw(ArgumentError("`T_0` must be a positive, finite temperature [K], got $T_0"))
+    isfinite(s_w_0) || throw(ArgumentError("`s_w_0` must be finite, got $s_w_0"))
     isfinite(u_vert) || throw(ArgumentError("`u_vert` must be finite, got $u_vert"))
-    isfinite(n_w) && n_w ≥ 0 || throw(ArgumentError("`n_w` must be a non-negative, finite concentration, got $n_w"))
-    isfinite(n_i) && n_i ≥ 0 || throw(ArgumentError("`n_i` must be a non-negative, finite concentration, got $n_i"))
-    isfinite(rate_scale_w) && rate_scale_w ≥ 0 || throw(ArgumentError("`rate_scale_w` must be a non-negative, finite scaling factor, got $rate_scale_w"))
-    isfinite(rate_scale_i) && rate_scale_i ≥ 0 || throw(ArgumentError("`rate_scale_i` must be a non-negative, finite scaling factor, got $rate_scale_i"))
-    new{T, LW, LI}(p_0, T_0, s_w_0, q_v_0, ρ_0, ρ_w, ρ_i, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4, ν, ϰ, R_a, R_v, g,
-                   u_vert, n_w, n_i, droplet_growth, ice_growth, rate_scale_w, rate_scale_i)
+    for (name, λ) in (("λ_3_w", λ_3_w), ("λ_3_i", λ_3_i), ("λ_2_w", λ_2_w), ("λ_2_i", λ_2_i))
+      isfinite(λ) && λ ≥ 0 || throw(ArgumentError("`$name` must be a non-negative, finite multiplier, got $λ"))
+    end
+    p, T, s = Float64(p_0), Float64(T_0), Float64(s_w_0)
+    # The coefficients from the relations themselves, at the reference state, in Float64: the
+    # numbers `thermodynamic_parameters` gives at the same arguments, bit for bit.
+    return new{DG, IG}(p, T, s, droplet_growth, ice_growth,
+                       Float64(λ_3_w), Float64(λ_3_i), Float64(λ_2_w), Float64(λ_2_i), Float64(u_vert),
+                       Float64(Thermodynamics.A_1(T, s)), Float64(Thermodynamics.A_2_w(p, T, s)),
+                       Float64(Thermodynamics.A_2_i(p, T, s)), Float64(Thermodynamics.A_3_w(p, T)),
+                       Float64(Thermodynamics.A_3_i(p, T)), Float64(Thermodynamics.A_4(T)),
+                       Float64(Thermodynamics.ρ_a(p, T)), Float64(Thermodynamics.ν(p, T)), Float64(Thermodynamics.ϰ(p, T)),
+                       Float64(Thermodynamics.ρ_w), Float64(Thermodynamics.ρ_i), Float64(Thermodynamics.g))
   end
 end
 
-function Conditions(system::CloudSystem; precision::Type{T} = Float64) where {T <: AbstractFloat}
+# The scenario's numbers lowered to the conditions, through the positional constructor: the
+# reference state, the laws and multipliers the two processes carry, and the air's updraft.
+function _conditions(system::CloudSystem)
   ref = system.reference_thermodynamic_state
-  p = thermodynamic_parameters(T(ref.p_0), T(ref.T_0), T(ref.s_w_0))   # every coefficient in the run's precision
-  air  = system.phases.air
-  cond = process_onto(system, :droplets)   # the condensation edge (vapor → droplets)
-  dep  = process_onto(system, :ice)        # the deposition edge   (vapor → ice)
-  return Conditions(p.p_0, p.T_0, p.s_w_0, p.q_v_0, p.ρ_0, p.ρ_w, p.ρ_i, p.A_1,
-                    T(cond.sink_scale * p.A_2_w), T(dep.sink_scale * p.A_2_i),   # the supersaturation-sink Damköhler knobs, folded in
-                    p.A_3_w, p.A_3_i, p.A_4, p.ν, p.ϰ, p.R_a, p.R_v, p.g,
-                    T(air.u_vert), T(system.phases.droplets.n), T(system.phases.ice.n), cond.law, dep.law,
-                    T(cond.rate_scale), T(dep.rate_scale))
+  cond = process_onto(system, :droplets)   # the condensation (vapor → droplets)
+  dep  = process_onto(system, :ice)        # the deposition   (vapor → ice)
+  return Conditions(ref.p_0, ref.T_0, ref.s_w_0, cond.law, dep.law,
+                    cond.rate_scale, dep.rate_scale, cond.sink_scale, dep.sink_scale, system.phases.air.u_vert)
 end
 
-# The conserved supersaturation invariant s_w_inv = s_w(0) + Σ_phase A_2 (4/3)π (ρ/ρ_0) n ⟨r³⟩(0):
-# the fixed combination of the mean supersaturation and the condensed water and ice that the
-# supersaturation equation conserves (docs/ARCHITECTURE.md §9). ⟨r³⟩ is the spec radius cubed for
-# the parcel and the ensemble mean for a sampled population.
-supersaturation_invariant(p, s_w_0, r_w_cubed, r_i_cubed) = s_w_0 +
-  p.A_2_w * 4/3 * π * p.ρ_w / p.ρ_0 * p.n_w * r_w_cubed +
-  p.A_2_i * 4/3 * π * p.ρ_i / p.ρ_0 * p.n_i * r_i_cubed
+# The conditions' numbers in the element type `T` of the state they meet, the multipliers among
+# them: what a verb computes with. The laws are passed through as they are.
+_typed(p::Conditions, ::Type{T}) where {T} =
+  (A_1 = T(p.A_1), A_2_w = T(p.A_2_w), A_2_i = T(p.A_2_i), A_3_w = T(p.A_3_w), A_3_i = T(p.A_3_i),
+   A_4 = T(p.A_4), ρ_0 = T(p.ρ_0), ρ_w = T(p.ρ_w), ρ_i = T(p.ρ_i), g = T(p.g), u_vert = T(p.u_vert),
+   λ_3_w = T(p.λ_3_w), λ_3_i = T(p.λ_3_i), λ_2_w = T(p.λ_2_w), λ_2_i = T(p.λ_2_i),
+   droplet_growth = p.droplet_growth, ice_growth = p.ice_growth)
 
 
 #####################################################
@@ -183,7 +192,8 @@ The right-hand side of the parcel model for `system` (a
 assumptions of a parcel. Besides the coefficients and material properties of the system, it holds
 the one number the initial state fixes: the conserved combination of the mean supersaturation and
 the condensed water and ice. The turbulence the air may state is not read: in a parcel every
-particle sees the same air. Every number is in the floating-point type `precision`.
+particle sees the same air. The conserved combination is in the floating-point type `precision`,
+the conditions in `Float64`.
 
 # Fields
 - `conditions`: the [`Conditions`](@ref) evaluated from the system.
@@ -199,10 +209,11 @@ struct ParcelGenerator{C, T}
 end
 
 function ParcelGenerator(system::CloudSystem; precision::Type{T} = Float64) where {T <: AbstractFloat}
-  p = Conditions(system; precision)
-  r_w = parcel_radius(system.phases.droplets, T)
-  r_i = parcel_radius(system.phases.ice, T)
-  return ParcelGenerator(p, supersaturation_invariant(p, T(system.phases.air.s_w), r_w^3, r_i^3))
+  p = _conditions(system)
+  droplets, ice = system.phases.droplets, system.phases.ice
+  q_w = liquid_water_mixing_ratio(T(droplets.n), parcel_radius(droplets, T), p)
+  q_i = ice_water_mixing_ratio(T(ice.n), parcel_radius(ice, T), p)
+  return ParcelGenerator(p, supersaturation_invariant(T(system.phases.air.s_w), q_w, q_i, 0.0, p))
 end
 
 # The one radius the parcel model gives a population: the radius itself when every particle has it
@@ -212,20 +223,20 @@ parcel_radius(phase::CondensedPhase, ::Type{T}) where {T} =
   phase.r isa Real ? T(phase.r) : T(cbrt(mean_cubed_radius(phase)))
 
 # The one growth kernel of every rung, in the variable diffusional growth is linear in: the
-# constitutive law *is* ∂ₜ r² = rate_scale · growth_rate(law, A_3, s, r), where the total
+# constitutive law *is* ∂ₜ r² = λ_3 · growth_rate(law, A_3, s, r), where the total
 # supersaturation `s` already includes the local fluctuation. For the bare law this is 2 A_3 s —
 # independent of r, so r² is exactly linear in t at frozen s and the growth carries no stiffness at
 # all; the 1/r² blow-up of the retired log-radius formulation was an artefact of that coordinate
 # (decision 22), and so was the cutoff radius that guarded it (decision 23). A particle that has
 # evaporated completely sits at r = 0 and does not grow again: the one condition here is a modelling
 # statement (nothing is left to grow on), not a length.
-dr²dt(law, rate_scale, A_3, s, r) = r > 0 ? rate_scale * growth_rate(law, A_3, s, r) : zero(r)
+dr²dt(law, λ_3, A_3, s, r) = r > 0 ? λ_3 * growth_rate(law, A_3, s, r) : zero(r)
 
 # The parcel-mean supersaturations over water and ice at a state and time — the reconstruction of
 # `Observables`, made once per verb so every verb takes (state, t) and none takes the means.
 function _parcel_means(generator::ParcelGenerator, state::ParcelState, t)
   s_w = mean_s_w(state, t, generator.conditions, generator.s_w_inv)
-  return s_w, mean_s_i(s_w, generator.conditions)
+  return s_w, mean_ice_supersaturation(s_w, generator.conditions.A_4)
 end
 
 """
@@ -250,11 +261,11 @@ one the schemes advance and the one the parcel solution interpolates in. The rad
 ``\\mathrm{d}r/\\mathrm{d}t = (\\mathrm{d}r^2/\\mathrm{d}t)/(2r)`` is never formed, being singular
 where a particle vanishes.
 """
-function growth_rates(generator::ParcelGenerator, state::ParcelState, t)
-  p = generator.conditions
+function growth_rates(generator::ParcelGenerator, state::ParcelState{T}, t) where {T}
+  p = _typed(generator.conditions, T)
   s_w, s_i = _parcel_means(generator, state, t)
-  return (droplets = dr²dt(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w),
-          ice      = dr²dt(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i))
+  return (droplets = dr²dt(p.droplet_growth, p.λ_3_w, p.A_3_w, s_w, state.r_w),
+          ice      = dr²dt(p.ice_growth,     p.λ_3_i, p.A_3_i, s_i, state.r_i))
 end
 
 # The growth law is linear in the supersaturation — g = 2 A_3 a_3(r) (s − s_K(r)) — so its
@@ -270,7 +281,7 @@ function ∂r_growth_rate(law::DiffusionalGrowth, A_3, s, r)
   return (growth_rate(law, A_3, s, r + h) - growth_rate(law, A_3, s, r - h)) / (2h)
 end
 
-# One phase's growth f = dr²dt = k g(s, r) (k the edge's rate_scale) differentiated at a state with
+# One phase's growth f = dr²dt = k g(s, r) (k the multiplier λ_3) differentiated at a state with
 # the phase present: ∂f/∂s and ∂f/∂r² at fixed s, the latter through ∂r/∂r² = 1/(2r). At r = 0 the
 # phase is gone, f ≡ 0 and so are both. For the bare law ∂f/∂r² vanishes identically — the growth
 # contributes nothing to the Jacobian, which is then the phase relaxation alone.
@@ -302,12 +313,12 @@ free of a kink, so that complete evaporation can be located as a simple sign cha
 phase already gone at the start (``r = 0`` in `start`) stays at zero. [`growth_rates`](@ref)
 applies the same law to a state, where a vanished phase is instead held at zero.
 """
-function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState, start::ParcelState, t)
-  p = generator.conditions
+function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState{T}, start::ParcelState, t) where {T}
+  p = _typed(generator.conditions, T)
   s_w, s_i = _parcel_means(generator, stage, t)
   continued(law, k, A_3, s, r, alive) = alive ? k * growth_rate(law, A_3, s, r) : zero(r)
-  return (droplets = continued(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, stage.r_w, start.r_w > 0),
-          ice      = continued(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, stage.r_i, start.r_i > 0))
+  return (droplets = continued(p.droplet_growth, p.λ_3_w, p.A_3_w, s_w, stage.r_w, start.r_w > 0),
+          ice      = continued(p.ice_growth,     p.λ_3_i, p.A_3_i, s_i, stage.r_i, start.r_i > 0))
 end
 
 """
@@ -350,13 +361,13 @@ of order ``10^{-2}\\,\\text{s}^{-1}`` and *decreasing* as a droplet shrinks — 
 stiffness of its own; the linearly-implicit treatment is kept for the genuine stiffness the Kelvin
 term brings near activation.
 """
-function growth_jacobian(generator::ParcelGenerator, state::ParcelState, t)
-  p = generator.conditions
+function growth_jacobian(generator::ParcelGenerator, state::ParcelState{T}, t) where {T}
+  p = _typed(generator.conditions, T)
   s_w, s_i = _parcel_means(generator, state, t)
-  ∂s_w, ∂r²_w = _growth_partials(p.droplet_growth, p.rate_scale_w, p.A_3_w, s_w, state.r_w)
-  ∂s_i, ∂r²_i = _growth_partials(p.ice_growth,     p.rate_scale_i, p.A_3_i, s_i, state.r_i)
-  σ_w = -2 * p.A_2_w * p.ρ_w / p.ρ_0 * p.n_w * state.r_w * π      # ∂⟨s_w⟩/∂r_w²  (π last: `2π` alone would be Float64)
-  σ_i = -2 * p.A_2_i * p.ρ_i / p.ρ_0 * p.n_i * state.r_i * π      # ∂⟨s_w⟩/∂r_i²
+  ∂s_w, ∂r²_w = _growth_partials(p.droplet_growth, p.λ_3_w, p.A_3_w, s_w, state.r_w)
+  ∂s_i, ∂r²_i = _growth_partials(p.ice_growth,     p.λ_3_i, p.A_3_i, s_i, state.r_i)
+  σ_w = -2 * (p.λ_2_w * p.A_2_w) * p.ρ_w / p.ρ_0 * state.n_w * state.r_w * π      # ∂⟨s_w⟩/∂r_w²  (π last: `2π` alone would be Float64)
+  σ_i = -2 * (p.λ_2_i * p.A_2_i) * p.ρ_i / p.ρ_0 * state.n_i * state.r_i * π      # ∂⟨s_w⟩/∂r_i²
   forcing = p.A_1 * p.g * p.u_vert                                 # ∂⟨s_w⟩/∂t
   return (ww = ∂s_w * σ_w + ∂r²_w,         wi = ∂s_w * σ_i,
           iw = ∂s_i * p.A_4 * σ_w,         ii = ∂s_i * p.A_4 * σ_i + ∂r²_i,
@@ -443,14 +454,14 @@ droplet and ice radii are the vectors `r_w`, `r_i` [m], under the fluctuation `c
 ([`StationaryFluctuations`](@ref), [`ConditionalRatesKDE`](@ref) or
 [`ConditionalRatesLinear`](@ref)). The turbulence it evolves the fluctuations with is the
 system's air's ([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations));
-an air that states none is refused. The floating-point type of the radii is the run's precision,
-and every number here is in it.
+an air that states none is refused. The floating-point type of the radii is the run's precision;
+the turbulence and the conserved combination are in it, the conditions in `Float64`.
 
 The arguments are:
 - `system` — the scenario, whose air states its turbulence.
 - `closure` — the closure for the supersaturation fluctuations.
 - `r_w`, `r_i` — the initial radii [m] of the droplets and of the ice particles, in the run's
-  precision; their mean cubes fix the field `s_w_inv` below.
+  precision; with the concentrations the system's phases state, they fix the field `s_w_inv` below.
 
 # Fields
 - `conditions`: the [`Conditions`](@ref) evaluated from the system.
@@ -477,9 +488,11 @@ end
 
 function LangevinGenerator(system::CloudSystem, closure, r_w, r_i)
   T = promote_type(eltype(r_w), eltype(r_i))
-  p = Conditions(system; precision = T)
+  p = _conditions(system)
   turbulence = in_precision(supersaturation_fluctuations(system), T)
-  s_w_inv = supersaturation_invariant(p, T(system.phases.air.s_w), T(mean(r_w .^ 3)), T(mean(r_i .^ 3)))
+  q_w = liquid_water_mixing_ratio(T(system.phases.droplets.n), r_w, p)
+  q_i = ice_water_mixing_ratio(T(system.phases.ice.n), r_i, p)
+  s_w_inv = supersaturation_invariant(T(system.phases.air.s_w), q_w, q_i, 0.0, p)
   return LangevinGenerator(p, turbulence, closure, s_w_inv)
 end
 
@@ -506,9 +519,9 @@ right-hand side alone, and it takes the mean supersaturations as given; [`rhs!`]
 whole right-hand side and reconstructs the means itself.
 """
 function growth_rhs!(d::StochasticModelState, generator::LangevinGenerator, x::StochasticModelState, s_w, s_i)
-  p = generator.conditions
-  d.droplets.r .= dr²dt.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r)
-  d.ice.r      .= dr²dt.(Ref(p.ice_growth),     p.rate_scale_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r)
+  p = _typed(generator.conditions, eltype(x.droplets.r))
+  d.droplets.r .= dr²dt.(Ref(p.droplet_growth), p.λ_3_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r)
+  d.ice.r      .= dr²dt.(Ref(p.ice_growth),     p.λ_3_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r)
   return d
 end
 
@@ -575,8 +588,10 @@ the ice, and the closure estimate (`nothing` for the stationary model). `dstate`
 function rhs!(d::StochasticModelState, generator::LangevinGenerator, x::StochasticModelState, t)
   p = generator.conditions
   r_w_cubed, r_i_cubed = mean_cubed_radius(x.droplets.r), mean_cubed_radius(x.ice.r)
-  s_w = mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, p, generator.s_w_inv)
-  s_i = mean_s_i(s_w, p)
+  q_w = liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
+  q_i = ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
+  s_w = mean_water_supersaturation(generator.s_w_inv, q_w, q_i, t, p)
+  s_i = mean_ice_supersaturation(s_w, p.A_4)
   growth_rhs!(d, generator, x, s_w, s_i)
   closure = estimate_closure(generator, x, s_w, s_i)
   d.tracers === nothing || fluctuation_sink!(d, generator, x, closure)
@@ -668,8 +683,8 @@ function deposit!(cache::StochasticModelCache, state::StochasticModelState, gene
   nonstationary = state.tracers !== nothing
   g = take_growth!(cache)
   d = nonstationary ? take_drift!(cache) : nothing
-  registers = StochasticModelState(PhaseSamples(g.droplets, nonstationary ? d.droplets : nothing),
-                            PhaseSamples(g.ice,      nonstationary ? d.ice      : nothing),
+  registers = StochasticModelState(PhaseSamples(g.droplets, nonstationary ? d.droplets : nothing, nothing),
+                            PhaseSamples(g.ice,      nonstationary ? d.ice      : nothing, nothing),
                             nonstationary ? TracerSamples(d.tracers) : nothing)
   r = rhs!(registers, generator, state, t)
   deposit_numbers!(cache, r.mean_s_w, r.mean_s_i, r.mean_r_w_cubed, r.mean_r_i_cubed,
@@ -704,19 +719,21 @@ function empty_closure end
 empty_closure(::LangevinGenerator{<:Any, StationaryFluctuations}, ::StochasticModelState) = nothing
 
 function empty_closure(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::StochasticModelState)
-  p, c = generator.conditions, generator.closure
-  T = promote_type(eltype(x.tracers.fluct_s_w), typeof(p.A_2_w))
+  c = generator.closure
+  T = eltype(x.tracers.fluct_s_w)
+  p = _typed(generator.conditions, T)
   lo, hi = -one(T), one(T)
   fluctuations() = Histogram1D(lo, hi, c.bins)
   joint() = Histogram2D(lo, hi, c.bins, zero(T), one(T), 8)
   grid = range(lo, hi, length = c.query_points)
   return KDEConditionalRates(fluctuations(), fluctuations(), fluctuations(), joint(), joint(), one(T), one(T), one(T),
-                             grid, zeros(T, c.query_points), zeros(T, c.query_points), T(p.A_2_w), T(p.A_2_i))
+                             grid, zeros(T, c.query_points), zeros(T, c.query_points), p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)
 end
 
 function empty_closure(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::StochasticModelState)
-  p = generator.conditions
-  return LinearConditionalRates(promote(zero(eltype(x.droplets.r)), zero(eltype(x.tracers.fluct_s_w)), p.A_2_w, p.A_2_i)...)
+  p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
+  return LinearConditionalRates(promote(zero(eltype(x.droplets.r)), zero(eltype(x.tracers.fluct_s_w)),
+                                        p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)...)
 end
 
 
@@ -803,16 +820,17 @@ function estimate_closure end
 estimate_closure(::LangevinGenerator{<:Any, StationaryFluctuations}, x::StochasticModelState, s_w, s_i) = nothing
 
 function estimate_closure(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::StochasticModelState, s_w, s_i)
-  p = generator.conditions
+  p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
   return conditional_condensation_rates(generator.closure, x.droplets.r, x.ice.r, x.droplets.fluct_s_w,
-                                        x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p)
+                                        x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p, x.droplets.n, x.ice.n)
 end
 
 function estimate_closure(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::StochasticModelState, s_w, s_i)
-  p = generator.conditions
+  p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
   slope_w, slope_i = linear_conditional_condensation_rate_factors(x.droplets.r, x.ice.r, x.droplets.fluct_s_w,
-                                                                  x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p)
-  return LinearConditionalRates(promote(slope_w, slope_i, p.A_2_w, p.A_2_i)...)
+                                                                  x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p,
+                                                                  x.droplets.n, x.ice.n)
+  return LinearConditionalRates(promote(slope_w, slope_i, p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)...)
 end
 
 """
@@ -892,11 +910,12 @@ end
 # Conditional condensation/deposition rates ⟨C' | s_w'⟩ estimated from the ensemble by kernel
 # smoothing of GBGStreamingStatistics summaries (the full nSLM closure), tabulated on a query grid.
 # For phase φ, ⟨C_φ' | s⟩ = 4π (ρ_φ/ρ_0) A_3,φ n_φ · [ f_φ(s) ⟨r_φ | s⟩ / f(s) · (⟨s_φ⟩ + s_φ) − ⟨r_φ s_φ⟩ ],
+# with the conditions `p` in the ensemble's element type and the concentrations n_w, n_i the state's;
 # with f the tracers' fluctuation density, f_φ the phase's, ⟨r_φ | s⟩ the conditional mean radius
 # of the phase given its fluctuation, and s_φ the fluctuation over the phase's own surface (A_4 s
 # for ice). Where the tracers' density is below 1e-2 — the tails — the rate is zero.
 function conditional_condensation_rates(closure::ConditionalRatesKDE, r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,
-                                        mean_s_w, mean_s_i, p)
+                                        mean_s_w, mean_s_i, p, n_w, n_i)
   T = promote_type(eltype(fluct_s_w), typeof(mean_s_w))
   nbins, nquery = closure.bins, closure.query_points
   lo, hi = _fluctuation_box(fluct_s_w, fluct_s_w_w, fluct_s_w_i)
@@ -915,8 +934,8 @@ function conditional_condensation_rates(closure::ConditionalRatesKDE, r_w, r_i, 
 
   var"⟨r_w⟩", var"⟨r_w s_w⟩" = _radius_moments(r_w, fluct_s_w_w, mean_s_w, one(T))
   var"⟨r_i⟩", var"⟨r_i s_i⟩" = _radius_moments(r_i, fluct_s_w_i, mean_s_i, T(p.A_4))
-  prefactor_C_w = 4 * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w * π            # π last: the product stays in the conditions' type
-  prefactor_C_i = 4 * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i * π
+  prefactor_C_w = 4 * p.ρ_w / p.ρ_0 * p.A_3_w * n_w * π            # π last: the product stays in the ensemble's type
+  prefactor_C_i = 4 * p.ρ_i / p.ρ_0 * p.A_3_i * n_i * π
 
   # The post-hoc readouts on the query grid, and the rates tabulated there.
   grid = range(lo, hi, length = nquery)
@@ -933,7 +952,7 @@ function conditional_condensation_rates(closure::ConditionalRatesKDE, r_w, r_i, 
       T(prefactor_C_i * (m_i[k] * f_i[k] / f[k] * (mean_s_i + p.A_4 * s) - var"⟨r_i s_i⟩"))
   end
   return KDEConditionalRates(tracers, droplets, ice, droplets_joint, ice_joint, h_t, h_w, h_i, grid, C_w, C_i,
-                             T(p.A_2_w), T(p.A_2_i))
+                             T(p.λ_2_w * p.A_2_w), T(p.λ_2_i * p.A_2_i))
 end
 
 
@@ -952,10 +971,11 @@ end
 
 # Linear (Gaussian-closure) approximation of the conditional rates: the regression slopes
 # ⟨C' s_w'⟩ / ⟨s_w'²⟩ used by the fast condensation model.
-function linear_conditional_condensation_rate_factors(r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p)
+function linear_conditional_condensation_rate_factors(r_w, r_i, fluct_s_w_w, fluct_s_w_i, fluct_s_w,  mean_s_w, mean_s_i, p,
+                                                      n_w, n_i)
   var"⟨s_w'²⟩" = var(fluct_s_w)
-  slope_w = _condensation_slope(r_w, fluct_s_w_w, mean_s_w, one(mean_s_w), 4 * p.ρ_w / p.ρ_0 * p.A_3_w * p.n_w * π, var"⟨s_w'²⟩")
-  slope_i = _condensation_slope(r_i, fluct_s_w_i, mean_s_i, p.A_4,            4 * p.ρ_i / p.ρ_0 * p.A_3_i * p.n_i * π, var"⟨s_w'²⟩")
+  slope_w = _condensation_slope(r_w, fluct_s_w_w, mean_s_w, one(mean_s_w), 4 * p.ρ_w / p.ρ_0 * p.A_3_w * n_w * π, var"⟨s_w'²⟩")
+  slope_i = _condensation_slope(r_i, fluct_s_w_i, mean_s_i, p.A_4,            4 * p.ρ_i / p.ρ_0 * p.A_3_i * n_i * π, var"⟨s_w'²⟩")
   return slope_w, slope_i
 end
 
@@ -1732,7 +1752,7 @@ The right-hand sides of a DNS on `domain` (a [`Domain`](@ref GBGCloudPhysics.Sim
 the resolved flow's ([`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator),
 `resolved` — the Navier–Stokes and scalar-advection terms with their forcings), the cloud's
 coefficients ([`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), `conditions` — the
-thermodynamic coefficients, the growth laws, the concentrations), the conserved supersaturation
+thermodynamic coefficients, the growth laws and their multipliers), the conserved supersaturation
 combination `s_w_inv` fixed by the initial state, the grid-to-point scheme every gather and scatter
 at the particles uses, and the working storage of the coupling: the supersaturation interpolated to
 the droplets and the ice particles, their growth rates, the condensation each gives back, and the
@@ -1743,7 +1763,8 @@ does not hold; they size the storage. `Simulation` builds one.
 # Fields
 - `domain`, `resolved`, `conditions`, `s_w_inv`, `interpolation_scheme` — as above.
 - `multiplicity_w`, `multiplicity_i` — the physical particles each computational droplet or ice
-  particle stands for: the concentration times the box's volume over the number of particles.
+  particle stands for: the concentration the particles carry times the box's volume over their
+  number.
 - `s_at_particles`, `growth_rates`, `condensation` — each a named tuple `(; droplets, ice)` with one
   value per particle: the supersaturation it sees, its ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s], and
   the weight it scatters to the sink field; `nothing` for an absent phase.
@@ -1774,10 +1795,10 @@ function DNSGenerator(domain::Domain, resolved::ResolvedGenerator, conditions::C
   values(::Nothing) = nothing
   values(particles::PhaseParticles) = ScalarPointValues(fill!(domain.array_family{T}(undef, length(particles.r)), zero(T)))
   per_phase() = (droplets = values(droplets), ice = values(ice))
-  multiplicity(n, ::Nothing) = zero(T)
-  multiplicity(n, particles::PhaseParticles) = n * volume / length(particles.r)
+  multiplicity(::Nothing) = zero(T)
+  multiplicity(particles::PhaseParticles) = particles.n * volume / length(particles.r)
   return DNSGenerator(domain, resolved, conditions, T(s_w_inv), interpolation_scheme,
-                      multiplicity(conditions.n_w, droplets), multiplicity(conditions.n_i, ice),
+                      multiplicity(droplets), multiplicity(ice),
                       per_phase(), per_phase(), per_phase(),
                       new_scalar_field_physical(domain), new_scalar_field_spectral(domain), T(prod(domain.grid.grid_spacing)))
 end
@@ -1801,22 +1822,22 @@ supersaturation_at_particles(generator::DNSGenerator) =
 # −A_2 (4/3)π (ρ/ρ_0) · multiplicity · d r³/dt / V_cell with d r³/dt = (3/2) r d r²/dt: summed over
 # the stencil with weights adding to one, it deposits the sink density the note's C_φ field carries.
 function _growth_and_condensation!(generator::DNSGenerator, state::DNSState)
-  p = generator.conditions
-  T = typeof(p.A_3_w)
+  T = typeof(generator.s_w_inv)
+  p = _typed(generator.conditions, T)
   if state.droplets !== nothing
     s = point_values(generator.s_at_particles.droplets)
     rates = point_values(generator.growth_rates.droplets)
     r = state.droplets.r
-    rates .= dr²dt.(Ref(p.droplet_growth), p.rate_scale_w, p.A_3_w, s, r)
-    c_w = -T(2) * p.A_2_w * p.ρ_w / p.ρ_0 * generator.multiplicity_w / generator.cell_volume * T(π)   # π last: `2π` alone is Float64
+    rates .= dr²dt.(Ref(p.droplet_growth), p.λ_3_w, p.A_3_w, s, r)
+    c_w = -T(2) * (p.λ_2_w * p.A_2_w) * p.ρ_w / p.ρ_0 * generator.multiplicity_w / generator.cell_volume * T(π)   # π last: `2π` alone is Float64
     point_values(generator.condensation.droplets) .= c_w .* r .* rates
   end
   if state.ice !== nothing
     s = point_values(generator.s_at_particles.ice)
     rates = point_values(generator.growth_rates.ice)
     r = state.ice.r
-    rates .= dr²dt.(Ref(p.ice_growth), p.rate_scale_i, p.A_3_i, p.A_4 .* (one(T) .+ s) .- one(T), r)
-    c_i = -T(2) * p.A_2_i * p.ρ_i / p.ρ_0 * generator.multiplicity_i / generator.cell_volume * T(π)
+    rates .= dr²dt.(Ref(p.ice_growth), p.λ_3_i, p.A_3_i, p.A_4 .* (one(T) .+ s) .- one(T), r)
+    c_i = -T(2) * (p.λ_2_i * p.A_2_i) * p.ρ_i / p.ρ_0 * generator.multiplicity_i / generator.cell_volume * T(π)
     point_values(generator.condensation.ice) .= c_i .* r .* rates
   end
   return generator
@@ -1827,8 +1848,8 @@ end
 # from the droplets and the ice particles — transform it, dealias it, and add it to the scalar's
 # right-hand side.
 function _add_condensation_sink!(N̂, generator::DNSGenerator, state::DNSState, droplet_order, ice_order)
-  p = generator.conditions
-  T = typeof(p.A_3_w)
+  T = typeof(generator.s_w_inv)
+  p = _typed(generator.conditions, T)
   fill!(field_data(generator.sink_physical), p.A_1 * p.g * p.u_vert)
   state.droplets === nothing ||
     anterpolate!(generator.sink_physical, state.droplets.positions, generator.condensation.droplets,
@@ -1843,13 +1864,12 @@ end
 
 
 # The conserved supersaturation combination of the whole box: the mean supersaturation plus the
-# condensed water and ice as the mean-field parcel counts them, the population means of r³ weighted
-# by the concentrations the scenario states.
-function _invariant(conditions::Conditions, s_w_0, droplets, ice)
-  T = typeof(conditions.A_3_w)
-  r_w_cubed = droplets === nothing ? zero(T) : T(mean(x -> x^3, droplets.r))
-  r_i_cubed = ice === nothing      ? zero(T) : T(mean(x -> x^3, ice.r))
-  return supersaturation_invariant(conditions, T(s_w_0), r_w_cubed, r_i_cubed)
+# condensed water and ice as the mean-field parcel counts them, the mixing ratios of the
+# populations at the concentrations they carry; an absent phase holds none.
+function _invariant(conditions::Conditions, s_w_0, droplets, ice, ::Type{T}) where {T}
+  q_w = droplets === nothing ? zero(T) : liquid_water_mixing_ratio(droplets.n, droplets.r, conditions)
+  q_i = ice === nothing      ? zero(T) : ice_water_mixing_ratio(ice.n, ice.r, conditions)
+  return supersaturation_invariant(T(s_w_0), q_w, q_i, 0.0, conditions)
 end
 
 end # module Generator

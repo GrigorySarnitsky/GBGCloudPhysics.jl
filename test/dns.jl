@@ -2,7 +2,7 @@
 module TestDNS
 
 using GBGCloudPhysics
-using GBGCloudPhysics.Observables: mean_s_w_from_cubed_radii
+using GBGCloudPhysics.Observables: mean_water_supersaturation, mean_ice_supersaturation
 using GBGPeriodicFields: point_values, point_positions, npoints
 using Random
 using Statistics
@@ -27,9 +27,14 @@ scenario(; s_w = 0.0, r_w = 5e-6, turbulence = nothing, n_w = 20e6, u_vert = 0.0
   ice      = CondensedPhase(n = 0.1e6, r = 1e-6),
   box      = box)
 
-# The mean supersaturation the invariant predicts from the recorded mean cubed radii.
-reconstructed(record, k) = mean_s_w_from_cubed_radii(record.mean_r_w_cubed[k], record.mean_r_i_cubed[k], record.t[k],
-                                                     record.generator.conditions, record.generator.s_w_inv)
+# The mean supersaturation the invariant predicts from the recorded mean cubed radii, the mixing
+# ratios formed from them at the scenarios' concentrations (every check below runs at the default n_w).
+function reconstructed(record, k; n_w = 20e6)
+  p = record.generator.conditions
+  q(n, ρ, r³) = 4π / 3 * ρ / p.ρ_0 * n * r³
+  return mean_water_supersaturation(record.generator.s_w_inv, q(n_w, p.ρ_w, record.mean_r_w_cubed[k]),
+                                    q(0.1e6, p.ρ_i, record.mean_r_i_cubed[k]), record.t[k], p)
+end
 
 @testset "DNS" begin
   @testset "still, uniform air: the invariant holds and the run reduces to the parcel" begin
@@ -50,7 +55,7 @@ reconstructed(record, k) = mean_s_w_from_cubed_radii(record.mean_r_w_cubed[k], r
       @test cbrt(record(t).mean_r_i_cubed) ≈ parcel(t).r_i rtol = 0.05
       @test record(t).mean_s_w ≈ parcel(t).mean_s_w rtol = 0.1
     end
-    @test record(1.0).mean_s_i ≈ mean_s_i(record(1.0).mean_s_w, record.generator.conditions)
+    @test record(1.0).mean_s_i ≈ mean_ice_supersaturation(record(1.0).mean_s_w, record.generator.conditions.A_4)
     @test_throws ArgumentError record(3.0)                                    # outside the record
     @test all(isempty, record.s_w_tracers) && isempty(record.r_w)             # no tracers, no particle columns
 

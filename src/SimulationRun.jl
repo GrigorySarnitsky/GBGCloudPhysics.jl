@@ -29,7 +29,8 @@ using Statistics: mean
 
 using ..Systems: CloudSystem, initial_radii, supersaturation_fluctuations
 using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
-using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, liquid_water_content, ice_water_content, ice_fraction
+using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
+                     ice_water_mixing_ratio, water_content, ice_fraction
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius
 using ..Cache: ParcelCache, StochasticModelCache, check_deposits, advance_epoch!, growth_rates
 import ..Generator: deposit!
@@ -37,7 +38,7 @@ using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!, order, restart!
 using ..ParcelModels: ParcelModel
 using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
-import ..Systems: simulate
+
 # The direct numerical simulation's run
 using GBGPeriodicFields: field_data, point_values, point_positions, npoints, PointSet, ScalarPointValues, CatmullRom,
                          interpolate!, to_spectral!
@@ -51,7 +52,7 @@ using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
 using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_deposits as check_field_deposits,
                velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 using ..Forcing: NoForcing, VarianceController
-using ..Generator: Conditions, FlowConditions, ResolvedGenerator, DNS, DNSGenerator, _invariant
+using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator, _invariant, _conditions
 using ..Propagator: IFLowStorageRK3, IFLowStorageRK4, recommended_cfl, TrajectoryHeun, AbstractParticleIntegrator, advect!,
                     DNSBuffers, _traversal_order
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance
@@ -154,7 +155,8 @@ The arguments are:
 """
 function initial_state(model::ParcelModel, system::CloudSystem; precision::Type{T} = Float64,
                        N_w = nothing, N_i = nothing, N_tracers = nothing, rng = nothing) where {T <: AbstractFloat}
-  return ParcelState(parcel_radius(system.phases.droplets, T), parcel_radius(system.phases.ice, T))
+  droplets, ice = system.phases.droplets, system.phases.ice
+  return ParcelState(parcel_radius(droplets, T), parcel_radius(ice, T), T(droplets.n), T(ice.n))
 end
 
 function initial_state(model::StationaryLangevin, system::CloudSystem; precision::Type{T} = Float64,
@@ -162,8 +164,8 @@ function initial_state(model::StationaryLangevin, system::CloudSystem; precision
   σ = T(supersaturation_fluctuations(system).σ_s_w)
   r_w = initial_radii(system.phases.droplets, T; count = _sample_count(N_w, "N_w"))
   r_i = initial_radii(system.phases.ice,      T; count = _sample_count(N_i, "N_i"))
-  return StochasticModelState(PhaseSamples(r_w, σ * randn(rng, T, length(r_w))),
-                              PhaseSamples(r_i, σ * randn(rng, T, length(r_i))), nothing)
+  return StochasticModelState(PhaseSamples(r_w, σ * randn(rng, T, length(r_w)), T(system.phases.droplets.n)),
+                              PhaseSamples(r_i, σ * randn(rng, T, length(r_i)), T(system.phases.ice.n)), nothing)
 end
 
 function initial_state(model::NonstationaryLangevin, system::CloudSystem; precision::Type{T} = Float64,
@@ -177,8 +179,8 @@ function initial_state(model::NonstationaryLangevin, system::CloudSystem; precis
   fluct_s_w_i = σ * randn(rng, T, length(r_i))
   fluct_s_w   = σ * randn(rng, T, N_tracers)
   fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
-  return StochasticModelState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i),
-                              TracerSamples(fluct_s_w))
+  return StochasticModelState(PhaseSamples(r_w, fluct_s_w_w, T(system.phases.droplets.n)),
+                              PhaseSamples(r_i, fluct_s_w_i, T(system.phases.ice.n)), TracerSamples(fluct_s_w))
 end
 
 # A sample count is a positive integer, or `nothing` — then the phase must give the radii themselves.
@@ -464,6 +466,7 @@ The arguments are:
 - `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `LWC`, `IWC`, `ice_fraction`, `dr²_w`, `dr²_i` — the series,
   one entry per recorded instant.
 - `generator` — the run's [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator).
+- `n_w`, `n_i` — the number concentrations [m⁻³] of the droplets and of the ice, the run's.
 
 # Examples
 ```julia
@@ -481,6 +484,8 @@ record(record.t[end] / 2).r_w                     # the mean droplet radius half
 """
 struct ParcelRecord{T, G}
   generator    :: G
+  n_w          :: T
+  n_i          :: T
   t            :: Vector{Float64}
   mean_s_w     :: Vector{T}
   mean_s_i     :: Vector{T}
@@ -495,21 +500,23 @@ end
 
 function ParcelRecord(sim::Simulation{<:ParcelModel})
   T = typeof(sim.state.r_w)
-  return ParcelRecord(sim.generator, Float64[], T[], T[], T[], T[], T[], T[], T[], T[], T[])
+  return ParcelRecord(sim.generator, sim.state.n_w, sim.state.n_i, Float64[], T[], T[], T[], T[], T[], T[], T[], T[], T[])
 end
+
+# The water a state holds, from the mixing ratios of its two condensed phases: the liquid and ice
+# water contents [kg/m³] and the share of the condensate that is ice.
+_water(q_w, q_i, p) = (LWC = water_content(q_w, p.ρ_0), IWC = water_content(q_i, p.ρ_0), ice_fraction = ice_fraction(q_w, q_i))
 
 # A plain callable, not a closure over loop locals — the loop is `run!`'s, and a boxed capture
 # once cost the parcel 12× (decision 18).
 function (record::ParcelRecord)(sim::Simulation{<:ParcelModel})
   rates = growth_rates(sim.cache)
-  p = sim.generator.conditions
-  # The parcel is monodisperse, so its one radius per phase is already the mean: ⟨r³⟩ = r³.
-  r_w_cubed, r_i_cubed = mean_cubed_radius(sim.state.r_w), mean_cubed_radius(sim.state.r_i)
+  p, x = sim.generator.conditions, sim.state
+  water = _water(liquid_water_mixing_ratio(x.n_w, x.r_w, p), ice_water_mixing_ratio(x.n_i, x.r_i, p), p)
   push!(record.t, current_time(sim))
   push!(record.mean_s_w, mean_s_w(sim.cache)); push!(record.mean_s_i, mean_s_i(sim.cache))
-  push!(record.r_w, sim.state.r_w); push!(record.r_i, sim.state.r_i)
-  push!(record.LWC, liquid_water_content(r_w_cubed, p)); push!(record.IWC, ice_water_content(r_i_cubed, p))
-  push!(record.ice_fraction, ice_fraction(r_w_cubed, r_i_cubed, p))
+  push!(record.r_w, x.r_w); push!(record.r_i, x.r_i)
+  push!(record.LWC, water.LWC); push!(record.IWC, water.IWC); push!(record.ice_fraction, water.ice_fraction)
   push!(record.dr²_w, rates.droplets); push!(record.dr²_i, rates.ice)
   return true
 end
@@ -523,15 +530,15 @@ function (record::ParcelRecord{T})(t::Real) where {T}
   # Hermite in r², the variable the scheme steps in: nodes r², derivatives the recorded d(r²)/dt.
   hermite(r, d) = h00 * r[k]^2 + h10 * h * d[k] + h01 * r[k + 1]^2 + h11 * h * d[k + 1]
   root(y) = y > 0 ? sqrt(y) : zero(y)
-  state = ParcelState(root(hermite(record.r_w, record.dr²_w)), root(hermite(record.r_i, record.dr²_i)))
+  state = ParcelState(root(hermite(record.r_w, record.dr²_w)), root(hermite(record.r_i, record.dr²_i)),
+                      record.n_w, record.n_i)
   p = record.generator.conditions
   s_w = mean_s_w(state, t, p, record.generator.s_w_inv)
   # From the interpolated radii, as the supersaturation is, rather than from the stored series: the
   # water contents follow the cubes of radii the interpolant carries in their squares.
-  r_w_cubed, r_i_cubed = mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i)
-  return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, p), r_w = state.r_w, r_i = state.r_i,
-          LWC = liquid_water_content(r_w_cubed, p), IWC = ice_water_content(r_i_cubed, p),
-          ice_fraction = ice_fraction(r_w_cubed, r_i_cubed, p))
+  water = _water(liquid_water_mixing_ratio(state.n_w, state.r_w, p), ice_water_mixing_ratio(state.n_i, state.r_i, p), p)
+  return (mean_s_w = s_w, mean_s_i = mean_ice_supersaturation(s_w, p.A_4), r_w = state.r_w, r_i = state.r_i,
+          LWC = water.LWC, IWC = water.IWC, ice_fraction = water.ice_fraction)
 end
 
 # One line at the REPL, not the whole series: what was recorded, how much, and over which times.
@@ -585,6 +592,7 @@ The arguments are:
   ``N_\\text{i} \\times N_t``, and `fluct_s_w` is ``N \\times N_t``, with ``N_t`` the number of
   snapshots, `t_stop / dt_save + 1`.
 - `generator` — the run's [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator).
+- `n_w`, `n_i` — the number concentrations [m⁻³] of the droplets and of the ice, the run's.
 
 # Examples
 ```julia
@@ -599,6 +607,8 @@ record(45.0).mean_s_w                             # the mean supersaturation the
 """
 struct StochasticModelRecord{T, G, S}
   generator    :: G
+  n_w          :: T
+  n_i          :: T
   save_every   :: Int
   n_steps      :: Int
   t            :: Vector{Float64}
@@ -621,7 +631,7 @@ function StochasticModelRecord(sim::Simulation{<:LangevinModel}; t_stop, dt_save
   N_t = n_saves + 1
   columns(v) = Matrix{T}(undef, length(v), N_t)
   tracers = x.tracers === nothing ? nothing : columns(x.tracers.fluct_s_w)
-  return StochasticModelRecord(sim.generator, save_every, save_every * n_saves, zeros(N_t), zeros(T, N_t), zeros(T, N_t),
+  return StochasticModelRecord(sim.generator, x.droplets.n, x.ice.n, save_every, save_every * n_saves, zeros(N_t), zeros(T, N_t), zeros(T, N_t),
                           zeros(T, N_t), zeros(T, N_t), zeros(T, N_t),
                           columns(x.droplets.r), columns(x.ice.r), columns(x.droplets.fluct_s_w), columns(x.ice.fluct_s_w), tracers)
 end
@@ -635,11 +645,9 @@ function (record::StochasticModelRecord)(sim::Simulation{<:LangevinModel})
     x = sim.state
     record.t[j] = current_time(sim)                                 # the clock, not a nominal j·dt_save
     record.mean_s_w[j] = mean_s_w(sim.cache); record.mean_s_i[j] = mean_s_i(sim.cache)
-    # The mean cubed radii are the ones the iteration already deposited — no second pass over the ensemble.
     p = sim.generator.conditions
-    r_w_cubed, r_i_cubed = mean_cubed_radius(sim.cache, :droplets), mean_cubed_radius(sim.cache, :ice)
-    record.LWC[j] = liquid_water_content(r_w_cubed, p); record.IWC[j] = ice_water_content(r_i_cubed, p)
-    record.ice_fraction[j] = ice_fraction(r_w_cubed, r_i_cubed, p)
+    water = _water(liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p), ice_water_mixing_ratio(x.ice.n, x.ice.r, p), p)
+    record.LWC[j] = water.LWC; record.IWC[j] = water.IWC; record.ice_fraction[j] = water.ice_fraction
     record.r_w[:, j] .= x.droplets.r; record.r_i[:, j] .= x.ice.r
     record.fluct_s_w_w[:, j] .= x.droplets.fluct_s_w; record.fluct_s_w_i[:, j] .= x.ice.fluct_s_w
     record.fluct_s_w === nothing || (record.fluct_s_w[:, j] .= x.tracers.fluct_s_w)
@@ -655,13 +663,12 @@ function (record::StochasticModelRecord{T})(t::Real) where {T}
   fluct_s_w_w, fluct_s_w_i = lerp(record.fluct_s_w_w), lerp(record.fluct_s_w_i)
   fluct_s_w = record.fluct_s_w === nothing ? nothing : lerp(record.fluct_s_w)
   tracers = fluct_s_w === nothing ? nothing : TracerSamples(fluct_s_w)
-  state = StochasticModelState(PhaseSamples(r_w, fluct_s_w_w), PhaseSamples(r_i, fluct_s_w_i), tracers)
+  state = StochasticModelState(PhaseSamples(r_w, fluct_s_w_w, record.n_w), PhaseSamples(r_i, fluct_s_w_i, record.n_i), tracers)
   p = record.generator.conditions
   s_w = mean_s_w(state, t, p, record.generator.s_w_inv)
-  r_w_cubed, r_i_cubed = mean_cubed_radius(r_w), mean_cubed_radius(r_i)
-  return (mean_s_w = s_w, mean_s_i = mean_s_i(s_w, p), r_w = r_w, r_i = r_i,
-          LWC = liquid_water_content(r_w_cubed, p), IWC = ice_water_content(r_i_cubed, p),
-          ice_fraction = ice_fraction(r_w_cubed, r_i_cubed, p),
+  water = _water(liquid_water_mixing_ratio(record.n_w, r_w, p), ice_water_mixing_ratio(record.n_i, r_i, p), p)
+  return (mean_s_w = s_w, mean_s_i = mean_ice_supersaturation(s_w, p.A_4), r_w = r_w, r_i = r_i,
+          LWC = water.LWC, IWC = water.IWC, ice_fraction = water.ice_fraction,
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
 end
 
@@ -671,6 +678,17 @@ function Base.show(io::IO, record::StochasticModelRecord)
         "; ", size(record.r_w, 2), " snapshots to t = ", last(record.t), " s")
 end
 
+
+"""
+    simulate(model, system::CloudSystem; kwargs...)
+
+Simulate a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) at the level of description given by `model` (for instance a
+`ParcelModel`) and return the run's recorded solution. Every model adds its own method; each is a
+convenience wrapper around building a `Simulation` for that model and driving it with `run!`,
+recording as it goes. Keyword arguments are the run's — tolerances for the parcel model; a time
+step, the numbers of sampled particles and the random stream for the Langevin models.
+"""
+function simulate end
 
 """
     simulate(::ParcelModel, system; stop = GlaciationCriterion(),
@@ -814,11 +832,11 @@ function Simulation(model::DNS, system::CloudSystem; domain::Domain, precision::
   max_dt > 0 || throw(ArgumentError("`max_dt` must be positive, got $max_dt"))
   state = initial_state(model, system; domain, precision, N_w, N_i, N_tracers, rng, peak_shell, velocity)
   T = _real_type(domain)
-  conditions = Conditions(system; precision = T)
+  conditions = _conditions(system)
   velocity_forcing, scalar_forcing = _forcings(forced_turbulence(system), domain)
   flow = FlowConditions(; viscosity = conditions.ν, diffusivity = conditions.ϰ, velocity_forcing, scalar_forcing)
   resolved = ResolvedGenerator(domain, flow; scalar = true)
-  s_w_inv = _invariant(conditions, system.phases.air.s_w, state.droplets, state.ice)
+  s_w_inv = _invariant(conditions, system.phases.air.s_w, state.droplets, state.ice, T)
   generator = DNSGenerator(domain, resolved, conditions, s_w_inv, state.droplets, state.ice; interpolation_scheme)
   cache = ObservablesCache(domain; scalar = true, state.droplets, state.ice, state.tracers,
                            particle_integration_scheme = particle_scheme)
@@ -990,6 +1008,10 @@ _radii(::Nothing, ::Type{T}) where {T} = T[]
 _radii(particles::PhaseParticles, ::Type{T}) where {T} = Vector{T}(particles.r)
 _cubed_radius(::Nothing, ::Type{T}) where {T} = zero(T)
 _cubed_radius(particles::PhaseParticles, ::Type{T}) where {T} = T(mean_cubed_radius(particles))
+_liquid(::Nothing, p, ::Type{T}) where {T} = zero(T)
+_liquid(particles::PhaseParticles, p, ::Type{T}) where {T} = T(liquid_water_mixing_ratio(particles.n, particles.r, p))
+_ice(::Nothing, p, ::Type{T}) where {T} = zero(T)
+_ice(particles::PhaseParticles, p, ::Type{T}) where {T} = T(ice_water_mixing_ratio(particles.n, particles.r, p))
 
 function (record::DNSRecord{T})(sim::Simulation{<:DNS}) where {T}
   t = current_time(sim)
@@ -999,12 +1021,10 @@ function (record::DNSRecord{T})(sim::Simulation{<:DNS}) where {T}
     state, traversals = sim.state, sim.buffers.traversals
     s_w = T(field_mean(scalar_physical(sim.cache)))
     push!(record.t, t)
-    push!(record.mean_s_w, s_w); push!(record.mean_s_i, mean_s_i(s_w, p))
-    r_w_cubed = _cubed_radius(state.droplets, T)
-    r_i_cubed = _cubed_radius(state.ice, T)
-    push!(record.mean_r_w_cubed, r_w_cubed); push!(record.mean_r_i_cubed, r_i_cubed)
-    push!(record.LWC, liquid_water_content(r_w_cubed, p)); push!(record.IWC, ice_water_content(r_i_cubed, p))
-    push!(record.ice_fraction, ice_fraction(r_w_cubed, r_i_cubed, p))
+    push!(record.mean_s_w, s_w); push!(record.mean_s_i, mean_ice_supersaturation(s_w, p.A_4))
+    push!(record.mean_r_w_cubed, _cubed_radius(state.droplets, T)); push!(record.mean_r_i_cubed, _cubed_radius(state.ice, T))
+    water = _water(_liquid(state.droplets, p, T), _ice(state.ice, p, T), p)
+    push!(record.LWC, water.LWC); push!(record.IWC, water.IWC); push!(record.ice_fraction, water.ice_fraction)
     push!(record.kinetic_energy, T(kinetic_energy(state.velocity_spectral)))
     push!(record.dissipation, T(dissipation(state.velocity_spectral, sim.generator.domain, p.ν)))
     push!(record.s_w_variance, T(scalar_variance(state.scalar_spectral) - s_w^2))
@@ -1022,12 +1042,12 @@ function (record::DNSRecord{T})(t::Real) where {T}
   k, θ = _bracket(record.t, t)
   θ = T(θ)
   lerp(v) = (1 - θ) * v[k] + θ * v[k + 1]
-  p = record.generator.conditions
-  r_w_cubed, r_i_cubed = lerp(record.mean_r_w_cubed), lerp(record.mean_r_i_cubed)
+  # The water contents are linear in the cubed radii, so interpolating them is interpolating those;
+  # the ice fraction follows from the two.
+  LWC, IWC = lerp(record.LWC), lerp(record.IWC)
   return (mean_s_w = lerp(record.mean_s_w), mean_s_i = lerp(record.mean_s_i),
-          mean_r_w_cubed = r_w_cubed, mean_r_i_cubed = r_i_cubed,
-          LWC = liquid_water_content(r_w_cubed, p), IWC = ice_water_content(r_i_cubed, p),
-          ice_fraction = ice_fraction(r_w_cubed, r_i_cubed, p),
+          mean_r_w_cubed = lerp(record.mean_r_w_cubed), mean_r_i_cubed = lerp(record.mean_r_i_cubed),
+          LWC = LWC, IWC = IWC, ice_fraction = ice_fraction(LWC, IWC),
           kinetic_energy = lerp(record.kinetic_energy), dissipation = lerp(record.dissipation),
           s_w_variance = lerp(record.s_w_variance))
 end

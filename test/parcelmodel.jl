@@ -65,7 +65,7 @@ using Test
       ice                           = CondensedPhase(n = 0.0,  r = 1e-6))
     wms = simulate(ParcelModel(), warm; stop = nothing, t_stop = 3000.0)
     q = wms.generator.conditions
-    C = (4/3) * π * q.ρ_w / q.ρ_0 * q.n_w
+    C = (4/3) * π * q.ρ_w / q.ρ_0 * 20e6
     R = (wms.generator.s_w_inv / (q.A_2_w * C))^(1/3)        # equilibrium radius
 
     @test wms.mean_s_w[end] ≈ 0.0 atol = 1e-8
@@ -120,8 +120,9 @@ using Test
     @test length(gs.t) < 12                                        # a straight line in r², and one located crossing
   end
 
-  # The Damköhler knobs live on the process edges and reach the compiled coefficients: a process's
-  # sink_scale scales the supersaturation sink (A_2 side); rate_scale scales the per-particle growth.
+  # The Damköhler knobs live on the process edges and reach the conditions as the multipliers: a
+  # process's sink_scale is λ_2, which multiplies the supersaturation sink (the A_2 side) where it is
+  # used, never folded into A_2; rate_scale is λ_3, which scales the per-particle growth.
   @testset "Damköhler knobs (rate_scale, sink_scale)" begin
     base = simulate(ParcelModel(), system; stop = nothing, t_stop = 1.0).generator.conditions
     scaled = simulate(ParcelModel(),
@@ -132,8 +133,8 @@ using Test
                   processes = (Condensation(:air => :droplets, sink_scale = 2.0),
                                Deposition(:air => :ice, sink_scale = 3.0)));
       stop = nothing, t_stop = 1.0).generator.conditions
-    @test scaled.A_2_w ≈ 2.0 * base.A_2_w          # Condensation sink_scale scales the A_2_w sink
-    @test scaled.A_2_i ≈ 3.0 * base.A_2_i          # Deposition   sink_scale scales the A_2_i sink
+    @test scaled.λ_2_w == 2.0 && scaled.λ_2_i == 3.0       # Condensation's and Deposition's sink_scale
+    @test scaled.A_2_w === base.A_2_w && scaled.A_2_i === base.A_2_i   # the coefficients stay the thermodynamic ones
 
     # rate_scale speeds the growth ODE: the rate_scale = 2 droplet outgrows the default at early time
     grow(rate_scale) = simulate(ParcelModel(),

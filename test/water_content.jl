@@ -42,12 +42,14 @@ residual(record, k, t) = (p = record.generator.conditions;
     @test record.IWC[1] ≈ 4 / 3 * π * 917 * 0.1e6 * (1e-6)^3      # ρ_i = 917 kg/m³
     @test record.ice_fraction[1] ≈ record.IWC[1] / (record.LWC[1] + record.IWC[1])
     @test record.LWC[1] > 1e4 * record.IWC[1]                      # a cloud of droplets, barely any ice
-    # The functions the records are built on, called directly on a mean cubed radius.
+    # The functions the records are built on, called directly on a radius and on radii.
     p = record.generator.conditions
-    @test liquid_water_content(mean_cubed_radius(5e-6), p) ≈ record.LWC[1]
-    @test ice_water_content(mean_cubed_radius([1e-6, 1e-6]), p) ≈ record.IWC[1]
-    @test ice_fraction(0.0, (1e-6)^3, p) == 1                      # no liquid left: all of it is ice
-    @test ice_fraction((5e-6)^3, 0.0, p) == 0                      # no ice yet
+    @test water_content(liquid_water_mixing_ratio(20e6, 5e-6, p), p.ρ_0) ≈ record.LWC[1]
+    @test water_content(ice_water_mixing_ratio(0.1e6, [1e-6, 1e-6], p), p.ρ_0) ≈ record.IWC[1]
+    @test liquid_water_mixing_ratio(20e6, 5e-6, p) ≈ record.LWC[1] / p.ρ_0      # kg per kg of air
+    @test ice_fraction(0.0, 1e-7) == 1                             # no liquid left: all of it is ice
+    @test ice_fraction(1e-3, 0.0) == 0                             # no ice yet
+    @test isnan(ice_fraction(0.0, 0.0))                            # nothing condensed: no share
   end
 
   @testset "the parcel: the conserved combination, and glaciation" begin
@@ -80,8 +82,8 @@ residual(record, k, t) = (p = record.generator.conditions;
     p = record.generator.conditions
     for j in eachindex(record.t)
       # Recomputed from the stored radii, not from the mean the iteration deposited.
-      @test record.LWC[j] ≈ 4 / 3 * π * p.ρ_w * p.n_w * mean(record.r_w[:, j] .^ 3)
-      @test record.IWC[j] ≈ 4 / 3 * π * p.ρ_i * p.n_i * mean(record.r_i[:, j] .^ 3)
+      @test record.LWC[j] ≈ 4 / 3 * π * p.ρ_w * 20e6 * mean(record.r_w[:, j] .^ 3)
+      @test record.IWC[j] ≈ 4 / 3 * π * p.ρ_i * 0.1e6 * mean(record.r_i[:, j] .^ 3)
       @test abs(residual(record, j, record.t[j])) < 1e-12
     end
     @test record.ice_fraction[end] > record.ice_fraction[1]
@@ -100,7 +102,7 @@ residual(record, k, t) = (p = record.generator.conditions;
     record = simulate(DNS(), resolved; domain, N_i = 4, t_stop = 0.5, dt_save = 0.25)
     p = record.generator.conditions
     for k in eachindex(record.t)
-      @test record.LWC[k] ≈ 4 / 3 * π * p.ρ_w * p.n_w * record.mean_r_w_cubed[k]
+      @test record.LWC[k] ≈ 4 / 3 * π * p.ρ_w * 20e6 * record.mean_r_w_cubed[k]
       @test abs(residual(record, k, record.t[k])) < 1e-6          # the field mean, through the coupling
     end
     @test record.ice_fraction[1] < 1e-4 && record.ice_fraction[end] > record.ice_fraction[1]

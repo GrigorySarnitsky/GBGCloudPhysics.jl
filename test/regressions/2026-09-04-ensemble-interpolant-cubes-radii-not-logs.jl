@@ -14,7 +14,7 @@
 module Regression_2026_09_04_EnsembleInterpolant
 
 using GBGCloudPhysics
-using GBGCloudPhysics.Observables: mean_s_w_from_cubed_radii
+using GBGCloudPhysics.Observables: mean_water_supersaturation, liquid_water_mixing_ratio, ice_water_mixing_ratio
 using Test
 using Random
 
@@ -36,8 +36,8 @@ using Random
   @test length(mid.r_w) == 1000 && all(mid.r_w .≥ 0)
   @test abs(mid.mean_s_w) < 1                                          # a supersaturation, not (ln r)³
   p = a.generator.conditions
-  s_w_expected = mean_s_w_from_cubed_radii(sum(mid.r_w .^ 3) / length(mid.r_w), sum(mid.r_i .^ 3) / length(mid.r_i),
-                                           a.t[end] / 2, p, a.generator.s_w_inv)
+  s_w_expected = mean_water_supersaturation(a.generator.s_w_inv, liquid_water_mixing_ratio(a.n_w, mid.r_w, p),
+                                            ice_water_mixing_ratio(a.n_i, mid.r_i, p), a.t[end] / 2, p)
   @test mid.mean_s_w ≈ s_w_expected rtol = 1e-12
 end
 

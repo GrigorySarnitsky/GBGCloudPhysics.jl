@@ -27,9 +27,9 @@ const system = CloudSystem(
     @testset "$T: the compiled conditions and the parcel run" begin
       sim = Simulation(ParcelModel(), system; precision = T)
       p = sim.generator.conditions
-      @test p isa GBGCloudPhysics.Generator.Conditions{T}
-      @test typeof(p.A_3_w) === T && typeof(sim.generator.s_w_inv) === T && typeof(p.n_w) === T && typeof(p.rate_scale_w) === T
-      @test typeof(p.g) === T && typeof(p.ρ_w) === T                        # even the constants
+      @test p isa GBGCloudPhysics.Generator.Conditions                      # the conditions are Float64 whatever the run's type
+      @test typeof(p.A_3_w) === Float64 && typeof(p.λ_3_w) === Float64 && typeof(p.g) === Float64
+      @test typeof(sim.generator.s_w_inv) === T && typeof(sim.state.n_w) === T
       @test sim.state isa GBGCloudPhysics.State.ParcelState{T}
       @test typeof(growth_rates(sim.cache).droplets) === T && typeof(mean_s_w(sim.cache)) === T
       @test typeof(sim.cache.jacobian.ww) === T

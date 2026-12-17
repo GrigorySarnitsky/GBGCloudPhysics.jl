@@ -174,20 +174,21 @@ way round, from the scenario to the model to the run, so the names it used appea
   droplet and ice `CondensedPhase` populations — each with a single radius or its radii one per
   particle — the `Condensation` and `Deposition` processes that move water between them, the air
   carrying its turbulence as `SupersaturationFluctuations` or as `ForcedTurbulence`, and the
-  `PeriodicBox` a simulation that resolves space needs; and `simulate`.
+  `PeriodicBox` a simulation that resolves space needs.
 - [`SimulationDomain`](api/SimulationDomain.md): the periodic `Domain` a direct numerical
   simulation lives on, built on the scenario's `PeriodicBox` — the grid, the transforms, the
   dealiasing strategies (`TwoThirds`, `HouLi`, `PhaseShift`) and the field allocators.
 - [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —
-  `mean_s_w` and `mean_s_i`, the parcel-mean supersaturations over water and over ice, reconstructed
-  from a conserved combination of supersaturation and condensed water, `mean_cubed_radius`, and the
-  water the cloud holds in each phase: `liquid_water_content`, `ice_water_content` and the
-  `ice_fraction` they give; and, on the resolved fields, the kinetic energy, the dissipation, the
+  `mean_s_w` and `mean_water_supersaturation`, the parcel-mean supersaturation over water,
+  reconstructed from a conserved combination (`supersaturation_invariant`) of supersaturation and
+  condensed water, and `mean_ice_supersaturation`, the one over ice; `mean_cubed_radius`; and the
+  water the cloud holds in each phase: `liquid_water_mixing_ratio`, `ice_water_mixing_ratio`, the
+  `water_content` per volume of air and the `ice_fraction` they give; and, on the resolved fields, the kinetic energy, the dissipation, the
   scalar variance, the energy spectrum and the scales of the turbulence.
-- [`State`](api/State.md): the variables a model integrates — the parcel's two mean radii
-  (`ParcelState`), or a sampled ensemble (`StochasticModelState`) of `PhaseSamples`, each particle's
-  radius and the supersaturation fluctuation it sees, and `TracerSamples` for particles carrying no
-  condensed phase; or, for the direct numerical simulation, the `DNSState` — the velocity and
+- [`State`](api/State.md): the variables a model integrates, with the number concentrations of the
+  phases — the parcel's two mean radii (`ParcelState`), or a sampled ensemble
+  (`StochasticModelState`) of `PhaseSamples`, each particle's radius and the supersaturation
+  fluctuation it sees, and `TracerSamples` for particles carrying no condensed phase; or, for the direct numerical simulation, the `DNSState` — the velocity and
   supersaturation fields with their random seeding, and the droplets, ice particles and empty
   tracers carried through them, one `PhaseParticles` each, with the `ParticleTrail` of a quantity
   sampled along their paths.
@@ -201,8 +202,8 @@ way round, from the scenario to the model to the run, so the names it used appea
   a field's variance — `VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`,
   `StochasticOU` and `NoForcing`.
 - [`Generator`](api/Generator.md): the right-hand side of a model's equations — a `ParcelGenerator`
-  or a `LangevinGenerator`, each holding the thermodynamic coefficients, the number concentrations,
-  the growth laws and their scaling factors in one `Conditions` struct, beside the conserved
+  or a `LangevinGenerator`, each holding the reference state, the thermodynamic coefficients
+  evaluated there, the growth laws and their multipliers in one `Conditions` struct, beside the conserved
   supersaturation invariant and, for a Langevin model, the turbulence — together with the
   turbulent closures `StationaryFluctuations`, `ConditionalRatesKDE` and `ConditionalRatesLinear`;
   and `DNS`, the direct numerical simulation, whose `DNSGenerator` joins the pseudospectral

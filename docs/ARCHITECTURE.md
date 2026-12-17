@@ -213,11 +213,11 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Processes`** (constitutive) | The representation-independent physical laws, as composable types — diffusional growth plus optional curvature/solute/kinetic corrections; later sedimentation, collisions. Pure, broadcastable rate functions. |
 | **`Systems`** | The declarative physical scenario: the phases and the processes that exchange water between them, the reference state, the environment. Representation-independent — what the user specifies. |
 | **`SimulationDomain`** | The discretized periodic box of the DNS (`Domain`: the scenario's `PeriodicBox` — a cuboid of cubic cells — with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
-| **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). On the DNS, the measured functions of the resolved fields: kinetic energy, dissipation, scalar variance, the spectrum, the scales (HT's `Observables`, decision 46). Before `State`, whose seeders rescale by them. |
-| **`State`** | The evolving state a rung advances, as a bare struct with every operation external: `ParcelState` (the parcel means) and `StochasticModelState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). On the DNS, `DNSState`, flat: the two fields in spectral representation, the forcings' states, and three `PhaseParticles` — the droplets, the ice and the empty tracers (`r = nothing`), each `nothing` when absent — with `ParticleTrail` and `ParticleTraversal`; `ResolvedFields` and the seeders serve a resolved flow without particles (decision 46). |
+| **`Observables`** | The measured functions of the state: the parcel-mean supersaturation `mean_s_w`, *reconstructed* from the conserved invariant rather than integrated (§9) — `mean_water_supersaturation(s_w_inv, q_w, q_i, t, conditions)` from the mixing ratios, `supersaturation_invariant` its inverse — and `mean_ice_supersaturation(s_w, A_4)`; the water the phases hold, `liquid_water_mixing_ratio(n_w, r_w, conditions)`, `ice_water_mixing_ratio`, `water_content(q, ρ_0)`, `ice_fraction(q_w, q_i)` (decision 46, stage 2(b)). On the DNS, the measured functions of the resolved fields: kinetic energy, dissipation, scalar variance, the spectrum, the scales (HT's `Observables`, decision 46). Before `State`, whose seeders rescale by them. |
+| **`State`** | The evolving state a rung advances, as a bare struct with every operation external: `ParcelState(r_w, r_i, n_w, n_i)` (the parcel means and the concentrations) and `StochasticModelState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples(r, fluct_s_w, n)` per condensed phase plus the optional empty `TracerSamples`). What is integrated and the concentrations of the phases, nothing derived (§8, §9). On the DNS, `DNSState`, flat: the two fields in spectral representation, the forcings' states, and three `PhaseParticles(positions, r, n)` — the droplets, the ice and the empty tracers (`r = n = nothing`), each `nothing` when absent — with `ParticleTrail` and `ParticleTraversal`; `ResolvedFields` and the seeders serve a resolved flow without particles (decision 46). |
 | **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation and one trail of the velocity at each set of particles, under a fields counter and one particles counter (decision 46). |
 | **`Forcing`** | The forcing strategies of the resolved flow (`VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`, `StochasticOU`, `NoForcing`) and the four points of the step they act through; HT's module of the same name, before `Generator`, whose `FlowConditions` holds them (decision 46). |
-| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, and the coupling — the supersaturation interpolated to the particles and their condensation scattered back (decision 46). |
+| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, the multiplicities deduced from the particles' concentrations, and the coupling — the supersaturation interpolated to the particles and their condensation scattered back (decision 46). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable struct: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams schemes of the particle paths (`TrajectoryHeun`, `AB(k)`, `ABM(k)`, `advect!`), and the DNS `step!` with its `DNSBuffers`, the radii riding the field scheme's stages (decision 46). |
 | **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS model type is in `Generator` (decision 46), the LES rung is unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
 | **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `StochasticModelRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). The DNS run (`Simulation(DNS(), system; domain, …)`, `DNSRecord`) is in the same module. |
@@ -424,8 +424,9 @@ Single precision (`Float32`) matters for GPU throughput and memory; double (`Flo
 reference accuracy on the CPU. Concretely: `T` enters once, as the keyword `precision` of
 `Simulation`/`simulate`/`initial_state` (decision 41; the scenario is written once, in whatever
 type its numbers come in) — HT's `FixedDomain` role, which the DNS rung's domain will share by
-taking its element type from the run — and flows from there: `thermodynamic_parameters` returns its numbers in the type
-of its arguments, which `Conditions(system; precision)` converts first, the system's turbulence is converted with them, the
+taking its element type from the run — and flows from there: the `Conditions` are `Float64` whatever the run's type,
+and a verb converts each coefficient to the state's type where it meets the state (decision 46, stage 2(b)); the
+concentrations are the state's, in its type; the system's turbulence is converted to `T`; the
 ensemble is sampled in it, the ROS34PW1a tableau is converted to it in the step, the run's clock
 (`Float64`) meets a state quantity at exactly one point (the forcing term of the reconstruction,
 cast there), and the records and their interpolants are parametric in it. State containers
@@ -493,8 +494,9 @@ proceeds in three stages, and the three are three modules' business, not one fun
 1. **Compile.** `Simulation` lowers `(System, Model)` to a `State` struct — the concrete SoA
    containers of the rung's initial condition, sampled from the populations at the run's sample
    sizes with the run's random stream — and a **generator** (`Generator`): the `System` compiled
-   into the rung's `conditions` — one typed, validated `Conditions` struct of the scenario alone:
-   the precomputed coefficients, the growth laws and knobs read off the process edges — with the
+   into the rung's `conditions` — one validated `Conditions` struct of the scenario alone, every
+   number `Float64`: the reference state, the coefficients evaluated there, the growth laws and the
+   multipliers λ read off the process edges (decision 46, stage 2(b)) — with the
    conserved invariant the run fixes from its initial state and, on the Langevin rungs, the
    system's turbulence as the generator's own fields behind the verb protocol of §4 — on the Langevin rungs `rhs!(d, generator,
    state, t)`, the whole right-hand side at a stage, and `fluctuation_transition`; on the parcel
@@ -756,7 +758,7 @@ implemented:
 8. Rethink `thermodynamic_parameters` — **how it is called, what it returns, and what it takes**.
    It waits on no physics and could be done at any time; it is listed last only to leave the
    numbering above untouched. What is true of it today, and prompts the question: it has exactly
-   **one** call site in the package, `Conditions(system; precision)`, which immediately unpacks its
+   **one** call site in the package (until decision 46's stage 2(b) removed it: `Conditions` now evaluates the relations itself, and `thermodynamic_parameters` stays for users), `Conditions(system; precision)`, which immediately unpacks its
    result field by field into a typed struct; it returns a flat `NamedTuple` of eighteen numbers,
    the shape the retired two-step API consumed (decision 32 removed the merges, not the tuple); it
    takes three bare positional numbers, untyped and unvalidated, where the same three arrive at
@@ -2079,14 +2081,14 @@ the fixed phases become first-class (§5).
     - *Stage 2(a): the DNS's particles split into three sets, the state made flat.* Today's one
       `CloudParticles` (one `Tracers` set holding droplets, ice and empty tracers, one radius array
       indexed by population ranges) is three `PhaseParticles(positions, r, unwrapped_positions)` —
-      `droplets`, `ice`, `tracers` (`r = nothing`) — fields of a flat `DNSState(velocity_spectral,
-      scalar_spectral, velocity_forcing_state, scalar_forcing_state, droplets, ice, tracers)`; a set
+      `droplets`, `ice`, `tracers` (`r = nothing`) — fields of a flat
+      `DNSState(velocity_spectral, scalar_spectral, velocity_forcing_state, scalar_forcing_state, droplets, ice, tracers)`; a set
       with no particle is `nothing`. HT's `Tracers` goes: the positions and the unwrapped positions are
       the state's, the interpolation scheme the generator's (`DNSGenerator.interpolation_scheme`), the
       multiplicities the generator's until the concentrations reach the state (stage 2(b)). The cache
       keeps one trail per set (`velocity_at_droplets_trail`, `velocity_at_ice_trail`,
-      `velocity_at_tracers_trail`) under one particles epoch; `advect!(scheme, state, generator,
-      domain, cache, dt; droplet_traversal, ice_traversal, tracer_traversal)` moves every set and
+      `velocity_at_tracers_trail`) under one particles epoch;
+      `advect!(scheme, state, generator, domain, cache, dt; droplet_traversal, ice_traversal, tracer_traversal)` moves every set and
       advances the epoch once, and the particle `deposit!(cache, state, generator, t; …)` samples every
       set and stamps once; the traversals are one per set; the coupling gathers and scatters at the
       droplets and the ice only (the tracers' zero condensation was scattered before). The field names
@@ -2097,6 +2099,36 @@ the fixed phases become first-class (§5).
       three fixed DNS runs (every series, the tracers' supersaturation included) bitwise against
       stage 0; with the ordered traversal they differ at round-off (relative 1.6e-13 at worst, on a
       mean supersaturation near zero), the per-set order summing the scatter differently; the suite.
+    - *Stage 2(b): the conditions from the system's numbers, the concentrations into the states.*
+      `Conditions{DG, IG}` is built through its positional constructor
+      `Conditions(p_0, T_0, s_w_0, droplet_growth, ice_growth, λ_3_w, λ_3_i, λ_2_w, λ_2_i, u_vert)` (the internal lowering
+      `_conditions(system)` reads the reference state, the processes' laws and `rate_scale` → $\lambda_3$,
+      `sink_scale` → $\lambda_2$, and the updraft; `u_vert` leaves at stage 3, the keyword constructor
+      arrives at stage 4). Every number is `Float64` with no element type; the coefficients are
+      evaluated from the relations of `Thermodynamics` at the reference state, so
+      `thermodynamic_parameters` has no call site in the package and stays for users; the
+      multipliers are stored and multiplied in where a coefficient is used, never folded into
+      $A_2$ or $A_3$; `q_v_0`, `R_a`, `R_v` go. A verb converts the conditions to the state's
+      element type where it meets the state. The concentrations leave the conditions for the
+      states — `ParcelState(r_w, r_i, n_w, n_i)`, `PhaseSamples(r, fluct_s_w, n)`,
+      `PhaseParticles(positions, r, n)` (the tracers' `n` and a rate's `n` are `nothing`) — and the
+      DNS's multiplicities are deduced from the particles' `n`. In the same change the water
+      observables take the concentrations as arguments:
+      `liquid_water_mixing_ratio(n_w, r_w, conditions)`, `ice_water_mixing_ratio`, `water_content(q, ρ_0)`, `ice_fraction(q_w, q_i)`,
+      `mean_water_supersaturation(s_w_inv, q_w, q_i, t, conditions)` and its inverse
+      `supersaturation_invariant(s_w, q_w, q_i, t, conditions)` (both with `t` until stage 3), and
+      `mean_ice_supersaturation(s_w, A_4)`; `mean_s_w_from_cubed_radii`, `liquid_water_content`,
+      `ice_water_content` go. The records keep the run's concentrations (`n_w`, `n_i`) for their
+      interpolants until they go (stage 7); the DNS record interpolates its water contents, linear in
+      the cubed radii. `simulate`'s generic moves from `Systems` to `SimulationRun`. Check: every
+      coefficient bitwise against `thermodynamic_parameters` at the same reference state in
+      `Float64` (four reference states, integer arguments included); the DNS runs bitwise; the
+      Langevin runs at round-off (relative 1.6e-15 at worst) and the parcel runs within 2.5e-10
+      relative at the same step counts, the reconstruction's products regrouped as $\lambda_2 A_2 q$;
+      a `Float32` run moves in its last bits, its coefficients now rounded from `Float64` (the
+      Langevin series by 5e-6 relative, the parcel by one step, 297 → 298, its glaciation time
+      137.70542 → 137.70537 s against 137.70532 s in `Float64`); the parcel benchmark unchanged
+      (297 steps, 0.055 ms/run, 60.7 → 60.3 KiB/run); the suite.
 
 ## 14. References
 

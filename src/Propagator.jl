@@ -196,7 +196,7 @@ for the workspace of a scheme that has no method here is an error.
 """
 function allocate_buffers end
 
-_similar_samples(x::PhaseSamples) = PhaseSamples(similar(x.r), similar(x.fluct_s_w))
+_similar_samples(x::PhaseSamples) = PhaseSamples(similar(x.r), similar(x.fluct_s_w), x.n)
 _similar_tracers(::Nothing) = nothing
 _similar_tracers(x::TracerSamples) = TracerSamples(similar(x.fluct_s_w))
 
@@ -294,8 +294,9 @@ function step!(::ExponentialHeun, state::StochasticModelState, generator::Langev
     G★ = nothing
   end
   R = buffers.rhs
-  d★ = StochasticModelState(PhaseSamples(R.droplets, nonstationary ? G★.droplets : nothing),
-                     PhaseSamples(R.ice,      nonstationary ? G★.ice      : nothing),
+  # A rate carries no concentration: the concentrations are constant.
+  d★ = StochasticModelState(PhaseSamples(R.droplets, nonstationary ? G★.droplets : nothing, nothing),
+                     PhaseSamples(R.ice,      nonstationary ? G★.ice      : nothing, nothing),
                      nonstationary ? TracerSamples(G★.tracers) : nothing)
   rhs!(d★, generator, x★, t + Δt)
   # The trapezoid: r² by the mean of the two growth rates, s by the mean of the two sinks.
@@ -418,7 +419,7 @@ _solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m1
 # located as an event with no kink in the step. A controller that saw a kink here would reject and
 # shorten its way to zero geometrically instead of landing on it — measured as 42 steps below 10 nm.
 function _stage_growth(generator::ParcelGenerator, y_w, y_i, t, x::ParcelState)
-  u = ParcelState(y_w > 0 ? sqrt(y_w) : zero(y_w), y_i > 0 ? sqrt(y_i) : zero(y_i))
+  u = ParcelState(y_w > 0 ? sqrt(y_w) : zero(y_w), y_i > 0 ? sqrt(y_i) : zero(y_i), x.n_w, x.n_i)
   return stage_growth_rates(generator, u, x, t)
 end
 
@@ -495,7 +496,7 @@ function propose(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator,
   # embedded error carried back with them at the start-of-step radius, e_r = e_{r²} / (2 r), so the
   # controller weighs it in the units the tolerances are stated in. A phase already at zero has no
   # error to carry: its rate is identically zero.
-  return (ParcelState(u_w > 0 ? sqrt(u_w) : zero(u_w), u_i > 0 ? sqrt(u_i) : zero(u_i)),
+  return (ParcelState(u_w > 0 ? sqrt(u_w) : zero(u_w), u_i > 0 ? sqrt(u_i) : zero(u_i), x.n_w, x.n_i),
           (x.r_w > 0 ? e_w / (2 * x.r_w) : zero(e_w), x.r_i > 0 ? e_i / (2 * x.r_i) : zero(e_i)),
           (droplets = u_w, ice = u_i))
 end
@@ -711,7 +712,7 @@ function initial_step(generator::ParcelGenerator, x::ParcelState{T}, cache::Parc
   dt0 = (d0 < 1e-5 || d1 < 1e-5) ? small : T(d0 / d1 / 100)
   dt0 = min(dt0, T(dt_max))
   root(y) = y > 0 ? sqrt(y) : zero(y)
-  u1 = ParcelState(root(x.r_w^2 + dt0 * g0.droplets), root(x.r_i^2 + dt0 * g0.ice))
+  u1 = ParcelState(root(x.r_w^2 + dt0 * g0.droplets), root(x.r_i^2 + dt0 * g0.ice), x.n_w, x.n_i)
   g1 = growth_rates(generator, u1, t + dt0)
   f1 = (droplets = radial(g1.droplets, u1.r_w), ice = radial(g1.ice, u1.r_i))
   d2 = rms((f1.droplets - f0.droplets) / sk_w, (f1.ice - f0.ice) / sk_i) / dt0

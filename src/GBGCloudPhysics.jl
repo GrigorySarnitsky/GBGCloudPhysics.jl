@@ -59,8 +59,8 @@ export thermodynamic_parameters,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as HT exports it
        ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
-       mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii,
-       liquid_water_content, ice_water_content, ice_fraction,
+       mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
+       supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
        Conditions, ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
@@ -100,7 +100,7 @@ using .Processes: DiffusionalGrowth, KöhlerKelvin, KineticCorrection,
 
 include("Systems.jl")
 using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
-                SupersaturationFluctuations, ForcedTurbulence, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
+                SupersaturationFluctuations, ForcedTurbulence, PeriodicBox, Process, Condensation, Deposition, CloudSystem
 
 include("SimulationDomain.jl")
 using .SimulationDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
@@ -108,8 +108,8 @@ using .SimulationDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShif
                          new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!
 
 include("Observables.jl")
-using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii,
-                    liquid_water_content, ice_water_content, ice_fraction,
+using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
+                    supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
                     kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
                     scalar_variance, scalar_dissipation, scalar_variance_and_dissipation, derivative_skewness, energy_spectrum,
                     integral_length, kinetic_energy_and_dissipation_below_scale, taylor_length, kolmogorov_length, kolmogorov_time,
@@ -154,7 +154,7 @@ using .StochasticModels: StationaryLangevin, NonstationaryLangevin
 
 include("SimulationRun.jl")
 using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord,
-                      initial_state, DNSRecord
+                      initial_state, DNSRecord, simulate
 
 
 end # module GBGCloudPhysics

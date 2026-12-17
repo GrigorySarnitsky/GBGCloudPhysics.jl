@@ -8,15 +8,17 @@ GBGCloudPhysics.Observables
 
 ```@docs
 GBGCloudPhysics.Observables.mean_s_w
-GBGCloudPhysics.Observables.mean_s_i
-GBGCloudPhysics.Observables.mean_s_w_from_cubed_radii
+GBGCloudPhysics.Observables.mean_water_supersaturation
+GBGCloudPhysics.Observables.supersaturation_invariant
+GBGCloudPhysics.Observables.mean_ice_supersaturation
 ```
 
 ## The water the cloud holds
 
 ```@docs
-GBGCloudPhysics.Observables.liquid_water_content
-GBGCloudPhysics.Observables.ice_water_content
+GBGCloudPhysics.Observables.liquid_water_mixing_ratio
+GBGCloudPhysics.Observables.ice_water_mixing_ratio
+GBGCloudPhysics.Observables.water_content
 GBGCloudPhysics.Observables.ice_fraction
 GBGCloudPhysics.Observables.mean_cubed_radius
 ```

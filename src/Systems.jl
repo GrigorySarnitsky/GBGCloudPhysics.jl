@@ -2,7 +2,7 @@
     Systems
 
 The description of a cloud scenario, independent of how it is afterwards simulated: the
-`CloudSystem` a user specifies, together with the `simulate` function that runs a model on it.
+`CloudSystem` a user specifies.
 
 A `CloudSystem` collects a reference thermodynamic state, the phases that are present — the
 continuous, vapor-carrying air ([`GasPhase`](@ref)) and the dispersed particle populations
@@ -21,14 +21,13 @@ its supersaturation fluctuations ([`SupersaturationFluctuations`](@ref)).
 - [`Process`](@ref) — supertype of the mass-exchange processes.
 - [`Condensation`](@ref) — the exchange of water between vapor and liquid.
 - [`Deposition`](@ref) — the exchange of water between vapor and ice.
-- [`simulate`](@ref) — run a model on a system.
 """
 module Systems
 
 using ..Processes: DiffusionalGrowth
 
 export ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
-       SupersaturationFluctuations, ForcedTurbulence, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
+       SupersaturationFluctuations, ForcedTurbulence, PeriodicBox, Process, Condensation, Deposition, CloudSystem
 
 """
     ReferenceThermodynamicState(; p_0, T_0, s_w_0 = 0)
@@ -499,20 +498,10 @@ function CloudSystem(; reference_thermodynamic_state, air = GasPhase(), droplets
 end
 
 # The process whose `target` is the phase keyed `target` in `system.phases` — the edge that grows that
-# phase. Each rung's `compile` reads the growth law and Damköhler knobs off it. Runs once per
-# simulate (not in the hot loop), so the dynamic lookup is fine; the values land concretely typed in p.
+# phase. The lowering to the conditions reads the growth law and the multipliers off it. Runs once
+# per run (not in the hot loop), so the dynamic lookup is fine; the values land concretely typed.
 process_onto(system::CloudSystem, target::Symbol) =
   system.processes[findfirst(process -> process.target === target, system.processes)]
 
-"""
-    simulate(model, system::CloudSystem; kwargs...)
-
-Simulate a [`CloudSystem`](@ref) at the level of description given by `model` (for instance a
-`ParcelModel`) and return the run's recorded solution. Every model adds its own method; each is a
-convenience wrapper around building a `Simulation` for that model and driving it with `run!`,
-recording as it goes. Keyword arguments are the run's — tolerances for the parcel model; a time
-step, the numbers of sampled particles and the random stream for the Langevin models.
-"""
-function simulate end
 
 end # module Systems

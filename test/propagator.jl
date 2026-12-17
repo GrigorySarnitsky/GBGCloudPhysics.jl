@@ -34,7 +34,7 @@ const quiet  = scenario(turbulent = false)
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
 function assemble(scheme; N = 1000, rng = MersenneTwister(1))
   r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
-  state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), nothing)
+  state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), nothing)
   generator = LangevinGenerator(system, StationaryFluctuations(), r_w, r_i)
   cache = deposit!(StochasticModelCache(state), state, generator, 0.0)          # the run's seeding deposit
   return state, generator, cache, allocate_buffers(scheme, state)
@@ -66,7 +66,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     # rhs! returns the reconstruction the observables would make, and fills the registers the
     # part-verbs would fill.
     state, generator, cache, _ = assemble(ExponentialHeun(); N = 50)
-    d = StochasticModelState(PhaseSamples(similar(state.droplets.r), nothing), PhaseSamples(similar(state.ice.r), nothing), nothing)
+    d = StochasticModelState(PhaseSamples(similar(state.droplets.r), nothing, nothing), PhaseSamples(similar(state.ice.r), nothing, nothing), nothing)
     r = GBGCloudPhysics.Generator.rhs!(d, generator, state, 0.0)
     @test r.mean_s_w == mean_s_w(state, 0.0, generator.conditions, generator.s_w_inv) && r.closure === nothing
     @test d.droplets.r == growth_rates(cache).droplets && d.ice.r == growth_rates(cache).ice
@@ -80,10 +80,18 @@ struct NoSuchScheme <: AbstractIntegrator end
   # Langevin generator's own field, read off the system (decision 40) — nothing NaN-padded.
   @testset "the conditions are a typed struct of the scenario; the invariant and the turbulence are the generator's" begin
     C = GBGCloudPhysics.Generator.Conditions
-    p = C(system)
-    @test p isa C{Float64} && !hasproperty(p, :σ_s_w) && !hasproperty(p, :τ_s_w) && !hasproperty(p, :τ_ε_s_w)
-    @test C(quiet) == p                                                          # the turbulence is no condition
+    lower = GBGCloudPhysics.Generator._conditions
+    p = lower(system)
+    @test p isa C && !hasproperty(p, :σ_s_w) && !hasproperty(p, :τ_s_w) && !hasproperty(p, :τ_ε_s_w)
+    @test lower(quiet) == p                                                      # the turbulence is no condition
     @test !hasproperty(p, :s_w_inv)                                              # nor is the invariant
+    @test !hasproperty(p, :n_w) && !hasproperty(p, :n_i)                         # nor are the concentrations: the state's
+    # The positional constructor: every number Float64, the multipliers stored, never folded in.
+    q = C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 2, 3, 4, 5, 0.5)
+    @test (q.λ_3_w, q.λ_3_i, q.λ_2_w, q.λ_2_i, q.u_vert) === (2.0, 3.0, 4.0, 5.0, 0.5) && q.A_2_w === p.A_2_w
+    @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, -1, 1, 0.0)
+    @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1, NaN)
+    @test_throws ArgumentError C(-1.0, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1, 0.0)
     g = ParcelGenerator(system)
     @test g.conditions isa C && g.s_w_inv isa Float64 && !hasproperty(g, :turbulence) && !hasproperty(g, :r_w_initial)
     @test ParcelGenerator(quiet).s_w_inv == g.s_w_inv                            # the parcel ignores the turbulence
@@ -218,7 +226,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     rng = MersenneTwister(2)
     r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
     tracers = σ * randn(rng, 2N); tracers .-= mean(tracers)
-    state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N)), PhaseSamples(r_i, σ * randn(rng, N)), TracerSamples(tracers))
+    state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), TracerSamples(tracers))
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
       generator = LangevinGenerator(system, closure, r_w, r_i)
       cache = StochasticModelCache(state; closure = empty_closure(generator, state))
@@ -243,7 +251,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "RosenbrockW34 is third order and its Jacobian is exact" begin
     generator = ParcelGenerator(system)
     function integrate(dt, t_end = 40.0)
-      x = ParcelState(5e-6, 1e-6)
+      x = ParcelState(5e-6, 1e-6, 20e6, 0.1e6)
       cache = deposit!(ParcelCache(x), x, generator, 0.0)
       buffers = allocate_buffers(RosenbrockW34(), x)
       t = 0.0
@@ -257,9 +265,9 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test 5.0 < sqrt(sum(abs2, u1 - u2)) / sqrt(sum(abs2, u2 - u4)) < 12.0   # third order ⇒ ≈ 8
     # The Jacobian is taken with respect to the scheme's working variable r², so the finite
     # difference is of `growth_rates` (d(r²)/dt) in r² — perturbed relatively, r² being ~1e-11 m².
-    x = ParcelState(4e-6, 3e-6); t = 7.0
+    x = ParcelState(4e-6, 3e-6, 20e6, 0.1e6); t = 7.0
     p = generator.conditions
-    f(y_w, y_i) = GBGCloudPhysics.Generator.growth_rates(generator, ParcelState(sqrt(y_w), sqrt(y_i)), t)
+    f(y_w, y_i) = GBGCloudPhysics.Generator.growth_rates(generator, ParcelState(sqrt(y_w), sqrt(y_i), x.n_w, x.n_i), t)
     J = growth_jacobian(generator, x, t)
     y_w, y_i = x.r_w^2, x.r_i^2
     h_w, h_i = 1e-6 * y_w, 1e-6 * y_i
@@ -274,7 +282,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     # In r² the bare law contributes nothing to the diagonal: what is left is exactly minus the
     # phase relaxation rate, −4π (ρ/ρ_0) A_2 A_3 n r — the analytic statement that the evaporation
     # stiffness of the log-radius formulation was a coordinate artefact (decision 22).
-    @test J.ww ≈ -4 * π * p.ρ_w / p.ρ_0 * p.A_2_w * p.A_3_w * p.n_w * x.r_w rtol = 1e-12
+    @test J.ww ≈ -4 * π * p.ρ_w / p.ρ_0 * p.A_2_w * p.A_3_w * x.n_w * x.r_w rtol = 1e-12
     @test abs(J.ww) < 1.0                                         # ~10⁻² s⁻¹: not stiff
   end
 
@@ -288,7 +296,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     generator = ParcelGenerator(free)
     p = generator.conditions
     t_star = (2e-6)^2 / (2 * p.A_3_w * abs(generator.s_w_inv))
-    x = ParcelState(2e-6, 1e-6)
+    x = ParcelState(2e-6, 1e-6, 0.0, 0.0)
     cache = deposit!(ParcelCache(x), x, generator, 0.0)
     buffers = allocate_buffers(RosenbrockW34(), x)
     dt = 2 * t_star
@@ -303,7 +311,7 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "the parcel cache and step control" begin
     generator = ParcelGenerator(system)
-    x = ParcelState(5e-6, 1e-6)
+    x = ParcelState(5e-6, 1e-6, 20e6, 0.1e6)
     cache = ParcelCache(x)
     @test_throws ErrorException growth_rates(cache)                 # allocated, not seeded
     @test_throws ErrorException growth_jacobian(cache)

@@ -43,7 +43,7 @@ using ..Systems: CloudSystem, periodic_box, initial_radii
 using ..SimulationDomain: Domain, max_retained_wavenumber, new_vector_field_spectral, new_vector_field_physical,
                           new_scalar_field_spectral, new_scalar_field_physical, _real_type
 import ..Observables: mean_s_w, mean_cubed_radius
-using ..Observables: mean_s_w_from_cubed_radii,
+using ..Observables: mean_water_supersaturation, liquid_water_mixing_ratio, ice_water_mixing_ratio,
                      kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
 
 export ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
@@ -56,27 +56,33 @@ export ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
 # The state stores the radius; an integration scheme is free to advance whatever function of it its
 # own arithmetic prefers (`Propagator` works in r², in which diffusional growth is non-stiff).
 """
-    ParcelState(r_w, r_i)
+    ParcelState(r_w, r_i, n_w, n_i)
 
-The parcel-model state: the parcel-mean droplet and ice radii ``r_\\text{w}``, ``r_\\text{i}`` [m].
-The radius itself is what is stored — the quantity every observable and every growth law is already
-written in. A radius reaches exactly zero when its particles evaporate completely, and stays there.
+The parcel-model state: the parcel-mean droplet and ice radii ``r_\\text{w}``, ``r_\\text{i}`` [m]
+and the number concentrations ``n_\\text{w}``, ``n_\\text{i}`` [m⁻³] of the two phases. The radius
+itself is what is stored — the quantity every observable and every growth law is already written
+in. A radius reaches exactly zero when its particles evaporate completely, and stays there. The
+concentrations do not change during a run.
 """
 struct ParcelState{T}
   r_w :: T
   r_i :: T
+  n_w :: T
+  n_i :: T
 end
 
 """
-    PhaseSamples(r, fluct_s_w)
+    PhaseSamples(r, fluct_s_w, n)
 
 The sampled particles of one condensed phase, held as one array of per-particle radii `r` (``r``
 [m]) and one array of the supersaturation fluctuation `fluct_s_w` (``s_\\text{w}'``) each particle
-sees along its trajectory. Both arrays have the population's length.
+sees along its trajectory, both of the population's length, and the number concentration `n`
+[m⁻³] of the phase the sample stands for, which does not change during a run.
 """
-struct PhaseSamples{L, S}
+struct PhaseSamples{L, S, C}
   r         :: L
   fluct_s_w :: S
+  n         :: C
 end
 
 """
@@ -106,9 +112,11 @@ end
 # The state-typed methods of the observables, here where the structs are visible (HT's order:
 # `Observables` before `State`).
 mean_s_w(state::ParcelState, t, p, s_w_inv) =
-  mean_s_w_from_cubed_radii(mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i), t, p, s_w_inv)
+  mean_water_supersaturation(s_w_inv, liquid_water_mixing_ratio(state.n_w, state.r_w, p),
+                             ice_water_mixing_ratio(state.n_i, state.r_i, p), t, p)
 mean_s_w(state::StochasticModelState, t, p, s_w_inv) =
-  mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r), t, p, s_w_inv)
+  mean_water_supersaturation(s_w_inv, liquid_water_mixing_ratio(state.droplets.n, state.droplets.r, p),
+                             ice_water_mixing_ratio(state.ice.n, state.ice.r, p), t, p)
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 # State — the DNS realization of the Mori–Zwanzig State role: `ResolvedFields` (the evolving spectral
@@ -375,12 +383,13 @@ end
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 """
-    PhaseParticles(positions, r; unwrapped = false)
-    PhaseParticles(positions, r, unwrapped_positions)
+    PhaseParticles(positions, r, n; unwrapped = false)
+    PhaseParticles(positions, r, n, unwrapped_positions)
 
 The computational particles of one phase in a direct numerical simulation: their positions in
-the periodic box and, for droplets and ice, their radii. The empty tracers — the air's
-instruments, which neither grow nor condense — are the same type with `r = nothing`.
+the periodic box and, for droplets and ice, their radii and the number concentration of the phase
+they stand for. The empty tracers — the air's instruments, which neither grow nor condense — are
+the same type with `r = nothing` and `n = nothing`.
 
 # Arguments
 - `positions` — the particle positions, a [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)
@@ -388,10 +397,13 @@ instruments, which neither grow nor condense — are the same type with `r = not
   `(N, 3)` matrix, with ``N`` the number of particles.
 - `r` — the radius ``r`` [m] of every particle, a vector of length ``N`` on the positions' backend,
   or `nothing` for the empty tracers.
+- `n` — the number concentration [m⁻³] of the phase, the mean over the box, or `nothing` for the
+  empty tracers. Each computational particle stands for ``n V / N`` physical ones, ``V`` the box's
+  volume.
 - `unwrapped = false` — whether to keep the unwrapped positions as well (below).
 
 # Fields
-- `positions`, `r` — as above.
+- `positions`, `r`, `n` — as above.
 - `unwrapped_positions` — the opt-in unwrapped positions, a `PointSet` advanced at every particle
   step by the same displacement as `positions` and never reduced to the box; `nothing` when not
   kept. Read it through [`unwrapped_positions`](@ref).
@@ -399,19 +411,25 @@ instruments, which neither grow nor condense — are the same type with `r = not
 A run builds its particles itself, uniformly at random in the box, the radii those the scenario's
 phases give.
 """
-struct PhaseParticles{P, R, U}
+struct PhaseParticles{P, R, C, U}
   positions           :: P      # PointSet — the (always wrapped) dynamical state
   r                   :: R      # the radii [m], or nothing for the empty tracers
+  n                   :: C      # the concentration [m⁻³], or nothing for the empty tracers
   unwrapped_positions :: U      # PointSet (winding kept), or nothing
 end
 
 # The unwrapped record starts equal to the wrapped positions and thereafter receives the same
 # displacements without the periodic reduction (the grid-free `displace!`), so the two can never
 # disagree on a step, only on the winding the wrap discards.
-function PhaseParticles(positions::PointSet, r; unwrapped::Bool = false)
+function PhaseParticles(positions::PointSet, r, n; unwrapped::Bool = false)
   r === nothing || length(r) == npoints(positions) ||
     throw(ArgumentError("`r` holds $(length(r)) radii for $(npoints(positions)) positions: give one radius per particle"))
-  return PhaseParticles(positions, r, unwrapped ? PointSet(copy(point_positions(positions))) : nothing)
+  (r === nothing) == (n === nothing) ||
+    throw(ArgumentError("give the radii and the concentration together, or neither (empty tracers); got " *
+                        (r === nothing ? "a concentration without radii" : "radii without a concentration")))
+  n === nothing || (isfinite(n) && n ≥ 0) ||
+    throw(ArgumentError("`n` must be a non-negative, finite concentration [m⁻³], got $n"))
+  return PhaseParticles(positions, r, n, unwrapped ? PointSet(copy(point_positions(positions))) : nothing)
 end
 
 # The number of particles of a set, zero for an absent one.
@@ -1014,14 +1032,15 @@ function dns_particles(system::CloudSystem, domain::Domain; N_w = nothing, N_i =
   host = Array{T}(undef, M, 3)
   rand!(rng, host)
   host .*= reshape(collect(T.(domain.grid.domain_size)), 1, 3)
-  function set(rows, radii)
+  function set(rows, radii, n)
     isempty(rows) && return nothing
     positions = domain.array_family{T}(undef, length(rows), 3)
     copyto!(positions, host[rows, :])
     r = radii === nothing ? nothing : copyto!(domain.array_family{T}(undef, length(radii)), radii)
-    return PhaseParticles(PointSet(positions), r; unwrapped)
+    return PhaseParticles(PointSet(positions), r, n === nothing ? nothing : T(n); unwrapped)
   end
-  return (droplets = set(1:M_w, r_w), ice = set(M_w + 1:M_w + M_i, r_i), tracers = set(M_w + M_i + 1:M, nothing))
+  return (droplets = set(1:M_w, r_w, droplets.n), ice = set(M_w + 1:M_w + M_i, r_i, ice.n),
+          tracers = set(M_w + M_i + 1:M, nothing, nothing))
 end
 
 # The mean cubed radius of a set of droplets or ice particles, for the records and the oracles: a
