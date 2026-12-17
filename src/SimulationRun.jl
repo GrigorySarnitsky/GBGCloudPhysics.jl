@@ -39,7 +39,8 @@ using ..Propagator: allocate_buffers, step!, crosses, land_on_crossing, StepCont
 
 # The direct numerical simulation's run
 using GBGPeriodicFields: field_data, point_values, point_positions, npoints, PointSet, ScalarPointValues,
-                         ScalarFieldPhysical, interpolate!, to_spectral!, reality_residual, field_scalar_type
+                         ScalarFieldPhysical, interpolate!, to_spectral!, reality_residual, field_scalar_type,
+                         LalescuSpline, LagrangeSpline
 using Statistics: var
 using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, new_vector_field_spectral,
                           new_scalar_field_spectral, max_resolved_wavenumber
@@ -50,7 +51,7 @@ using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_depos
 using ..Forcing: AbstractForcing, NoForcing, DeferredForcing, StochasticOU, StochasticOUState, initial_forcing_state,
                  kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _takes_design
 using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator
-using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles
+using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles, _steps, _order_of_accuracy
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
 
 export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step,
@@ -1167,8 +1168,66 @@ function cfl_timestep(sim::Simulation{<:DNSGenerator})
   resolution = 1 / (diffusivity * κ_min^2)
   growth = min(_growth_bound(sim.state.droplets, sim.generator.growth_rates.droplets),
                _growth_bound(sim.state.ice, sim.generator.growth_rates.ice))
-  return min(advective, resolution, growth, policy.max_dt)
+  Δt = min(advective, resolution, growth, policy.max_dt)
+  return min(Δt, _startup_bound(sim, Δt))
 end
+
+# START-UP — HT's fourth bound (HT `src/SimulationRun.jl` at 1d7dc35d, `_startup_bound`), active under
+# the model's `shortened_first_steps` for a particle scheme over more than one sample. AB(k) starts with
+# AB(1), AB(2), …; the first, forward Euler, makes a local error (h/τ)², τ the time over which the
+# coupled quantities change along a trajectory. For that to stay below the run's global error
+# (Δt/τ)^q at the step Δt the other bounds give, the first step is τ (Δt/τ)^(q/2). [dev] against HT,
+# each forced by the scheme: the exponent q/2 (HT's p/3 assumes a corrected first step, of local error
+# h³); q = min(k, p, m + 2), the coupled order, with p the field scheme's order and m the interpolant's
+# smoothness; τ the smaller of the Kolmogorov time √(ν/ε) and the phase relaxation time of the mean
+# supersaturation, which still sets a time scale in air at rest (the choice of τ is mine, 2026-12-14,
+# unmeasured). From there the step grows by HT's factor per iteration, read off the trail's own times,
+# so nothing is stored and a run continued mid-start-up continues it.
+_startup_growth(order::Int) = order <= 5 ? 2.0 : order <= 7 ? 1.5 : 1.25
+
+function _startup_bound(sim::Simulation{<:DNSGenerator}, Δt::Float64)
+  model = sim.generator.model
+  scheme = model.particle_integration_scheme
+  (model.shortened_first_steps && _steps(scheme) > 1) || return Inf
+  trail = _a_trail(sim)
+  trail === nothing && return Inf                                     # no particles: nothing to start
+  length(trail) > 1 && return _startup_growth(_order_of_accuracy(scheme)) * (trail[0].time - trail[-1].time)
+  q = min(_steps(scheme), order(model.field_integration_scheme), _smoothness(model.interpolation_scheme) + 2)
+  ν = Float64(sim.generator.conditions.ν)
+  ε = Float64(dissipation(sim.state.velocity_spectral, sim.domain, ν))
+  τ = min(ε > 0 ? sqrt(ν / ε) : Inf, phase_relaxation_time(sim.state, sim.generator.conditions))
+  # Air at rest with no particles growing has no time scale: nothing for a shorter step to resolve.
+  return (isfinite(τ) && τ > 0) ? τ * (Δt / τ)^(q / 2) : Inf
+end
+
+# The newest trail of the run, whichever set is present: the three share their times.
+function _a_trail(sim)
+  x = sim.state
+  x.droplets === nothing || return velocity_at_droplets_trail(sim.cache)
+  x.ice === nothing || return velocity_at_ice_trail(sim.cache)
+  x.tracers === nothing || return velocity_at_tracers_trail(sim.cache)
+  return nothing
+end
+
+# The interpolant's smoothness m, a C^m spline: the trajectories it gives are that smooth, which caps
+# the coupled order at m + 2 (Nordam & Duran 2020; the derivation's §4).
+_smoothness(scheme::LalescuSpline) = scheme.smoothness
+_smoothness(::LagrangeSpline) = 0
+_smoothness(scheme) = throw(ArgumentError("the particles are interpolated with a `LalescuSpline` or a `LagrangeSpline`, got $(typeof(scheme))"))
+
+# The phase relaxation time of the mean supersaturation: 1/(∂[λ_2_w A_2_w ⟨C_w⟩ + λ_2_i A_2_i ⟨C_i⟩]/∂s_w)
+# at fixed radii, for the uncorrected laws 1/((4π/ρ_0)(λ_2_w A_2_w λ_3_w A_3_w ρ_w n_w ⟨r_w⟩
+# + A_4 λ_2_i A_2_i λ_3_i A_3_i ρ_i n_i ⟨r_i⟩)), s_i = A_4 (s_w + 1) − 1. A composed law's rate grows no
+# faster with s than the uncorrected one (the accommodation factor is at most one, the Köhler term
+# does not depend on s), so its time is no shorter. Infinite with nothing condensed.
+function phase_relaxation_time(x::DNSState, p::Conditions)
+  rate = _relaxation_rate(x.droplets, p.λ_2_w * p.A_2_w * p.λ_3_w * p.A_3_w * p.ρ_w, p) +
+         _relaxation_rate(x.ice, p.A_4 * p.λ_2_i * p.A_2_i * p.λ_3_i * p.A_3_i * p.ρ_i, p)
+  return rate > 0 ? 1 / rate : Inf
+end
+_relaxation_rate(::Nothing, coefficient, p) = 0.0
+_relaxation_rate(phase::PhaseParticles, coefficient, p) =
+  Float64(4π * coefficient / p.ρ_0 * phase.n * sum(phase.r) / length(phase.r))
 
 _growth_bound(::Nothing, rates) = Inf
 function _growth_bound(particles::PhaseParticles, rates)
@@ -1183,6 +1242,17 @@ function _growth_bound(particles::PhaseParticles, rates)
 end
 
 function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing, t_stop = Inf)
+  # While the particles' trails fill, the shortened first steps choose the step; afterwards a step by
+  # hand is taken as given ([dev] against HT, which refuses it for the whole run under the setting).
+  if dt !== nothing && sim.generator.model.shortened_first_steps
+    scheme = sim.generator.model.particle_integration_scheme
+    trail = _a_trail(sim)
+    trail === nothing || length(trail) >= _steps(scheme) ||
+      throw(ArgumentError("this run's particles are starting their trails, $(length(trail)) of the $(_steps(scheme)) " *
+                          "samples `$(scheme)` integrates over, and the model's `shortened_first_steps` chooses the step " *
+                          "until they are full: drop `dt` for the first $(_steps(scheme) - length(trail)) steps, or build " *
+                          "the model with `shortened_first_steps = false`"))
+  end
   Δt = dt === nothing ? cfl_timestep(sim) : Float64(dt)
   Δt = min(Δt, Float64(t_stop) - sim.clock.time)
   isfinite(Δt) && Δt > 0 || throw(ArgumentError("the timestep must be positive and finite, got $Δt" *

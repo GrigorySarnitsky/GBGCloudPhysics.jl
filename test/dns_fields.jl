@@ -201,9 +201,9 @@ const domain = cube(N, L)
     @test scalar_dissipation(φ̂0, domain, ϰ) ≈ 2 * ϰ * inner(grad_physical, grad_physical)
   end
 
-  @testset "tracers: exact advection, second order, wrapping, sampling, allocation" begin
+  @testset "tracers: exact advection, the order and its start, wrapping, sampling, allocation" begin
     X0 = [0.1 0.2 0.3; 1.0 2.0 3.0; 2.0 3.0 4.0]
-    for scheme in (TrajectoryHeun(), AB(1), AB(3), ABM(3))
+    for scheme in (AB(1), AB(2), AB(3), AB(4))
       state, generator = tracers_only(domain, unforced, copy(X0))
       cache = ObservablesCache(domain; state.tracers, particle_integration_scheme = scheme)
       advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 0.5), scheme, state, generator, domain, cache, fill(0.005, 20))
@@ -211,26 +211,42 @@ const domain = cube(N, L)
       @test X[:, 1] ≈ mod.(X0[:, 1] .+ 0.5 * 20 * 0.005, L) && X[:, 2] ≈ X0[:, 2] && X[:, 3] ≈ X0[:, 3]
     end
 
-    ω = 1.0; Tfinal = 0.5
-    exact_x = 1.0 + sin(ω * Tfinal) / ω
-    final_x(nsteps) = begin
-      state, generator = tracers_only(domain, unforced, [1.0 1.0 1.0])
-      c = ObservablesCache(domain; state.tracers, particle_integration_scheme = TrajectoryHeun())
-      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, cos(ω * t)), TrajectoryHeun(), state, generator, domain, c,
-                                 fill(Tfinal / nsteps, nsteps))
-      point_positions(state.tracers.positions)[1, 1]
+    # AB(k) starts on the samples present, forward Euler first: full steps from the start leave a
+    # global error of second order, and first steps shortened as the DNS model shortens them,
+    # τ (Δt/τ)^(k/2) and then doubling, restore the order k. The flow's acceleration is not zero at
+    # the start, or the first step's error would vanish with it.
+    ω = 3.0; Tfinal = 1.0
+    exact_x = 1.0 + (sin(ω * Tfinal + 1) - sin(1)) / ω
+    function shortened(Δt, τ, q)
+      steps = Float64[]; h = τ * (Δt / τ)^(q / 2); t = 0.0
+      while t < Tfinal - 1e-13
+        h = min(h, Δt, Tfinal - t); push!(steps, h); t += h; h = 2h
+      end
+      return steps
     end
-    @test 3.0 < abs(final_x(8) - exact_x) / abs(final_x(16) - exact_x) < 6.0     # second order
+    error_at(k, n, start) = begin
+      Δt = Tfinal / n
+      state, generator = tracers_only(domain, unforced, [1.0 1.0 1.0])
+      c = ObservablesCache(domain; state.tracers, particle_integration_scheme = AB(k))
+      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, cos(ω * t + 1)), AB(k), state, generator, domain, c,
+                                 start === :full ? fill(Δt, n) : shortened(Δt, 1 / ω, k))
+      abs(point_positions(state.tracers.positions)[1, 1] - exact_x)
+    end
+    for k in (3, 4)
+      @test 3.5 < error_at(k, 128, :full) / error_at(k, 256, :full) < 4.5                  # second order
+    end
+    @test 6.0 < error_at(3, 128, :shortened) / error_at(3, 256, :shortened) < 10.0          # third
+    @test 12.0 < error_at(4, 128, :shortened) / error_at(4, 256, :shortened) < 20.0         # fourth
 
     near, generator = tracers_only(domain, unforced, [6.2 6.2 6.2])
-    c = ObservablesCache(domain; near.tracers, particle_integration_scheme = TrajectoryHeun())
-    advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), TrajectoryHeun(), near, generator, domain, c, fill(0.02, 30))
+    c = ObservablesCache(domain; near.tracers, particle_integration_scheme = AB(3))
+    advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), AB(3), near, generator, domain, c, fill(0.02, 30))
     @test all(0 .<= point_positions(near.tracers.positions) .< L)
 
     for scheme in (CatmullRom, LagrangeSpline(2))
       state, generator = tracers_only(domain, unforced, rand(MersenneTwister(1), 50, 3) .* L; interpolation_scheme = scheme)
-      c = ObservablesCache(domain; state.tracers, particle_integration_scheme = TrajectoryHeun())
-      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), TrajectoryHeun(), state, generator, domain, c, fill(0.01, 10))
+      c = ObservablesCache(domain; state.tracers, particle_integration_scheme = AB(3))
+      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), AB(3), state, generator, domain, c, fill(0.01, 10))
       X = point_positions(state.tracers.positions)
       @test all(isfinite, X) && all(0 .<= X .< L)
     end
@@ -249,7 +265,7 @@ const domain = cube(N, L)
     fields = ResolvedFields(û, new_scalar_field_spectral(domain))
     resolved = ResolvedGenerator(domain, forced; scalar = true)
     state, generator = tracers_only(domain, forced, rand(MersenneTwister(5), 200, 3) .* L; û, φ̂ = fields.scalar_spectral)
-    cache = ObservablesCache(domain; scalar = true, state.tracers, particle_integration_scheme = TrajectoryHeun())
+    cache = ObservablesCache(domain; scalar = true, state.tracers, particle_integration_scheme = AB(3))
     deposit!(cache, fields, domain, fb)
     deposit!(cache, state, generator, 0.0)
     t = 0.0
@@ -257,14 +273,14 @@ const domain = cube(N, L)
       dt = 0.4 * (L / N) / max(max_speed(cache), 1e-6)
       step!(IFLowStorageRK3(), fields, resolved, domain, fb, cache, dt)
       deposit!(cache, fields, domain, fb)
-      advect!(TrajectoryHeun(), state, generator, domain, cache, dt)
+      advect!(AB(3), state, generator, domain, cache, dt)
       t += dt
       deposit!(cache, state, generator, t)
     end
     @test all(isfinite, point_positions(state.tracers.positions)) && all(isfinite, point_values(velocity_at_tracers_trail(cache)[0].value))
     step!(IFLowStorageRK3(), fields, resolved, domain, fb, cache, 0.001)
     deposit!(cache, fields, domain, fb)
-    bytes = @allocated (advect!(TrajectoryHeun(), state, generator, domain, cache, 0.001); deposit!(cache, state, generator, t + 0.001))
+    bytes = @allocated (advect!(AB(3), state, generator, domain, cache, 0.001); deposit!(cache, state, generator, t + 0.001))
     @test bytes < 4096
   end
 

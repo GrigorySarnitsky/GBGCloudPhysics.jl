@@ -2145,7 +2145,7 @@ end
     DNS(domain; velocity_forcing, supersaturation_forcing, k = nothing, ε = nothing,
         var_s_w = nothing, field_integration_scheme = IFLowStorageRK3(),
         cfl = recommended_cfl(field_integration_scheme, domain), max_dt = Inf,
-        particle_integration_scheme = TrajectoryHeun(),
+        particle_integration_scheme = AB(3), shortened_first_steps = true,
         interpolation_scheme = CatmullRom, traversal_mode = :automatic,
         unwrapped = false)
     DNS(; grid_points_per_axis, side_length, dealiasing = TwoThirds(),
@@ -2174,12 +2174,25 @@ The arguments are:
   [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) or
   [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4); the advective Courant
   number of the step; a ceiling on the step [s].
-- `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with and
-  the grid-to-point scheme every gather and scatter at the particles uses.
+- `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with,
+  [`AB`](@ref GBGCloudPhysics.Propagator.AB)`(k)`, and the grid-to-point scheme every gather and
+  scatter at the particles uses. `AB(3)` with `CatmullRom` is the pair for `IFLowStorageRK3`,
+  `AB(4)` with `LalescuSpline(6)` the pair for `IFLowStorageRK4`.
+- `shortened_first_steps` — whether the first steps are shortened while the particles' trails fill
+  (below).
 - `traversal_mode` — `:automatic` (the particles visited in the order of their cells, rebuilt
   from their positions each time they move, so a continued run repeats the original to the last
   bit), `:manual` (built once, rebuilt by the caller, which gives that up) or `:none`.
 - `unwrapped` — whether the run also keeps the particles' unwrapped positions.
+
+The particle scheme integrates over the last ``k`` samples of each particle's trail, and at the
+start it has fewer: the first step is forward Euler, whose error over a full step would cut the
+coupled run's order to two. Under `shortened_first_steps` the first step is
+``\\tau (\\Delta t/\\tau)^{q/2}``, with ``\\Delta t`` the step the other bounds give, ``q`` the
+smallest of ``k``, the field scheme's order and two more than the interpolant's smoothness, and
+``\\tau`` the smaller of the Kolmogorov time ``\\sqrt{\\nu/\\varepsilon}`` and the phase
+relaxation time of the mean supersaturation; each later step is at most twice the one before.
+A step given by hand is refused while the trails fill, and taken as given afterwards.
 
 A forced field with no level is refused, and so is a level beside `NoForcing()`, which nothing
 would hold; a level stated twice, by the keyword and by the forcing's own target, is refused as
@@ -2223,12 +2236,14 @@ struct DNS{D, VF, SF, FS, PS, I}
   cfl                         :: Float64
   max_dt                      :: Float64
   particle_integration_scheme :: PS
+  shortened_first_steps       :: Bool
   interpolation_scheme        :: I
   traversal_mode              :: Symbol
   unwrapped                   :: Bool
   function DNS(domain::D, velocity_forcing::VF, supersaturation_forcing::SF, k, ε, var_s_w,
                field_integration_scheme::FS, cfl::Real, max_dt::Real, particle_integration_scheme::PS,
-               interpolation_scheme::I, traversal_mode::Symbol, unwrapped::Bool) where {D <: FixedDomain, VF, SF, FS, PS, I}
+               shortened_first_steps::Bool, interpolation_scheme::I, traversal_mode::Symbol,
+               unwrapped::Bool) where {D <: FixedDomain, VF, SF, FS, PS, I}
     level(x, name, meaning) = x === nothing ? nothing :
       (isfinite(x) && x > 0 ? Float64(x) : throw(ArgumentError("`$name` must be positive and finite, got $x: it is $meaning")))
     k = level(k, "k", "the kinetic energy [m²/s²] the velocity forcing holds")
@@ -2256,7 +2271,7 @@ struct DNS{D, VF, SF, FS, PS, I}
       throw(ArgumentError("`traversal_mode` must be `:automatic`, `:manual` or `:none`, got :$traversal_mode"))
     return new{D, VF, SF, FS, PS, I}(domain, velocity_forcing, supersaturation_forcing, k, ε, var_s_w,
                                      field_integration_scheme, Float64(cfl), Float64(max_dt), particle_integration_scheme,
-                                     interpolation_scheme, traversal_mode, unwrapped)
+                                     shortened_first_steps, interpolation_scheme, traversal_mode, unwrapped)
   end
 end
 

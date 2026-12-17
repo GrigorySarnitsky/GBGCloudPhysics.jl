@@ -54,8 +54,6 @@ GBGCloudPhysics.Propagator.DNSBuffers
 
 ```@docs
 GBGCloudPhysics.Propagator.AbstractParticleIntegrator
-GBGCloudPhysics.Propagator.TrajectoryHeun
-GBGCloudPhysics.Propagator.ABM
 GBGCloudPhysics.Propagator.AB
 GBGCloudPhysics.Propagator.advect!
 ```

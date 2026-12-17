@@ -218,7 +218,7 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Cache`** | The observables cache of a run (`LangevinCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation and one trail of the velocity at each set of particles, under a fields counter and one particles counter (decision 46). |
 | **`Forcing`** | The forcing strategies of the resolved flow (`VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`, `StochasticOU`, `NoForcing`) and the four points of the step they act through; HT's module of the same name, before `Generator`, whose `FlowConditions` holds them (decision 46). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and returns the whole right-hand side there — the growth of the radii at the state's mean supersaturation and the sink on the fluctuations, the closure estimated inside — plus the closed-form mean at a state (`mean_water_supersaturation(generator, x)`, with which the schemes complete every stage and new state) and the fluctuations' exact transition over a step, read off the state's tracers (decision 46, stage 3). A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, the multiplicities deduced from the particles' concentrations, the invariant `s_w_inv` (computed by `Simulation`), and the coupling — the mean plus the fluctuation interpolated to the particles, and their condensation, its mean removed, scattered back onto the fluctuation (decision 46). |
-| **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `IFHeun` (default) and `IFEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by `step!` on the mutable state, its start kept in `ParcelBuffers` so a rejected step is undone by `copyto!`: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9; decision 46, stage 3). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams schemes of the particle paths (`TrajectoryHeun`, `AB(k)`, `ABM(k)`, `advect!`), and the DNS `step!` with its `DNSBuffers`, the radii riding the field scheme's stages (decision 46). |
+| **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `IFHeun` (default) and `IFEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by `step!` on the mutable state, its start kept in `ParcelBuffers` so a rejected step is undone by `copyto!`: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9; decision 46, stage 3). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams–Bashforth scheme of the particle paths (`AB(k)`, default `AB(3)`, its first steps shortened while the trails fill; `advect!`; decision 56), and the DNS `step!` with its `DNSBuffers`, the radii riding the field scheme's stages (decision 46). |
 | **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS model type is in `Generator` (decision 46), the LES rung is unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
 | **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `LangevinRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). The DNS run (`Simulation(DNS(), system; domain, …)`, `DNSRecord`) is in the same module. |
 
@@ -2434,6 +2434,37 @@ the fixed phases become first-class (§5).
     seeding check, the tall-box run of `test/dns.jl`, whose Float32 half stays); the rest of the
     DNS tests, already on cubes, pass unchanged (`dns_fields.jl` 45, `dns.jl` 166,
     `initial_data.jl` 47); the suite; the docs build.
+
+56. **The particles move by Adams–Bashforth alone, `AB(3)` by default, their first steps shortened.**
+    *(2026-12-17; decision 46, stage 6; owner, 2026-12-13: `AB(k)` only, superseding 2026-12-12's
+    Heun; 2026-12-14: the default one fixed value, `AB(3)`, and `shortened_first_steps = true`, a
+    hand-given `dt` refused only while the trails fill.)* `TrajectoryHeun` and `ABM(k)` go: a
+    corrected step interpolates at predicted positions, which the coupling of the radii on the
+    field's stages (stage 6's next change) does not see; every set of particles, the tracers
+    included, moves by `AB(k)` (HT's, as at its commit 4b446c57). Short of samples the step is
+    `AB(j)` on the $j$ samples present, uncorrected (before, the start was corrected by `ABM(j)`).
+    Forward Euler's first step then makes a local error of second order, and full steps from the
+    start leave a global error of second order whatever $k$. The `DNS` model's
+    `shortened_first_steps` (HT's setting and bound, `_startup_bound` at its commit 1d7dc35d,
+    adapted) takes the first step as $\tau(\Delta t/\tau)^{q/2}$, with $\Delta t$ the step the other
+    bounds give and $q = \min(k, p, m + 2)$ ($p$ the field scheme's order, now declared by
+    `order(IFLowStorageRK3) = 3` and `order(IFLowStorageRK4) = 4`, $m$ the interpolant's
+    smoothness), then lets each step grow by HT's factor (2 through order 5) over the one before,
+    read off the trail's own times. Three points depart from HT, each forced by the scheme: the
+    exponent $q/2$, not HT's $p/3$, which assumes a corrected first step of local error of third
+    order; the default `true`, as the start's error enters the coupled state; $\tau$ the smaller of
+    the Kolmogorov time $\sqrt{\nu/\varepsilon}$ and the phase relaxation time of the mean
+    supersaturation, which still sets a time in air at rest (this choice of $\tau$ is mine and
+    unmeasured). A hand-given `dt` is refused while the trails hold fewer than $k$ samples and taken
+    as given afterwards (HT refuses it for the whole run). The values move: the DNS runs take
+    different steps and different positions. Check: `test/dns_fields.jl`, the tracers' oracles for
+    `AB(1)`–`AB(4)` (exact uniform advection) and the order in an oscillating uniform flow whose
+    acceleration is not zero at the start: full steps from the start converge at second order for
+    `AB(3)` and `AB(4)` (ratios 3.5–4.5 per halving), the shortened start at third and fourth
+    (measured slopes 3.1 and 4.0 from 16 to 512 steps); `test/dns.jl`, the first step against
+    $\tau(\Delta t/\tau)^{3/2}$ with the phase relaxation time from an independent central difference
+    of the liquid and ice water, the doubling, the refusal and the acceptance of a hand step; the
+    suite; the docs build.
 
 ## 14. References
 

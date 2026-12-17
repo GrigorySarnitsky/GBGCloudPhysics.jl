@@ -84,7 +84,7 @@ export thermodynamic_parameters,
        FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
        velocity_integrating_factor, scalar_integrating_factor, finalize!,
        IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
-       PhaseParticles, AbstractParticleIntegrator, TrajectoryHeun, ABM, AB,
+       PhaseParticles, AbstractParticleIntegrator, AB,
        ParticleTraversal, rebuild_traversal!, advect!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
        ParticleTrail, time_derivative!, time_derivative,
@@ -140,7 +140,7 @@ include("Propagator.jl")
 using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers,
                    ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
                    error_norm, initial_step, IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
-                   AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!, DNSBuffers
+                   AbstractParticleIntegrator, AB, advect!, DNSBuffers
 
 include("SimulationRun.jl")
 using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, LangevinRecord,

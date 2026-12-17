@@ -138,7 +138,7 @@ end
             rebuild_traversal!(traversal, sim.domain, particles)
           end
         end
-        advance!(sim; dt = 5e-3)
+        advance!(sim; dt = k <= 2 ? nothing : 5e-3)      # the first two steps are the start-up's
       end
       return sim
     end
@@ -147,6 +147,37 @@ end
     @test a.state.droplets.r == b.state.droplets.r && a.state.ice.r == b.state.ice.r
     @test point_positions(a.state.droplets.positions) == point_positions(b.state.droplets.positions)
     @test a.state.mean_s_w == b.state.mean_s_w
+  end
+
+  @testset "the first steps are shortened while the trails fill, then grow by doubling" begin
+    SR = GBGCloudPhysics.SimulationRun
+    shortened = Simulation(forced(); conditions, scenario()..., rng = Xoshiro(6))
+    full = Simulation(DNS(domain; velocity_forcing = VarianceController(), k = 4e-3, supersaturation_forcing = VarianceController(),
+                          var_s_w = 0.02^2, shortened_first_steps = false); conditions, scenario()..., rng = Xoshiro(6))
+    Δt = SR.cfl_timestep(full)
+    # The phase relaxation time, from the change of the liquid water at a unit supersaturation
+    # (the ice has none here: s_i = A_4 (s_w + 1) − 1 moves A_4 per unit s_w).
+    p = conditions; x = shortened.state; δ = 1e-3                          # a central difference over δ seconds
+    q(n, ρ, r) = 4π / 3 * ρ / p.ρ_0 * n * mean(r .^ 3)
+    rate(phase, ρ, A_3, ∂s) = (q(phase.n, ρ, sqrt.(phase.r .^ 2 .+ 2A_3 * ∂s * δ)) -
+                               q(phase.n, ρ, sqrt.(phase.r .^ 2 .- 2A_3 * ∂s * δ))) / 2δ
+    τ_phase = 1 / (p.A_2_w * rate(x.droplets, p.ρ_w, p.A_3_w, 1) + p.A_2_i * rate(x.ice, p.ρ_i, p.A_3_i, p.A_4))
+    @test SR.phase_relaxation_time(x, p) ≈ τ_phase rtol = 1e-5
+    ε = GBGCloudPhysics.Observables.dissipation(x.velocity_spectral, shortened.domain, p.ν)
+    τ = min(sqrt(p.ν / ε), τ_phase)
+    @test SR.cfl_timestep(shortened) ≈ τ * (Δt / τ)^(3 / 2) rtol = 1e-5    # q = 3: AB(3), IFLowStorageRK3, CatmullRom
+    @test_throws ArgumentError advance!(shortened; dt = 1e-3)               # a hand step while the trails fill
+    advance!(full; dt = 1e-3)                                               # but not without the start-up
+    previous = 0.0
+    for k in 1:4
+      before = current_time(shortened)
+      advance!(shortened)
+      previous > 0 && @test current_time(shortened) - before <= 2previous * (1 + 1e-12)
+      previous = current_time(shortened) - before
+    end
+    before = current_time(shortened)
+    advance!(shortened; dt = 1e-3)                                          # the trails full: taken as given
+    @test current_time(shortened) - before ≈ 1e-3
   end
 
   @testset "adding tracers leaves the fields and the cloud's particles as they were drawn" begin

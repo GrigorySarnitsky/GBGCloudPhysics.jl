@@ -214,8 +214,8 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   fluctuations' linear relaxation; `RosenbrockW34` for the parcel, linearly implicit, under the
   embedded-error `StepController`; `land_on_crossing`, which locates complete evaporation; and, for
   the direct numerical simulation, the integrating-factor schemes of the fields (`IFLowStorageRK3`,
-  …), on whose stages the radii ride, and the Adams schemes of the particle paths (`TrajectoryHeun`,
-  `AB`, `ABM`).
+  …), on whose stages the radii ride, and the Adams–Bashforth scheme of the particle paths
+  (`AB`).
 - [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run
   from a model, the conditions and the descriptions, or continues one from a state; `advance!` and
   `run!`, the time loop and its callback;
