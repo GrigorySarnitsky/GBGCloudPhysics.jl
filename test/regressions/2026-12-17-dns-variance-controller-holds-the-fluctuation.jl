@@ -22,11 +22,17 @@ using Test
 @testset "the DNS's variance controller holds the fluctuations at a nonzero mean" begin
   dns = DNS(; grid_points_per_axis = 16, side_length = 0.02, velocity_forcing = VarianceController(), k = 4e-3,
             supersaturation_forcing = VarianceController(), var_s_w = 0.02^2)
-  record = simulate(dns; conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0), air = GasPhase(; s_w = 0.05),
-                    droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 4),
-                    tracers = Tracers(; number_of_particles = 20), t_stop = 0.75, dt_save = 0.25, rng = Xoshiro(5))
-  @test record.mean_s_w[end] > 0.04                                          # the mean is far from zero
-  @test all(≈(0.02; rtol = 0.05), sqrt.(record.s_w_variance))                # was 0.0178 and 0.0273 at 0.25 and 0.5 s
+  sim = Simulation(dns; conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0), air = GasPhase(; s_w = 0.05),
+                   droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 4),
+                   tracers = Tracers(; number_of_particles = 20), rng = Xoshiro(5))
+  sample, variances = every_time(0.25), Float64[]
+  run!(sim) do s
+    sample(s) && push!(variances, scalar_variance(s.state.scalar_spectral))
+    return current_time(s) < 0.75
+  end
+  @test length(variances) == 4
+  @test sim.state.mean_s_w > 0.04                                            # the mean is far from zero
+  @test all(≈(0.02; rtol = 0.05), sqrt.(variances))                          # was 0.0178 and 0.0273 at 0.25 and 0.5 s
 end
 
 end # module Regression_2026_12_17_DNSVarianceController

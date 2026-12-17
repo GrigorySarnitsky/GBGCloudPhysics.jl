@@ -10,7 +10,7 @@ using Test
 #
 #   LWC = (4/3)π ρ_w ⟨n_w⟩ ⟨r_w³⟩,   IWC = (4/3)π ρ_i ⟨n_i⟩ ⟨r_i³⟩,   f_i = IWC / (LWC + IWC),
 #
-# recorded by every model. Two oracles pin them, and neither reads the implementation. The first is
+# computed from every model's state by the same functions. Two oracles pin them, and neither reads the implementation. The first is
 # arithmetic: the values at the initial instant against numbers formed here from the densities of
 # liquid water and ice. The second is the package's own conservation law — the combination the
 # supersaturation equation conserves is
@@ -29,19 +29,50 @@ scenario(; u_vert = 0.0, N_w = nothing, N_i = nothing) =
   (air = GasPhase(; s_w = 0.0, u_vert), droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = N_w),
    ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = N_i))
 
-# The conserved combination, reconstructed from the recorded water contents alone.
-residual(record, k, t) = (p = record.generator.conditions;
-  record.mean_s_w[k] + p.A_2_w * record.LWC[k] / p.ρ_0 + p.A_2_i * record.IWC[k] / p.ρ_0 -
-  record.generator.s_w_inv - p.A_1 * p.g * record.h[k])
+# The mixing ratios of the two condensed phases of a state, on any model; an absent phase holds none.
+_mixing_ratio(f, ::Nothing, p) = 0.0
+_mixing_ratio(f, phase, p) = f(phase.n, phase.r, p)
+condensed(x::GBGCloudPhysics.State.ParcelState, p) = (liquid_water_mixing_ratio(x.n_w, x.r_w, p), ice_water_mixing_ratio(x.n_i, x.r_i, p))
+condensed(x, p) = (_mixing_ratio(liquid_water_mixing_ratio, x.droplets, p), _mixing_ratio(ice_water_mixing_ratio, x.ice, p))
+mean_supersaturation(x::GBGCloudPhysics.State.ParcelState) = x.s_w
+mean_supersaturation(x) = x.mean_s_w
+
+# The water series of a run, collected by the callback of `run!` at the instants `save(sim)` picks
+# (every instant by default), while `continues(sim)` holds: the time, the mean supersaturation, the
+# height, the liquid and ice water contents and the ice fraction, from the state by the observables.
+function water_series(sim; continues, save = Returns(true))
+  p = sim.generator.conditions
+  T = typeof(mean_supersaturation(sim.state))
+  series = (t = Float64[], mean_s_w = T[], h = T[], LWC = T[], IWC = T[], ice_fraction = T[], generator = sim.generator, sim)
+  run!(sim) do s
+    if save(s)
+      x = s.state
+      q_w, q_i = condensed(x, p)
+      push!(series.t, current_time(s)); push!(series.mean_s_w, mean_supersaturation(x)); push!(series.h, x.h)
+      push!(series.LWC, water_content(q_w, p.ρ_0)); push!(series.IWC, water_content(q_i, p.ρ_0))
+      push!(series.ice_fraction, ice_fraction(q_w, q_i))
+    end
+    return continues(s)
+  end
+  return series
+end
+until(T) = s -> current_time(s) < T
+const glaciated = GlaciationCriterion(; ice_fraction = 1)
+unglaciated(s) = !glaciated(s)
+
+# The conserved combination, reconstructed from the collected water contents alone.
+residual(series, k, t) = (p = series.generator.conditions;
+  series.mean_s_w[k] + p.A_2_w * series.LWC[k] / p.ρ_0 + p.A_2_i * series.IWC[k] / p.ρ_0 -
+  series.generator.s_w_inv - p.A_1 * p.g * series.h[k])
 
 @testset "WaterContent" begin
   @testset "the formulas, at the instant they are written down for" begin
-    record = simulate(ParcelModel(); conditions, scenario()...)
+    record = water_series(Simulation(ParcelModel(); conditions, scenario()...); continues = unglaciated)
     @test record.LWC[1] ≈ 4 / 3 * π * 1000 * 20e6 * (5e-6)^3      # ρ_w = 1000 kg/m³
     @test record.IWC[1] ≈ 4 / 3 * π * 917 * 0.1e6 * (1e-6)^3      # ρ_i = 917 kg/m³
     @test record.ice_fraction[1] ≈ record.IWC[1] / (record.LWC[1] + record.IWC[1])
     @test record.LWC[1] > 1e4 * record.IWC[1]                      # a cloud of droplets, barely any ice
-    # The functions the records are built on, called directly on a radius and on radii.
+    # The functions the series are built from, called directly on a radius and on radii.
     p = record.generator.conditions
     @test water_content(liquid_water_mixing_ratio(20e6, 5e-6, p), p.ρ_0) ≈ record.LWC[1]
     @test water_content(ice_water_mixing_ratio(0.1e6, [1e-6, 1e-6], p), p.ρ_0) ≈ record.IWC[1]
@@ -52,9 +83,9 @@ residual(record, k, t) = (p = record.generator.conditions;
   end
 
   @testset "the parcel: the conserved combination, and glaciation" begin
-    record = simulate(ParcelModel(); conditions, scenario()...)
+    record = water_series(Simulation(ParcelModel(); conditions, scenario()...); continues = unglaciated)
     @test all(k -> abs(residual(record, k, record.t[k])) < 1e-12, eachindex(record.t))
-    @test record.r_w[end] == 0 && record.LWC[end] == 0             # the droplets are gone, exactly
+    @test record.sim.state.r_w == 0 && record.LWC[end] == 0        # the droplets are gone, exactly
     @test record.ice_fraction[end] == 1
     @test record.ice_fraction[1] < 1e-4
     @test issorted(record.ice_fraction)                            # ice takes the water, and keeps it
@@ -62,14 +93,8 @@ residual(record, k, t) = (p = record.generator.conditions;
     # Nine tenths ice is the practical definition of a glaciated cloud, and it comes before the end.
     glaciating = findfirst(≥(0.9), record.ice_fraction)
     @test glaciating !== nothing && record.t[glaciating] < record.t[end]
-    # The interpolant agrees with the series where the two meet, and follows it between.
-    k = length(record.t) ÷ 2
-    @test record(record.t[k]).LWC ≈ record.LWC[k] && record(record.t[k]).IWC ≈ record.IWC[k]
-    @test record(record.t[k]).ice_fraction ≈ record.ice_fraction[k]
-    midway = (record.t[k] + record.t[k + 1]) / 2
-    @test record.LWC[k + 1] ≤ record(midway).LWC ≤ record.LWC[k]
     # An updraft drives the mean supersaturation, and the combination still closes.
-    rising = simulate(ParcelModel(); conditions, scenario(; u_vert = 1.0)..., stop = nothing, t_stop = 5.0)
+    rising = water_series(Simulation(ParcelModel(); conditions, scenario(; u_vert = 1.0)...); continues = until(5.0))
     @test all(k -> abs(residual(rising, k, rising.t[k])) < 1e-12, eachindex(rising.t))
     @test rising.LWC[end] > rising.LWC[1]                          # rising air grows its droplets
   end
@@ -77,50 +102,56 @@ residual(record, k, t) = (p = record.generator.conditions;
   @testset "the Langevin models: the sampled populations' water" begin
     Random.seed!(1)
     slm = StationaryLangevin(; var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
-    record = simulate(slm; conditions, scenario(; N_w = 200, N_i = 50)..., t_stop = 20.0, dt_save = 5.0)
+    cubes = (w = Float64[], i = Float64[])                         # ⟨r³⟩ of the samples, formed here
+    keep_cubes(s) = (push!(cubes.w, mean(s.state.droplets.r .^ 3)); push!(cubes.i, mean(s.state.ice.r .^ 3)); true)
+    every = every_steps(100)                                       # every 5 s
+    record = water_series(Simulation(slm; conditions, scenario(; N_w = 200, N_i = 50)...);
+                          continues = s -> (every(s) && keep_cubes(s); current_step(s) < 400), save = every_steps(100))
     p = record.generator.conditions
+    @test length(record.t) == 5
     for j in eachindex(record.t)
-      # Recomputed from the stored radii, not from the mean the iteration deposited.
-      @test record.LWC[j] ≈ 4 / 3 * π * p.ρ_w * 20e6 * mean(record.r_w[:, j] .^ 3)
-      @test record.IWC[j] ≈ 4 / 3 * π * p.ρ_i * 0.1e6 * mean(record.r_i[:, j] .^ 3)
+      @test record.LWC[j] ≈ 4 / 3 * π * p.ρ_w * 20e6 * cubes.w[j]
+      @test record.IWC[j] ≈ 4 / 3 * π * p.ρ_i * 0.1e6 * cubes.i[j]
       @test abs(residual(record, j, record.t[j])) < 1e-12
     end
     @test record.ice_fraction[end] > record.ice_fraction[1]
-    @test record(record.t[2]).LWC ≈ record.LWC[2]
     Random.seed!(2)
     nslm = NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = ConditionalRatesLinear(), dt = 0.05)
-    nonstationary = simulate(nslm; conditions, scenario(; N_w = 50, N_i = 50)...,
-                             air = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = 100), t_stop = 1.0, dt_save = 0.5)
+    nonstationary = water_series(Simulation(nslm; conditions, scenario(; N_w = 50, N_i = 50)...,
+                                            air = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = 100));
+                                 continues = s -> current_step(s) < 20)
     @test all(j -> abs(residual(nonstationary, j, nonstationary.t[j])) < 1e-12, eachindex(nonstationary.t))
   end
 
   @testset "the direct numerical simulation: the same water in a resolved box" begin
     dns = DNS(; grid_points_per_axis = 16, side_length = 0.02, velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing())
     Random.seed!(3)
-    record = simulate(dns; conditions, scenario(; N_i = 4)..., t_stop = 0.5, dt_save = 0.25)
+    cubes = Float64[]
+    every = every_time(0.25)
+    record = water_series(Simulation(dns; conditions, scenario(; N_i = 4)...);
+                          continues = s -> (every(s) && push!(cubes, mean(s.state.droplets.r .^ 3)); current_time(s) < 0.5),
+                          save = every_time(0.25))
     p = record.generator.conditions
+    @test length(record.t) == 3
     for k in eachindex(record.t)
-      @test record.LWC[k] ≈ 4 / 3 * π * p.ρ_w * 20e6 * record.mean_r_w_cubed[k]
+      @test record.LWC[k] ≈ 4 / 3 * π * p.ρ_w * 20e6 * cubes[k]
       @test abs(residual(record, k, record.t[k])) < 100eps()      # the state's mean, the closed form
     end
     @test record.ice_fraction[1] < 1e-4 && record.ice_fraction[end] > record.ice_fraction[1]
-    # The adaptive step lands just past each multiple of `dt_save`, so the interpolant is asked at
-    # the instant the snapshot was taken, not at the multiple it followed.
-    @test record(record.t[2]).LWC ≈ record.LWC[2]
-    @test record(record.t[2]).ice_fraction ≈ record.ice_fraction[2]
   end
 
   @testset "air with nothing condensed in it has no ice fraction" begin
-    record = simulate(ParcelModel(); conditions, air = GasPhase(; s_w = 0.0), stop = nothing, t_stop = 1.0)
+    record = water_series(Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = 0.0)); continues = until(1.0))
     @test all(==(0), record.LWC) && all(==(0), record.IWC)
     @test all(isnan, record.ice_fraction)
-    @test isnan(record(0.5).ice_fraction)
   end
 
   @testset "the series are in the run's element type" begin
-    record = simulate(ParcelModel(; element_type = Float32); conditions, scenario()..., t_stop = 1.0, stop = nothing)
-    @test eltype(record.LWC) === Float32 && eltype(record.IWC) === Float32 && eltype(record.ice_fraction) === Float32
-    @test typeof(record(0.5).LWC) === Float32
+    record = water_series(Simulation(ParcelModel(; element_type = Float32); conditions, scenario()...); continues = until(1.0))
+    x, p = record.sim.state, conditions
+    q_w, q_i = condensed(x, p)                                     # the observables themselves keep the type
+    @test typeof(water_content(q_w, p.ρ_0)) === Float32 && typeof(water_content(q_i, p.ρ_0)) === Float32
+    @test typeof(ice_fraction(q_w, q_i)) === Float32
     @test all(k -> abs(residual(record, k, record.t[k])) < 1e-6, eachindex(record.t))
   end
 end

@@ -2,6 +2,7 @@
 module TestStochasticmodel
 
 using GBGCloudPhysics
+using GBGCloudPhysics.Cache: mean_s_w
 using Test
 
 using Random
@@ -13,6 +14,37 @@ using Statistics
 # values is the oracles further down — the OU statistics, the σ → 0 reduction to the parcel, the
 # retired solvers' ensemble statistics, the tracer-variance decay — and the regression witnesses in
 # test/regressions/; shapes, positivity and seed reproducibility are checked here.
+
+# Snapshots of a Langevin run every `dt_save` [s] up to `t_stop` [s], collected by the callback of
+# `run!` and stopped by it at the step count: the times, the mean supersaturation, and one column
+# per snapshot of the radii and of the fluctuations at the droplets and at the tracers (if any).
+function snapshots(sim; t_stop, dt_save)
+  dt = sim.generator.model.dt
+  save, n = every_steps(round(Int, dt_save / dt)), round(Int, t_stop / dt)
+  t, s_w = Float64[], Float64[]
+  r_w, r_i, fluct_s_w_w, fluct_s_w = Vector{Float64}[], Vector{Float64}[], Vector{Float64}[], Vector{Float64}[]
+  run!(sim) do s
+    if save(s)
+      x = s.state
+      push!(t, current_time(s)); push!(s_w, mean_s_w(s.cache))
+      push!(r_w, copy(x.droplets.r)); push!(r_i, copy(x.ice.r)); push!(fluct_s_w_w, copy(x.droplets.fluct_s_w))
+      x.tracers === nothing || push!(fluct_s_w, copy(x.tracers.fluct_s_w))
+    end
+    return current_step(s) < n
+  end
+  return (; t, mean_s_w = s_w, r_w = reduce(hcat, r_w), r_i = reduce(hcat, r_i), fluct_s_w_w = reduce(hcat, fluct_s_w_w),
+          fluct_s_w = isempty(fluct_s_w) ? nothing : reduce(hcat, fluct_s_w))
+end
+
+# A parcel run taken to exactly `T` [s]: the steps the controller proposes while they fall short of
+# it, then one step by hand onto it.
+function advance_to!(sim, T)
+  while current_time(sim) + sim.step_policy.dt < T
+    advance!(sim)
+  end
+  current_time(sim) < T && advance!(sim; dt = T - current_time(sim))
+  return sim
+end
 
 @testset "StochasticModel" begin
   # One cloud; the turbulence is the models' (the stationary model's variance and time, the
@@ -31,7 +63,7 @@ using Statistics
   @testset "Stationary Langevin (SLM)" begin
     function run_slm(seed)
       Random.seed!(seed)
-      simulate(slm(); conditions, air, cloud(1000, 1000)..., t_stop = 50.0, dt_save = 10.0)
+      snapshots(Simulation(slm(); conditions, air, cloud(1000, 1000)...); t_stop = 50.0, dt_save = 10.0)
     end
 
     a = run_slm(42)
@@ -44,7 +76,7 @@ using Statistics
   @testset "Nonstationary Langevin (nSLM)" begin
     function run_nslm(seed; fast = false)
       Random.seed!(seed)
-      simulate(nslm(; fast); conditions, air = sampled(1000), cloud(500, 500)..., t_stop = 20.0, dt_save = 10.0)
+      snapshots(Simulation(nslm(; fast); conditions, air = sampled(1000), cloud(500, 500)...); t_stop = 20.0, dt_save = 10.0)
     end
 
     a = run_nslm(7)
@@ -54,9 +86,6 @@ using Statistics
     @test run_nslm(7).r_w == a.r_w                                   # seed reproducibility
     af = run_nslm(7; fast = true)
     @test size(af.r_w) == size(a.r_w) && af.r_w != a.r_w                # the linear closure: the same shapes, another run
-    at = a(a.t[2])                                                     # the nSLM interpolant, by value
-    @test at.r_w == a.r_w[:, 2] && at.fluct_s_w == a.fluct_s_w[:, 2]
-    @test at.mean_s_w ≈ a.mean_s_w[2] rtol = 1e-12
   end
 
   # ---------------------------------------------------------------------------------------------
@@ -70,7 +99,7 @@ using Statistics
   @testset "SLM fluctuations are a stationary OU process (analytic oracle)" begin
     σ, τ, N = 0.02, 60.0, 2000
     Random.seed!(11)
-    a = simulate(slm(σ_s_w = σ, τ_s_w = τ); conditions, air, cloud(N, 10)..., t_stop = 240.0, dt_save = 10.0)
+    a = snapshots(Simulation(slm(σ_s_w = σ, τ_s_w = τ); conditions, air, cloud(N, 10)...); t_stop = 240.0, dt_save = 10.0)
     v = [var(a.fluct_s_w_w[:, k]) for k in eachindex(a.t)]
     @test all(0.85 .< v ./ σ^2 .< 1.15)                     # every save: ⟨s'²⟩ = σ² to sampling noise
     @test mean(v[a.t .>= τ]) ≈ σ^2 rtol = 0.05               # pooled stationary variance
@@ -87,14 +116,15 @@ using Statistics
   # dt = 0.05 (measured ~1e-5 for r_w, ~2e-4 for the fast-growing ice at early times).
   @testset "σ → 0: the SLM reduces to the parcel model (cross-model oracle)" begin
     Random.seed!(12)
-    b = simulate(slm(σ_s_w = 0.0); conditions, air, cloud(4, 4)..., t_stop = 60.0, dt_save = 10.0)
+    b = snapshots(Simulation(slm(σ_s_w = 0.0); conditions, air, cloud(4, 4)...); t_stop = 60.0, dt_save = 10.0)
     @test all(iszero, b.fluct_s_w_w)
     parcel = (droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6))
-    ps = simulate(ParcelModel(); conditions, air, parcel..., stop = nothing, t_stop = 60.0)
+    ps = Simulation(ParcelModel(); conditions, air, parcel...)
     for (k, t) in enumerate(b.t)
-      @test mean(b.r_w[:, k]) ≈ ps(t).r_w rtol = 1e-3
-      @test mean(b.r_i[:, k]) ≈ ps(t).r_i rtol = 1e-3
-      @test b.mean_s_w[k] ≈ ps(t).mean_s_w atol = 1e-5
+      advance_to!(ps, t)                                              # the parcel taken onto each snapshot's instant
+      @test mean(b.r_w[:, k]) ≈ ps.state.r_w rtol = 1e-3
+      @test mean(b.r_i[:, k]) ≈ ps.state.r_i rtol = 1e-3
+      @test b.mean_s_w[k] ≈ mean_s_w(ps.cache) atol = 1e-5
     end
   end
 
@@ -107,7 +137,7 @@ using Statistics
     se(x) = std(x) / sqrt(length(x))
     z(x, ref, se_ref) = abs(mean(x) - ref) / sqrt(se(x)^2 + se_ref^2)
     Random.seed!(201)
-    a = simulate(slm(); conditions, air, cloud(20000, 20000)..., t_stop = 50.0, dt_save = 10.0)
+    a = snapshots(Simulation(slm(); conditions, air, cloud(20000, 20000)...); t_stop = 50.0, dt_save = 10.0)
     reference = ((10.0, 4.7481625020e-06, 1.06e-08, 9.7992256230e-06, 4.87e-09),
                  (30.0, 4.0425308239e-06, 2.25e-08, 1.6785570617e-05, 8.12e-09),
                  (50.0, 3.6127582599e-06, 2.68e-08, 2.1462496266e-05, 1.01e-08))
@@ -119,7 +149,7 @@ using Statistics
     for (fast, r_w, se_w, r_i, se_i) in ((false, 4.5700318360e-06, 4.17e-08, 1.3815861559e-05, 1.33e-08),
                                          (true,  4.5944898934e-06, 4.19e-08, 1.3829449585e-05, 1.35e-08))
       Random.seed!(202)
-      b = simulate(nslm(; fast); conditions, air = sampled(4000), cloud(2000, 2000)..., t_stop = 20.0, dt_save = 10.0)
+      b = snapshots(Simulation(nslm(; fast); conditions, air = sampled(4000), cloud(2000, 2000)...); t_stop = 20.0, dt_save = 10.0)
       @test z(b.r_w[:, end], r_w, se_w) < 4
       @test z(b.r_i[:, end], r_i, se_i) < 4
     end
@@ -134,8 +164,8 @@ using Statistics
   @testset "nSLM tracer variance decays as σ² e^{-2t/τ_ε} without particles (analytic oracle)" begin
     σ, τ_ε = 0.02, 60.0
     run_empty(fast; dt = 0.05) = (Random.seed!(13);
-      simulate(nslm(; fast, τ_ε_s_w = τ_ε, dt); conditions, air = sampled(4000; σ_s_w = σ),
-               cloud(10, 10; n_w = 1e-300, n_i = 1e-300)..., t_stop = 60.0, dt_save = 30.0))
+      snapshots(Simulation(nslm(; fast, τ_ε_s_w = τ_ε, dt); conditions, air = sampled(4000; σ_s_w = σ),
+                           cloud(10, 10; n_w = 1e-300, n_i = 1e-300)...); t_stop = 60.0, dt_save = 30.0))
     c = run_empty(true)
     for (k, t) in enumerate(c.t)
       @test var(c.fluct_s_w[:, k]) / σ^2 ≈ exp(-2t / τ_ε) rtol = 0.1
@@ -158,7 +188,7 @@ using Statistics
     @test model.τ_ε_s_w == Inf                                               # the constructor accepts it
     forced = (air = sampled(4000; σ_s_w = σ), cloud(10, 10; n_w = 1e-300, n_i = 1e-300)...)
     Random.seed!(13)
-    c = simulate(model; conditions, forced..., t_stop = 60.0, dt_save = 30.0)
+    c = snapshots(Simulation(model; conditions, forced...); t_stop = 60.0, dt_save = 30.0)
     for k in eachindex(c.t)
       @test var(c.fluct_s_w[:, k]) / σ^2 ≈ 1 rtol = 0.1             # conserved, not decaying
     end

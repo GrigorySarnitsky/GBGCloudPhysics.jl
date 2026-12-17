@@ -13,7 +13,17 @@ using Test
 
 # The run layer: a Simulation per model, advance! as one iteration, run! as the observation-first
 # loop (n iterations, n + 1 observations, stopping the callback's decision), GlaciationCriterion on
-# every model, and simulate as the shorthand that reproduces a hand-run loop.
+# every model, the cadence tests every_steps and every_time.
+
+# A parcel run taken to exactly `T` [s]: the steps the controller proposes while they fall short of
+# it, then one step by hand onto it.
+function advance_to!(sim, T)
+  while current_time(sim) + sim.step_policy.dt < T
+    advance!(sim)
+  end
+  current_time(sim) < T && advance!(sim; dt = T - current_time(sim))
+  return sim
+end
 
 const conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 const air = GasPhase(; s_w = 0.0)
@@ -55,15 +65,20 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
     @test_throws ArgumentError every_time(Inf)
   end
 
-  @testset "advance! lands on t_stop and honours a hand-fixed step" begin
+  @testset "advance! honours a hand-fixed step; a run stops at its time or one step past it" begin
     sim = Simulation(ParcelModel(); parcel_cloud...)
     advance!(sim; dt = 0.01)
-    @test current_time(sim) ≈ 0.01                                 # a hand-fixed step is taken as given
-    run!(sim; t_stop = 0.015) do s; current_time(s) < 0.015; end
-    @test current_time(sim) == 0.015                               # t_stop clips the step: landed exactly
-    @test_throws ArgumentError advance!(sim; t_stop = 0.015)       # standing at t_stop: no step to take
-    run!(sim; t_stop = 1.0) do s; current_time(s) < 1.0; end
-    @test current_time(sim) == 1.0
+    @test current_time(sim) == 0.01                                # a hand-fixed step is taken as given
+    @test_throws ArgumentError advance!(sim; dt = 0.0)
+    previous = Ref(0.0)
+    run!(sim) do s
+      current_time(s) < 1.0 || return false
+      previous[] = current_time(s)
+      return true
+    end
+    @test previous[] < 1.0 ≤ current_time(sim)                     # stopped by the callback at the first instant past 1 s
+    @test_throws MethodError advance!(sim; t_stop = 2.0)           # no time budget on a step
+    @test current_time(advance_to!(sim, 2.0)) == 2.0               # a step by hand lands on an instant
   end
 
   @testset "GlaciationCriterion stops every model on its own state" begin
@@ -108,25 +123,19 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
     @test abs(s_w[1]) < 1e-6                                       # the parcel starts saturated over water
   end
 
-  @testset "simulate reproduces a hand-run loop" begin
-    ps = simulate(ParcelModel(); parcel_cloud...)
-    glaciated = GlaciationCriterion(; ice_fraction = 1)
-    sim = run!(s -> !glaciated(s), Simulation(ParcelModel(); parcel_cloud...))
-    @test current_time(sim) == ps.t[end] && current_step(sim) + 1 == length(ps.t)
-    @test sim.state.r_i == ps.r_i[end]
-    Random.seed!(42)
-    a = simulate(slm(); conditions, air, cloud(100)..., t_stop = 1.0, dt_save = 0.5)
-    Random.seed!(42)
-    hand = Simulation(slm(); conditions, air, cloud(100)...)
-    run!(hand) do s; current_step(s) < 20; end
-    @test hand.state.droplets.r == a.r_w[:, end]                 # bitwise: the same draws, the same steps
-    @test a.t ≈ [0.0, 0.5, 1.0]                                     # the clock as it ran, not a nominal j·dt_save
+  @testset "Random.seed! before a run reproduces it" begin
+    for (model, gas, N) in ((slm(), air, 100), (nslm, sampled(80), 40))
+      seeded() = (Random.seed!(42); run!(s -> current_step(s) < 20, Simulation(model; conditions, air = gas, cloud(N)...)))
+      a, b = seeded(), seeded()
+      @test a.state.droplets.r == b.state.droplets.r && a.state.droplets.fluct_s_w == b.state.droplets.fluct_s_w   # bitwise
+      @test current_time(a) == 1.0                                 # the fixed step's clock: 20 · 0.05
+    end
   end
 
-  @testset "a time budget composes with a criterion: lands on it and stops" begin
+  @testset "a time budget composes with a criterion in the callback" begin
     glaciated = GlaciationCriterion(; ice_fraction = 1)
-    sim = run!(s -> !glaciated(s), Simulation(ParcelModel(); parcel_cloud...); t_stop = 50.0)
-    @test current_time(sim) == 50.0                                # not glaciated, not an error: the budget ended the run
+    sim = run!(s -> !glaciated(s) && current_time(s) < 50.0, Simulation(ParcelModel(); parcel_cloud...))
+    @test 50.0 ≤ current_time(sim) < 51.0                          # not glaciated, not an error: the budget ended the run
     @test sim.state.r_w > 0
   end
 
@@ -171,15 +180,6 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
     @test Simulation(ParcelModel(); parcel_cloud...).rng === nothing              # the parcel draws nothing
   end
 
-  @testset "simulate reproduces a hand-run loop on the nonstationary model too" begin
-    Random.seed!(43)
-    a = simulate(nslm; conditions, air = sampled(80), cloud(40)..., t_stop = 1.0, dt_save = 0.5)
-    Random.seed!(43)
-    hand = Simulation(nslm; conditions, air = sampled(80), cloud(40)...)
-    run!(hand) do s; current_step(s) < 20; end
-    @test hand.state.droplets.r == a.r_w[:, end] && hand.state.tracers.fluct_s_w == a.fluct_s_w[:, end]   # bitwise
-  end
-
   @testset "a continued Langevin run adopts the state, and its tracers must match the model" begin
     a = Simulation(nslm; conditions, air = sampled(16), cloud(8)..., rng = Xoshiro(1))
     run!(s -> current_step(s) < 3, a)
@@ -199,28 +199,33 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
           NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = model.closure, dt = 0.05, integration_scheme = scheme)
       a = model isa StationaryLangevin ? GasPhase(; s_w = 0.001, u_vert = 0.5) : GasPhase(; s_w = 0.001, u_vert = 0.5, var_s_w = 0.02^2, number_of_tracers = 16)
       sim = Simulation(m; conditions, air = a, droplets, ice, rng = Xoshiro(1))
-      record = LangevinRecord(sim; t_stop = 2.0, dt_save = 0.5)
-      run!(record, sim)
       p = sim.generator.conditions
-      # The absent phase has no particles, holds no water, and is not read.
-      @test size(record.r_w, 1) == (droplets === nothing ? 0 : 16) && size(record.r_i, 1) == (ice === nothing ? 0 : 16)
-      droplets === nothing && @test all(iszero, record.LWC) && growth_rates(sim.cache).droplets === nothing
-      ice === nothing && @test all(iszero, record.IWC) && growth_rates(sim.cache).ice === nothing
+      q(f, ::Nothing) = 0.0
+      q(f, phase) = f(phase.n, phase.r, p)
+      residuals = Float64[]                                    # the budget at every instant, on the phases present
+      run!(sim) do s
+        x = s.state
+        push!(residuals, mean_s_w(s.cache) + p.A_2_w * q(liquid_water_mixing_ratio, x.droplets) + p.A_2_i * q(ice_water_mixing_ratio, x.ice) -
+                         sim.generator.s_w_inv - p.A_1 * p.g * x.h)
+        return current_step(s) < 40
+      end
+      # The absent phase has no particles and is not read.
+      @test (droplets === nothing) == (sim.state.droplets === nothing) && (ice === nothing) == (sim.state.ice === nothing)
+      droplets === nothing && @test growth_rates(sim.cache).droplets === nothing
+      ice === nothing && @test growth_rates(sim.cache).ice === nothing
       ice === nothing && @test_throws ArgumentError mean_cubed_radius(sim.cache, :ice)
-      # The supersaturation budget closes on the phases present.
-      @test all(isapprox.(record.mean_s_w .+ p.A_2_w .* record.LWC ./ p.ρ_0 .+ p.A_2_i .* record.IWC ./ p.ρ_0,
-                          sim.generator.s_w_inv .+ p.A_1 * p.g .* record.h; rtol = 0, atol = 1e-15))
-      @test record(1.25).mean_s_w ≈ (record.mean_s_w[3] + record.mean_s_w[4]) / 2 rtol = 1e-3
+      @test length(residuals) == 41 && all(r -> abs(r) ≤ 1e-15, residuals)
     end
     # With no droplets there is no glaciation to reach: the test would hold from the start, and is refused.
     sim = Simulation(slm(); conditions, air, ice = i)
     @test_throws ArgumentError GlaciationCriterion(; ice_fraction = 1)(sim)
     # At a negligible variance, the stationary model with the ice absent is the parcel with the droplets alone.
     a, droplets = GasPhase(; s_w = 0.001, u_vert = 0.5), CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 4)
-    parcel = simulate(ParcelModel(); conditions, air = a, droplets, stop = nothing, t_stop = 20.0)
-    langevin = simulate(slm(; σ_s_w = 1e-15); conditions, air = a, droplets, t_stop = 20.0, dt_save = 1.0)
-    @test langevin.r_w[1, end] ≈ parcel.r_w[end] rtol = 1e-6
-    @test langevin.mean_s_w[end] ≈ parcel.mean_s_w[end] rtol = 1e-5
+    parcel = advance_to!(Simulation(ParcelModel(); conditions, air = a, droplets), 20.0)
+    langevin = run!(s -> current_step(s) < 400, Simulation(slm(; σ_s_w = 1e-15); conditions, air = a, droplets))
+    @test current_time(langevin) == 20.0
+    @test langevin.state.droplets.r[1] ≈ parcel.state.r_w rtol = 1e-6
+    @test mean_s_w(langevin.cache) ≈ mean_s_w(parcel.cache) rtol = 1e-5
   end
 end
 

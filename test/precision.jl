@@ -11,8 +11,7 @@ using Test
 # The element type is a numerical setting of the model value (decision 46, stage 4; before it, of the
 # run, decision 41): `element_type = Float32` or `Float64` on `ParcelModel`, `StationaryLangevin`,
 # `NonstationaryLangevin`, and the run is in that type throughout — the state, the turbulence's
-# numbers as the generator reads them, every cached observable, every recorded series and every
-# interpolated value — with the clock in `Float64`, as HT keeps time, and the conditions in
+# numbers as the generator reads them, every cached observable and the state at every step — with the clock in `Float64`, as HT keeps time, and the conditions in
 # `Float64`. The descriptions are written once, in whatever type their numbers come in. Pinned over
 # both types on every model, and the two must agree to Float32's own accuracy.
 
@@ -37,27 +36,30 @@ nslm_air(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
       @test typeof(growth_rates(sim.cache).droplets) === T && typeof(mean_s_w(sim.cache)) === T
       @test typeof(sim.cache.jacobian.ww) === T
       @test typeof(current_time(sim)) === Float64                           # the clock is Float64 on every model
-      ps = simulate(ParcelModel(; element_type = T); conditions, air, droplets = droplets(), ice = ice())
-      @test eltype(ps.r_w) === T && eltype(ps.mean_s_w) === T && eltype(ps.dr²_w) === T && eltype(ps.t) === Float64
-      mid = ps(ps.t[end] / 2)
-      @test typeof(mid.r_w) === T && typeof(mid.mean_s_w) === T                  # the interpolant too
-      @test sim.state.r_w > 0 && ps.r_w[end] == 0
-      results[T] = ps.t[end]
+      glaciated = GlaciationCriterion(; ice_fraction = 1)
+      typed = true                                                          # at every step of the run
+      run!(sim) do s
+        typed &= typeof(s.state.r_w) === T && typeof(mean_s_w(s.cache)) === T && typeof(growth_rates(s.cache).droplets) === T
+        return !glaciated(s)
+      end
+      @test typed && sim.state.r_w == 0 && typeof(current_time(sim)) === Float64
+      results[T] = current_time(sim)
     end
 
     @testset "$T: the Langevin models" begin
-      a = simulate(slm(T); conditions, air, droplets = droplets(300), ice = ice(30), t_stop = 20.0, dt_save = 10.0, rng = Xoshiro(1))
-      @test eltype(a.r_w) === T && eltype(a.fluct_s_w_w) === T && eltype(a.mean_s_w) === T && eltype(a.t) === Float64
-      @test typeof(a(10.0).mean_s_w) === T && eltype(a(10.0).r_w) === T
+      a = Simulation(slm(T); conditions, air, droplets = droplets(300), ice = ice(30), rng = Xoshiro(1))
+      run!(s -> current_time(s) < 20.0, a)
+      @test eltype(a.state.droplets.r) === T && eltype(a.state.droplets.fluct_s_w) === T && typeof(mean_s_w(a.cache)) === T
+      @test typeof(current_time(a)) === Float64
       sim = Simulation(slm(T); conditions, air, droplets = droplets(10), ice = ice(10))
       τ = fluctuation_transition(sim.generator, sim.state, 0.0, T(0.05))
       @test typeof(sim.state.mean_s_w) === T && typeof(sim.state.h) === T && typeof(sim.state.u_vert) === T
       @test typeof(τ.decay) === T && typeof(τ.noise) === T
       for fast in (true, false)
         closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()
-        b = simulate(nslm(T, closure); conditions, air = nslm_air(200), droplets = droplets(100), ice = ice(100),
-                     t_stop = 5.0, dt_save = 5.0, rng = Xoshiro(2))
-        @test eltype(b.r_w) === T && eltype(b.fluct_s_w) === T && eltype(b.mean_s_w) === T
+        b = Simulation(nslm(T, closure); conditions, air = nslm_air(200), droplets = droplets(100), ice = ice(100), rng = Xoshiro(2))
+        run!(s -> current_time(s) < 5.0, b)
+        @test eltype(b.state.droplets.r) === T && eltype(b.state.tracers.fluct_s_w) === T && typeof(mean_s_w(b.cache)) === T
         nsim = Simulation(nslm(T, closure); conditions, air = nslm_air(40), droplets = droplets(20), ice = ice(20))
         closure = conditional_rates(nsim.cache)
         @test typeof(closure.A_2_w) === T                                    # the closure estimate's numbers

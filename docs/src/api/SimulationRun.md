@@ -17,15 +17,6 @@ GBGCloudPhysics.SimulationRun.current_time
 GBGCloudPhysics.SimulationRun.current_step
 ```
 
-## The records, and `simulate`
-
-```@docs
-GBGCloudPhysics.SimulationRun.ParcelRecord
-GBGCloudPhysics.SimulationRun.LangevinRecord
-GBGCloudPhysics.SimulationRun.DNSRecord
-GBGCloudPhysics.SimulationRun.simulate
-```
-
 ## The direct numerical simulation's design and statistics
 
 ```@docs

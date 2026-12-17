@@ -24,11 +24,10 @@ and `DNS`, the direct numerical simulation of the underlying turbulent flow with
 followed through it. Large-eddy simulation is to come. The same conditions and descriptions run
 under every model.
 
-`simulate(model; conditions, air, droplets, ice)` runs a model and returns the record of the run,
-which can be read as time series or called at a time for the interpolated state. For control over
-the time loop — a stopping rule of your own, diagnostics while the run proceeds — build a
-`Simulation(model; conditions, air, droplets, ice)` and drive it with `run!` and a callback, or
-take single steps with `advance!`.
+`Simulation(model; conditions, air, droplets, ice)` builds a run of a model, and `run!` drives it
+with a callback that is handed the run once at the start and after every step: it reads the state
+and the observables, keeps what it wants, and decides when the run stops. `advance!` takes a single
+step.
 
 The modules:
 
@@ -49,11 +48,11 @@ export thermodynamic_parameters,
        DiffusionalGrowth, KöhlerKelvin, AccommodationCorrection,
        growth_rate, equilibrium_supersaturation, accommodation_factor,
        Conditions, GasPhase, CondensedPhase, Tracers,
-       ParcelModel, simulate, predicted_stationary_state,
+       ParcelModel, predicted_stationary_state,
        StationaryLangevin, NonstationaryLangevin,
-       DNS, DNSRecord,
+       DNS,
        IFHeun, IFEuler, RosenbrockW34,
-       Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step, ParcelRecord, LangevinRecord,
+       Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step,
        # the hand-run protocol: the state structs, the observables, the generators and their verbs,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as HT exports it
@@ -146,8 +145,8 @@ using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinB
                    AbstractParticleIntegrator, AB, advect!, DNSBuffers, PhaseBuffers
 
 include("SimulationRun.jl")
-using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step, ParcelRecord, LangevinRecord,
-                      DNSRecord, simulate, predicted_stationary_state
+using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step,
+                      predicted_stationary_state
 
 
 end # module GBGCloudPhysics

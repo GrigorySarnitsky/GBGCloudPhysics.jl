@@ -2,7 +2,32 @@
 module TestParcelmodel
 
 using GBGCloudPhysics
+using GBGCloudPhysics.Cache: mean_s_w
 using Test
+
+# The series a parcel run passes through, collected at every accepted instant by the callback of
+# `run!`; the run continues while `continues(sim)` holds.
+function series(sim; continues)
+  t, s_w, r_w, r_i = Float64[], Float64[], Float64[], Float64[]
+  run!(sim) do s
+    push!(t, current_time(s)); push!(s_w, mean_s_w(s.cache)); push!(r_w, s.state.r_w); push!(r_i, s.state.r_i)
+    return continues(s)
+  end
+  return (; t, mean_s_w = s_w, r_w, r_i, generator = sim.generator)
+end
+until(T) = s -> current_time(s) < T
+const glaciated = GlaciationCriterion(; ice_fraction = 1)
+unglaciated(s) = !glaciated(s)
+
+# A run taken to exactly `T` [s]: the steps the controller proposes while they fall short of it, then
+# one step by hand onto it.
+function advance_to!(sim, T)
+  while current_time(sim) + sim.step_policy.dt < T
+    advance!(sim)
+  end
+  current_time(sim) < T && advance!(sim; dt = T - current_time(sim))
+  return sim
+end
 
 @testset "ParcelModel" begin
   conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
@@ -10,7 +35,7 @@ using Test
   # A phase dilute enough that its supersaturation sink, ~10⁻³¹¹, falls below the last bit of s_w: the
   # particles of the exact oracles below grow at a supersaturation that is constant to the last bit.
   dilute(r) = CondensedPhase(; n = 1e-300, r)
-  ps = simulate(ParcelModel(); conditions, cloud...)
+  ps = series(Simulation(ParcelModel(); conditions, cloud...); continues = unglaciated)
   p = ps.generator.conditions
 
   @testset "physical sanity" begin
@@ -37,11 +62,13 @@ using Test
   # zero, 35.2 KiB and 0.050 ms over 297 steps (measured 2026-09-05, decision 23). A boxed capture in
   # the loop once cost 19 MiB and 28 ms — this guards that too. What a run allocates is the
   # record's series; the step itself allocates nothing (decision 46, stage 3: the state advanced
-  # in place, the record gaining the height column, 60.7 → 67.0 KiB).
+  # in place, the record gaining the height column, 60.7 → 67.0 KiB). With the records gone (stage 7)
+  # a run to glaciation allocates only the building of the run, measured 576 bytes.
   @testset "a glaciation run stays allocation-light" begin
-    simulate(ParcelModel(); conditions, cloud...)                          # warm up
-    bytes = @allocated simulate(ParcelModel(); conditions, cloud...)
-    @test bytes < 80 * 1024
+    glaciate() = run!(unglaciated, Simulation(ParcelModel(); conditions, cloud...))
+    glaciate()                                                             # warm up
+    bytes = @allocated glaciate()
+    @test bytes < 4 * 1024
     @test length(ps.t) < 400                                               # step count, not just bytes
   end
 
@@ -55,23 +82,17 @@ using Test
     @test bytes == 0
   end
 
-  @testset "interpolating solution is callable" begin
-    mid = ps(ps.t[end] / 2)
-    @test mid.r_w > 0 && mid.r_i > 0
-    @test haskey(mid, :mean_s_w) && haskey(mid, :mean_s_i)
-  end
-
   # Warm (no-ice) parcel: exact analytic oracles, no updraft.
   # (1) The supersaturation invariant fixes the equilibrium the droplets relax to:
   #     ⟨s_w⟩ → 0 and ⟨r_w⟩ → R, the equilibrium radius (R³ = s_w_inv / (A_2,w C),
   #     C = (4/3)π (ρ_w/ρ_0) n_w).
   # (2) Full trajectory — the closed-form time t(⟨r_w⟩) reproduces the solver's time at every
-  #     point. This is Pinsky et al. (2016, ACP, "Homogeneous mixing", eq. 20), dimensionalised;
+  #     accepted instant of the transient. This is Pinsky et al. (2016, ACP, "Homogeneous mixing", eq. 20), dimensionalised;
   #     the derivation and the correction to our notes are in
   #     inspiration/warm_cloud_solution_corrected.tex.
   @testset "warm cloud: equilibrium + full-trajectory closed form (exact)" begin
-    wms = simulate(ParcelModel(); conditions, air = GasPhase(; s_w = 0.01), droplets = CondensedPhase(; n = 20e6, r = 5e-6),
-                   stop = nothing, t_stop = 3000.0)                     # no ice
+    wms = series(Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = 0.01), droplets = CondensedPhase(; n = 20e6, r = 5e-6));
+                 continues = until(3000.0))                               # no ice
     @test wms.r_i == zeros(length(wms.t))                                 # the absent phase stays absent
     q = wms.generator.conditions
     C = (4/3) * π * q.ρ_w / q.ρ_0 * 20e6
@@ -84,39 +105,45 @@ using Test
     ζ(r) = R^2 / (6 * q.A_3_w * wms.generator.s_w_inv) *
       (log((r^2 + R * r + R^2) / (R - r)^2) - 2 * sqrt(3) * atan((2r + R) / (sqrt(3) * R)))
     ζ0 = ζ(wms.r_w[1])
-    for T in (5.0, 20.0, 50.0, 80.0)               # transient, before equilibrium
-      @test ζ(wms(T).r_w) - ζ0 ≈ T rtol = 1e-4
+    transient = findall(t -> 5.0 ≤ t ≤ 80.0, wms.t)                       # before equilibrium
+    @test length(transient) > 3
+    for k in transient
+      @test ζ(wms.r_w[k]) - ζ0 ≈ wms.t[k] rtol = 1e-4
     end
   end
 
   # The r² law, the exact oracle of decision 22. With no condensed-phase number concentration there
   # is no supersaturation sink, and with no updraft no forcing, so ⟨s_w⟩ is exactly constant and the
   # growth law integrates in closed form: r²(t) = r₀² + 2 A_3 s t. The scheme steps in r², so it
-  # reproduces this to machine precision at any step the controller picks — as does the solution's
-  # Hermite interpolant, which is built in the same variable. This is the sharpest regression net in
+  # reproduces this to machine precision at any step the controller picks, and at a step given by
+  # hand onto a chosen instant. This is the sharpest regression net in
   # the suite: it is exact, environment-robust and unit-free.
   @testset "r² law: r² = r₀² + 2 A_3 s t at constant supersaturation (exact oracle)" begin
-    fs = simulate(ParcelModel(); conditions, air = GasPhase(; s_w = 0.01), droplets = dilute(5e-6), ice = dilute(1e-6),
-                  stop = nothing, t_stop = 100.0)
+    fs = series(Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = 0.01), droplets = dilute(5e-6), ice = dilute(1e-6));
+                continues = until(100.0))
     q = fs.generator.conditions
     s_w = fs.generator.s_w_inv                                   # no sink, no forcing ⇒ ⟨s_w⟩ ≡ s_w_inv
     s_i = q.A_4 * (s_w + 1) - 1
     @test all(==(s_w), fs.mean_s_w)                        # constant to the last bit
     exact_w(t) = sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * t)
     exact_i(t) = sqrt((1e-6)^2 + 2 * q.A_3_i * s_i * t)
-    for t in (10.0, 50.0, 100.0)                       # through the interpolant
-      @test fs(t).r_w ≈ exact_w(t) rtol = 1e-14
-      @test fs(t).r_i ≈ exact_i(t) rtol = 1e-14
+    for k in eachindex(fs.t)                           # at every accepted instant
+      @test fs.r_w[k] ≈ exact_w(fs.t[k]) rtol = 1e-14
+      @test fs.r_i[k] ≈ exact_i(fs.t[k]) rtol = 1e-14
     end
-    @test fs.r_w[end] ≈ exact_w(100.0) rtol = 1e-14    # and at the recorded endpoint
-    @test fs.r_i[end] ≈ exact_i(100.0) rtol = 1e-14
+    landed = advance_to!(Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = 0.01), droplets = dilute(5e-6),
+                                    ice = dilute(1e-6)), 100.0)
+    @test current_time(landed) == 100.0                # and at an instant reached by a step given by hand
+    @test landed.state.r_w ≈ exact_w(100.0) rtol = 1e-14
+    @test landed.state.r_i ≈ exact_i(100.0) rtol = 1e-14
     @test length(fs.t) < 20                            # a straight line in r² costs a handful of steps
   end
 
   # Glaciation as an exact event: with no sink and no forcing a droplet vanishes at t* = r₀²/(2A_3|s|)
   # exactly, and the run must stop there — the crossing located, not step-resolved (decision 26).
   @testset "glaciation time is the closed-form evaporation time (exact oracle)" begin
-    gs = simulate(ParcelModel(); conditions, air = GasPhase(; s_w = -0.02), droplets = dilute(2e-6), ice = dilute(1e-6))
+    gs = series(Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = -0.02), droplets = dilute(2e-6), ice = dilute(1e-6));
+                continues = unglaciated)
     q = gs.generator.conditions
     @test gs.t[end] ≈ (2e-6)^2 / (2 * q.A_3_w * abs(gs.generator.s_w_inv)) rtol = 1e-12
     @test gs.r_w[end] == 0 && gs.r_i[end] > gs.r_i[1]
@@ -130,12 +157,12 @@ using Test
     scaled = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_2_w = 2.0, λ_2_i = 3.0)
     @test scaled.λ_2_w == 2.0 && scaled.λ_2_i == 3.0
     @test scaled.A_2_w === base.A_2_w && scaled.A_2_i === base.A_2_i   # the coefficients stay the thermodynamic ones
-    @test simulate(ParcelModel(); conditions = scaled, cloud..., stop = nothing, t_stop = 1.0).generator.conditions === scaled
+    @test Simulation(ParcelModel(); conditions = scaled, cloud...).generator.conditions === scaled
 
     # λ_3 speeds the growth: the λ_3 = 2 droplet outgrows the default at early time
-    grow(λ_3_w) = simulate(ParcelModel(); conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_3_w),
-                           air = GasPhase(; s_w = 0.01), droplets = CondensedPhase(; n = 20e6, r = 5e-6), stop = nothing, t_stop = 0.5)
-    @test grow(2.0)(0.05).r_w > grow(1.0)(0.05).r_w
+    grow(λ_3_w) = advance_to!(Simulation(ParcelModel(); conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_3_w),
+                                         air = GasPhase(; s_w = 0.01), droplets = CondensedPhase(; n = 20e6, r = 5e-6)), 0.05)
+    @test grow(2.0).state.r_w > grow(1.0).state.r_w
   end
 
   @testset "a continued run takes the state as it is" begin

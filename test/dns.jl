@@ -4,18 +4,18 @@ module TestDNS
 using GBGCloudPhysics
 using GBGCloudPhysics.Observables: mean_water_supersaturation, mean_ice_supersaturation, liquid_water_mixing_ratio, ice_water_mixing_ratio
 using GBGCloudPhysics.SimulationDomain: new_scalar_field_spectral, new_scalar_field_physical
-using GBGPeriodicFields: point_values, point_positions, npoints, field_data, laplacian!
+using GBGPeriodicFields: point_values, point_positions, npoints, field_data, laplacian!, interpolate!, ScalarPointValues
 using Random
 using Statistics
 using Test
 
 # The DNS model (decision 42, stages 2–6): the supersaturation field with the condensation sinks
 # scattered from the particles and the updraft drive, the radii riding the field scheme's stages,
-# the two-way coupling, and the run layer with its record. The oracles: the conserved
+# the two-way coupling, and the run. The oracles: the conserved
 # supersaturation combination of the whole box (the scatter is the adjoint of the gather with the
 # same weights, and the mean sink is exactly the mean-field one); the reduction to the parcel model
 # in still, uniform air; a forced run holding its kinetic energy and fluctuation spread, and the
-# statistics measured from its record; the refusals of every mismatched representation.
+# statistics a callback measures from it; the refusals of every mismatched representation.
 
 const conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 cube(N, L; element_type = Float64) =
@@ -32,7 +32,55 @@ scenario(; s_w = 0.0, r_w = 5e-6, u_vert = 0.0, N_w = nothing, N_i = 4) =
   (air = GasPhase(; s_w, u_vert), droplets = CondensedPhase(; n = 20e6, r = r_w, number_of_particles = N_w),
    ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = N_i))
 
-# The mean supersaturation the invariant predicts from the recorded mean cubed radii, the mixing
+# Snapshots of a DNS run at the first instant at or past every multiple of `dt_save` [s], collected
+# by the callback of `run!` until the run reaches `t_stop` [s]: the time, the mean supersaturation,
+# the height, the mean cubed radii, the kinetic energy and its dissipation rate, the variance of the
+# supersaturation field, the supersaturation at the tracers (interpolated here from the field), and
+# with `particles` the radii and the supersaturation at the droplets and the ice (the cache's).
+_cubed(::Nothing) = 0.0
+_cubed(set) = mean(set.r .^ 3)
+function at_tracers(sim)
+  x = sim.state
+  x.tracers === nothing && return Float64[]
+  s = ScalarPointValues(zeros(npoints(x.tracers.positions)))
+  interpolate!(s, scalar_physical(sim.cache), x.tracers.positions, sim.generator.interpolation_scheme)
+  return point_values(s) .+ x.mean_s_w                                     # the mean plus the fluctuation there
+end
+function snapshots(sim; t_stop, dt_save, particles = false)
+  save, p = every_time(dt_save), sim.generator.conditions
+  T = typeof(sim.state.mean_s_w)
+  out = (t = Float64[], mean_s_w = T[], h = T[], mean_r_w_cubed = T[], mean_r_i_cubed = T[], kinetic_energy = T[],
+         dissipation = T[], s_w_variance = T[], s_w_tracers = Vector{T}[], r_w = Vector{T}[], r_i = Vector{T}[],
+         s_w_w = Vector{T}[], generator = sim.generator)
+  run!(sim) do s
+    if save(s)
+      x = s.state
+      push!(out.t, current_time(s)); push!(out.mean_s_w, x.mean_s_w); push!(out.h, x.h)
+      push!(out.mean_r_w_cubed, _cubed(x.droplets)); push!(out.mean_r_i_cubed, _cubed(x.ice))
+      push!(out.kinetic_energy, kinetic_energy(x.velocity_spectral))
+      push!(out.dissipation, dissipation(x.velocity_spectral, s.domain, p.ν))
+      push!(out.s_w_variance, scalar_variance(x.scalar_spectral)); push!(out.s_w_tracers, at_tracers(s))
+      if particles
+        push!(out.r_w, copy(x.droplets.r)); push!(out.r_i, copy(x.ice.r))
+        push!(out.s_w_w, copy(point_values(water_supersaturation_at_droplets_trail(s.cache)[0].value)))
+      end
+    end
+    return current_time(s) < t_stop
+  end
+  return out
+end
+
+# A parcel run taken to exactly `T` [s]: the steps the controller proposes while they fall short of
+# it, then one step by hand onto it.
+function advance_to!(sim, T)
+  while current_time(sim) + sim.step_policy.dt < T
+    advance!(sim)
+  end
+  current_time(sim) < T && advance!(sim; dt = T - current_time(sim))
+  return sim
+end
+
+# The mean supersaturation the invariant predicts from the collected mean cubed radii, the mixing
 # ratios formed from them at the scenarios' concentrations (every check below runs at the default n_w).
 function reconstructed(record, k; n_w = 20e6)
   p = record.generator.conditions
@@ -43,8 +91,8 @@ end
 
 @testset "DNS" begin
   @testset "still, uniform air: the invariant holds and the run reduces to the parcel" begin
-    record = simulate(still; conditions, scenario()..., t_stop = 2.0, dt_save = 0.5, rng = Xoshiro(1))
-    @test length(record.t) == 5 && record.t[end] == 2.0 && record.t[1] == 0.0
+    record = snapshots(Simulation(still; conditions, scenario()..., rng = Xoshiro(1)); t_stop = 2.0, dt_save = 0.5)
+    @test length(record.t) == 5 && 2.0 ≤ record.t[end] < 2.5 && record.t[1] == 0.0
     @test all(isfinite, record.mean_s_w) && all(record.mean_s_w[2:end] .< 0)   # the ice takes the vapor
     @test record.mean_r_i_cubed[end] > record.mean_r_i_cubed[1]               # and grows
     @test record.mean_r_w_cubed[end] < record.mean_r_w_cubed[1]               # at the droplets' expense
@@ -52,15 +100,14 @@ end
     for k in eachindex(record.t)                                              # the box conserves the invariant
       @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
-    parcel = simulate(ParcelModel(); conditions, scenario()..., stop = nothing, t_stop = 2.0)   # the parcel reads no count
-    for t in (0.5, 1.0, 2.0)
-      @test cbrt(record(t).mean_r_w_cubed) ≈ parcel(t).r_w rtol = 1e-4
-      @test cbrt(record(t).mean_r_i_cubed) ≈ parcel(t).r_i rtol = 0.05
-      @test record(t).mean_s_w ≈ parcel(t).mean_s_w rtol = 0.1
+    parcel = Simulation(ParcelModel(); conditions, scenario()...)             # the parcel reads no count
+    for k in 2:5
+      advance_to!(parcel, record.t[k])                                        # onto the snapshot's instant
+      @test cbrt(record.mean_r_w_cubed[k]) ≈ parcel.state.r_w rtol = 1e-4
+      @test cbrt(record.mean_r_i_cubed[k]) ≈ parcel.state.r_i rtol = 0.05
+      @test record.mean_s_w[k] ≈ parcel.state.s_w rtol = 0.1
     end
-    @test record(1.0).mean_s_i ≈ mean_ice_supersaturation(record(1.0).mean_s_w, record.generator.conditions.A_4)
-    @test_throws ArgumentError record(3.0)                                    # outside the record
-    @test all(isempty, record.s_w_tracers) && isempty(record.r_w)             # no tracers, no particle columns
+    @test all(isempty, record.s_w_tracers)                                    # no tracers
 
     # The physical particle numbers: n·V droplets, and the multiplicity is one.
     sim = Simulation(still; conditions, scenario()...)
@@ -78,8 +125,8 @@ end
     # value (the modes between close particles, left to `max_dt`), and a droplet far from the ice
     # grows where it should shrink; at 20 ms it is within 0.3 % of the converged value.
     fine = DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing(), max_dt = 0.02)
-    record = simulate(fine; conditions, scenario(; N_w = 40)..., t_stop = 1.0, dt_save = 0.5, particles = true, rng = Xoshiro(2))
-    @test record.generator.s_w_inv ≈ simulate(still; conditions, scenario()..., t_stop = 0.01, dt_save = 0.01).generator.s_w_inv rtol = 1e-12
+    record = snapshots(Simulation(fine; conditions, scenario(; N_w = 40)..., rng = Xoshiro(2)); t_stop = 1.0, dt_save = 0.5, particles = true)
+    @test record.generator.s_w_inv ≈ Simulation(still; conditions, scenario()...).generator.s_w_inv rtol = 1e-12
     for k in eachindex(record.t)
       @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
@@ -89,7 +136,7 @@ end
   end
 
   @testset "the updraft drives the mean; the growth law's landing on zero and glaciation" begin
-    record = simulate(still; conditions, scenario(; u_vert = 1.0)..., t_stop = 0.5, dt_save = 0.25, rng = Xoshiro(3))
+    record = snapshots(Simulation(still; conditions, scenario(; u_vert = 1.0)..., rng = Xoshiro(3)); t_stop = 0.5, dt_save = 0.25)
     @test record.mean_s_w[end] > 0                                            # the parcel rises into supersaturation
     for k in eachindex(record.t)
       @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()          # the drive rides the invariant
@@ -108,9 +155,8 @@ end
     dt = GBGCloudPhysics.SimulationRun.cfl_timestep(sim)
     @test dt > 0 && isfinite(dt)
     @test kinetic_energy(sim.state.velocity_spectral) ≈ 4e-3 && scalar_variance(sim.state.scalar_spectral) ≈ 0.02^2   # seeded at the levels
-    record = DNSRecord(sim; t_stop = 3.0, dt_save = 0.1)
-    run!(record, sim; t_stop = 3.0)
-    @test current_time(sim) == 3.0 && length(record.t) == 31
+    record = snapshots(sim; t_stop = 3.0, dt_save = 0.1)
+    @test 3.0 ≤ current_time(sim) < 3.1 && length(record.t) == 31
     @test all(isfinite, record.kinetic_energy) && all(isfinite, record.dissipation) && all(record.dissipation .> 0)
     @test all(≈(4e-3; rtol = 0.05), record.kinetic_energy[10:end])           # held by the controller
     @test all(≈(0.02; rtol = 0.1), sqrt.(record.s_w_variance[10:end]))        # and the fluctuations' spread
@@ -124,7 +170,6 @@ end
     @test all(isfinite, point_values(velocity_at_droplets_trail(sim.cache)[0].value))
     @test length(point_values(water_supersaturation_at_droplets_trail(sim.cache)[0].value)) == length(sim.state.droplets.r)
     @test length(point_values(water_supersaturation_at_ice_trail(sim.cache)[0].value)) == 4
-    @test string(record) == "DNSRecord: 31 snapshots from t = 0.0 to 3.0 s"
   end
 
   @testset "the particles' order is a function of the state: a rebuild mid-run changes no bit" begin
@@ -194,7 +239,7 @@ end
     for k in 1:4
       model = DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing(), particle_integration_scheme = AB(k))
       sim = Simulation(model; conditions = unsunk, scenario(; s_w = 0.01)..., rng = Xoshiro(8))
-      run!(s -> current_time(s) < 1.0, sim; t_stop = 1.0)
+      run!(s -> current_time(s) < 1.0, sim)
       p, t = unsunk, current_time(sim)
       @test sim.state.mean_s_w == 0.01
       @test sim.state.droplets.r .^ 2 ≈ fill((5e-6)^2 + 2 * p.A_3_w * 0.01 * t, 160) rtol = 1e-12
@@ -325,13 +370,11 @@ end
     run!(s -> current_time(s) < 0.05, warm)
     @test current_step(warm) > 0
     @test kinetic_energy(warm.state.velocity_spectral) ≈ 4e-3 rtol = 0.05
-    @test_throws ArgumentError DNSRecord(warm; t_stop = 1.0, dt_save = 0.1)   # the record is the cloud's
     cloud = Simulation(dns; conditions, state = warm.state, scenario(; u_vert = 1.0)..., rng = Xoshiro(10))
     @test cloud.state.velocity_spectral === warm.state.velocity_spectral       # the velocity adopted, not copied
     @test current_time(cloud) == 0.0 && cloud.state.u_vert == 1.0 && cloud.state.h == 0.0
     @test scalar_variance(cloud.state.scalar_spectral) ≈ 0.02^2                # the supersaturation seeded at the model's level
-    record = DNSRecord(cloud; t_stop = 0.1, dt_save = 0.05)
-    run!(record, cloud; t_stop = 0.1)
+    record = snapshots(cloud; t_stop = 0.1, dt_save = 0.05)
     for k in eachindex(record.t)
       @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
@@ -340,7 +383,7 @@ end
   @testset "the run in Float32" begin
     d32 = DNS(; grid_points_per_axis = 16, side_length = 0.02, element_type = Float32, velocity_forcing = NoForcing(),
               supersaturation_forcing = NoForcing())
-    r32 = simulate(d32; conditions, scenario()..., t_stop = 0.1, dt_save = 0.05, rng = Xoshiro(8))
+    r32 = snapshots(Simulation(d32; conditions, scenario()..., rng = Xoshiro(8)); t_stop = 0.1, dt_save = 0.05)
     @test eltype(r32.mean_s_w) === Float32 && eltype(r32.mean_r_w_cubed) === Float32
     @test all(isfinite, r32.mean_s_w)
     for k in eachindex(r32.t)

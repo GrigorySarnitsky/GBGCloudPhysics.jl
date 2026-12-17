@@ -55,9 +55,9 @@ using Statistics
     single = (droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 40),
               ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 10))
     uniform = (droplets = CondensedPhase(; n = 20e6, r = fill(5e-6, 40)), ice = CondensedPhase(; n = 0.1e6, r = fill(1e-6, 10)))
-    a = simulate(slm; conditions, air, single..., t_stop = 1.0, dt_save = 0.5, rng = Xoshiro(3))
-    b = simulate(slm; conditions, air, uniform..., t_stop = 1.0, dt_save = 0.5, rng = Xoshiro(3))
-    @test a.r_w == b.r_w && a.fluct_s_w_w == b.fluct_s_w_w && a.mean_s_w == b.mean_s_w
+    a = run!(s -> current_time(s) < 1.0, Simulation(slm; conditions, air, single..., rng = Xoshiro(3))).state
+    b = run!(s -> current_time(s) < 1.0, Simulation(slm; conditions, air, uniform..., rng = Xoshiro(3))).state
+    @test a.droplets.r == b.droplets.r && a.droplets.fluct_s_w == b.droplets.fluct_s_w && a.mean_s_w == b.mean_s_w
   end
 
   @testset "the fluctuations a particle starts in" begin

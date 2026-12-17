@@ -31,6 +31,15 @@ cloud(N; n_w = 20e6, n_i = 0.1e6) = (droplets = CondensedPhase(; n = n_w, r = 5e
 slm(; σ_s_w = σ, dt = 0.05, integration_scheme = IFHeun()) = StationaryLangevin(; var_s_w = σ_s_w^2, τ_s_w = τ, dt, integration_scheme)
 nslm(closure; τ_ε_s_w = τ, dt = 0.05) = NonstationaryLangevin(; τ_s_w = τ, τ_ε_s_w, closure, dt)
 sampled(N; σ_s_w = σ) = GasPhase(; s_w = 0.0, var_s_w = σ_s_w^2, number_of_tracers = N)
+# A Langevin run of `T / dt` steps of the model's fixed `dt`, stopped by its callback at that count;
+# `seen(sim)` is called at every instant on the way.
+function run_for!(sim, T; seen = Returns(nothing))
+  n = round(Int, T / sim.generator.model.dt)
+  return run!(sim) do s
+    seen(s)
+    return current_step(s) < n
+  end
+end
 
 # The parcel's generator as a run builds it, and a parcel state at given radii and height, its mean
 # supersaturation completed by the closed form as every step completes it.
@@ -167,12 +176,13 @@ struct NoSuchScheme <: AbstractIntegrator end
   # dilute phases there is no supersaturation sink and no updraft, so ⟨s_w⟩ is exactly constant.
   @testset "the growth is exact at any step (r² law, σ = 0)" begin
     for scheme in (IFHeun(), IFEuler()), dt in (0.05, 5.0, 50.0)
-      a = simulate(slm(; σ_s_w = 0.0, dt, integration_scheme = scheme); conditions, air = GasPhase(; s_w = 0.01),
-                   cloud(4; n_w = 1e-300, n_i = 1e-300)..., t_stop = 100.0, dt_save = 100.0, rng = Xoshiro(3))
+      a = run_for!(Simulation(slm(; σ_s_w = 0.0, dt, integration_scheme = scheme); conditions, air = GasPhase(; s_w = 0.01),
+                              cloud(4; n_w = 1e-300, n_i = 1e-300)..., rng = Xoshiro(3)), 100.0)
       q = a.generator.conditions
       s_w = a.generator.s_w_inv; s_i = q.A_4 * (s_w + 1) - 1
-      @test all(≈(sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * 100.0); rtol = 1e-13), a.r_w[:, end])
-      @test all(≈(sqrt((1e-6)^2 + 2 * q.A_3_i * s_i * 100.0); rtol = 1e-13), a.r_i[:, end])
+      @test current_time(a) == 100.0
+      @test all(≈(sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * 100.0); rtol = 1e-13), a.state.droplets.r)
+      @test all(≈(sqrt((1e-6)^2 + 2 * q.A_3_i * s_i * 100.0); rtol = 1e-13), a.state.ice.r)
     end
   end
 
@@ -183,12 +193,14 @@ struct NoSuchScheme <: AbstractIntegrator end
   # gone with it (decision 23) — an evaporated droplet is at exactly zero, and stays there.
   @testset "an evaporating droplet lands on zero at any step" begin
     for dt in (0.01, 0.1, 1.0, 5.0)
-      a = simulate(slm(; dt); conditions, air, droplets = cloud(200).droplets, ice = cloud(20).ice,
-                   t_stop = 350.0, dt_save = 350.0, rng = Xoshiro(4))
-      @test all(isfinite, a.r_w[:, end])
-      @test minimum(a.r_w[:, end]) ≥ 0                        # never negative
-      @test any(==(0), a.r_w[:, end])                         # and droplets do reach zero exactly
-      @test all(isfinite, a.mean_s_w) && all(isfinite, a.r_i[:, end])   # the run stays regular through it
+      finite = true
+      a = run_for!(Simulation(slm(; dt); conditions, air, droplets = cloud(200).droplets, ice = cloud(20).ice, rng = Xoshiro(4)),
+                   350.0; seen = s -> (finite &= isfinite(mean_s_w(s.cache))))
+      r_w = a.state.droplets.r
+      @test all(isfinite, r_w)
+      @test minimum(r_w) ≥ 0                                  # never negative
+      @test any(==(0), r_w)                                   # and droplets do reach zero exactly
+      @test finite && all(isfinite, a.state.ice.r)            # the run stays regular through it
     end
   end
 
@@ -220,9 +232,8 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "temporal order of the explicit part (σ = 0, Cauchy ratios)" begin
     function integrate(scheme, dt)
-      sol = simulate(slm(; σ_s_w = 0.0, dt, integration_scheme = scheme); conditions, air, cloud(2)...,
-                     t_stop = 40.0, dt_save = 40.0)
-      return vcat(sol.r_w[:, end], sol.r_i[:, end])
+      sim = run_for!(Simulation(slm(; σ_s_w = 0.0, dt, integration_scheme = scheme); conditions, air, cloud(2)...), 40.0)
+      return vcat(sim.state.droplets.r, sim.state.ice.r)
     end
     # dt = 0.02/0.01/0.005 is inside the asymptotic regime (the initial ice growth rate is ~7 s⁻¹,
     # so a triple starting at dt = 0.4 measures the pre-asymptotic transient, not the order).

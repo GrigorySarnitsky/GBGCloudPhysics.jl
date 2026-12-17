@@ -468,9 +468,10 @@ air        = GasPhase(s_w = 0.0)
 droplets   = CondensedPhase(n = 20e6, r = 5e-6)
 ice        = CondensedPhase(n = 0.1e6, r = 1e-6)
 
-record = simulate(ParcelModel(); conditions, air, droplets, ice)   # to glaciation
-record.t[end]                                     # the glaciation time [s]
-record(record.t[end] / 2).r_w                     # the mean droplet radius halfway [m]
+sim = Simulation(ParcelModel(); conditions, air, droplets, ice)
+glaciated = GlaciationCriterion(; ice_fraction = 1)
+run!(sim) do sim; !glaciated(sim) end             # to glaciation
+current_time(sim)                                 # the glaciation time [s]
 
 precise = ParcelModel(reltol = 1e-8, abstol = 1e-14)
 ```
@@ -529,15 +530,23 @@ air        = GasPhase(s_w = 0.0)                              # no updraft
 droplets   = CondensedPhase(n = 20e6, r = 5e-6, number_of_particles = 10^4)
 ice        = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 10^3)
 
-model  = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.01)  # 2 %, 60 s
-record = simulate(model; conditions, air, droplets, ice, t_stop = 350.0, dt_save = 1.0)
+model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.01)  # 2 %, 60 s
+sim   = Simulation(model; conditions, air, droplets, ice)
 
-r_w = vec(mean(record.r_w, dims = 1)) / 1e-6 # ⟨r_w⟩ [μm] per snapshot
-r_i = vec(mean(record.r_i, dims = 1)) / 1e-6 # ⟨r_i⟩ [μm] per snapshot
+t, r_w, r_i = Float64[], Float64[], Float64[]
+every_second = every_steps(100)
+run!(sim) do sim
+  if every_second(sim)
+    push!(t, current_time(sim))
+    push!(r_w, mean(sim.state.droplets.r) / 1e-6)  # ⟨r_w⟩ [μm]
+    push!(r_i, mean(sim.state.ice.r) / 1e-6)       # ⟨r_i⟩ [μm]
+  end
+  return current_time(sim) < 350.0
+end
 ```
 
-`record.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
-means above are the droplet and the ice radii in micrometres at each of them. Drawing them takes
+The callback reads every sampled radius off the state and keeps the droplet and the ice mean
+radii, in micrometres, once a second of the run. Drawing them takes
 `Plots`, `LaTeXStrings` and the `PGFPlotsX` backend, none of them dependencies of this package:
 
 ```julia
@@ -547,7 +556,7 @@ pgfplotsx()
 label_w = L"\$\\langle r_\\mathrm{w} \\rangle\$, [\$\\mu\$m]"
 label_i = L"\$\\langle r_\\mathrm{i} \\rangle\$, [\$\\mu\$m]"
 
-plot(record.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
+plot(t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
   xlabel = L"\$t\$, [s]", xlims = (0, 350), ylims = (0, 60), size = (640, 480))
 
 savefig("stationary_langevin_solution.svg")
@@ -675,16 +684,24 @@ air        = GasPhase(s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = 10^4)
 droplets   = CondensedPhase(n = 20e6, r = 5e-6, number_of_particles = 10^3)
 ice        = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 10^3)
 
-model  = NonstationaryLangevin(τ_s_w = 60.0, τ_ε_s_w = 60.0,
-                               closure = ConditionalRatesKDE(), dt = 0.01)
-record = simulate(model; conditions, air, droplets, ice, t_stop = 350.0, dt_save = 1.0)
+model = NonstationaryLangevin(τ_s_w = 60.0, τ_ε_s_w = 60.0,
+                              closure = ConditionalRatesKDE(), dt = 0.01)
+sim   = Simulation(model; conditions, air, droplets, ice)
 
-r_w = vec(mean(record.r_w, dims = 1)) / 1e-6 # ⟨r_w⟩ [μm] per snapshot
-r_i = vec(mean(record.r_i, dims = 1)) / 1e-6 # ⟨r_i⟩ [μm] per snapshot
+t, r_w, r_i = Float64[], Float64[], Float64[]
+every_second = every_steps(100)
+run!(sim) do sim
+  if every_second(sim)
+    push!(t, current_time(sim))
+    push!(r_w, mean(sim.state.droplets.r) / 1e-6)  # ⟨r_w⟩ [μm]
+    push!(r_i, mean(sim.state.ice.r) / 1e-6)       # ⟨r_i⟩ [μm]
+  end
+  return current_time(sim) < 350.0
+end
 ```
 
-`record.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
-means above are the droplet and the ice radii in micrometres at each of them. That run takes
+The callback reads every sampled radius off the state and keeps the droplet and the ice mean
+radii, in micrometres, once a second of the run. That run takes
 minutes: the kernel-density closure costs about 20 ms a step at these sizes, and
 `closure = ConditionalRatesLinear()` is far cheaper. Drawing the radii takes `Plots`,
 `LaTeXStrings` and the `PGFPlotsX` backend, none of them dependencies of this package:
@@ -696,7 +713,7 @@ pgfplotsx()
 label_w = L"\$\\langle r_\\mathrm{w} \\rangle\$, [\$\\mu\$m]"
 label_i = L"\$\\langle r_\\mathrm{i} \\rangle\$, [\$\\mu\$m]"
 
-plot(record.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
+plot(t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
   xlabel = L"\$t\$, [s]", xlims = (0, 350), ylims = (0, 60), size = (640, 480))
 
 savefig("nonstationary_langevin_solution.svg")

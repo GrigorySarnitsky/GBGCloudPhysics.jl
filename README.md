@@ -69,68 +69,58 @@ cloud = (air      = GasPhase(s_w = 0.0),                  # initial value; no up
          ice      = CondensedPhase(n = 0.1e6, r = 1e-6,   # 0.1 cm⁻³ of 1 μm
                                    number_of_particles = 1000))
 
-parcel_record = simulate(ParcelModel(); conditions, cloud...)
-parcel_record.t[end]                              # the glaciation time [s]
-parcel_record.r_i[end]                            # the ice radius there [m]
+parcel = Simulation(ParcelModel(); conditions, cloud...)
+glaciated = GlaciationCriterion(ice_fraction = 1)
+run!(parcel) do sim; !glaciated(sim) end          # to glaciation
+current_time(parcel)                              # the glaciation time [s]
+parcel.state.r_i                                  # the ice radius there [m]
 ```
+
+`Simulation` builds the run and `run!` drives it: it hands the run to the function written after
+`do` once at the start and again after every step, and stops when that function returns `false` —
+here when `glaciated`, the test of glaciation, holds. The run's state is `parcel.state`, and the
+clock `current_time(parcel)`.
 
 The same `conditions` and `cloud` also drive a stochastic model, which follows the sampled droplets
 and ice particles through turbulent supersaturation fluctuations. The model states what it assumes
 of them — their variance `var_s_w` and Lagrangian autocorrelation time `τ_s_w` — and the step `dt`
-it is integrated with; `simulate` takes the time budget `t_stop` and the interval `dt_save` between
-recorded instants, and the cadence has to divide the run exactly: `dt_save` must be a whole
-multiple of `dt`, and `t_stop` a whole multiple of `dt_save`. Either model returns a record — a
-`ParcelRecord` above, a `LangevinRecord` here — which holds the run's time series and is callable
-at any time within the run.
+it is integrated with. What a run produces is what its function keeps: it reads the state
+(`sim.state`) and the observables computed there (`sim.cache`) at the instants it chooses, and
+decides when the run ends. A `do` block is that function written inline: the name after `do` is
+its argument, and the `return` — here on its last line — hands back the value the run reads, `true`
+to continue or `false` to stop. The run below keeps, at every step, the fraction of the droplets
+that are growing, and ends at 100 s.
 
 ```julia
 model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
-langevin_record = simulate(model; conditions, cloud...,
-                           t_stop = 100.0, dt_save = 10.0)
-langevin_record(45.0).mean_s_w  # the mean supersaturation there
-langevin_record.r_w[:, end]     # every droplet's radius [m]
-```
-
-`simulate` stores the radius and the supersaturation fluctuation of every sampled particle at a
-chosen cadence and hands them back. Driving the run yourself decides what is computed and kept
-instead: a statistic of the population at every iteration — a moment, a fraction, a quantile — rather
-than every particle's radius to reduce afterwards; or a quantity the cache holds and no record
-keeps, such as the growth rate of each particle. Build a `Simulation` and give `run!` a function as
-its first argument: it is called at the initial instant and after every iteration, so `n`
-iterations make `n + 1` calls, and it reads the state (`sim.state`) and the observables computed
-there (`sim.cache`).
-
-A `do` block is that function written inline: the name after `do` is its argument, and the `return`
-— here on its last line — hands back the value the run reads, `true` to continue or `false` to
-stop. The loop below keeps, at every iteration, the fraction of the droplets that are growing.
-
-```julia
 sim = Simulation(model; conditions, cloud...)
-growing = Float64[]                               # one fraction per iteration
+growing = Float64[]                               # one fraction per step
 
-run!(sim; t_stop = 100.0) do sim                  # the block is that function
+run!(sim) do sim                                  # the block is that function
   rates = growth_rates(sim.cache).droplets        # d r²/dt of every droplet
   push!(growing, count(>(0), rates) / length(rates))
-  return true                                     # its value: false would stop
+  return current_time(sim) < 100.0                # its value: false stops the run
 end
 
 growing[1], growing[end]                          # at the start, and at 100 s
-glaciated = GlaciationCriterion(; ice_fraction = 0.99)
+sim.state.droplets.r                              # every droplet's radius there [m]
+glaciated = GlaciationCriterion(ice_fraction = 0.99)
 run!(sim) do sim; !glaciated(sim) end             # resume it, to glaciation
 ```
 
 The mean supersaturation falls below zero as the ice grows at the droplets' expense, yet about half
 the droplets are growing at first and one in eight still is at 100 s: turbulent fluctuations keep
 them in locally supersaturated air. The parcel model, in which every droplet sees the same air, has
-no such fraction — it is what the stochastic model adds. `GlaciationCriterion` is the test of
-glaciation such a block reads: `true` once the ice holds the given fraction of the condensed water,
-or no liquid is left; `?run!` covers the rest.
+no such fraction — it is what the stochastic model adds. A run stopped on its clock stops at the
+first instant at or past the time it is given, at most one step beyond it; `every_steps` and
+`every_time` give the function a cadence for what it keeps; `?run!` covers the rest.
 
 A direct numerical simulation resolves the turbulence itself, on a grid in a periodic box. The
 model `DNS` takes the grid and the box, the forcing that sustains the flow and the level it holds —
 here the turbulent kinetic energy `k` — while the spread and the timescale of the supersaturation
-fluctuations, which the stochastic models assume, are outcomes: the record keeps the variance of
-the supersaturation field and the supersaturation seen along empty tracers. A population given a `number_of_particles` is
+fluctuations, which the stochastic models assume, are outcomes: the function reads the variance of
+the supersaturation field off the state, and the supersaturation each droplet and ice particle
+sees off the cache. A population given a `number_of_particles` is
 represented by that many particles; given none, by every particle in the box, the concentration
 times the volume, as below. The run is long on a laptop — a 16³ grid on a 2 cm box runs in seconds.
 
@@ -141,11 +131,15 @@ dns = DNS(grid_points_per_axis = 192, side_length = 0.512,   # 2.7 mm cells
 
 every = (droplets = CondensedPhase(n = 20e6,  r = 5e-6),   # every particle
          ice      = CondensedPhase(n = 0.1e6, r = 1e-6))   # in the box
-dns_record = simulate(dns; conditions, cloud..., every...,
-                      tracers = Tracers(number_of_particles = 1000),
-                      t_stop = 100.0, dt_save = 1.0)
-dns_record.mean_s_w[end]                          # the mean supersaturation at 100 s
-dns_record.s_w_variance[end]                      # the fluctuations' variance
+sim = Simulation(dns; conditions, cloud..., every...)
+each_second, variance = every_time(1.0), Float64[]
+
+run!(sim) do sim
+  each_second(sim) && push!(variance, scalar_variance(sim.state.scalar_spectral))
+  return current_time(sim) < 100.0
+end
+sim.state.mean_s_w                                # the mean supersaturation at 100 s
+variance[end]                                     # the fluctuations' variance
 ```
 
 ## Documentation

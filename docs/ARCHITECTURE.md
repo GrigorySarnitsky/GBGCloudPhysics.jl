@@ -96,7 +96,7 @@ This gives the organizing split:
 - A **`Model`** is a lens that realizes a `System` at a chosen level of description.
 - Both reuse a **shared constitutive core** of pure, representation-independent physical laws (§6).
 
-`simulate(model, system)` runs one scenario at one level of description; pointing several models at the
+`Simulation(model; conditions, …)`, driven by `run!`, runs one scenario at one level of description; pointing several models at the
 same `system` is the package's headline capability.
 
 ### Invariants — do not break
@@ -220,7 +220,7 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and returns the whole right-hand side there — the growth of the radii at the state's mean supersaturation and the sink on the fluctuations, the closure estimated inside — plus the closed-form mean at a state (`mean_water_supersaturation(generator, x)`, with which the schemes complete every stage and new state) and the fluctuations' exact transition over a step, read off the state's tracers (decision 46, stage 3). A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, the multiplicities deduced from the particles' concentrations, the invariant `s_w_inv` (computed by `Simulation`), and the coupling's verbs — the growth rates at a stage, the water taken between two stages scattered into the step's supersaturation depletion, and the depletion's linear term (decisions 46, 57). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `IFHeun` (default) and `IFEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by `step!` on the mutable state, its start kept in `ParcelBuffers` so a rejected step is undone by `copyto!`: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9; decision 46, stage 3). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams–Bashforth scheme of the particle paths (`AB(k)`, default `AB(3)`, its first steps shortened while the trails fill; `advect!`; decision 56), and the DNS `step!` with its `DNSBuffers` and `PhaseBuffers`: the particles extrapolated along their trails, the radii riding the field scheme's stages, the step's supersaturation depletion (decisions 46, 57). |
 | **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS model type is in `Generator` (decision 46), the LES rung is unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
-| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `LangevinRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). The DNS run (`Simulation(DNS(), system; domain, …)`, `DNSRecord`) is in the same module. |
+| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung, and `every_steps` / `every_time` the cadence tests; there are no records and no `simulate`: what a run produces is what its callback collects (§9, decision 58). The DNS run is in the same module. |
 
 Cross-module access is through explicit `using ..Module: name` lists.
 
@@ -414,22 +414,22 @@ The **state shape is rung-dependent** (as is which attributes are live):
 - **DNS / LES** — positions (`PointSet`) plus radii plus attributes.
 
 A `System`-level `CondensedPhase` is a small declarative spec (concentration, initial size/aerosol
-distribution); the bulky SoA lives in the **Model's state container**, built at `simulate` time. For
+distribution); the bulky SoA lives in the **Model's state container**, built when `Simulation` is. For
 Array-of-Structures *ergonomics* over SoA *storage*, `StructArrays.jl` is available; on the DNS rung we
 use GBGPeriodicFields' `PointSet`/`PointValues` directly.
 
 **The precision is a setting of the run — `Float32` or `Float64`.** All state arrays *and* the constitutive laws
 are generic in the floating-point type `T <: AbstractFloat`, chosen per run and preserved end to end.
 Single precision (`Float32`) matters for GPU throughput and memory; double (`Float64`) is the
-reference accuracy on the CPU. Concretely: `T` enters once, as the keyword `precision` of
-`Simulation`/`simulate`/`initial_state` (decision 41; the scenario is written once, in whatever
-type its numbers come in) — HT's `FixedDomain` role, which the DNS rung's domain will share by
+reference accuracy on the CPU. Concretely: `T` enters once, as the model's `element_type`
+(decision 46, stage 4; before it the run's `precision`, decision 41; the scenario is written once,
+in whatever type its numbers come in) — HT's `FixedDomain` role, which the DNS rung's domain will share by
 taking its element type from the run — and flows from there: the `Conditions` are `Float64` whatever the run's type,
 and a verb converts each coefficient to the state's type where it meets the state (decision 46, stage 2(b)); the
 concentrations are the state's, in its type; the system's turbulence is converted to `T`; the
 ensemble is sampled in it, the ROS34PW1a tableau is converted to it in the step, the run's clock
 (`Float64`) meets a state quantity at exactly one point (the forcing term of the reconstruction,
-cast there), and the records and their interpolants are parametric in it. State containers
+cast there). State containers
 match the GBGPeriodicFields field / `PointValues` types, which are likewise `T`-parametric. Two rules
 the code follows because `Float64` literals and `Int * π` promote silently: multiply `π` onto a
 value of the conditions' type, never onto an integer; and never hold a state quantity in a
@@ -492,7 +492,7 @@ for this Model" step; the user-facing System stays purely physical.
 
 ### Evaluation: compile → integrate → observe
 
-A run — `Simulation(model, system; …)` driven by `run!`, or its sugar `simulate(model, system; …)` —
+A run — `Simulation(model; conditions, …)` driven by `run!` —
 proceeds in three stages, and the three are three modules' business, not one function's.
 
 1. **Compile.** `Simulation` lowers `(System, Model)` to a `State` struct — the concrete SoA
@@ -522,7 +522,7 @@ proceeds in three stages, and the three are three modules' business, not one fun
      (`IFHeun`, second order in that part) or an Euler step (`IFEuler`, first
      order). Each iteration is `step!` then the closing `deposit!` into the `Cache`, from which the
      next step's first stage reads the mean supersaturations, the growth rates, the sink and the
-     tracer variance; the step is fixed (`dt`), and the solution is recorded at the storage cadence.
+     tracer variance; the step is fixed (`dt`).
    - **The parcel** advances with the linearly-implicit `RosenbrockW34` (decision 18): each of the
      four stages solves a $2\times2$ system with the generator's Jacobian
      (`growth_jacobian` — exact in the supersaturation coupling, which is where the stiffness lives),
@@ -539,9 +539,9 @@ proceeds in three stages, and the three are three modules' business, not one fun
      not step-resolved; the vanished phase stays at zero. The iteration stops when its bracket is
      below $10^{-12}\,\Delta t$ or its ends are adjacent numbers of the state's type, and throws if
      neither happens in 64 trials (decision 47).
-     Every accepted step is recorded; the solution interpolates by the cubic Hermite polynomial
-     through the recorded squared radii and their rates — the scheme's own variable, so for the bare
-     law at constant supersaturation the interpolant is exact rather than merely fourth-order.
+     A callback sees every accepted instant; a run reaches a chosen instant exactly by a step given
+     by hand onto it (`advance!(sim; dt)`), which for the bare law at constant supersaturation is
+     exact, the scheme stepping in $r^2$.
    - **DNS / LES** run a **bespoke pseudospectral loop** on GBGPeriodicFields: the linear diffusion term
      is advanced exactly by an integrating factor $\exp(-\nu |\mathbf{k}|^{2} \Delta t)$ (with $\nu$ the
      viscosity, $\mathbf{k}$ the spatial wavenumber, $\Delta t$ the step), the nonlinear advection by an
@@ -558,15 +558,13 @@ proceeds in three stages, and the three are three modules' business, not one fun
    through `sim.state` and the deposited observables through `sim.cache` (the mean supersaturations,
    the growth rates, the closure estimate, …) and records what it wants; **stopping is the caller's
    decision on observables, never a run option** — a time budget compares `current_time` against
-   a target (and `t_stop` lands the run on it exactly), a step budget compares `current_step`,
+   a target (the run stops at the first instant at or past it, at most one step beyond), a step budget compares `current_step`,
    glaciation is tested by the packaged `GlaciationCriterion(; ice_fraction)`, the *same* test on
    every rung, read off each rung's own state: `true` once no liquid water is left or the ice holds
    at least `ice_fraction` of the condensed water (decision 52), so a run to glaciation is
-   `run!(sim) do sim; !glaciated(sim) end`. The
-   packaged records — `ParcelRecord`, `LangevinRecord` — are recording observations that
-   afterwards *are* the result: the series, and callable at a time for the interpolated state
-   (there is no solution object; the 0-D rungs' `simulate` is one line of sugar handing the
-   record back). The *same* observation — mean radius, the
+   `run!(sim) do sim; !glaciated(sim) end`. There are no records, no solution objects and no
+   `simulate` (decision 58, as HT ships none): what a run produces is what its callback collects,
+   at the cadence `every_steps` or `every_time` sets. The *same* observation — mean radius, the
    **glaciation time** $\tau_\mathrm{gl}$ (when the parcel finishes freezing), and later the
    turbulent energy spectrum, the mean supersaturation at a given distance from an ice particle,
    the radial distribution function — runs on every rung, so cross-model outputs are directly
@@ -595,7 +593,7 @@ research program and the test strategy. Correctness rests on three kinds of chec
   all is the **$r^2$ law**: with $n_\mathrm{w} = n_\mathrm{i} = 0$ there is no supersaturation sink
   and no updraft forcing, so $\langle s_\mathrm{w}\rangle$ is constant to the last bit and
   $r^2(t) = r_0^2 + 2 A_3 s t$ holds exactly — reproduced to machine precision by the parcel
-  (through its interpolant, in a handful of steps) and by both Langevin schemes at *any* step size,
+  (at every accepted instant, in a handful of steps) and by both Langevin schemes at *any* step size,
   which is the property the move to an $r^2$ working variable bought (decision 22). It is exact,
   environment-robust and unit-free. The glaciation time itself has no closed form yet — a published
   analytic glaciation formula would be an independent oracle for it; until then it is pinned only
@@ -603,8 +601,8 @@ research program and the test strategy. Correctness rests on three kinds of chec
   beside the cost figures as the ledger a change is compared against.
 - **Regression witnesses** — `test/regressions/`, one file per confirmed defect, as HT keeps them:
   the executable form of a bug, asserting the correct behaviour it was observed to violate, named
-  by the date of its discovery and standalone-runnable. The first two are the Langevin interpolant
-  that cubed log-radii (the audit of 2026-09-04) and the parcel's step control creeping to zero at
+  by the date of its discovery and standalone-runnable. The first two are the Langevin reconstruction
+  that cubed log-radii (the audit of 2026-09-04; its interpolant went with the records, and the witness now pins the reconstruction from the state) and the parcel's step control creeping to zero at
   a trial-stage kink (decision 23). A witness states its invariant without prescribing the
   mechanism, so it survives a change of scheme. There are **no golden-master values** (decision 34):
   a captured number proves only that the answer has not changed, depends on the resolved
@@ -2504,7 +2502,7 @@ the fixed phases become first-class (§5).
     $k = 4\times10^{-3}$ m²/s², 160 droplets, 4 ice particles, self-convergence at $t = 0.12$ s against
     $\Delta t/64$, CFL 0.06–0.5): AB(1) first order in every quantity; AB(2) second; AB(3) with
     `IFLowStorageRK3` and `CatmullRom` 2.8–3.0 in $r^2$, positions, $\hat s'$ and the mean; AB(4) with
-    `IFLowStorageRK4` and `LalescuSpline(6)` 3.7–4.1 in $r^2$ and positions, $\hat s'$ 3.9 falling to 3.1
+    `IFLowStorageRK4` and `LalescuSpline(6)` 3.8–4.1 in $r^2$ and 3.4–3.8 in the positions, $\hat s'$ 3.9 falling to 3.1
     at the finest step (the midpoint placement's second order, as the toy showed below CFL about
     0.05); AB(3) with the $C^0$ `LagrangeSpline(4)` 2.7–3 falling to 2.05 in the positions at the
     finest step (its cap $m + 2 = 2$). In still air at the default step (the diffusive bound, 0.5 s
@@ -2518,6 +2516,36 @@ the fixed phases become first-class (§5).
     Laplacian; each stored $z_k$ checked on the scheme's recurrence; AB(3) converging at third order
     (ratios 7.9 per halving in $r^2$ and $\hat s'$) and AB(1) at first (2.4); the subsample test at
     `max_dt` = 20 ms; the rest of the DNS tests unchanged; the suite; the docs build.
+
+58. **No records and no `simulate`: a run produces what its callback collects; `t_stop` leaves
+    `advance!` and `run!`; HT's `every_steps` and `every_time` come in.** *(2026-12-17; the target
+    architecture, stage 7)* Following HT, which ships no records ("Let's drop the records completely
+    and follow HT", owner, 2026-11-10), `ParcelRecord`, `LangevinRecord`, `DNSRecord` and every
+    `simulate` method go, and with them the interpolants `record(t)` (Hermite in $r^2$ on the
+    parcel, linear between snapshots elsewhere). Only the callback stops a run (owner, 2026-11-10:
+    "No warmup, no t\_stop, user stops it himself."): `advance!(sim; dt)` and `run!(callback, sim; dt)`
+    lose `t_stop`, and a run stopped on its clock stops at the first instant at or past the time,
+    at most one step beyond it (owner, 2026-12-16). An instant is reached exactly by a step given
+    by hand onto it, which the suite does where it compares models at a time. `every_steps(n)` and
+    `every_time(period)` are taken from HT `e11008fb` (`src/SimulationRun.jl:1287`, `:1323`)
+    with their docstrings rewritten for the cloud; `every_time` also refuses an infinite period
+    (mine: it would fire once and never again). The front page, the docstring examples and
+    `bench/parcel.jl` drive their runs with callbacks; the scenario stanza moved from `simulate`'s
+    docstring to `Simulation`'s. In the suite every test that read a record collects the same
+    series in its callback (bitwise against the record before it went: the parcel's and both
+    Langevin models' series, and the DNS's but for the test's own ⟨r³⟩, summed in another order,
+    $2\times10^{-32}$); the tests of the interpolants went with them, the comparisons at a time
+    landing the parcel on it by hand, and the 2026-09-04 witness now pins the reconstruction of the
+    mean from the state's radii. What moved: no run's numbers. The bench: 296 steps (the "297"
+    quoted since decision 23 counted the record's observations, one more than the steps),
+    0.057 → 0.048 ms/run, 65.6 → 0.6 KiB/run, the glaciation time $\tau_\mathrm{gl}$ = 137.7053240865416 s unchanged.
+    Check: the suite; the docs build; the front page run (the parcel's glaciation at 137.7 s; 0.476
+    and 0.123 of the droplets growing at 0 and 100 s; the resumed run to glaciation; the DNS block
+    at 16³ for 0.5 s). A finding for the owner, not acted on: `cfl_timestep`'s bound
+    $z_k \tau_\mathrm{phase}$ (decision 57) is not a stability bound in still air — a hand step of
+    $0.6\,z_k \tau_\mathrm{phase}$ is unstable at 16³ with AB(1), and $0.8$ with AB(3), while 8³ is
+    stable to $0.8$; the grid, not the particles per cell, moves the threshold, which points at the
+    explicit linear term of the depletion at $\varkappa \kappa_\mathrm{max}^2 \Delta t \gg 1$.
 
 ## 14. References
 

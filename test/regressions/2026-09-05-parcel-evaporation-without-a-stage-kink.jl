@@ -18,8 +18,14 @@ using GBGCloudPhysics
 using Test
 
 @testset "the parcel lands on evaporation without a stage kink" begin
-  ps = simulate(ParcelModel(); conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0), air = GasPhase(; s_w = 0.0),
-                droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6))
+  sim = Simulation(ParcelModel(); conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0), air = GasPhase(; s_w = 0.0),
+                   droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6))
+  glaciated = GlaciationCriterion(; ice_fraction = 1)
+  ps = (t = Float64[], r_w = Float64[])
+  run!(sim) do s
+    push!(ps.t, current_time(s)); push!(ps.r_w, s.state.r_w)
+    return !glaciated(s)
+  end
   @test ps.r_w[end] == 0                                               # the located crossing, exactly
   @test count(r -> 0 < r < 1e-8, ps.r_w) == 0                          # was 42 accepted instants below 10 nm
   steps = diff(ps.t)
