@@ -57,7 +57,7 @@ using GBGPeriodicFields
 using ..SimulationDomain: Domain, _retained_nyquist_fraction,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..Observables: max_speed, vorticity_physical!, mean_water_supersaturation
-using ..State: ParcelState, PhaseSamples, TracerSamples, LangevinState,
+using ..State: ParcelState, PhaseSample, LangevinState,
                ResolvedFields, PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
 import ..State: trail_capacity
 using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition,
@@ -196,13 +196,12 @@ for the workspace of a scheme that has no method here is an error.
 """
 function allocate_buffers end
 
-_similar_samples(x::PhaseSamples) = PhaseSamples(similar(x.r), similar(x.fluct_s_w), x.n)
-_similar_tracers(::Nothing) = nothing
-_similar_tracers(x::TracerSamples) = TracerSamples(similar(x.fluct_s_w))
+_similar_samples(::Nothing) = nothing
+_similar_samples(x::PhaseSample) = PhaseSample(x.r === nothing ? nothing : similar(x.r), similar(x.fluct_s_w), x.n)
 
 allocate_buffers(::IFHeun, state::LangevinState) =
   LangevinBuffers(LangevinState(_similar_samples(state.droplets), _similar_samples(state.ice),
-                                         _similar_tracers(state.tracers), state.mean_s_w, state.h, state.u_vert),
+                                         _similar_samples(state.tracers), state.mean_s_w, state.h, state.u_vert),
                     nothing, (droplets = similar(state.droplets.r), ice = similar(state.ice.r)))
 
 allocate_buffers(::IFEuler, state::LangevinState) =
@@ -302,9 +301,9 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
   end
   R = buffers.rhs
   # A rate carries no concentration: the concentrations are constant.
-  d★ = (droplets = PhaseSamples(R.droplets, nonstationary ? G★.droplets : nothing, nothing),
-        ice      = PhaseSamples(R.ice,      nonstationary ? G★.ice      : nothing, nothing),
-        tracers  = nonstationary ? TracerSamples(G★.tracers) : nothing)
+  d★ = (droplets = PhaseSample(R.droplets, nonstationary ? G★.droplets : nothing, nothing),
+        ice      = PhaseSample(R.ice,      nonstationary ? G★.ice      : nothing, nothing),
+        tracers  = nonstationary ? PhaseSample(nothing, G★.tracers, nothing) : nothing)
   rhs!(d★, generator, x★)
   # The trapezoid: r² by the mean of the two growth rates, s by the mean of the two sinks.
   x.droplets.r .= _advance_radius.(x.droplets.r, half .* (F.droplets .+ R.droplets))

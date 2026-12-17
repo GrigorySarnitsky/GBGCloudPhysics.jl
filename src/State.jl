@@ -3,8 +3,8 @@
 
 The evolving state a model advances. There are two representations: [`ParcelState`](@ref), the
 parcel means, and [`LangevinState`](@ref), the particle ensemble of the Langevin models,
-assembled from one [`PhaseSamples`](@ref) per condensed phase together with the optional
-[`TracerSamples`](@ref). The radii are held in the variable the physics is written in — the radius
+assembled from one [`PhaseSample`](@ref) per condensed phase together with the optional sample of
+the air, the empty tracers. The radii are held in the variable the physics is written in — the radius
 ``r`` [m] itself, not some numerically convenient function of it. Each state also holds the mean
 supersaturation over water, the height the parcel has risen and the updraft; the mean is never
 stepped, but completed after every step by the closed form of the supersaturation budget at the
@@ -13,8 +13,8 @@ new radii and height
 
 - [`ParcelState`](@ref) — the parcel: the mean supersaturation, two radii, the height, the updraft.
 - [`LangevinState`](@ref) — the particle ensemble of a Langevin model.
-- [`PhaseSamples`](@ref) — one condensed phase's samples: radii and supersaturation fluctuations.
-- [`TracerSamples`](@ref) — the empty tracers' fluctuations (nonstationary Langevin model).
+- [`PhaseSample`](@ref) — one phase's sample: radii and supersaturation fluctuations, or for the
+  air's empty tracers (nonstationary Langevin model) the fluctuations alone.
 
 A direct numerical simulation advances resolved fields and the particles carried through them:
 - [`DNSState`](@ref) — the fields, the forcings' states and the three sets of particles together.
@@ -47,7 +47,7 @@ using ..SimulationDomain: Domain, max_retained_wavenumber, new_vector_field_spec
 import ..Observables: mean_cubed_radius
 using ..Observables: kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
 
-export ParcelState, PhaseSamples, TracerSamples, LangevinState,
+export ParcelState, PhaseSample, LangevinState,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
        PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
@@ -91,36 +91,28 @@ function Base.copyto!(destination::ParcelState, source::ParcelState)
 end
 
 """
-    PhaseSamples(r, fluct_s_w, n)
+    PhaseSample(r, fluct_s_w, n)
 
-The sampled particles of one condensed phase, held as one array of per-particle radii `r` (``r``
-[m]) and one array of the supersaturation fluctuation `fluct_s_w` (``s_\\text{w}'``) each particle
-sees along its trajectory, both of the population's length, and the number concentration `n`
-[m⁻³] of the phase the sample stands for, which does not change during a run.
+A sample of one phase, its particles held as one array of per-particle radii `r` (``r`` [m]) and
+one array of the supersaturation fluctuation `fluct_s_w` (``s_\\text{w}'``) each particle sees
+along its trajectory, both of the sample's length, and the number concentration `n` [m⁻³] of the
+phase the sample stands for, which does not change during a run. The air's sample — the empty
+tracers of the nonstationary Langevin model, Lagrangian particles without a condensed phase that
+sample the distribution of the supersaturation fluctuations — has `r = nothing` and
+`n = nothing`.
 """
-struct PhaseSamples{L, S, C}
-  r         :: L
+struct PhaseSample{R, S, C}
+  r         :: R
   fluct_s_w :: S
   n         :: C
 end
 
 """
-    TracerSamples(fluct_s_w)
-
-The empty tracers of the nonstationary Langevin model — Lagrangian particles without a condensed
-phase, which sample the parcel's Eulerian supersaturation-fluctuation distribution: their
-per-tracer fluctuation `fluct_s_w` (``s_\\text{w}'``).
-"""
-struct TracerSamples{S}
-  fluct_s_w :: S
-end
-
-"""
     LangevinState(droplets, ice, tracers, mean_s_w, h, u_vert)
 
-The state of a Langevin model: the [`PhaseSamples`](@ref) of the `droplets` and of the `ice`, the
-[`TracerSamples`](@ref) `tracers` — or `nothing` for the stationary model, which carries no
-tracers — the mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` `mean_s_w`, the
+The state of a Langevin model: the [`PhaseSample`](@ref)s of the `droplets` and of the `ice`, the
+air's sample `tracers` (a `PhaseSample` with `r = n = nothing`) — or `nothing` for the stationary
+model, which carries no tracers — the mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` `mean_s_w`, the
 height ``h`` [m] the parcel has risen since the run's start, and the updraft ``u_\\text{vert}``
 [m/s] lifting it. A step advances the samples' arrays in place and writes the mean and the height;
 the samples themselves are never replaced. An absent field has type `Nothing`, so a tracer-free run
@@ -129,7 +121,7 @@ costs nothing at runtime.
 The mean supersaturation is never stepped: after every step it is the closed form of the
 supersaturation budget at the new radii and height.
 """
-mutable struct LangevinState{W, I, Tr, T}
+mutable struct LangevinState{Tr, W, I, T}   # the tracers' type first: LangevinState{Nothing} is the stationary model's
   const droplets :: W
   const ice      :: I
   const tracers  :: Tr

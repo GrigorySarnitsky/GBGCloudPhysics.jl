@@ -49,7 +49,7 @@ using ..Processes: DiffusionalGrowth, growth_rate
 using ..Systems: CloudSystem, process_onto, CondensedPhase, SupersaturationFluctuations, supersaturation_fluctuations, in_precision
 using ..SimulationDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
-using ..State: ParcelState, PhaseSamples, TracerSamples, LangevinState, PhaseParticles, DNSState
+using ..State: ParcelState, PhaseSample, LangevinState, PhaseParticles, DNSState
 using ..Observables: mean_s_w, mean_cubed_radius, vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
                      mean_ice_supersaturation, supersaturation_invariant
 import ..Observables: mean_water_supersaturation
@@ -490,7 +490,7 @@ of its process, and gives zero for a particle that has evaporated or sublimated 
 (``r = 0``). Returns `dstate`.
 
 The arguments are:
-- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSamples`](@ref GBGCloudPhysics.State.PhaseSamples) and [`TracerSamples`](@ref GBGCloudPhysics.State.TracerSamples) (its radius arrays).
+- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s (their radius arrays).
 - `generator` — the [`LangevinGenerator`](@ref).
 - `state` — the ensemble the rates are evaluated at.
 - `s_w`, `s_i` — the parcel-mean supersaturations over water and ice at that state.
@@ -558,7 +558,7 @@ it, and the closure is estimated from the ensemble once; both parts of the right
 them.
 
 The arguments are:
-- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSamples`](@ref GBGCloudPhysics.State.PhaseSamples) and [`TracerSamples`](@ref GBGCloudPhysics.State.TracerSamples): the radius arrays for the growth, the fluctuation arrays for the sink (present only where the model carries tracer particles).
+- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s: the radius arrays for the growth, the fluctuation arrays for the sink (present only where the model carries tracer particles).
 - `generator` — the [`LangevinGenerator`](@ref).
 - `state` — the state the right-hand side is evaluated at.
 
@@ -664,9 +664,9 @@ function deposit!(cache::LangevinCache, state::LangevinState, generator::Langevi
   nonstationary = state.tracers !== nothing
   g = take_growth!(cache)
   d = nonstationary ? take_drift!(cache) : nothing
-  derivatives = (droplets = PhaseSamples(g.droplets, nonstationary ? d.droplets : nothing, nothing),
-                 ice      = PhaseSamples(g.ice,      nonstationary ? d.ice      : nothing, nothing),
-                 tracers  = nonstationary ? TracerSamples(d.tracers) : nothing)
+  derivatives = (droplets = PhaseSample(g.droplets, nonstationary ? d.droplets : nothing, nothing),
+                 ice      = PhaseSample(g.ice,      nonstationary ? d.ice      : nothing, nothing),
+                 tracers  = nonstationary ? PhaseSample(nothing, d.tracers, nothing) : nothing)
   r = rhs!(derivatives, generator, state)
   deposit_numbers!(cache, r.mean_s_w, r.mean_s_i, r.mean_r_w_cubed, r.mean_r_i_cubed,
                    nonstationary ? var(state.tracers.fluct_s_w) : NaN)

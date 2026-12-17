@@ -52,7 +52,7 @@ module Cache
 using GBGPeriodicFields: field_scalar_type
 
 using ..SimulationDomain: Domain, new_vector_field_physical, new_scalar_field_physical
-using ..State: ParcelState, PhaseSamples, TracerSamples, LangevinState,
+using ..State: ParcelState, PhaseSample, LangevinState,
                PhaseParticles, ParticleTrail, new_vector_point_values, trail_capacity,
                _new_trail, _next_slot!, _check_time, _push!, _capacity
 import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius,

@@ -9,8 +9,7 @@ GBGCloudPhysics.State
 ```@docs
 GBGCloudPhysics.State.ParcelState
 GBGCloudPhysics.State.LangevinState
-GBGCloudPhysics.State.PhaseSamples
-GBGCloudPhysics.State.TracerSamples
+GBGCloudPhysics.State.PhaseSample
 ```
 
 ## The direct numerical simulation: state, fields and particles

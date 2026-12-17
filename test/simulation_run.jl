@@ -5,7 +5,7 @@ using GBGCloudPhysics
 using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_cubed_radius
 using GBGCloudPhysics.Propagator: order, allocate_buffers, step!, IFEuler
 using GBGCloudPhysics.Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, empty_closure
-using GBGCloudPhysics.State: LangevinState, PhaseSamples, TracerSamples
+using GBGCloudPhysics.State: LangevinState, PhaseSample
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using Random
 using Statistics

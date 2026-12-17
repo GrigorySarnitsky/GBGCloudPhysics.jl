@@ -58,7 +58,7 @@ export thermodynamic_parameters,
        # the hand-run protocol: the state structs, the observables, the generators and their verbs,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as HT exports it
-       ParcelState, PhaseSamples, TracerSamples, LangevinState,
+       ParcelState, PhaseSample, LangevinState,
        mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
        supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
        Conditions, ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
@@ -116,7 +116,7 @@ using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersatur
                     kolmogorov_velocity, reynolds_box, reynolds_taylor
 
 include("State.jl")
-using .State: ParcelState, PhaseSamples, TracerSamples, LangevinState,
+using .State: ParcelState, PhaseSample, LangevinState,
               ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
               PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
               unwrapped_positions, new_vector_point_values, new_scalar_point_values,

@@ -187,8 +187,8 @@ way round, from the scenario to the model to the run, so the names it used appea
   scalar variance, the energy spectrum and the scales of the turbulence.
 - [`State`](api/State.md): the variables a model integrates, with the number concentrations of the
   phases — the parcel's two mean radii (`ParcelState`), or a sampled ensemble
-  (`LangevinState`) of `PhaseSamples`, each particle's radius and the supersaturation
-  fluctuation it sees, and `TracerSamples` for particles carrying no condensed phase; or, for the direct numerical simulation, the `DNSState` — the velocity and
+  (`LangevinState`) of `PhaseSample`s, each particle's radius and the supersaturation
+  fluctuation it sees, the air's sample of particles carrying no condensed phase having no radius; or, for the direct numerical simulation, the `DNSState` — the velocity and
   supersaturation fields with their random seeding, and the droplets, ice particles and empty
   tracers carried through them, one `PhaseParticles` each, with the `ParticleTrail` of a quantity
   sampled along their paths.

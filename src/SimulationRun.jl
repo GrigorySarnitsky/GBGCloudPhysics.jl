@@ -28,7 +28,7 @@ using Random: AbstractRNG, Xoshiro, default_rng, randn
 using Statistics: mean
 
 using ..Systems: CloudSystem, initial_radii, supersaturation_fluctuations, in_precision
-using ..State: ParcelState, PhaseSamples, TracerSamples, LangevinState
+using ..State: ParcelState, PhaseSample, LangevinState
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
                      ice_water_mixing_ratio, water_content, ice_fraction, mean_water_supersaturation, supersaturation_invariant
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius, _conditions
@@ -170,8 +170,8 @@ function initial_state(model::StationaryLangevin, system::CloudSystem; precision
   r_w = initial_radii(system.phases.droplets, T; count = _sample_count(N_w, "N_w"))
   r_i = initial_radii(system.phases.ice,      T; count = _sample_count(N_i, "N_i"))
   air = system.phases.air
-  return LangevinState(PhaseSamples(r_w, σ * randn(rng, T, length(r_w)), T(system.phases.droplets.n)),
-                              PhaseSamples(r_i, σ * randn(rng, T, length(r_i)), T(system.phases.ice.n)), nothing,
+  return LangevinState(PhaseSample(r_w, σ * randn(rng, T, length(r_w)), T(system.phases.droplets.n)),
+                              PhaseSample(r_i, σ * randn(rng, T, length(r_i)), T(system.phases.ice.n)), nothing,
                               T(air.s_w), zero(T), T(air.u_vert))
 end
 
@@ -187,8 +187,8 @@ function initial_state(model::NonstationaryLangevin, system::CloudSystem; precis
   fluct_s_w   = σ * randn(rng, T, N_tracers)
   fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
   air = system.phases.air
-  return LangevinState(PhaseSamples(r_w, fluct_s_w_w, T(system.phases.droplets.n)),
-                              PhaseSamples(r_i, fluct_s_w_i, T(system.phases.ice.n)), TracerSamples(fluct_s_w),
+  return LangevinState(PhaseSample(r_w, fluct_s_w_w, T(system.phases.droplets.n)),
+                              PhaseSample(r_i, fluct_s_w_i, T(system.phases.ice.n)), PhaseSample(nothing, fluct_s_w, nothing),
                               T(air.s_w), zero(T), T(air.u_vert))
 end
 
@@ -704,9 +704,9 @@ function (record::LangevinRecord{T})(t::Real) where {T}
   r_w, r_i = lerp(record.r_w), lerp(record.r_i)
   fluct_s_w_w, fluct_s_w_i = lerp(record.fluct_s_w_w), lerp(record.fluct_s_w_i)
   fluct_s_w = record.fluct_s_w === nothing ? nothing : lerp(record.fluct_s_w)
-  tracers = fluct_s_w === nothing ? nothing : TracerSamples(fluct_s_w)
+  tracers = fluct_s_w === nothing ? nothing : PhaseSample(nothing, fluct_s_w, nothing)
   height = (1 - θ) * record.h[k] + θ * record.h[k + 1]          # linear in time: exact in a steady updraft
-  state = LangevinState(PhaseSamples(r_w, fluct_s_w_w, record.n_w), PhaseSamples(r_i, fluct_s_w_i, record.n_i), tracers,
+  state = LangevinState(PhaseSample(r_w, fluct_s_w_w, record.n_w), PhaseSample(r_i, fluct_s_w_i, record.n_i), tracers,
                                zero(T), height, zero(T))
   p = record.generator.conditions
   s_w = mean_water_supersaturation(record.generator, state)

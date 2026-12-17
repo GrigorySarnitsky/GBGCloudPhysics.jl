@@ -2,7 +2,7 @@
 module TestPropagator
 
 using GBGCloudPhysics
-using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, LangevinState
+using GBGCloudPhysics.State: ParcelState, PhaseSample, LangevinState
 using GBGCloudPhysics.Generator: ParcelGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
                                  KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
 using GBGCloudPhysics.Cache: LangevinCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
@@ -47,7 +47,7 @@ langevin_generator(system, closure, state) = GBGCloudPhysics.SimulationRun._lang
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
 function assemble(scheme; N = 1000, rng = MersenneTwister(1))
   r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
-  state = LangevinState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), nothing,
+  state = LangevinState(PhaseSample(r_w, σ * randn(rng, N), 20e6), PhaseSample(r_i, σ * randn(rng, N), 0.1e6), nothing,
                                0.0, 0.0, 0.0)
   generator = langevin_generator(system, StationaryFluctuations(), state)
   cache = deposit!(LangevinCache(state), state, generator)               # the run's seeding deposit
@@ -80,7 +80,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     # rhs! returns the reconstruction the observables would make, and fills the registers the
     # part-verbs would fill.
     state, generator, cache, _ = assemble(IFHeun(); N = 50)
-    d = (droplets = PhaseSamples(similar(state.droplets.r), nothing, nothing), ice = PhaseSamples(similar(state.ice.r), nothing, nothing),
+    d = (droplets = PhaseSample(similar(state.droplets.r), nothing, nothing), ice = PhaseSample(similar(state.ice.r), nothing, nothing),
          tracers = nothing)
     r = GBGCloudPhysics.Generator.rhs!(d, generator, state)
     @test r.mean_s_w == state.mean_s_w == mean_water_supersaturation(generator, state) && r.closure === nothing
@@ -256,7 +256,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     rng = MersenneTwister(2)
     r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
     tracers = σ * randn(rng, 2N); tracers .-= mean(tracers)
-    state = LangevinState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), TracerSamples(tracers),
+    state = LangevinState(PhaseSample(r_w, σ * randn(rng, N), 20e6), PhaseSample(r_i, σ * randn(rng, N), 0.1e6), PhaseSample(nothing, tracers, nothing),
                                  0.0, 0.0, 0.0)
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
       generator = langevin_generator(system, closure, state)
