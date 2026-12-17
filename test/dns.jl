@@ -3,7 +3,7 @@ module TestDNS
 
 using GBGCloudPhysics
 using GBGCloudPhysics.Observables: mean_water_supersaturation, mean_ice_supersaturation
-using GBGPeriodicFields: point_values, point_positions, npoints
+using GBGPeriodicFields: point_values, point_positions, npoints, field_data
 using Random
 using Statistics
 using Test
@@ -33,7 +33,7 @@ function reconstructed(record, k; n_w = 20e6)
   p = record.generator.conditions
   q(n, ρ, r³) = 4π / 3 * ρ / p.ρ_0 * n * r³
   return mean_water_supersaturation(record.generator.s_w_inv, q(n_w, p.ρ_w, record.mean_r_w_cubed[k]),
-                                    q(0.1e6, p.ρ_i, record.mean_r_i_cubed[k]), p.u_vert * record.t[k], p)   # h = u_vert t
+                                    q(0.1e6, p.ρ_i, record.mean_r_i_cubed[k]), record.h[k], p)
 end
 
 @testset "DNS" begin
@@ -47,7 +47,7 @@ end
     @test record.mean_r_w_cubed[end] < record.mean_r_w_cubed[1]               # at the droplets' expense
     @test all(record.kinetic_energy .== 0)                                    # still air stays still
     for k in eachindex(record.t)                                              # the box conserves the invariant
-      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-7
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
     parcel = simulate(ParcelModel(), still; stop = nothing, t_stop = 2.0)
     for t in (0.5, 1.0, 2.0)
@@ -75,7 +75,7 @@ end
     record = simulate(DNS(), still; domain, N_w = 40, N_i = 4, t_stop = 1.0, dt_save = 0.5, particles = true)
     @test record.generator.s_w_inv ≈ simulate(DNS(), still; domain, N_i = 4, t_stop = 0.01, dt_save = 0.01).generator.s_w_inv rtol = 1e-12
     for k in eachindex(record.t)
-      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-7
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
     @test length(record.r_w[end]) == 40 && length(record.r_i[end]) == 4
     @test all(record.r_w[end] .< 5e-6) && all(record.r_i[end] .> 1e-6)
@@ -88,7 +88,7 @@ end
     record = simulate(DNS(), rising; domain, N_i = 4, t_stop = 0.5, dt_save = 0.25)
     @test record.mean_s_w[end] > 0                                            # the parcel rises into supersaturation
     for k in eachindex(record.t)
-      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-7          # the drive rides the invariant
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()          # the drive rides the invariant
     end
     dry = scenario(; s_w = -0.2, r_w = 0.3e-6)                                # tiny droplets in dry air evaporate
     Random.seed!(4)
@@ -113,7 +113,7 @@ end
     @test all(length(v) == 200 for v in record.s_w_tracers)
     @test all(v -> all(isfinite, v), record.s_w_tracers)
     for k in eachindex(record.t)                                              # the invariant survives forcing of the fluctuations (its band excludes the mean)
-      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-6
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
     fluctuations = SupersaturationFluctuations(record; t_start = 1.0)
     @test fluctuations.σ_s_w ≈ 0.02 rtol = 0.1
@@ -167,13 +167,34 @@ end
     record = simulate(DNS(), system; domain = tall, N_i = 4, N_tracers = 20, t_stop = 0.2, dt_save = 0.1)
     @test all(isfinite, record.mean_s_w) && all(isfinite, record.kinetic_energy)
     for k in eachindex(record.t)
-      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 1e-6
+      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
     d32 = Domain(box; grid_points_per_axis = 16, precision = Float32)
     Random.seed!(8)
     r32 = simulate(DNS(), scenario(); domain = d32, N_i = 4, t_stop = 0.1, dt_save = 0.05)
     @test eltype(r32.mean_s_w) === Float32 && eltype(r32.mean_r_w_cubed) === Float32
     @test all(isfinite, r32.mean_s_w)
+    for k in eachindex(r32.t)
+      @test abs(r32.mean_s_w[k] - reconstructed(r32, k)) < 100eps(Float32)
+    end
+  end
+
+  # The mean supersaturation is the state's, the closed form of the budget after every step, and
+  # the field carries the fluctuation alone: its mean (zero) mode stays exactly zero under the
+  # updraft, the condensation and the forcing.
+  @testset "the mean is the state's, the field the fluctuation" begin
+    forced_rising = scenario(; s_w = 0.01, u_vert = 1.0, turbulence = ForcedTurbulence(kinetic_energy = 4e-3, σ_s_w = 0.02))
+    sim = Simulation(DNS(), forced_rising; domain, N_i = 4, N_tracers = 8, rng = Xoshiro(3))
+    x = sim.state
+    @test x.mean_s_w === mean_water_supersaturation(sim.generator, x) && x.h === 0.0 && x.u_vert === 1.0
+    @test field_data(x.scalar_spectral)[1, 1, 1] == 0
+    for _ in 1:20
+      advance!(sim)
+      @test x.mean_s_w === mean_water_supersaturation(sim.generator, x)
+      @test field_data(x.scalar_spectral)[1, 1, 1] == 0
+    end
+    @test x.h ≈ current_time(sim) rtol = 1e-14                                  # h = u_vert t, summed step by step
+    @test !hasproperty(sim.generator.conditions, :u_vert)                      # the updraft is the state's
   end
 end
 

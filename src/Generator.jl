@@ -76,14 +76,14 @@ export Conditions, ParcelGenerator, LangevinGenerator,
 
 """
     Conditions(p_0, T_0, s_w_0, droplet_growth, ice_growth,
-               λ_3_w, λ_3_i, λ_2_w, λ_2_i, u_vert)
+               λ_3_w, λ_3_i, λ_2_w, λ_2_i)
 
 The coefficients and material properties a simulation computes with: the reference state, the
-growth laws of the droplets and of the ice, four dimensionless multipliers, the updraft, and the
+growth laws of the droplets and of the ice, four dimensionless multipliers, and the
 thermodynamic coefficients evaluated once at the reference state. Every number is stored in
 `Float64`; a computation in another floating-point type converts a coefficient where it meets the
-state. Nothing stored here depends on the state, and nothing on the model; the concentrations are
-the state's.
+state. Nothing stored here depends on the state, and nothing on the model; the concentrations and
+the updraft are the state's.
 
 The arguments are:
 - `p_0`, `T_0`, `s_w_0` — the reference pressure [Pa], temperature [K] and supersaturation over
@@ -94,19 +94,18 @@ The arguments are:
   growth of the droplets and of the ice; 1 is the physical value.
 - `λ_2_w`, `λ_2_i` — dimensionless multipliers of ``A_{2,\\text{w}}`` and ``A_{2,\\text{i}}`` in the
   supersaturation sink of the droplets and of the ice; 1 is the physical value.
-- `u_vert` — the updraft [m/s].
 
 Two of the thermodynamic coefficients carry the phase change and are worth naming: ``A_3`` [m²/s]
 sets how fast a particle grows by vapor diffusion, and ``A_2`` the rate at which the growing
 particles deplete the supersaturation. The stored ``A_2`` and ``A_3`` are the thermodynamic ones;
 the multipliers are applied where the coefficients are used, never folded into them.
 
-The constructor rejects a non-finite reference state or updraft and a negative or non-finite
+The constructor rejects a non-finite reference state and a negative or non-finite
 multiplier, naming the argument and the value in the error.
 
 # Fields
-- `p_0`, `T_0`, `s_w_0`, `droplet_growth`, `ice_growth`, `λ_3_w`, `λ_3_i`, `λ_2_w`, `λ_2_i`,
-  `u_vert` — as above.
+- `p_0`, `T_0`, `s_w_0`, `droplet_growth`, `ice_growth`, `λ_3_w`, `λ_3_i`, `λ_2_w`, `λ_2_i` — as
+  above.
 - `A_1`, `A_2_w`, `A_2_i`, `A_3_w`, `A_3_i`, `A_4` — the coefficients of the supersaturation
   equation at the reference state ([`A_1`](@ref GBGCloudPhysics.Thermodynamics.A_1),
   [`A_2_w`](@ref GBGCloudPhysics.Thermodynamics.A_2_w), [`A_2_i`](@ref GBGCloudPhysics.Thermodynamics.A_2_i),
@@ -127,7 +126,6 @@ struct Conditions{DG, IG}
   λ_3_i          :: Float64
   λ_2_w          :: Float64
   λ_2_i          :: Float64
-  u_vert         :: Float64
   A_1            :: Float64
   A_2_w          :: Float64
   A_2_i          :: Float64
@@ -141,11 +139,10 @@ struct Conditions{DG, IG}
   ρ_i            :: Float64
   g              :: Float64
   function Conditions(p_0::Real, T_0::Real, s_w_0::Real, droplet_growth::DG, ice_growth::IG,
-                      λ_3_w::Real, λ_3_i::Real, λ_2_w::Real, λ_2_i::Real, u_vert::Real) where {DG, IG}
+                      λ_3_w::Real, λ_3_i::Real, λ_2_w::Real, λ_2_i::Real) where {DG, IG}
     isfinite(p_0) && p_0 > 0 || throw(ArgumentError("`p_0` must be a positive, finite pressure [Pa], got $p_0"))
     isfinite(T_0) && T_0 > 0 || throw(ArgumentError("`T_0` must be a positive, finite temperature [K], got $T_0"))
     isfinite(s_w_0) || throw(ArgumentError("`s_w_0` must be finite, got $s_w_0"))
-    isfinite(u_vert) || throw(ArgumentError("`u_vert` must be finite, got $u_vert"))
     for (name, λ) in (("λ_3_w", λ_3_w), ("λ_3_i", λ_3_i), ("λ_2_w", λ_2_w), ("λ_2_i", λ_2_i))
       isfinite(λ) && λ ≥ 0 || throw(ArgumentError("`$name` must be a non-negative, finite multiplier, got $λ"))
     end
@@ -153,7 +150,7 @@ struct Conditions{DG, IG}
     # The coefficients from the relations themselves, at the reference state, in Float64: the
     # numbers `thermodynamic_parameters` gives at the same arguments, bit for bit.
     return new{DG, IG}(p, T, s, droplet_growth, ice_growth,
-                       Float64(λ_3_w), Float64(λ_3_i), Float64(λ_2_w), Float64(λ_2_i), Float64(u_vert),
+                       Float64(λ_3_w), Float64(λ_3_i), Float64(λ_2_w), Float64(λ_2_i),
                        Float64(Thermodynamics.A_1(T, s)), Float64(Thermodynamics.A_2_w(p, T, s)),
                        Float64(Thermodynamics.A_2_i(p, T, s)), Float64(Thermodynamics.A_3_w(p, T)),
                        Float64(Thermodynamics.A_3_i(p, T)), Float64(Thermodynamics.A_4(T)),
@@ -163,20 +160,20 @@ struct Conditions{DG, IG}
 end
 
 # The scenario's numbers lowered to the conditions, through the positional constructor: the
-# reference state, the laws and multipliers the two processes carry, and the air's updraft.
+# reference state and the laws and multipliers the two processes carry.
 function _conditions(system::CloudSystem)
   ref = system.reference_thermodynamic_state
   cond = process_onto(system, :droplets)   # the condensation (vapor → droplets)
   dep  = process_onto(system, :ice)        # the deposition   (vapor → ice)
   return Conditions(ref.p_0, ref.T_0, ref.s_w_0, cond.law, dep.law,
-                    cond.rate_scale, dep.rate_scale, cond.sink_scale, dep.sink_scale, system.phases.air.u_vert)
+                    cond.rate_scale, dep.rate_scale, cond.sink_scale, dep.sink_scale)
 end
 
 # The conditions' numbers in the element type `T` of the state they meet, the multipliers among
 # them: what a verb computes with. The laws are passed through as they are.
 _typed(p::Conditions, ::Type{T}) where {T} =
   (A_1 = T(p.A_1), A_2_w = T(p.A_2_w), A_2_i = T(p.A_2_i), A_3_w = T(p.A_3_w), A_3_i = T(p.A_3_i),
-   A_4 = T(p.A_4), ρ_0 = T(p.ρ_0), ρ_w = T(p.ρ_w), ρ_i = T(p.ρ_i), g = T(p.g), u_vert = T(p.u_vert),
+   A_4 = T(p.A_4), ρ_0 = T(p.ρ_0), ρ_w = T(p.ρ_w), ρ_i = T(p.ρ_i), g = T(p.g),
    λ_3_w = T(p.λ_3_w), λ_3_i = T(p.λ_3_i), λ_2_w = T(p.λ_2_w), λ_2_i = T(p.λ_2_i),
    droplet_growth = p.droplet_growth, ice_growth = p.ice_growth)
 
@@ -1723,7 +1720,10 @@ forced to a stated kinetic energy; the supersaturation ``s_\\text{w}`` obeys
 with the condensation rate ``C_\\phi(\\boldsymbol{x}) = \\tfrac{4}{3}\\pi (\\rho_\\phi/\\rho_0) \\sum_\\alpha G(\\boldsymbol{x} - \\boldsymbol{x}_\\alpha)\\, \\mathrm{d}r_\\alpha^3/\\mathrm{d}t``
 of each phase scattered from its particles onto the grid by the same stencil that reads the field
 at a particle, and each particle's radius growing by the package's growth law at the
-supersaturation interpolated to its position.
+supersaturation interpolated to its position. The field carries the fluctuation ``s_\\text{w}'``
+about the mean, which is the state's: the mean obeys the budget of the parcel, in closed form at the
+particles' radii and the height the box has risen, and the fluctuation the same equation with the
+uniform drive and the mean condensation removed.
 """
 struct DNS end
 
@@ -1737,10 +1737,12 @@ the resolved flow's ([`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.Resolv
 `resolved` — the Navier–Stokes and scalar-advection terms with their forcings), the cloud's
 coefficients ([`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), `conditions` — the
 thermodynamic coefficients, the growth laws and their multipliers), the conserved supersaturation
-combination `s_w_inv` fixed by the initial state, the grid-to-point scheme every gather and scatter
-at the particles uses, and the working storage of the coupling: the supersaturation interpolated to
-the droplets and the ice particles, their growth rates, the condensation each gives back, and the
-sink field in both representations. `droplets` and `ice` are the state's
+combination `s_w_inv` fixed by the initial state
+([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)), the
+grid-to-point scheme every gather and scatter at the particles uses, and the working storage of
+the coupling: the supersaturation at the droplets and the ice particles (the mean plus the
+fluctuation interpolated there), their growth rates, the condensation each gives back, and the
+sink on the fluctuation in both representations. `droplets` and `ice` are the state's
 [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles), or `nothing` for a phase the box
 does not hold; they size the storage. `Simulation` builds one.
 
@@ -1752,7 +1754,7 @@ does not hold; they size the storage. `Simulation` builds one.
 - `s_at_particles`, `growth_rates`, `condensation` — each a named tuple `(; droplets, ice)` with one
   value per particle: the supersaturation it sees, its ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s], and
   the weight it scatters to the sink field; `nothing` for an absent phase.
-- `sink_physical`, `sink_spectral` — the field ``A_1 g u_\\text{vert} - A_{2,\\text{w}} C_\\text{w} - A_{2,\\text{i}} C_\\text{i}`` assembled at a stage, in the two representations.
+- `sink_physical`, `sink_spectral` — the field ``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} C_\\text{w} - \\lambda_{2,\\text{i}} A_{2,\\text{i}} C_\\text{i}`` assembled at a stage, in the two representations, its mean removed in the second.
 - `cell_volume` — the volume [m³] of one grid cell, which turns a scattered quantity into a density.
 """
 struct DNSGenerator{D, RG, C, T, S, SA, GR, CO, SP, SS}
@@ -1787,6 +1789,15 @@ function DNSGenerator(domain::Domain, resolved::ResolvedGenerator, conditions::C
                       new_scalar_field_physical(domain), new_scalar_field_spectral(domain), T(prod(domain.grid.grid_spacing)))
 end
 
+
+# The mean supersaturation over water of a DNS state: the closed form of the budget at the
+# particles' radii and concentrations and the state's height, an absent phase holding no water.
+function mean_water_supersaturation(generator::DNSGenerator, x::DNSState)
+  p, T = generator.conditions, typeof(generator.s_w_inv)
+  q_w = x.droplets === nothing ? zero(T) : liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
+  q_i = x.ice === nothing      ? zero(T) : ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
+  return mean_water_supersaturation(generator.s_w_inv, q_w, q_i, x.h, p)
+end
 
 """
     supersaturation_at_particles(generator)
@@ -1828,13 +1839,13 @@ function _growth_and_condensation!(generator::DNSGenerator, state::DNSState)
 end
 
 
-# Assemble the sink field at a stage — the uniform updraft drive plus the condensation scattered
-# from the droplets and the ice particles — transform it, dealias it, and add it to the scalar's
-# right-hand side.
+# Assemble the sink on the fluctuation at a stage — the condensation scattered from the droplets
+# and the ice particles — transform it, drop its mean (κ = 0) coefficient, dealias it, and add it
+# to the scalar's right-hand side. The uniform updraft drive and the mean condensation act on the
+# mean, which the state holds in closed form; the field is the fluctuation, its mean zero.
 function _add_condensation_sink!(N̂, generator::DNSGenerator, state::DNSState, droplet_order, ice_order)
   T = typeof(generator.s_w_inv)
-  p = _typed(generator.conditions, T)
-  fill!(field_data(generator.sink_physical), p.A_1 * p.g * p.u_vert)
+  fill!(field_data(generator.sink_physical), zero(T))
   state.droplets === nothing ||
     anterpolate!(generator.sink_physical, state.droplets.positions, generator.condensation.droplets,
                  generator.interpolation_scheme, one(T), one(T); traversal = droplet_order)
@@ -1842,18 +1853,10 @@ function _add_condensation_sink!(N̂, generator::DNSGenerator, state::DNSState, 
     anterpolate!(generator.sink_physical, state.ice.positions, generator.condensation.ice,
                  generator.interpolation_scheme, one(T), one(T); traversal = ice_order)
   to_spectral!(generator.sink_spectral, generator.sink_physical, generator.domain.transform_plans)
+  view(field_data(generator.sink_spectral), 1:1, 1:1, 1:1) .= zero(eltype(field_data(generator.sink_spectral)))   # the mean, through a view: a device array too
   convolve!(N̂, generator.sink_spectral, generator.domain.dealias, one(T), one(T))   # N̂ ← N̂ + dealias(sink)
   return N̂
 end
 
-
-# The conserved supersaturation combination of the whole box: the mean supersaturation plus the
-# condensed water and ice as the mean-field parcel counts them, the mixing ratios of the
-# populations at the concentrations they carry; an absent phase holds none.
-function _invariant(conditions::Conditions, s_w_0, droplets, ice, ::Type{T}) where {T}
-  q_w = droplets === nothing ? zero(T) : liquid_water_mixing_ratio(droplets.n, droplets.r, conditions)
-  q_i = ice === nothing      ? zero(T) : ice_water_mixing_ratio(ice.n, ice.r, conditions)
-  return supersaturation_invariant(T(s_w_0), q_w, q_i, 0.0, conditions)
-end
 
 end # module Generator

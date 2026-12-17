@@ -1948,22 +1948,24 @@ _traversal_order(traversal::ParticleTraversal) = traversal.order
 
 
 """
-    step!(scheme, state, generator, buffers, cache, t, dt)
+    step!(scheme, state, generator, buffers, cache, dt)
 
-The DNS form of the package's `step!`: advance the fields and the particle radii of `state` (a
-[`DNSState`](@ref)) by one step `dt` [s] under `scheme` — [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3)
+The DNS form of the package's `step!`: advance the fields, the particle radii and the height of
+`state` (a [`DNSState`](@ref)) by one step `dt` [s] under `scheme` — [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3)
 or [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4) — with the
 right-hand sides of `generator` (a [`DNSGenerator`](@ref)), the per-step storage `buffers` (a
 [`DNSBuffers`](@ref)) and the run's cache. The velocity and the supersaturation advance as the
-resolved flow's schemes advance them, and at every stage the supersaturation is interpolated to
-the droplets and the ice particles, each radius takes its growth for that stage, and the
-condensation is scattered back and enters the supersaturation's right-hand side at the same stage
-— so the coupling between particles and field is of the scheme's order, not a step behind. The
-positions do not move here: the particles are advected after the step, on the velocity at its two
-ends. Returns `state`.
+resolved flow's schemes advance them, and at every stage the mean supersaturation is evaluated in
+closed form at the stage's radii and height, the fluctuation is interpolated to the droplets and the
+ice particles, each radius takes its growth for that stage at the mean plus the fluctuation, and the
+condensation, its mean removed, is scattered back and enters the fluctuation's right-hand side at
+the same stage — so the coupling between particles and field is of the scheme's order, not a step
+behind. At the step's end the height is ``h_n + u_\\text{vert}\\,\\Delta t`` and the mean the closed
+form there. The positions do not move here: the particles are advected after the step, on the
+velocity at its two ends. Returns `state`.
 """
 function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, generator::DNSGenerator,
-               buffers::DNSBuffers, cache::ObservablesCache, t, dt)
+               buffers::DNSBuffers, cache::ObservablesCache, dt)
   domain, resolved = generator.domain, generator.resolved
   û, φ̂ = state.velocity_spectral, state.scalar_spectral
   T = real(eltype(field_data(û)))
@@ -1975,10 +1977,15 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   hu, hφ = fb.stage1, sb.stage1
   droplet_order = _traversal_order(buffers.traversals.droplets)
   ice_order = _traversal_order(buffers.traversals.ice)
+  h, u_vert = state.h, state.u_vert
+  c = zero(T)                                     # the stage's fraction of the step: c_{i+1} = c_i + d_i
 
   prepare!(resolved, state, domain, dt)
 
   for i in 1:S
+    # The stage's height and its mean supersaturation, the closed form at the stage's radii.
+    state.h = h + c * u_vert * dt_T
+    state.mean_s_w = mean_water_supersaturation(generator, state)
     if i == 1
       u = velocity_physical(cache)
       ω = vorticity_physical(cache)
@@ -1993,8 +2000,8 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     end
     # The particles see the stage's supersaturation: gathered here, before the flux assembly consumes
     # the velocity's array and before the scalar's right-hand side is formed.
-    _gather_supersaturation!(generator.s_at_particles.droplets, φ, state.droplets, generator.interpolation_scheme, droplet_order)
-    _gather_supersaturation!(generator.s_at_particles.ice, φ, state.ice, generator.interpolation_scheme, ice_order)
+    _gather_supersaturation!(generator.s_at_particles.droplets, φ, state.droplets, state.mean_s_w, generator.interpolation_scheme, droplet_order)
+    _gather_supersaturation!(generator.s_at_particles.ice, φ, state.ice, state.mean_s_w, generator.interpolation_scheme, ice_order)
     _growth_and_condensation!(generator, state)
 
     velocity_rhs!(fb.nonlinear, resolved, û, u, ω, domain)
@@ -2019,7 +2026,10 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     # The radii advance in r², landing on zero rather than overshooting a complete evaporation.
     _advance_radii!(state.droplets, buffers.radii_accumulators.droplets, b[i])
     _advance_radii!(state.ice, buffers.radii_accumulators.ice, b[i])
+    c += d[i]
   end
+  state.h = h + u_vert * dt_T
+  state.mean_s_w = mean_water_supersaturation(generator, state)
 
   finalize!(resolved, state, domain)
   helmholtz_projection!(û, û, domain.multipliers)
@@ -2029,10 +2039,14 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   return state
 end
 
-# The per-phase pieces of the step, each a no-op for an absent phase.
-_gather_supersaturation!(s, φ, ::Nothing, interpolation_scheme, order) = nothing
-_gather_supersaturation!(s, φ, particles::PhaseParticles, interpolation_scheme, order) =
+# The per-phase pieces of the step, each a no-op for an absent phase. A particle sees the mean plus
+# the fluctuation interpolated to it (the stencil's weights sum to one).
+_gather_supersaturation!(s, φ, ::Nothing, mean, interpolation_scheme, order) = nothing
+function _gather_supersaturation!(s, φ, particles::PhaseParticles, mean, interpolation_scheme, order)
   interpolate!(s, φ, particles.positions, interpolation_scheme; traversal = order)
+  point_values(s) .+= mean
+  return s
+end
 
 _accumulate_radii!(::Nothing, rates, first::Bool, a, dt) = nothing
 function _accumulate_radii!(hr, rates, first::Bool, a, dt)

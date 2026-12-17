@@ -102,11 +102,12 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test !hasproperty(p, :s_w_inv)                                              # nor is the invariant
     @test !hasproperty(p, :n_w) && !hasproperty(p, :n_i)                         # nor are the concentrations: the state's
     # The positional constructor: every number Float64, the multipliers stored, never folded in.
-    q = C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 2, 3, 4, 5, 0.5)
-    @test (q.λ_3_w, q.λ_3_i, q.λ_2_w, q.λ_2_i, q.u_vert) === (2.0, 3.0, 4.0, 5.0, 0.5) && q.A_2_w === p.A_2_w
-    @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, -1, 1, 0.0)
-    @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1, NaN)
-    @test_throws ArgumentError C(-1.0, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1, 0.0)
+    q = C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 2, 3, 4, 5)
+    @test (q.λ_3_w, q.λ_3_i, q.λ_2_w, q.λ_2_i) === (2.0, 3.0, 4.0, 5.0) && q.A_2_w === p.A_2_w
+    @test !hasproperty(q, :u_vert)                                               # the updraft is the state's
+    @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, -1, 1)
+    @test_throws ArgumentError C(700e2, 258.15, NaN, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1)
+    @test_throws ArgumentError C(-1.0, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1)
     g = parcel_generator(system)
     @test g.conditions isa C && g.s_w_inv isa Float64 && !hasproperty(g, :turbulence) && !hasproperty(g, :r_w_initial)
     @test parcel_generator(quiet).s_w_inv == g.s_w_inv                            # the parcel ignores the turbulence

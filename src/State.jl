@@ -985,31 +985,44 @@ Base.show(io::IO, traversal::ParticleTraversal) =
 """
     DNSState(velocity_spectral, scalar_spectral,
              velocity_forcing_state, scalar_forcing_state,
-             droplets, ice, tracers)
+             droplets, ice, tracers, mean_s_w, h, u_vert)
 
-The state a DNS advances: the velocity ``\\hat{\\boldsymbol{u}}`` and the supersaturation over
-water ``\\hat{s}_\\text{w}`` in spectral representation, the evolving state of each forcing, and
-the three sets of particles. The velocity and the supersaturation in physical representation are
-recovered into the run's cache at the end of every step, never held here.
+The state a DNS advances: the velocity ``\\hat{\\boldsymbol{u}}`` and the fluctuation of the
+supersaturation over water ``\\hat{s}_\\text{w}'`` in spectral representation, the evolving state
+of each forcing, the three sets of particles, the mean supersaturation over water
+``\\langle s_\\text{w} \\rangle``, the height ``h`` [m] the box has risen since the run's start,
+and the updraft ``u_\\text{vert}`` [m/s] lifting it. The supersaturation at a point is the mean
+plus the fluctuation there; the fluctuation's mean (its zero mode) is zero. The velocity and the
+fluctuation in physical representation are recovered into the run's cache at the end of every
+step, never held here. A step advances the fields and the radii in place and writes the mean and
+the height.
+
+The mean supersaturation is never stepped: after every step it is the closed form of the
+supersaturation budget at the new radii and height.
 
 # Fields
 - `velocity_spectral`, `scalar_spectral` — the two fields in spectral representation, the second
-  the supersaturation over water.
+  the fluctuation of the supersaturation over water.
 - `velocity_forcing_state`, `scalar_forcing_state` — the state a forcing carries from step to
   step, or `nothing` for a forcing without one.
 - `droplets`, `ice` — the droplets and the ice particles, each a [`PhaseParticles`](@ref) with
   radii, or `nothing` when the box holds none.
 - `tracers` — the empty tracers, a [`PhaseParticles`](@ref) with `r = nothing`, or `nothing`
   when the run carries none.
+- `mean_s_w`, `h`, `u_vert` — the mean supersaturation over water, the height [m] and the updraft
+  [m/s].
 """
-struct DNSState{UH, PH, VF, SF, W, I, TR}
-  velocity_spectral      :: UH
-  scalar_spectral        :: PH
-  velocity_forcing_state :: VF
-  scalar_forcing_state   :: SF
-  droplets               :: W
-  ice                    :: I
-  tracers                :: TR
+mutable struct DNSState{UH, PH, VF, SF, W, I, TR, T}
+  const velocity_spectral      :: UH
+  const scalar_spectral        :: PH
+  const velocity_forcing_state :: VF
+  const scalar_forcing_state   :: SF
+  const droplets               :: W
+  const ice                    :: I
+  const tracers                :: TR
+  mean_s_w                     :: T
+  h                            :: T
+  u_vert                       :: T
 end
 
 

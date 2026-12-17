@@ -15,7 +15,7 @@ using Test
 # liquid water and ice. The second is the package's own conservation law — the combination the
 # supersaturation equation conserves is
 #
-#   ⟨s_w⟩ + A_2_w LWC/ρ_0 + A_2_i IWC/ρ_0 = s_w_inv + A_1 g u_vert t
+#   ⟨s_w⟩ + A_2_w LWC/ρ_0 + A_2_i IWC/ρ_0 = s_w_inv + A_1 g h, with h the height risen
 #
 # at every instant, because the condensed water that combination counts IS the two water contents
 # over the density of air. A wrong prefactor, a missing 4/3π, or a radius read as a diameter breaks
@@ -33,7 +33,7 @@ scenario(; n_w = 20e6, n_i = 0.1e6, r_w = 5e-6, u_vert = 0.0, turbulence = nothi
 # The conserved combination, reconstructed from the recorded water contents alone.
 residual(record, k, t) = (p = record.generator.conditions;
   record.mean_s_w[k] + p.A_2_w * record.LWC[k] / p.ρ_0 + p.A_2_i * record.IWC[k] / p.ρ_0 -
-  record.generator.s_w_inv - p.A_1 * p.g * p.u_vert * t)
+  record.generator.s_w_inv - p.A_1 * p.g * record.h[k])
 
 @testset "WaterContent" begin
   @testset "the formulas, at the instant they are written down for" begin
@@ -103,7 +103,7 @@ residual(record, k, t) = (p = record.generator.conditions;
     p = record.generator.conditions
     for k in eachindex(record.t)
       @test record.LWC[k] ≈ 4 / 3 * π * p.ρ_w * 20e6 * record.mean_r_w_cubed[k]
-      @test abs(residual(record, k, record.t[k])) < 1e-6          # the field mean, through the coupling
+      @test abs(residual(record, k, record.t[k])) < 100eps()      # the state's mean, the closed form
     end
     @test record.ice_fraction[1] < 1e-4 && record.ice_fraction[end] > record.ice_fraction[1]
     # The adaptive step lands just past each multiple of `dt_save`, so the interpolant is asked at

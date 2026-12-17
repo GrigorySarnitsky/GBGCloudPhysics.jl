@@ -54,10 +54,11 @@ end
 
 # A DNS state carrying empty tracers alone, sharing the given fields, with its generator: the
 # hand-assembled run the particle schemes' oracles drive. The cloud's numbers are never read.
-const tracer_conditions = Conditions(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1, 0.0)
+const tracer_conditions = Conditions(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1)
 function tracers_only(domain, conditions, positions::Matrix; interpolation_scheme = CatmullRom,
                       û = new_vector_field_spectral(domain), φ̂ = new_scalar_field_spectral(domain))
-  state = DNSState(û, φ̂, nothing, nothing, nothing, nothing, PhaseParticles(PointSet(positions), nothing, nothing))
+  state = DNSState(û, φ̂, nothing, nothing, nothing, nothing, PhaseParticles(PointSet(positions), nothing, nothing),
+                   0.0, 0.0, 0.0)
   generator = DNSGenerator(domain, ResolvedGenerator(domain, conditions; scalar = true), tracer_conditions, 0.0,
                            nothing, nothing; interpolation_scheme)
   return state, generator

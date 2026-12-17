@@ -42,7 +42,6 @@ using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
 # The direct numerical simulation's run
 using GBGPeriodicFields: field_data, point_values, point_positions, npoints, PointSet, ScalarPointValues, CatmullRom,
                          interpolate!, to_spectral!
-import GBGPeriodicFields: mean as field_mean
 using Statistics: var, cor
 using ..Systems: ForcedTurbulence, periodic_box, forced_turbulence
 import ..Systems: SupersaturationFluctuations
@@ -52,7 +51,7 @@ using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
 using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_deposits as check_field_deposits,
                velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 using ..Forcing: NoForcing, VarianceController
-using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator, _invariant, _conditions
+using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator, _conditions
 using ..Propagator: IFLowStorageRK3, IFLowStorageRK4, recommended_cfl, TrajectoryHeun, AbstractParticleIntegrator, advect!,
                     DNSBuffers, _traversal_order
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance
@@ -77,7 +76,7 @@ to be advanced: it holds the state, the right-hand sides computed once from the 
 observables at the current state, the scheme with its workspace, the step-size control or the fixed
 step, the random stream, and the clock. The observables at the initial state are computed as the
 simulation is built, so a callback called before the first step already finds them. `model` is a
-`ParcelModel`, a `StationaryLangevin` or a `NonstationaryLangevin`; advance the result with
+`ParcelModel`, a `StationaryLangevin`, a `NonstationaryLangevin` or a `DNS`; advance the result with
 [`advance!`](@ref) or [`run!`](@ref).
 
 The keyword `precision = Float64` is every model's: the floating-point type the run is carried out
@@ -97,6 +96,11 @@ precision run); only the clock stays `Float64`. The others follow the model:
   populations, with the supersaturation fluctuations drawn Gaussian with the
   ``\\sigma_{s_\\text{w}}`` of the air's turbulence; an air that states no turbulence is
   refused. The nonstationary model brings its own closure.
+- **DNS** — `domain` (required, built on the scenario's box), the field `scheme`, `cfl`, `max_dt`,
+  the sample sizes, the particle and interpolation schemes and `velocity`, as
+  [`simulate`](@ref) lists them for the DNS; `rng` as on a Langevin model, the
+  initial fields and positions drawn from it. The initial state holds the air's mean
+  supersaturation, and the field its fluctuations.
 
 Read the state through `sim.state` and the observables through `sim.cache`, each with its accessor
 — `mean_s_w(sim.cache)`, `growth_rates(sim.cache)`, `sim.state.droplets.r`, … — and the clock
@@ -110,7 +114,7 @@ through [`current_time`](@ref) / [`current_step`](@ref).
   current state, the scheme's workspace arrays, and the scheme itself.
 - `controller` — the [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) of a parcel
   run, `nothing` on a Langevin run.
-- `rng` — the random stream of a Langevin run, its own `Random.Xoshiro`; `nothing` on the parcel.
+- `rng` — the random stream of a Langevin or DNS run, its own `Random.Xoshiro`; `nothing` on the parcel.
 - `dt` — the next step [s]: the proposed step on the parcel, the fixed step on a Langevin run.
 - `clock` — the elapsed time and the step count.
 """
@@ -572,7 +576,7 @@ function (record::ParcelRecord{T})(t::Real) where {T}
   # From the interpolated radii, as the supersaturation is, rather than from the stored series: the
   # water contents follow the cubes of radii the interpolant carries in their squares.
   water = _water(liquid_water_mixing_ratio(state.n_w, state.r_w, p), ice_water_mixing_ratio(state.n_i, state.r_i, p), p)
-  return (mean_s_w = s_w, mean_s_i = mean_ice_supersaturation(s_w, p.A_4), r_w = state.r_w, r_i = state.r_i,
+  return (mean_s_w = s_w, mean_s_i = mean_ice_supersaturation(s_w, p.A_4), h = height, r_w = state.r_w, r_i = state.r_i,
           LWC = water.LWC, IWC = water.IWC, ice_fraction = water.ice_fraction)
 end
 
@@ -707,7 +711,7 @@ function (record::StochasticModelRecord{T})(t::Real) where {T}
   p = record.generator.conditions
   s_w = mean_water_supersaturation(record.generator, state)
   water = _water(liquid_water_mixing_ratio(record.n_w, r_w, p), ice_water_mixing_ratio(record.n_i, r_i, p), p)
-  return (mean_s_w = s_w, mean_s_i = mean_ice_supersaturation(s_w, p.A_4), r_w = r_w, r_i = r_i,
+  return (mean_s_w = s_w, mean_s_i = mean_ice_supersaturation(s_w, p.A_4), h = height, r_w = r_w, r_i = r_i,
           LWC = water.LWC, IWC = water.IWC, ice_fraction = water.ice_fraction,
           fluct_s_w_w = fluct_s_w_w, fluct_s_w_i = fluct_s_w_i, fluct_s_w = fluct_s_w)
 end
@@ -799,15 +803,6 @@ end
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 # The initial state: the scenario lowered to the fields and the particles.
 
-# The uniform mean of a scalar field in spectral representation is its κ = 0 coefficient over the
-# number of grid points (the forward transform is unnormalized): added through a view, so the
-# write holds on a device array too.
-function _add_uniform!(φ̂, value)
-  data = field_data(φ̂)
-  view(data, 1:1, 1:1, 1:1) .+= value * prod(φ̂.grid.grid_size)
-  return φ̂
-end
-
 function initial_state(model::DNS, system::CloudSystem; domain::Domain, precision::Type = _real_type(domain),
                        N_w = nothing, N_i = nothing, N_tracers = 0, rng::AbstractRNG = default_rng(),
                        peak_shell = nothing, velocity = nothing)
@@ -831,10 +826,11 @@ function initial_state(model::DNS, system::CloudSystem; domain::Domain, precisio
                                          peak_shell = shell, rng)
   end                                             # still air: the velocity stays zero
   σ = turbulence === nothing ? zero(T) : T(turbulence.σ_s_w)
-  σ > 0 && random_scalar_spectral!(scalar_spectral, domain, σ^2; peak_shell = shell, rng)
-  _add_uniform!(scalar_spectral, T(system.phases.air.s_w))
+  σ > 0 && random_scalar_spectral!(scalar_spectral, domain, σ^2; peak_shell = shell, rng)   # the fluctuation, its mean zero
   particles = dns_particles(system, domain; N_w, N_i, N_tracers, rng)
-  return DNSState(velocity_spectral, scalar_spectral, nothing, nothing, particles.droplets, particles.ice, particles.tracers)
+  air = system.phases.air
+  return DNSState(velocity_spectral, scalar_spectral, nothing, nothing, particles.droplets, particles.ice, particles.tracers,
+                  T(air.s_w), zero(T), T(air.u_vert))
 end
 
 
@@ -865,7 +861,8 @@ function Simulation(model::DNS, system::CloudSystem; domain::Domain, precision::
                     scheme::AbstractIntegrator = IFLowStorageRK3(), cfl::Real = recommended_cfl(scheme, domain), max_dt::Real = Inf,
                     particle_scheme::AbstractParticleIntegrator = TrajectoryHeun(), ordered_interpolation::Bool = true,
                     N_w = nothing, N_i = nothing, N_tracers = 0, interpolation_scheme = CatmullRom,
-                    peak_shell = nothing, velocity = nothing, rng::AbstractRNG = default_rng())
+                    peak_shell = nothing, velocity = nothing, rng = nothing)
+  rng = _run_rng(rng)
   scheme isa Union{IFLowStorageRK3, IFLowStorageRK4} ||
     throw(ArgumentError("a DNS advances with `IFLowStorageRK3()` (the default) or `IFLowStorageRK4()`, got $(typeof(scheme))"))
   isfinite(cfl) && cfl > 0 || throw(ArgumentError("`cfl` must be a positive, finite number, got $cfl"))
@@ -876,8 +873,10 @@ function Simulation(model::DNS, system::CloudSystem; domain::Domain, precision::
   velocity_forcing, scalar_forcing = _forcings(forced_turbulence(system), domain)
   flow = FlowConditions(; viscosity = conditions.ν, diffusivity = conditions.ϰ, velocity_forcing, scalar_forcing)
   resolved = ResolvedGenerator(domain, flow; scalar = true)
-  s_w_inv = _invariant(conditions, system.phases.air.s_w, state.droplets, state.ice, T)
+  s_w_inv = supersaturation_invariant(state.mean_s_w, _liquid(state.droplets, conditions, T), _ice(state.ice, conditions, T),
+                                      state.h, conditions)
   generator = DNSGenerator(domain, resolved, conditions, s_w_inv, state.droplets, state.ice; interpolation_scheme)
+  state.mean_s_w = mean_water_supersaturation(generator, state)        # the closed form, to the last bit
   cache = ObservablesCache(domain; scalar = true, state.droplets, state.ice, state.tracers,
                            particle_integration_scheme = particle_scheme)
   traversal(::Nothing) = nothing
@@ -928,7 +927,7 @@ function advance!(sim::Simulation{<:DNS}; dt = nothing, t_stop = Inf)
                                                 (dt === nothing ? " (the run stands at t_stop = $t_stop, or the adaptive step degenerated)" : "")))
   state, domain = sim.state, sim.generator.domain
   _current_samples(sim.cache, state)                                # the checked reads: the newest samples are current
-  step!(sim.scheme, state, sim.generator, sim.buffers, sim.cache, sim.clock.time, Δt)
+  step!(sim.scheme, state, sim.generator, sim.buffers, sim.cache, Δt)
   deposit!(sim.cache, state, domain, sim.buffers.field)             # the fields' closing deposit
   traversals = sim.buffers.traversals
   _rebuild!(traversals.droplets, domain, state.droplets)
@@ -940,7 +939,8 @@ function advance!(sim::Simulation{<:DNS}; dt = nothing, t_stop = Inf)
   deposit!(sim.cache, state, sim.generator, sim.clock.time + Δt; traversal_keywords...)
   check_field_deposits(sim.cache)
   isfinite(max_speed(sim.cache)) || error("non-finite velocity at step $(sim.clock.step + 1): the run appears to have blown up")
-  isfinite(scalar_variance(state.scalar_spectral)) || error("non-finite supersaturation at step $(sim.clock.step + 1): the run appears to have blown up")
+  (isfinite(state.mean_s_w) && isfinite(scalar_variance(state.scalar_spectral))) ||
+    error("non-finite supersaturation at step $(sim.clock.step + 1): the run appears to have blown up")
   (_finite_radii(state.droplets) && _finite_radii(state.ice)) || error("non-finite radius at step $(sim.clock.step + 1)")
   sim.clock.time += Δt
   sim.clock.step += 1
@@ -977,7 +977,7 @@ Records a DNS run, and is its result afterwards. As the callback of [`run!`](@re
 snapshot at the first instant at or past every multiple of `dt_save` [s] — the step is adaptive,
 so the instants are not exact multiples; the run lands exactly on `t_stop`, where the record
 stops it. A snapshot holds the time `t`, the mean supersaturations over water and ice `mean_s_w`,
-`mean_s_i` (the field's means), the mean cubed radii `mean_r_w_cubed`, `mean_r_i_cubed` [m³] of
+`mean_s_i` (the box's means), the height `h` [m] the box has risen, the mean cubed radii `mean_r_w_cubed`, `mean_r_i_cubed` [m³] of
 the droplets and of the ice with the liquid and ice water contents `LWC`, `IWC` [kg/m³] and the
 `ice_fraction` they give, the turbulent kinetic energy `kinetic_energy` [m²/s²] and dissipation
 rate `dissipation` [m²/s³], the variance `s_w_variance` of the supersaturation field, and one
@@ -995,7 +995,7 @@ The arguments are:
 
 # Fields
 - `t` — the snapshots' instants [s]; every other series is in the run's precision.
-- `mean_s_w`, `mean_s_i`, `mean_r_w_cubed`, `mean_r_i_cubed`, `LWC`, `IWC`, `ice_fraction`,
+- `mean_s_w`, `mean_s_i`, `h`, `mean_r_w_cubed`, `mean_r_i_cubed`, `LWC`, `IWC`, `ice_fraction`,
   `kinetic_energy`, `dissipation`, `s_w_variance` — one entry per snapshot.
 - `s_w_tracers`, `r_w`, `r_i`, `s_w_w`, `s_w_i` — one vector per snapshot (the last four empty unless `particles = true`).
 - `generator` — the run's [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator).
@@ -1009,6 +1009,7 @@ mutable struct DNSRecord{T, G}
   const t              :: Vector{Float64}
   const mean_s_w       :: Vector{T}
   const mean_s_i       :: Vector{T}
+  const h              :: Vector{T}
   const mean_r_w_cubed :: Vector{T}
   const mean_r_i_cubed :: Vector{T}
   const LWC            :: Vector{T}
@@ -1029,7 +1030,7 @@ function DNSRecord(sim::Simulation{<:DNS}; t_stop, dt_save, particles::Bool = fa
   isfinite(dt_save) && dt_save > 0 || throw(ArgumentError("`dt_save` must be a positive, finite time [s], got $dt_save"))
   T = _real_type(sim.generator.domain)
   return DNSRecord(sim.generator, Float64(dt_save), Float64(t_stop), particles, 0.0, Float64[],
-                   T[], T[], T[], T[], T[], T[], T[], T[], T[], T[],
+                   T[], T[], T[], T[], T[], T[], T[], T[], T[], T[], T[],
                    Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[])
 end
 
@@ -1041,7 +1042,7 @@ function _gather_supersaturation(sim::Simulation{<:DNS}, particles::PhaseParticl
   s = ScalarPointValues(similar(point_positions(particles.positions), T, npoints(particles.positions)))
   interpolate!(s, scalar_physical(sim.cache), particles.positions, sim.generator.interpolation_scheme;
                traversal = _traversal_order(traversal))
-  return Vector{T}(point_values(s))
+  return Vector{T}(point_values(s)) .+ sim.state.mean_s_w           # the mean plus the fluctuation there
 end
 
 _radii(::Nothing, ::Type{T}) where {T} = T[]
@@ -1059,15 +1060,15 @@ function (record::DNSRecord{T})(sim::Simulation{<:DNS}) where {T}
     record.next = (floor(t / record.dt_save) + 1) * record.dt_save
     p = sim.generator.conditions
     state, traversals = sim.state, sim.buffers.traversals
-    s_w = T(field_mean(scalar_physical(sim.cache)))
+    s_w = state.mean_s_w
     push!(record.t, t)
-    push!(record.mean_s_w, s_w); push!(record.mean_s_i, mean_ice_supersaturation(s_w, p.A_4))
+    push!(record.mean_s_w, s_w); push!(record.mean_s_i, mean_ice_supersaturation(s_w, p.A_4)); push!(record.h, state.h)
     push!(record.mean_r_w_cubed, _cubed_radius(state.droplets, T)); push!(record.mean_r_i_cubed, _cubed_radius(state.ice, T))
     water = _water(_liquid(state.droplets, p, T), _ice(state.ice, p, T), p)
     push!(record.LWC, water.LWC); push!(record.IWC, water.IWC); push!(record.ice_fraction, water.ice_fraction)
     push!(record.kinetic_energy, T(kinetic_energy(state.velocity_spectral)))
     push!(record.dissipation, T(dissipation(state.velocity_spectral, sim.generator.domain, p.ν)))
-    push!(record.s_w_variance, T(scalar_variance(state.scalar_spectral) - s_w^2))
+    push!(record.s_w_variance, T(scalar_variance(state.scalar_spectral)))   # the field is the fluctuation
     push!(record.s_w_tracers, _gather_supersaturation(sim, state.tracers, traversals.tracers, T))
     if record.particles
       push!(record.r_w, _radii(state.droplets, T)); push!(record.r_i, _radii(state.ice, T))
@@ -1085,7 +1086,7 @@ function (record::DNSRecord{T})(t::Real) where {T}
   # The water contents are linear in the cubed radii, so interpolating them is interpolating those;
   # the ice fraction follows from the two.
   LWC, IWC = lerp(record.LWC), lerp(record.IWC)
-  return (mean_s_w = lerp(record.mean_s_w), mean_s_i = lerp(record.mean_s_i),
+  return (mean_s_w = lerp(record.mean_s_w), mean_s_i = lerp(record.mean_s_i), h = lerp(record.h),
           mean_r_w_cubed = lerp(record.mean_r_w_cubed), mean_r_i_cubed = lerp(record.mean_r_i_cubed),
           LWC = LWC, IWC = IWC, ice_fraction = ice_fraction(LWC, IWC),
           kinetic_energy = lerp(record.kinetic_energy), dissipation = lerp(record.dissipation),
