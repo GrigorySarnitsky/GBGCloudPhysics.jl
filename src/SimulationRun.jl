@@ -1162,7 +1162,7 @@ function cfl_timestep(sim::Simulation{<:DNSGenerator})
   isfinite(speed) || error("non-finite velocity at step $(sim.clock.step): the run appears to have blown up")
   advective = speed > 0 ? policy.cfl * Δ / speed : Inf
   conditions = sim.generator.conditions
-  κ_min = 2π / Float64(maximum(domain.grid.domain_size))
+  κ_min = 2π / Float64(domain.grid.domain_size[1])
   diffusivity = sim.state.scalar_spectral === nothing ? Float64(conditions.ν) : max(Float64(conditions.ν), Float64(conditions.ϰ))
   resolution = 1 / (diffusivity * κ_min^2)
   growth = min(_growth_bound(sim.state.droplets, sim.generator.growth_rates.droplets),

@@ -81,7 +81,7 @@ module Forcing
 
 using GBGPeriodicFields
 using Random
-using ..SimulationDomain: PeriodicBox, FixedDomain, TwoThirds, max_retained_wavenumber, new_scalar_field_spectral, new_vector_field_spectral, new_scalar_field_physical, new_vector_field_physical, _real_type
+using ..SimulationDomain: FixedDomain, TwoThirds, max_retained_wavenumber, new_scalar_field_spectral, new_vector_field_spectral, new_scalar_field_physical, new_vector_field_physical, _real_type
 
 export AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController,
        Linear, ConstantPower, StochasticOU, StochasticOUState,
@@ -211,7 +211,9 @@ is modelled; anything else it carries. Otherwise the keywords and defaults are t
 # Examples
 ```julia
 # Built directly, once the domain is in hand:
-domain  = FixedDomain(PeriodicBox(0.192); grid_points_per_axis = 64)
+domain  = FixedDomain(; grid_points_per_axis = 64, side_length = 0.192,
+                       dealiasing = TwoThirds(), element_type = Float64,
+                       array_family = Array)
 forcing = ConstantPower(domain; injection_rate = 0.4)
 ```
 
@@ -397,10 +399,7 @@ end
 function _shell_band(domain::FixedDomain, lowest::Integer, highest::Real)
   _check_shells(lowest, highest)
   highest = _shell_bound(highest)                     # 2.0 reads as shell 2 in the warnings too
-  # The shell unit is the fundamental of the SHORTEST side: on a cuboid the band is the |κ|-annulus
-  # in units of 2π/min L_i, every lattice mode inside it forced (the sub-lattice recipe of Chouippe &
-  # Uhlmann 2015 is not taken — the field library's band is radial).
-  k0 = 2π / minimum(domain.grid.domain_size)
+  k0 = 2π / domain.grid.domain_size[1]
   # A band above the dealias cutoff is INERT, not harmful: the mask keeps those modes empty, and
   # every band forcing is field-proportional, so it multiplies zero forever. Measured: a Linear on
   # shells 6–7 at N = 16 (cutoff shell ≈ 5.3) injected exactly nothing over 100 steps. Legal — a
@@ -850,8 +849,7 @@ function VarianceController(domain::FixedDomain; target::Real, gain::Real = 1,
     reason === nothing ||
       throw(ArgumentError("`turnover_time` has no default here: $reason. Pass `turnover_time`."))
     k̃ = Td(_placeholder_kinetic_energy_in_box_units(highest_shell))
-    # On a cuboid the model's L is the shortest side, the unit the forced band is stated in.
-    ε = (target / k̃)^(3 // 2) / Td(minimum(domain.grid.domain_size))
+    ε = (target / k̃)^(3 // 2) / Td(domain.grid.domain_size[1])
   end
   tℓ = Td(turnover_time === nothing ? 2 * target / (3 * ε) : turnover_time)
   # r6-limit-cases-01: the message must show the value the check REJECTED. When the keyword was
@@ -1317,8 +1315,7 @@ function StochasticOU(domain::FixedDomain; forcing_variance::Real, correlation_t
                         "rather than multiplying the field, so its band must stay below the dealias " *
                         "cutoff, and the coarse grid carrying the process is sized from the band's " *
                         "top shell"))
-  # The shell unit is the fundamental of the SHORTEST side (the band of every strategy here).
-  L = minimum(domain.grid.domain_size)
+  L = domain.grid.domain_size[1]
   k0 = 2π / L
   low, high = (lowest_shell - 0.5) * k0, (highest_shell + 0.5) * k0
   # The source is added AFTER the dealiasing mask, so a mode past the cutoff would be filled where the
@@ -1333,17 +1330,8 @@ function StochasticOU(domain::FixedDomain; forcing_variance::Real, correlation_t
   # The companion grid: even, and large enough that the band lies strictly below its Nyquist
   # frequency, whose modes a transfer between resolutions cannot carry (one coarse Nyquist mode
   # describes a wave the finer grid splits in two).
-  # On a cuboid the companion is a cuboid of cubic cells like the domain itself: that count along
-  # the shortest side, and the other sides in the ratio of the box — refused when the ratio does not
-  # give a whole number of cells.
-  N_min = 2 * (Int(highest_shell) + 1)
-  sides = domain.grid.domain_size
-  N = ntuple(i -> round(Int, N_min * sides[i] / L), 3)
-  all(isapprox.(N .* L, N_min .* sides; rtol = 8 * eps(T))) ||
-    throw(ArgumentError("the stochastic forcing's companion grid needs $N_min cells along the shortest side " *
-                        "and the box sides $(sides) do not divide into cells of that size on every axis"))
-  companion = FixedDomain(PeriodicBox(Float64.(sides)...); grid_points_per_axis = N,
-                     dealiasing = TwoThirds(), element_type = T, array_family = domain.array_family)
+  companion = FixedDomain(; grid_points_per_axis = 2 * (Int(highest_shell) + 1), side_length = L,
+                          dealiasing = TwoThirds(), element_type = T, array_family = domain.array_family)
   modes = _count_band_modes(companion, low, high)
   modes > 0 ||
     throw(ArgumentError("the band (shells $(lowest_shell)–$(highest_shell)) holds no lattice " *

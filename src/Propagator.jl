@@ -72,7 +72,7 @@ using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!,
 import ..Generator: deposit!
 # The model values' keyword constructors are defined here, where their default schemes are.
 import ..Generator: ParcelModel, StationaryLangevin, NonstationaryLangevin, DNS
-using ..SimulationDomain: PeriodicBox, TwoThirds
+using ..SimulationDomain: TwoThirds
 using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
                tracer_variance, take_closure!, take_drift!, advance_epoch!,
                ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, advance_fields_epoch!,
@@ -1908,7 +1908,7 @@ end
 
 DNS(; grid_points_per_axis, side_length::Real, dealiasing::DealiasingStrategy = TwoThirds(), element_type::Type = Float64,
     array_family = Array, fft_flags = nothing, fft_timelimit::Real = Inf, kwargs...) =
-  DNS(FixedDomain(PeriodicBox(side_length); grid_points_per_axis, dealiasing, element_type, array_family, fft_flags,
+  DNS(FixedDomain(; grid_points_per_axis, side_length, dealiasing, element_type, array_family, fft_flags,
                   fft_timelimit); kwargs...)
 
 end # module Propagator

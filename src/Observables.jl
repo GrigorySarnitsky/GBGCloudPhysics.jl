@@ -675,9 +675,8 @@ function energy_spectrum(û, domain::FixedDomain)
   # as it did (owner-directed cutover, 2026-08-23).
   # In the spectrum's own element type: a bare `2π` is a Float64 and would promote a Float32 run —
   # the same leak class the element-type invariant test exists to catch (and did).
-  # On a cuboid the shells are binned at the fine fundamental 2π/max L_i, as the field library bins.
   T = eltype(spec)
-  Δκ = T(2π) / maximum(domain.grid.domain_size)
+  Δκ = T(2π) / domain.grid.domain_size[1]
   return (; wavenumbers = shells, energy = spec ./ (2 * Δκ))
 end
 

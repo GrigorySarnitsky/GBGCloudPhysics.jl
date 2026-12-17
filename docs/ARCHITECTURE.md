@@ -212,7 +212,7 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Thermodynamics`** | Physical constants, thermodynamic relations, and the reference-state coefficients — a small set of constants (the $A$-parameters $A_1,\dots,A_4$, including the growth coefficient $A_3$ above) obtained by linearizing the governing equations about the reference state. |
 | **`Processes`** (constitutive) | The representation-independent physical laws, as composable types — diffusional growth plus optional curvature/solute/kinetic corrections; later sedimentation, collisions. Pure, broadcastable rate functions. |
 | **`Systems`** | The declarative physical scenario: the phases and the processes that exchange water between them, the reference state, the environment. Representation-independent — what the user specifies. |
-| **`SimulationDomain`** | The discretized periodic box of the DNS (`FixedDomain`: the scenario's `PeriodicBox` — a cuboid of cubic cells — with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
+| **`SimulationDomain`** | The discretized periodic box of the DNS (`FixedDomain`: a cube of side $L$, with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturation `mean_s_w`, *reconstructed* from the conserved invariant rather than integrated (§9) — `mean_water_supersaturation(s_w_inv, q_w, q_i, h, conditions)` from the mixing ratios and the height $h$ risen, `supersaturation_invariant` its inverse — and `mean_ice_supersaturation(s_w, A_4)`; the water the phases hold, `liquid_water_mixing_ratio(n_w, r_w, conditions)`, `ice_water_mixing_ratio`, `water_content(q, ρ_0)`, `ice_fraction(q_w, q_i)` (decision 46, stage 2(b)). On the DNS, the measured functions of the resolved fields: kinetic energy, dissipation, scalar variance, the spectrum, the scales (HT's `Observables`, decision 46). Before `State`, whose seeders rescale by them. |
 | **`State`** | The evolving state a rung advances, as a bare struct with every operation external: the mutable `ParcelState(s_w, r_w, r_i, h, n_w, n_i, u_vert)` (the mean supersaturation, the parcel-mean radii, the height risen, the concentrations, the updraft; decision 46, stage 3) and the mutable `LangevinState(droplets, ice, tracers, mean_s_w, h, u_vert)` (the SoA particle ensemble of the Langevin rungs, one `PhaseSample(r, fluct_s_w, n)` per condensed phase plus the air's optional `PhaseSample` of empty tracers (`r = n = nothing`), with the mean, the height and the updraft as on the parcel). What is integrated and the concentrations of the phases, nothing derived (§8, §9). On the DNS, the mutable `DNSState`, flat: the velocity and the supersaturation's fluctuation in spectral representation (its mean mode zero), the forcings' states, three `PhaseParticles(positions, r, n)` — the droplets, the ice and the empty tracers (`r = n = nothing`), each `nothing` when absent — and the mean, the height and the updraft as on the parcel (decision 46, stage 3), with `ParticleTrail` and `ParticleTraversal`; `ResolvedFields` and the seeders serve a resolved flow without particles (decision 46). |
 | **`Cache`** | The observables cache of a run (`LangevinCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation and one trail of the velocity at each set of particles, under a fields counter and one particles counter (decision 46). |
@@ -691,54 +691,14 @@ implemented:
    is the same kind of thing: which array family the fields live in is a discretization concern with
    no meaning for a 0-D rung, and it belongs to the domain alone.
 
-   **The box is a cuboid of cubic cells.** GBGHomogeneousTurbulence's `FixedDomain` collapses to
-   $(N,N,N)$ and $(L,L,L)$, which is right for isotropic turbulence in a cube; ours takes the grid
-   points per axis and *one* cell size, $L_i = N_i \Delta$, so the uniform cell is structural rather
-   than validated. GBGPeriodicFields already carries this: `Grid3D` holds per-axis `grid_size`,
-   `domain_size` and `grid_spacing` (and checks that the three agree), and its spectral shell binning
-   already takes the shell width from $2\pi/\max_i L_i$. Keeping a single $\Delta$ is what preserves
-   the two things that would otherwise fragment: the Nyquist wavenumber $\pi/\Delta$ is then the same
-   on every axis, so the **isotropic radial dealias kernel and the single advective-CFL ceiling both
-   survive unchanged** — which they would not under anisotropic spacing, where each axis has its own
-   band edge and the CFL follows the smallest cell. What does become anisotropic is the *spectral
-   lattice*, the fundamental $2\pi/L_i$ differing per axis, and its consequences are the observables'
-   business rather than the domain's: shells below $2\pi/\min_i L_i$ are only partially populated, so
-   spectra are biased at the lowest wavenumbers; every two-point statistic — spectra, structure
-   functions, the radial distribution function — is bounded by $\min_i L_i / 2$; and the turbulence
-   is isotropic only below $\min_i L_i$, which is the price of a cuboid and should be the reason for
-   choosing one.
+   **The box is a cube** (decision 55, reversing decision 42's cuboid of cubic cells, which is
+   kept in the decision log): GBGHomogeneousTurbulence's `FixedDomain(; grid_points_per_axis,
+   side_length, dealiasing, element_type, array_family)`, every keyword naming the box required,
+   the grid $(N,N,N)$ on $(L,L,L)$. The cuboid's reason, decorrelating Lagrangian signals along an
+   elongated direction (Chouippe & Uhlmann 2015, whose particles settle), needs particles that
+   cross the long side, by settling or by a mean flow, and the package has neither.
 
-   **Forcing needs one more constraint, and it is the literature's, not ours.** Chouippe & Uhlmann
-   (2015) force homogeneous turbulence in a vertically elongated box for our exact reason —
-   decorrelating Lagrangian signals along the elongated direction — and their recipe is: constrain
-   the sides to integer multiples of a reference, $L_y = n L_x$ and $L_z = m L_x$; then force on an
-   **isotropic sub-lattice**, $\kappa^{(\mathrm{iso})}_{\alpha,i} = 2\pi i / L_x$ in *all three*
-   directions, over the modes with $\lvert\boldsymbol{\kappa}\rvert \le \kappa_f$. The integer
-   constraint exists to make that legal: $2\pi i/L_x$ is a genuine mode along $y$ only if $L_y$ is an
-   integer multiple of $L_x$. Isotropy then comes from the mode *set* alone — they apply no
-   per-direction amplitude correction. With a cubic cell the constraint lands on the grid itself:
-   $L_j/L_i = N_j/N_i$, so **each $N_i$ must be an integer multiple of the smallest**, which powers
-   of two satisfy for free and a constructor can check in one line.
-
-   So the box has **two anchors, at opposite ends, and conflating them is the error to avoid**:
-   forcing on the coarse cubic sub-lattice $2\pi/L_{\mathrm{ref}}$ (the *shortest* side), and
-   spectra at the fine shell width $2\pi/\max_i L_i$ (the *longest*). The second is already what
-   GBGPeriodicFields bins with, and GHOST independently defaults to the same thing
-   (`Dkk = min(Dkx,Dky,Dkz)`) while exposing it as a user parameter of the box — worth copying,
-   since in a cuboid the natural default leaves many shells sparsely populated. Two further notes
-   from that code: a *forcing* may impose its own symmetry even when the *domain* does not (GHOST's
-   Taylor–Green forcing refuses a box with $L_x \neq L_y$), so that demand belongs on the forcing and
-   is checked where the forcing is built; and Chouippe & Uhlmann evaluate their Eswaran–Pope
-   stochastic forcing **in physical space** precisely because so few modes are forced (56–80),
-   which costs no transform and no communication — attractive here, where the forced set is small
-   and the field machinery is GBGPeriodicFields'. An additive stochastic forcing remains the one
-   that would genuinely inject into modes the dealias mask holds empty, so the existing
-   inert-band warning must be kept in front of it.
-
-   **Still open after decision 42.** (a) The forcing band is the |κ|-annulus in units of the
-   shortest side's fundamental, every lattice mode inside it forced — the isotropic sub-lattice of
-   Chouippe & Uhlmann needs a lattice-indicator kernel GBGPeriodicFields does not have; on a cube
-   the two coincide. (b) The lifted docstrings were swept word by word into the house voice and
+   **Still open after decision 42.** (a) Withdrawn with the cuboid (decision 55). (b) The lifted docstrings were swept word by word into the house voice and
    pass the vocabulary lint, but read as a translation: a prose pass is owed. (c) The
    GPU lane is untested from this package (the domain takes an `array_family`; the field library's
    CUDA and ROCm lanes exist); the reference case of the first paper (192³, 138 s) is a GPU job.
@@ -2288,7 +2248,8 @@ the fixed phases become first-class (§5).
       estimator deleted); stage 6, the DNS numerics: 54 (the traversal from the current positions);
       the tracers drawn independently of the cloud's particles needed no change (since stage 4 the
       fields are seeded first and each set is drawn on its own, the tracers last; `test/dns.jl`
-      pins that adding tracers leaves the fields and the droplets' and ice's positions bitwise). The parcel's
+      pins that adding tracers leaves the fields and the droplets' and ice's positions bitwise);
+      55 (the cube). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
@@ -2455,6 +2416,24 @@ the fixed phases become first-class (§5).
     the scalar field differing on the previous commit (with monodisperse droplets the deposits are
     too alike for a changed order to show in the bits, which is why the test is polydisperse); the
     suite; the docs build.
+
+55. **The box is HT's cube.** *(2026-12-17; decision 46, stage 6; owner, 2026-11-06: "let's do
+    just cube, to be the closest to current HT so borrowing the code is the most straightforward.")*
+    Decision 42's cuboid of cubic cells is reversed. `PeriodicBox` goes, and `FixedDomain` is
+    GBGHomogeneousTurbulence 0.2.0's, `FixedDomain(; grid_points_per_axis, side_length, dealiasing,
+    element_type, array_family, fft_flags = nothing, fft_timelimit = Inf)`, every keyword naming the
+    box required (the `DNS(; grid_points_per_axis, side_length, …)` constructor keeps its defaults).
+    The six cuboid modifications of HT's code go back to HT's form: the constructor and its cell
+    check; the dealias cutoff and the two band limits, $f\,(N/2)(2\pi/L)$ in place of
+    $f\,\pi/\Delta$; the uniform seeding of positions, one side for every axis; the forcing band in
+    units of $2\pi/L$, not the shortest side's; the stochastic forcing's companion grid, a cube;
+    $\varepsilon$'s $L$ and the spectrum's shell width $2\pi/L$. HT's other changes since the
+    lift are not part of this decision. One check is mine and not HT's: a side length that is not
+    positive and finite, or a grid count below one, is refused, as `PeriodicBox` refused them.
+    Check: the cuboid's capability tests removed (the cuboid testset of `test/dns_fields.jl`, its
+    seeding check, the tall-box run of `test/dns.jl`, whose Float32 half stays); the rest of the
+    DNS tests, already on cubes, pass unchanged (`dns_fields.jl` 45, `dns.jl` 166,
+    `initial_data.jl` 47); the suite; the docs build.
 
 ## 14. References
 

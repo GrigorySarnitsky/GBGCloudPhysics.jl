@@ -1285,12 +1285,12 @@ function PhaseParticles(domain::FixedDomain, phase::Union{CondensedPhase, Tracer
 end
 
 # Positions uniform in the box, drawn on the host so one seed gives the same positions on every
-# backend, each coordinate scaled by its own side.
+# backend.
 function _uniform_positions(domain::FixedDomain, count::Integer, rng::AbstractRNG)
   T = _real_type(domain)
   host = Array{T}(undef, count, 3)
   rand!(rng, host)
-  host .*= reshape(collect(T.(domain.grid.domain_size)), 1, 3)
+  host .*= T(domain.grid.domain_size[1])
   return PointSet(copyto!(domain.array_family{T}(undef, count, 3), host))
 end
 

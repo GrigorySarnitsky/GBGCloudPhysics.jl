@@ -10,8 +10,7 @@
     SimulationDomain
 
 The discretized periodic box a direct numerical simulation lives on — the reusable, read-only
-frame, a cuboid box of cubic cells:
-- [`PeriodicBox`](@ref) — the extent of the box, its three side lengths.
+frame, a cube:
 - [`FixedDomain`](@ref) — the fixed, unsheared box (grid, transform plans, spectral multipliers,
   and the lazy ``\\lvert\\boldsymbol{\\kappa}\\rvert^2`` and dealias kernels).
 - [`DealiasingStrategy`](@ref) — the aliasing-control strategy, [`TwoThirds`](@ref), [`HouLi`](@ref), or
@@ -29,37 +28,11 @@ module SimulationDomain
 
 using GBGPeriodicFields
 
-export PeriodicBox, FixedDomain,
+export FixedDomain,
        new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
        new_tensor_field_spectral, new_tensor_field_physical,
        truncate_to_band!, DealiasingStrategy, TwoThirds, HouLi, PhaseShift,
        max_retained_wavenumber, max_resolved_wavenumber
-
-"""
-    PeriodicBox(L)
-    PeriodicBox(L_1, L_2, L_3)
-
-The extent of the cloud parcel a direct numerical simulation resolves: a periodic box with side
-lengths `L_1`, `L_2`, `L_3` [m] — a cube of side `L` in the one-argument form. It is a property
-of the cloud, not of a grid: two runs in boxes of different size are two different clouds, with a
-different largest eddy and a different volume for the number concentrations to fill, whereas two
-grids on one box are the same cloud at two resolutions.
-
-The arguments are the side lengths [m], each positive and finite.
-
-# Fields
-- `sides`: the triple of side lengths [m].
-"""
-struct PeriodicBox{T}
-  sides :: NTuple{3, T}
-end
-function PeriodicBox(L_1::Real, L_2::Real, L_3::Real)
-  all(L -> isfinite(L) && L > 0, (L_1, L_2, L_3)) ||
-    throw(ArgumentError("the sides of a `PeriodicBox` must be positive, finite lengths [m], got $((L_1, L_2, L_3))"))
-  return PeriodicBox(promote(L_1, L_2, L_3))
-end
-PeriodicBox(L::Real) = PeriodicBox(L, L, L)
-
 
 # ── Dealiasing strategies ────────────────────────────────────────────────────────────────────────
 # How the aliasing of the quadratic nonlinearity is controlled. Each strategy builds the `domain.dealias`
@@ -221,33 +194,28 @@ _resolved_nyquist_fraction(::PhaseShift) = 2 * sqrt(2) / 3
 
 
 """
-    FixedDomain(box; grid_points_per_axis, dealiasing = TwoThirds(),
-                element_type = Float64, array_family = Array, fft_flags = nothing,
-                fft_timelimit = Inf)
+    FixedDomain(; grid_points_per_axis, side_length, dealiasing, element_type,
+                array_family, fft_flags = nothing, fft_timelimit = Inf)
 
-The discretized periodic box a DNS lives on — the reusable, read-only frame: a
-[`PeriodicBox`](@ref) `box` sampled with
-`grid_points_per_axis` points along each axis, holding everything the pseudospectral method needs
-on that box. The cell is cubic: the side lengths ``L_i`` and the grid points ``N_i`` must give one
-spacing ``\\Delta = L_i / N_i`` on every axis, so that the Nyquist wavenumber ``\\pi/\\Delta`` —
-and with it the dealiasing band and the advective time step — is the same in every direction. A
-box whose sides do not divide into equal cells is refused.
+The discretized periodic box a direct numerical simulation lives on — the reusable, read-only
+frame: a cube of side length `side_length` [m] sampled with `grid_points_per_axis` points along
+each axis, holding everything the pseudospectral method needs on that box. The side is physics:
+the volume the number concentrations fill and, with the forcing's band, the largest eddy. The grid
+is an accuracy setting.
 
 # Arguments
-The box is positional; the rest keyword:
-- `box` — the `PeriodicBox`, the side lengths ``L_i`` [m].
-- `grid_points_per_axis` — grid points ``N_i`` along each axis, one integer for a cube or a
-  triple `(N_1, N_2, N_3)` for a cuboid; required.
-- `dealiasing` — the dealiasing strategy: [`TwoThirds`](@ref) (the sharp ``2/3`` rule, the default) and [`HouLi`](@ref)
+Every argument is a keyword; the five naming the box are required:
+- `grid_points_per_axis` — grid points ``N`` along each axis (the box is ``N^{3}``).
+- `side_length` — the physical side length ``L`` [m] (the box is ``[0,L)^{3}``).
+- `dealiasing` — the dealiasing strategy: [`TwoThirds`](@ref) (the sharp ``2/3`` rule) and [`HouLi`](@ref)
   (the smooth Hou–Li filter) apply [`truncate_to_band!`](@ref) as a coefficientwise multiply, while
   [`PhaseShift`](@ref) averages a half-cell-displaced evaluation (exact, keeping a fuller band at
   ``2\\times`` the transforms). It controls the aliasing of the quadratic nonlinearity and sets the
   advective-CFL ceiling through
   [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl).
-- `element_type` — the real element type of every field, `Float64` (the default) or `Float32`
-  (GPU-friendly); the run's element type.
-- `array_family` — the storage backend: `Array` (CPU, the default) or `CuArray` / `ROCArray`
-  (GPU).
+- `element_type` — the real element type of every field, `Float64` or `Float32` (GPU-friendly);
+  the run's element type.
+- `array_family` — the storage backend: `Array` (CPU) or `CuArray` / `ROCArray` (GPU).
 - `fft_flags = nothing`, `fft_timelimit = Inf` — the FFT planner request, forwarded to
   `FieldTransformPlans`.
   On the CPU the default is FFTW's instant `ESTIMATE` heuristic, which can
@@ -257,13 +225,22 @@ The box is positional; the rest keyword:
 
 # Examples
 
-A cube, and a box twice as tall as it is wide, both with 3 mm cells:
+A 19.2 cm box with 3 mm cells, and one that keeps a wider band on the same grid:
 
 ```julia
-domain = FixedDomain(PeriodicBox(0.192); grid_points_per_axis = 64)
-column = PeriodicBox(0.192, 0.192, 0.384)
-tall   = FixedDomain(column; grid_points_per_axis = (64, 64, 128), dealiasing = HouLi())
+domain = FixedDomain(; grid_points_per_axis = 64, side_length = 0.192,
+                       dealiasing = TwoThirds(), element_type = Float64,
+                       array_family = Array)
+
+wide = FixedDomain(; grid_points_per_axis = 64, side_length = 0.192,
+                     dealiasing = HouLi(), element_type = Float64, array_family = Array)
 ```
+
+!!! note "Nothing here defaults"
+    The grid, the box, the aliasing control, the precision and the storage backend are each a
+    decision about the run; the keyword constructor
+    [`DNS`](@ref GBGCloudPhysics.Generator.DNS)`(; grid_points_per_axis, side_length, …)`
+    supplies them when you would rather not.
 
 # Fields
 The machinery types below are [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl)
@@ -314,22 +291,16 @@ _zeros(array_family, ::Type{S}, dims::Tuple) where {S} = fill!(array_family{S}(u
 _unit_symbol(κ²) = one(κ²)
 
 
-function FixedDomain(box::PeriodicBox; grid_points_per_axis,
-                dealiasing::DealiasingStrategy = TwoThirds(),
-                element_type::Type{T} = Float64,
-                array_family = Array,
-                fft_flags = nothing, fft_timelimit::Real = Inf) where {T<:AbstractFloat}
-  N = _grid_points(grid_points_per_axis)
-  L = T.(box.sides)
-  # One cubic cell: L_i = N_i Δ on every axis (the spec's cuboid of cubic cells). Checked to the
-  # precision the grid is built in, so a box stated as 0.512 m with 192 points and one stated as
-  # 0.5120000001 m are told apart only where the arithmetic can tell them apart.
-  Δ = L ./ N
-  all(isapprox.(Δ, Δ[1]; rtol = 8 * eps(T))) ||
-    throw(ArgumentError("the cell must be cubic: the box sides $(box.sides) and the grid points " *
-                        "$(N) give the spacings $(Δ) — choose the grid points per axis in the " *
-                        "ratio of the sides, so that L_i / N_i is the same on every axis"))
-  grid = Grid3D(N, L)
+function FixedDomain(; grid_points_per_axis::Integer, side_length::Real,
+                       dealiasing::DealiasingStrategy,
+                       element_type::Type{T},
+                       array_family,
+                       fft_flags = nothing, fft_timelimit::Real = Inf) where {T<:AbstractFloat}
+  N = Int(grid_points_per_axis)
+  L = T(side_length)
+  N > 0 || throw(ArgumentError("`grid_points_per_axis` must be positive, got $N"))
+  isfinite(L) && L > 0 || throw(ArgumentError("`side_length` must be a positive, finite length [m], got $side_length"))
+  grid = Grid3D((N, N, N), (L, L, L))
   layout = RealFourierLayout()
 
   # ONE plan pair serves every field since PF's decision 76 made the plans rank-blind: they
@@ -352,7 +323,7 @@ function FixedDomain(box::PeriodicBox; grid_points_per_axis,
   # rounding, not to the last bit). A named function, not a closure: the kernel's type is then a constant
   # across constructions, which keeps every downstream specialization stable.
   unit_kernel = radial_kernel(_unit_symbol, multipliers)
-  dealias = _build_dealias(dealiasing, multipliers, Δ[1], T)
+  dealias = _build_dealias(dealiasing, multipliers, N, L, T)
 
   return FixedDomain(grid, layout, transform_plans, multipliers, squared_wavenumber_kernel, unit_kernel, dealias, dealiasing, array_family)
 end
@@ -369,19 +340,13 @@ end
 # fraction to Float32 FIRST lands slightly above the exact 2/3, so the band actually built was wider
 # than the cutoff advertised — and κ_max·η, the resolution criterion a run is judged by, was
 # computed from the advertised one.
-# With one cubic cell of side Δ the Nyquist wavenumber is π/Δ on every axis — (N/2)(2π/L) in the
-# cube's spelling — so the retained ball is isotropic on a cuboid as on a cube.
-_cutoff_wavenumber(strategy, Δ, ::Type{T}) where {T} =
-  T(_retained_nyquist_fraction(strategy)) * T(π / Δ)
+_cutoff_wavenumber(strategy, N, L, ::Type{T}) where {T} =
+  T(_retained_nyquist_fraction(strategy)) * T(N / 2) * T(2π / L)
 
 # The resolved cutoff, same one-expression/one-element-type discipline, from the resolved fraction.
-_resolved_wavenumber(strategy, Δ, ::Type{T}) where {T} =
-  T(_resolved_nyquist_fraction(strategy)) * T(π / Δ)
+_resolved_wavenumber(strategy, N, L, ::Type{T}) where {T} =
+  T(_resolved_nyquist_fraction(strategy)) * T(N / 2) * T(2π / L)
 
-# The grid points per axis: one integer for a cube, a triple for a cuboid.
-_grid_points(N::Integer) = (Int(N), Int(N), Int(N))
-_grid_points(N::NTuple{3, Integer}) = Int.(N)
-_grid_points(N) = throw(ArgumentError("`grid_points_per_axis` must be an integer or a triple of integers, got $N"))
 
 # Both sharp masks keep the CLOSED ball — boundary shell included — and that is EXACT for this
 # formulation, not an oversight. The textbook worry: at cutoff N/3, a product of two boundary modes
@@ -396,13 +361,13 @@ _grid_points(N) = throw(ArgumentError("`grid_points_per_axis` must be an integer
 # 2026-08-23 and REVERTED: it buys no exactness here and shrinks the band; the references cut
 # strictly below for their own formulations. PhaseShift's closed ball at √2·N/3 is likewise
 # oracle-exact — the shift-average cancels the single-alias images outright.
-_build_dealias(strategy::Union{TwoThirds, PhaseShift}, multipliers, Δ, ::Type{T}) where {T} =
-  spectral_cutoff(multipliers, _cutoff_wavenumber(strategy, Δ, T))
+_build_dealias(strategy::Union{TwoThirds, PhaseShift}, multipliers, N, L, ::Type{T}) where {T} =
+  spectral_cutoff(multipliers, _cutoff_wavenumber(strategy, N, L, T))
 
-function _build_dealias(strategy::HouLi, multipliers, Δ, ::Type{T}) where {T}
+function _build_dealias(strategy::HouLi, multipliers, N, L, ::Type{T}) where {T}
   # The smooth filter is a closed-form radial symbol; the closure captures VALUES only (a captured
   # `Type` is not a bitstype and a GPU launch rejects it — PF's radial-kernel contract).
-  inverse_nyquist = one(T) / T(π / Δ)
+  inverse_nyquist = one(T) / T((N / 2) * (2π / L))
   strength = T(isnothing(strategy.strength) ? -log(eps(T)) : strategy.strength)
   order = strategy.order
   kernel = radial_kernel(k2 -> exp(-strength * (sqrt(k2) * inverse_nyquist)^order), multipliers)
@@ -428,10 +393,10 @@ The highest wavenumber magnitude `domain` (a [`FixedDomain`](@ref)) keeps energe
 cutoff, the limit of the *retained* band
 
 ```math
-\\kappa_{\\max}^{\\mathrm{ret}} = f_{\\mathrm{ret}} \\frac{\\pi}{\\Delta},
+\\kappa_{\\max}^{\\mathrm{ret}} = f_{\\mathrm{ret}} \\frac{N}{2} \\frac{2\\pi}{L},
 ```
 
-with ``\\Delta`` the cell size (``\\pi/\\Delta = \\tfrac{N}{2}\\tfrac{2\\pi}{L}`` on each axis), ``f_{\\mathrm{ret}}`` the retained-Nyquist
+with ``N`` the grid points per side, ``L`` the box side, ``f_{\\mathrm{ret}}`` the retained-Nyquist
 fraction of the [`DealiasingStrategy`](@ref) (``2/3`` for `TwoThirds`, ``1`` for `HouLi`,
 ``\\tfrac{2\\sqrt{2}}{3}`` for `PhaseShift`). For the sharp-cutoff strategies, `TwoThirds` and `PhaseShift`, the cutoff sits strictly
 below the grid Nyquist ``\\tfrac{N}{2}\\tfrac{2\\pi}{L}`` — they zero the modes above it each
@@ -448,10 +413,11 @@ random seed's warning on its spectrum's peak
 and each forcing's check of its band against it.
 """
 function max_retained_wavenumber(domain::FixedDomain)
-  Δ = domain.grid.grid_spacing[1]                   # one cubic cell: the same on every axis
+  N = field_physical_shape(domain.grid, Val(0))[1]
+  L = domain.grid.domain_size[1]
   # Through the same expression, in the same element type, that `_build_dealias` truncates with —
   # so the number reported here is the band the domain actually keeps.
-  return _cutoff_wavenumber(domain.dealiasing, Δ, typeof(Δ))
+  return _cutoff_wavenumber(domain.dealiasing, N, L, typeof(L))
 end
 
 
@@ -462,10 +428,10 @@ The highest wavenumber magnitude whose dynamics `domain` (a [`FixedDomain`](@ref
 genuine Navier–Stokes — the *resolved*-band limit
 
 ```math
-\\kappa_{\\max}^{\\mathrm{res}} = f_{\\mathrm{res}} \\frac{\\pi}{\\Delta},
+\\kappa_{\\max}^{\\mathrm{res}} = f_{\\mathrm{res}} \\frac{N}{2} \\frac{2\\pi}{L},
 ```
 
-with ``\\Delta`` the cell size, ``f_{\\mathrm{res}}`` the resolved-Nyquist
+with ``N`` the grid points per side, ``L`` the box side, ``f_{\\mathrm{res}}`` the resolved-Nyquist
 fraction of the [`DealiasingStrategy`](@ref) (``2/3`` for `TwoThirds`, ``4/5`` for `HouLi`,
 ``\\tfrac{2\\sqrt{2}}{3}`` for `PhaseShift`). This is the ``\\kappa_{\\max}`` of the resolution
 criterion ``\\kappa_{\\max}\\eta`` — with ``\\eta`` the Kolmogorov (dissipation) microscale — that a
@@ -487,8 +453,9 @@ order: a `HouLi` built with another `order` still reports ``\\tfrac{4}{5}``, whi
 resolved range at a lower order (the crossover moves inward) and understates it at a higher one.
 """
 function max_resolved_wavenumber(domain::FixedDomain)
-  Δ = domain.grid.grid_spacing[1]
-  return _resolved_wavenumber(domain.dealiasing, Δ, typeof(Δ))
+  N = field_physical_shape(domain.grid, Val(0))[1]
+  L = domain.grid.domain_size[1]
+  return _resolved_wavenumber(domain.dealiasing, N, L, typeof(L))
 end
 
 

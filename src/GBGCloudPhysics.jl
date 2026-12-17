@@ -48,7 +48,7 @@ module GBGCloudPhysics
 export thermodynamic_parameters,
        DiffusionalGrowth, KöhlerKelvin, AccommodationCorrection,
        growth_rate, equilibrium_supersaturation, accommodation_factor,
-       Conditions, GasPhase, CondensedPhase, Tracers, PeriodicBox,
+       Conditions, GasPhase, CondensedPhase, Tracers,
        ParcelModel, simulate, predicted_stationary_state,
        StationaryLangevin, NonstationaryLangevin,
        DNS, DNSRecord,
@@ -98,7 +98,7 @@ using .Processes: DiffusionalGrowth, KöhlerKelvin, AccommodationCorrection,
                   growth_rate, equilibrium_supersaturation, accommodation_factor
 
 include("SimulationDomain.jl")
-using .SimulationDomain: PeriodicBox, FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
+using .SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
                          new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
                          new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!
 

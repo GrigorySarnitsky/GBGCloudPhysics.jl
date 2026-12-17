@@ -17,7 +17,9 @@ using Test
 # statistics measured from its record; the refusals of every mismatched representation.
 
 const conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
-const domain = FixedDomain(PeriodicBox(0.02); grid_points_per_axis = 16)   # 2 cm: 160 droplets at 20 cm⁻³
+cube(N, L; element_type = Float64) =
+  FixedDomain(; grid_points_per_axis = N, side_length = L, dealiasing = TwoThirds(), element_type, array_family = Array)
+const domain = cube(16, 0.02)   # 2 cm: 160 droplets at 20 cm⁻³
 const still = DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing())
 # The velocity held at k by a controller, and the supersaturation's fluctuation at σ_s_w² (or unforced).
 forced(; var_s_w = 0.02^2, domain = domain) =
@@ -167,7 +169,7 @@ end
     @test_throws ArgumentError DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing(), cfl = 0.0)
     @test_throws ArgumentError DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing(), traversal_mode = :sometimes)
     @test_throws ArgumentError Simulation(forced(; var_s_w = nothing); conditions, scenario()..., tracers = 3)
-    other = DNS(FixedDomain(PeriodicBox(0.04); grid_points_per_axis = 16); velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing())
+    other = DNS(cube(16, 0.04); velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing())
     sim = Simulation(still; conditions, scenario()...)
     @test_throws ArgumentError Simulation(other; conditions, state = sim.state)   # a state on another grid
     @test_throws ArgumentError Simulation(still; conditions, state = Simulation(ParcelModel(); conditions, scenario()...).state)
@@ -181,7 +183,7 @@ end
   # test reached it, and a keyword renamed on the domain was left behind there for a commit.
   @testset "a stochastic forcing builds on the domain, in its element type, and drives a run" begin
     for T in (Float64, Float32)
-      on = FixedDomain(PeriodicBox(0.02); grid_points_per_axis = 16, element_type = T)
+      on = cube(16, 0.02; element_type = T)
       ou = StochasticOU(on; forcing_variance = 1e-3, correlation_time = 0.1, seed = 5)
       @test eltype(ou.companion.grid.domain_size) === T
     end
@@ -211,14 +213,7 @@ end
     end
   end
 
-  @testset "the run on a cuboid, and in Float32" begin
-    tall = FixedDomain(PeriodicBox(0.02, 0.02, 0.04); grid_points_per_axis = (16, 16, 32))
-    record = simulate(forced(; var_s_w = nothing, domain = tall); conditions, scenario()..., tracers = Tracers(; number_of_particles = 20),
-                      t_stop = 0.2, dt_save = 0.1, rng = Xoshiro(7))
-    @test all(isfinite, record.mean_s_w) && all(isfinite, record.kinetic_energy)
-    for k in eachindex(record.t)
-      @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
-    end
+  @testset "the run in Float32" begin
     d32 = DNS(; grid_points_per_axis = 16, side_length = 0.02, element_type = Float32, velocity_forcing = NoForcing(),
               supersaturation_forcing = NoForcing())
     r32 = simulate(d32; conditions, scenario()..., t_stop = 0.1, dt_save = 0.05, rng = Xoshiro(8))

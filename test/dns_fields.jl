@@ -12,7 +12,7 @@ using Test
 # under the new names, on a hand-assembled run — the temporal order of every scheme (Cauchy
 # self-convergence), the forced-run invariants and the allocation bound, the scalar's exact diffusion,
 # coupled order and mean conservation, the tracers' exactness, order, wrapping and allocation — and
-# what the lift changed: the box is a `PeriodicBox`, a cuboid of cubic cells.
+# and the box is HT's cube, every keyword of `FixedDomain` stated.
 
 # Integrate the velocity from a copy of `û0` with a fixed `dt` for `nsteps`, carrying the scalar `φ̂0`.
 function integrate(scheme, domain, û0, φ̂0, conditions, dt, nsteps)
@@ -71,8 +71,9 @@ set_uniform_x!(uf, cx) = (d = field_data(uf); d .= 0; @views(d[:, :, :, 1] .= cx
 const N = 16
 const L = 2π
 const ν = 0.1
-const box = PeriodicBox(L)
-const domain = FixedDomain(box; grid_points_per_axis = N)      # Float64, Array, TwoThirds by default
+cube(N, L; element_type = Float64) =
+  FixedDomain(; grid_points_per_axis = N, side_length = L, dealiasing = TwoThirds(), element_type, array_family = Array)
+const domain = cube(N, L)
 
 @testset "DNSFields" begin
   û0 = new_vector_field_spectral(domain)
@@ -81,33 +82,15 @@ const domain = FixedDomain(box; grid_points_per_axis = N)      # Float64, Array,
   zero_scalar = new_scalar_field_spectral(domain)
   unforced = FlowConditions(viscosity = ν, diffusivity = ν, velocity_forcing = NoForcing(), scalar_forcing = NoForcing())
 
-  @testset "the domain is the scenario's box, a cuboid of cubic cells" begin
-    @test domain.grid.grid_spacing == (L / N, L / N, L / N)
-    tall = FixedDomain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = (8, 8, 16))
-    @test all(tall.grid.grid_spacing .≈ 1 / 8)
-    @test tall.grid.domain_size == (1.0, 1.0, 2.0)
-    @test_throws ArgumentError FixedDomain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = 8)       # 2.0/8 ≠ 1.0/8
-    @test_throws ArgumentError FixedDomain(PeriodicBox(1.0); grid_points_per_axis = (8, 8, 16))
-    @test_throws ArgumentError PeriodicBox(0.0)
-    @test_throws ArgumentError PeriodicBox(1.0, -1.0, 1.0)
-    # The retained band is the same on every axis: π/Δ, not (N/2)(2π/L) of any one side.
-    @test max_retained_wavenumber(tall) ≈ (2 / 3) * π / (1 / 8)
+  @testset "the domain is a cube" begin
+    @test domain.grid.grid_spacing == (L / N, L / N, L / N) && domain.grid.domain_size == (L, L, L)
     @test max_retained_wavenumber(domain) ≈ (2 / 3) * (N / 2) * (2π / L)
-    # The forcing band is in units of the shortest side's fundamental, and warns of nothing here.
-    f = ConstantPower(tall; injection_rate = 0.1)
-    @test f isa ConstantPower
-    # A cuboid runs: a few steps of forced flow with a scalar stay finite.
-    û = new_vector_field_spectral(tall)
-    random_solenoidal_velocity_spectral!(û, tall, 0.5; peak_shell = 2sqrt(2) / 2π, rng = MersenneTwister(1))
-    φ̂ = new_scalar_field_spectral(tall)
-    random_scalar_spectral!(φ̂, tall, 1.0; peak_shell = 2sqrt(2) / 2π, rng = MersenneTwister(2))
-    conditions = FlowConditions(viscosity = 0.05, diffusivity = 0.05, velocity_forcing = f, scalar_forcing = NoForcing())
-    ûT, φ̂T = integrate(IFLowStorageRK3(), tall, û, φ̂, conditions, 0.005, 20)
-    @test isfinite(kinetic_energy(ûT)) && isfinite(scalar_variance(φ̂T))
-    κ, E = energy_spectrum(ûT, tall)
-    @test length(κ) == length(E) && all(isfinite, E)
+    @test_throws ArgumentError cube(8, 0.0)
+    @test_throws ArgumentError cube(8, -1.0)
+    @test_throws ArgumentError cube(0, 1.0)
+    @test_throws UndefKeywordError FixedDomain(; grid_points_per_axis = 8, side_length = 1.0)   # nothing defaults
     # Float32 through the domain's element_type keyword.
-    d32 = FixedDomain(box; grid_points_per_axis = N, element_type = Float32)
+    d32 = cube(N, L; element_type = Float32)
     @test eltype(d32.grid.domain_size) === Float32
     @test eltype(field_data(new_scalar_field_physical(d32))) === Float32
   end
@@ -125,7 +108,7 @@ const domain = FixedDomain(box; grid_points_per_axis = N)      # Float64, Array,
   end
 
   @testset "IFLowStorageRK4: fourth order at RK3's registers" begin
-    d32 = FixedDomain(box; grid_points_per_axis = 32)
+    d32 = cube(32, L)
     û = new_vector_field_spectral(d32)
     random_solenoidal_velocity_spectral!(û, d32, 0.5; peak_shell = sqrt(2), rng = MersenneTwister(7))
     truncate_to_band!(û, d32)
@@ -257,11 +240,6 @@ const domain = FixedDomain(box; grid_points_per_axis = N)      # Float64, Array,
     interpolate_at_particles!(samples, ScalarFieldPhysical(Array, (x, y, z) -> 2.5, domain.grid), tr, CatmullRom)
     @test all(≈(2.5), point_values(samples))
 
-    # In a cuboid the seeding fills the whole box, each coordinate up to its own side.
-    tall = FixedDomain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = (8, 8, 16))
-    seeded = PhaseParticles(tall, Tracers(; number_of_particles = 2000); rng = MersenneTwister(3))
-    Xt = point_positions(seeded.positions)
-    @test maximum(Xt[:, 3]) > 1.5 && maximum(Xt[:, 1]) < 1.0 && all(0 .<= Xt)
 
     # A real flow: the particle step and its closing deposit allocate nothing at the tracer scale.
     forced = FlowConditions(viscosity = 0.05, diffusivity = 0.05,

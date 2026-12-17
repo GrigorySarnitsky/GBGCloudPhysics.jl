@@ -167,9 +167,9 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   `DiffusionalGrowth`, with an optional curvature-and-solute term (`KöhlerKelvin`) and an optional
   accommodation factor (`AccommodationCorrection`), and the per-particle `growth_rate`; collection kernels are
   to follow once collisions are described.
-- [`SimulationDomain`](api/SimulationDomain.md): the periodic `FixedDomain` a direct numerical
-  simulation lives on, built on a `PeriodicBox` — the grid, the transforms, the dealiasing
-  strategies (`TwoThirds`, `HouLi`, `PhaseShift`) and the field allocators.
+- [`SimulationDomain`](api/SimulationDomain.md): the periodic cube, `FixedDomain`, a direct
+  numerical simulation lives on — the grid, the transforms, the dealiasing strategies
+  (`TwoThirds`, `HouLi`, `PhaseShift`) and the field allocators.
 - [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —
   `mean_s_w` and `mean_water_supersaturation`, the parcel-mean supersaturation over water,
   reconstructed from a conserved combination (`supersaturation_invariant`) of supersaturation and

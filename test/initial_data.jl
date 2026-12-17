@@ -89,7 +89,8 @@ using Statistics
     @test_throws ArgumentError Simulation(slm; conditions, air = GasPhase(; s_w = 0.0, fluct_s_w = [-0.01, 0.01]), droplets, ice)
     @test_throws ArgumentError Simulation(nslm; conditions, air, droplets, ice)                             # neither var_s_w nor fluct_s_w
     @test_throws ArgumentError Simulation(nslm; conditions, air = GasPhase(; s_w = 0.0, var_s_w = 1e-4), droplets, ice)   # no tracers
-    domain = FixedDomain(PeriodicBox(0.02); grid_points_per_axis = 8)
+    domain = FixedDomain(; grid_points_per_axis = 8, side_length = 0.02, dealiasing = TwoThirds(), element_type = Float64,
+                         array_family = Array)
     placed = CondensedPhase(; n = 20e6, r = 5e-6, positions = PointSet(zeros(10, 3)))
     @test_throws ArgumentError Simulation(slm; conditions, air, droplets = placed, ice)                      # no positions on a Langevin model
     @test_throws ArgumentError Simulation(ParcelModel(); conditions, air, droplets = placed)
@@ -97,7 +98,8 @@ using Statistics
   end
 
   @testset "a direct numerical simulation's particles" begin
-    domain = FixedDomain(PeriodicBox(0.02); grid_points_per_axis = 8)
+    domain = FixedDomain(; grid_points_per_axis = 8, side_length = 0.02, dealiasing = TwoThirds(), element_type = Float64,
+                         array_family = Array)
     droplets = CondensedPhase(; n = 20e6, r = 5e-6)
     p = PhaseParticles(domain, droplets; rng = Xoshiro(1))
     @test length(p.r) == round(Int, 20e6 * 0.02^3) && all(==(5e-6), p.r) && p.n === 20e6   # n V, rounded
