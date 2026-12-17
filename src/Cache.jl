@@ -51,7 +51,7 @@ module Cache
 
 using GBGPeriodicFields: field_scalar_type
 
-using ..SimulationDomain: Domain, new_vector_field_physical, new_scalar_field_physical
+using ..SimulationDomain: FixedDomain, new_vector_field_physical, new_scalar_field_physical
 using ..State: ParcelState, PhaseSample, LangevinState,
                PhaseParticles, ParticleTrail, new_vector_point_values, trail_capacity,
                _new_trail, _next_slot!, _check_time, _push!, _capacity
@@ -486,11 +486,11 @@ The cache allocates and owns every cached value, the velocity at the particles i
 observable of the flow, not particle state (a tracer has no velocity of its own), so its storage
 lives here and the particle advance writes into it exactly as the step writes into the field cached values.
 
-Build it on a [`Domain`](@ref) `domain`. [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds, wires,
+Build it on a [`FixedDomain`](@ref) `domain`. [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds, wires,
 and seeds one for you.
 
 # Arguments
-- `domain` — the `Domain` the run lives on; it sizes every field cached value.
+- `domain` — the `FixedDomain` the run lives on; it sizes every field cached value.
 - `scalar = false` — pass `true` when the run evolves a passive scalar, which adds the scalar's cached value.
 - `droplets`, `ice`, `tracers` — the [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles)
   the run advects, each sizing the trail of the velocity at its particles, or `nothing` for a set
@@ -561,7 +561,7 @@ mutable struct ObservablesCache{PV, PS, TW, TI, TT, T <: AbstractFloat}
   particles_epoch::Int
 end
 
-function ObservablesCache(domain::Domain; scalar::Bool = false,
+function ObservablesCache(domain::FixedDomain; scalar::Bool = false,
                           droplets::Union{Nothing, PhaseParticles} = nothing,
                           ice::Union{Nothing, PhaseParticles} = nothing,
                           tracers::Union{Nothing, PhaseParticles} = nothing,

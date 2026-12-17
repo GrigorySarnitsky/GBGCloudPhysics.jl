@@ -45,7 +45,7 @@ using GBGPeriodicFields: field_data, point_values, point_positions, npoints, Poi
 using Statistics: var, cor
 using ..Systems: ForcedTurbulence, periodic_box, forced_turbulence
 import ..Systems: SupersaturationFluctuations
-using ..SimulationDomain: Domain, _real_type, new_scalar_field_physical, new_vector_field_spectral, new_scalar_field_spectral
+using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, new_vector_field_spectral, new_scalar_field_spectral
 using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
                PhaseParticles, ParticleTraversal, rebuild_traversal!, DNSState, dns_particles
 using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_deposits as check_field_deposits,
@@ -795,7 +795,7 @@ end
 # module, beside the 0-D models', since the Simulation container and the loop are one.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 # The DNS's run layer, included inside `SimulationRun`: the initial state lowered from the scenario,
-# the `Simulation` method that assembles the run on a `Domain`, `advance!` under the advective CFL
+# the `Simulation` method that assembles the run on a `FixedDomain`, `advance!` under the advective CFL
 # step, the record, `simulate`, and the bridge back to the Langevin models — the fluctuation
 # statistics measured from a record.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -803,7 +803,7 @@ end
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 # The initial state: the scenario lowered to the fields and the particles.
 
-function initial_state(model::DNS, system::CloudSystem; domain::Domain, precision::Type = _real_type(domain),
+function initial_state(model::DNS, system::CloudSystem; domain::FixedDomain, precision::Type = _real_type(domain),
                        N_w = nothing, N_i = nothing, N_tracers = 0, rng::AbstractRNG = default_rng(),
                        peak_shell = nothing, velocity = nothing)
   T = _real_type(domain)
@@ -857,7 +857,7 @@ function _forcings(turbulence::ForcedTurbulence, domain)
   return velocity, scalar
 end
 
-function Simulation(model::DNS, system::CloudSystem; domain::Domain, precision::Type = _real_type(domain),
+function Simulation(model::DNS, system::CloudSystem; domain::FixedDomain, precision::Type = _real_type(domain),
                     scheme::AbstractIntegrator = IFLowStorageRK3(), cfl = nothing, max_dt::Real = Inf,
                     particle_scheme::AbstractParticleIntegrator = TrajectoryHeun(), ordered_interpolation::Bool = true,
                     N_w = nothing, N_i = nothing, N_tracers = 0, interpolation_scheme = CatmullRom,
@@ -1105,12 +1105,12 @@ end
     simulate(::DNS, system; domain, t_stop, dt_save, particles = false, kwargs...)
 
 The DNS form of [`simulate`](@ref): assemble the run on `domain` (a
-[`Domain`](@ref GBGCloudPhysics.SimulationDomain.Domain) built on the scenario's box), drive it to
+[`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) built on the scenario's box), drive it to
 `t_stop` [s] under a [`DNSRecord`](@ref) storing a snapshot every `dt_save` [s], and return the
 record. Every other keyword is forwarded to [`Simulation`](@ref): `scheme`, `cfl`, `max_dt`, the
 sample sizes `N_w`, `N_i`, `N_tracers`, `interpolation_scheme`, `particle_scheme`, `velocity`, `rng`.
 """
-function simulate(model::DNS, system::CloudSystem; domain::Domain, t_stop, dt_save, particles::Bool = false, kwargs...)
+function simulate(model::DNS, system::CloudSystem; domain::FixedDomain, t_stop, dt_save, particles::Bool = false, kwargs...)
   sim = Simulation(model, system; domain, kwargs...)
   record = DNSRecord(sim; t_stop, dt_save, particles)
   run!(record, sim; t_stop)

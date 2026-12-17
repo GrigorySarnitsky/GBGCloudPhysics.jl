@@ -21,7 +21,7 @@ using Test
 
 @testset "the DNS's variance controller holds the fluctuations at a nonzero mean" begin
   box = PeriodicBox(0.02)
-  domain = Domain(box; grid_points_per_axis = 16)
+  domain = FixedDomain(box; grid_points_per_axis = 16)
   system = CloudSystem(
     reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
     air      = GasPhase(s_w = 0.05, turbulence = ForcedTurbulence(kinetic_energy = 4e-3, σ_s_w = 0.02)),

@@ -212,7 +212,7 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Thermodynamics`** | Physical constants, thermodynamic relations, and the reference-state coefficients — a small set of constants (the $A$-parameters $A_1,\dots,A_4$, including the growth coefficient $A_3$ above) obtained by linearizing the governing equations about the reference state. |
 | **`Processes`** (constitutive) | The representation-independent physical laws, as composable types — diffusional growth plus optional curvature/solute/kinetic corrections; later sedimentation, collisions. Pure, broadcastable rate functions. |
 | **`Systems`** | The declarative physical scenario: the phases and the processes that exchange water between them, the reference state, the environment. Representation-independent — what the user specifies. |
-| **`SimulationDomain`** | The discretized periodic box of the DNS (`Domain`: the scenario's `PeriodicBox` — a cuboid of cubic cells — with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
+| **`SimulationDomain`** | The discretized periodic box of the DNS (`FixedDomain`: the scenario's `PeriodicBox` — a cuboid of cubic cells — with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturation `mean_s_w`, *reconstructed* from the conserved invariant rather than integrated (§9) — `mean_water_supersaturation(s_w_inv, q_w, q_i, h, conditions)` from the mixing ratios and the height $h$ risen, `supersaturation_invariant` its inverse — and `mean_ice_supersaturation(s_w, A_4)`; the water the phases hold, `liquid_water_mixing_ratio(n_w, r_w, conditions)`, `ice_water_mixing_ratio`, `water_content(q, ρ_0)`, `ice_fraction(q_w, q_i)` (decision 46, stage 2(b)). On the DNS, the measured functions of the resolved fields: kinetic energy, dissipation, scalar variance, the spectrum, the scales (HT's `Observables`, decision 46). Before `State`, whose seeders rescale by them. |
 | **`State`** | The evolving state a rung advances, as a bare struct with every operation external: the mutable `ParcelState(s_w, r_w, r_i, h, n_w, n_i, u_vert)` (the mean supersaturation, the parcel-mean radii, the height risen, the concentrations, the updraft; decision 46, stage 3) and the mutable `LangevinState(droplets, ice, tracers, mean_s_w, h, u_vert)` (the SoA particle ensemble of the Langevin rungs, one `PhaseSample(r, fluct_s_w, n)` per condensed phase plus the air's optional `PhaseSample` of empty tracers (`r = n = nothing`), with the mean, the height and the updraft as on the parcel). What is integrated and the concentrations of the phases, nothing derived (§8, §9). On the DNS, the mutable `DNSState`, flat: the velocity and the supersaturation's fluctuation in spectral representation (its mean mode zero), the forcings' states, three `PhaseParticles(positions, r, n)` — the droplets, the ice and the empty tracers (`r = n = nothing`), each `nothing` when absent — and the mean, the height and the updraft as on the parcel (decision 46, stage 3), with `ParticleTrail` and `ParticleTraversal`; `ResolvedFields` and the seeders serve a resolved flow without particles (decision 46). |
 | **`Cache`** | The observables cache of a run (`LangevinCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation and one trail of the velocity at each set of particles, under a fields counter and one particles counter (decision 46). |
@@ -469,7 +469,7 @@ not thin glue:
 - **`DNS`** (decision 42) → a field + particle system on GBGPeriodicFields: the incompressible
   Navier–Stokes equations for the turbulent velocity (the Leray projection enforcing
   incompressibility, spectral derivatives, FFTs, a band-limited forcing holding the kinetic energy
-  the scenario's `ForcedTurbulence` states, and the dealiasing of the `Domain`), the
+  the scenario's `ForcedTurbulence` states, and the dealiasing of the `FixedDomain`), the
   advection–diffusion–reaction equation for the supersaturation's fluctuation with the condensation
   sinks scattered from the particles, their mean removed (the mean is the state's, the closed form
   of the budget at the particles' radii and the height risen, the updraft driving it through the
@@ -657,7 +657,7 @@ implemented:
 1. DNS on GBGPeriodicFields — **landed, decision 42**: turbulent velocity + supersaturation field
    + Lagrangian droplets/ice + two-way vapor exchange, GBGHomogeneousTurbulence's solver lifted file
    by file into `src/dns/` (since decision 46 merged into the role modules) and the cloud's coupling written on it. It brought the one structural
-   object the 0-D rungs have no use for — the **`Domain`**: the discretized periodic box, carrying
+   object the 0-D rungs have no use for — the **`FixedDomain`**: the discretized periodic box, carrying
    the grid, the real–Fourier layout, the transform plans, the spectral multipliers, the dealias
    kernel and the storage family, reusable and read-only, as `SimulationDomain` is in
    GBGHomogeneousTurbulence. Three things about it were settled in advance, and held; what remains
@@ -2224,7 +2224,8 @@ the fixed phases become first-class (§5).
       names for the same form: the linear relaxation advanced by its exact flow, the rest explicit. `PhaseSamples` becomes
       `PhaseSample` (one sample of one phase) and `TracerSamples` is folded into it, the air's
       sample having `r = n = nothing`; `LangevinState`'s type parameters put the tracers' first,
-      so that `LangevinState{Nothing}` names the stationary model's state.
+      so that `LangevinState{Nothing}` names the stationary model's state. The DNS's frame
+      `Domain` takes HT's name `FixedDomain`, and its `precision` keyword HT's `element_type`.
 
 ## 14. References
 

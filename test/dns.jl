@@ -18,7 +18,7 @@ using Test
 
 const reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 const box = PeriodicBox(0.02)                    # 2 cm: 160 droplets at 20 cm⁻³, ice sampled explicitly
-const domain = Domain(box; grid_points_per_axis = 16)
+const domain = FixedDomain(box; grid_points_per_axis = 16)
 
 scenario(; s_w = 0.0, r_w = 5e-6, turbulence = nothing, n_w = 20e6, u_vert = 0.0) = CloudSystem(
   reference_thermodynamic_state = reference,
@@ -142,7 +142,7 @@ end
     noboxed = CloudSystem(reference_thermodynamic_state = reference, air = GasPhase(),
                           droplets = still.phases.droplets, ice = still.phases.ice)
     @test_throws ArgumentError Simulation(DNS(), noboxed; domain)              # no extent stated
-    other = Domain(PeriodicBox(0.04); grid_points_per_axis = 16)
+    other = FixedDomain(PeriodicBox(0.04); grid_points_per_axis = 16)
     @test_throws ArgumentError Simulation(DNS(), still; domain = other)       # the domain's box is not the scenario's
     @test_throws ArgumentError Simulation(DNS(), still; domain, precision = Float32)
     @test_throws ArgumentError Simulation(DNS(), still; domain, scheme = IFHeun())   # a Langevin scheme
@@ -159,7 +159,7 @@ end
 
   @testset "the run on a cuboid, and in Float32" begin
     tall_box = PeriodicBox(0.02, 0.02, 0.04)
-    tall = Domain(tall_box; grid_points_per_axis = (16, 16, 32))
+    tall = FixedDomain(tall_box; grid_points_per_axis = (16, 16, 32))
     system = CloudSystem(reference_thermodynamic_state = reference,
                          air = GasPhase(turbulence = ForcedTurbulence(kinetic_energy = 4e-3)),
                          droplets = CondensedPhase(n = 20e6, r = 5e-6), ice = CondensedPhase(n = 0.1e6, r = 1e-6), box = tall_box)
@@ -169,7 +169,7 @@ end
     for k in eachindex(record.t)
       @test abs(record.mean_s_w[k] - reconstructed(record, k)) < 100eps()
     end
-    d32 = Domain(box; grid_points_per_axis = 16, precision = Float32)
+    d32 = FixedDomain(box; grid_points_per_axis = 16, element_type = Float32)
     Random.seed!(8)
     r32 = simulate(DNS(), scenario(); domain = d32, N_i = 4, t_stop = 0.1, dt_save = 0.05)
     @test eltype(r32.mean_s_w) === Float32 && eltype(r32.mean_r_w_cubed) === Float32

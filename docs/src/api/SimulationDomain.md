@@ -7,7 +7,7 @@ GBGCloudPhysics.SimulationDomain
 ## The domain
 
 ```@docs
-GBGCloudPhysics.SimulationDomain.Domain
+GBGCloudPhysics.SimulationDomain.FixedDomain
 GBGCloudPhysics.SimulationDomain.max_retained_wavenumber
 GBGCloudPhysics.SimulationDomain.max_resolved_wavenumber
 GBGCloudPhysics.SimulationDomain.truncate_to_band!

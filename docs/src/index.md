@@ -131,7 +131,7 @@ its turbulence is stated as what the simulation sustains — the turbulent kinet
 by a forcing at the largest scales of the box — while the spread and the timescales of the
 supersaturation fluctuations, which the stochastic models assume, are outcomes: measured along
 empty tracers with `SupersaturationFluctuations(dns_record)`, and ready to feed a stochastic model
-of the same cloud. The grid is the run's: a `Domain` discretizes the scenario's box, and the
+of the same cloud. The grid is the run's: a `FixedDomain` discretizes the scenario's box, and the
 particle numbers default to the physical ones, the concentrations times the box's volume. The run
 below is the reference case of the first paper, and on a laptop it is a long one — a 16³ grid on a
 2 cm box runs in seconds.
@@ -147,7 +147,7 @@ resolved = CloudSystem(
   ice      = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
   box      = box)
 
-domain = Domain(box; grid_points_per_axis = 192)  # 2.7 mm cells
+domain = FixedDomain(box; grid_points_per_axis = 192)  # 2.7 mm cells
 dns_record = simulate(DNS(), resolved; domain, N_tracers = 1000,
                       t_stop = 100.0, dt_save = 1.0)
 dns_record.mean_s_w[end]                          # the mean supersaturation at 100 s
@@ -175,7 +175,7 @@ way round, from the scenario to the model to the run, so the names it used appea
   particle — the `Condensation` and `Deposition` processes that move water between them, the air
   carrying its turbulence as `SupersaturationFluctuations` or as `ForcedTurbulence`, and the
   `PeriodicBox` a simulation that resolves space needs.
-- [`SimulationDomain`](api/SimulationDomain.md): the periodic `Domain` a direct numerical
+- [`SimulationDomain`](api/SimulationDomain.md): the periodic `FixedDomain` a direct numerical
   simulation lives on, built on the scenario's `PeriodicBox` — the grid, the transforms, the
   dealiasing strategies (`TwoThirds`, `HouLi`, `PhaseShift`) and the field allocators.
 - [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —

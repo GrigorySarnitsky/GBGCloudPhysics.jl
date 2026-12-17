@@ -42,7 +42,7 @@ using Random: AbstractRNG, default_rng
 using Statistics: mean
 
 using ..Systems: CloudSystem, periodic_box, initial_radii
-using ..SimulationDomain: Domain, max_retained_wavenumber, new_vector_field_spectral, new_vector_field_physical,
+using ..SimulationDomain: FixedDomain, max_retained_wavenumber, new_vector_field_spectral, new_vector_field_physical,
                           new_scalar_field_spectral, new_scalar_field_physical, _real_type
 import ..Observables: mean_cubed_radius
 using ..Observables: kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
@@ -137,7 +137,7 @@ end
 # are recovered where they are consumed — through the source-preserving four-argument form of PF's `to_physical!`
 # (the state is never consumed; PF decision 64) and, for the vorticity, `Observables.vorticity_physical!`
 # — and land in `Cache` (`ObservablesCache`); the per-step scratch lives with the scheme
-# (`LangevinBuffers` in `Propagator`). Everything is sized to a `Domain` from `SimulationDomain`.
+# (`LangevinBuffers` in `Propagator`). Everything is sized to a `FixedDomain` from `SimulationDomain`.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 # The seed spectrum's peak wavenumber κ_p from its shell. The seed is stated in units of the box's
@@ -192,7 +192,7 @@ physical representations into the
 The positional form wraps existing fields without copying them.
 
 # Arguments
-- `domain` — the [`Domain`](@ref) to build the fields on, in the first form.
+- `domain` — the [`FixedDomain`](@ref) to build the fields on, in the first form.
 - `scalar = false` — `true` to carry a passive scalar.
 - `velocity_spectral`, `scalar_spectral` — existing fields in spectral representation, in the second
   form, wrapped as they are; `scalar_spectral` is `nothing` for a run without a scalar.
@@ -228,7 +228,7 @@ const DEFAULT_PEAK_SHELL = 2.0
 ResolvedFields(velocity_spectral, scalar_spectral, velocity_forcing_state = nothing) =
   ResolvedFields(velocity_spectral, scalar_spectral, velocity_forcing_state, nothing)
 
-ResolvedFields(domain::Domain; scalar::Bool = false) =
+ResolvedFields(domain::FixedDomain; scalar::Bool = false) =
   ResolvedFields(new_vector_field_spectral(domain), scalar ? new_scalar_field_spectral(domain) : nothing)
 
 # Display (the convention is stated once, at `SimulationDomain`'s display section). The two
@@ -279,7 +279,7 @@ Fill `û` (a velocity field in spectral representation) with a random, divergenc
 
 # Arguments
 - `û` — the velocity field in spectral representation to fill.
-- `domain` — the [`Domain`](@ref) the field is generated on.
+- `domain` — the [`FixedDomain`](@ref) the field is generated on.
 - `kinetic_energy` — the kinetic energy the seeded field is rescaled to.
 - `peak_shell = 2.0` — the wavenumber ``\\kappa_{\\mathrm{p}}`` at which the seed's spectrum peaks,
   in units of the fundamental wavenumber ``2\\pi/L``: ``\\kappa_{\\mathrm{p}}`` is `peak_shell` times ``2\\pi/L``.
@@ -296,7 +296,7 @@ seed into shells the dealiasing truncation zeroes, and the seeder warns when it 
 The seed is a starting point for the warm-up, not an initial condition the package vouches for:
 the field a run begins measuring is the one its warm-up has brought to stationarity.
 """
-function random_solenoidal_velocity_spectral!(û, domain::Domain, kinetic_energy::Real;
+function random_solenoidal_velocity_spectral!(û, domain::FixedDomain, kinetic_energy::Real;
                                      peak_shell::Real = DEFAULT_PEAK_SHELL,
                                      rng = Random.default_rng())
   T = _real_type(domain)
@@ -339,7 +339,7 @@ equals `scalar_variance`. The mean vanishes by construction: the envelope is zer
 
 # Arguments
 - `φ̂` — the scalar field in spectral representation to fill.
-- `domain` — the [`Domain`](@ref) the field is generated on.
+- `domain` — the [`FixedDomain`](@ref) the field is generated on.
 - `scalar_variance` — the variance the seeded field is rescaled to.
 - `peak_shell = 2.0` — the wavenumber ``\\kappa_{\\mathrm{p}}`` at which the seed's spectrum peaks,
   in units of the fundamental wavenumber ``2\\pi/L``: ``\\kappa_{\\mathrm{p}}`` is `peak_shell` times ``2\\pi/L``.
@@ -355,7 +355,7 @@ the cutoff.
 
 The seed is a starting point for the warm-up, not an initial condition the package vouches for.
 """
-function random_scalar_spectral!(φ̂, domain::Domain, scalar_variance::Real;
+function random_scalar_spectral!(φ̂, domain::FixedDomain, scalar_variance::Real;
                         peak_shell::Real = DEFAULT_PEAK_SHELL,
                         rng = Random.default_rng())
   T = _real_type(domain)
@@ -454,7 +454,7 @@ _count(particles::PhaseParticles) = npoints(particles.positions)
 
 Build the memory-locality order in which a field is gathered at a set of particles: a
 `PointTraversalOrder`
-over the [`PhaseParticles`](@ref) `particles` on the grid of `domain` (a [`Domain`](@ref)), with the working storage
+over the [`PhaseParticles`](@ref) `particles` on the grid of `domain` (a [`FixedDomain`](@ref)), with the working storage
 that lets it be rebuilt in place. Particles seeded at random, or mixed by the flow, visit the
 grid in no order at all, so each interpolation stencil is a cache miss; visiting them
 tile-by-tile turns the gather into a sweep, and `GBGPeriodicFields`' `interpolate!` accepts such an
@@ -470,7 +470,7 @@ A caller's own gather takes it through the `traversal` keyword of
 
 # Arguments
 
-- `domain` — the `Domain` whose grid the tiles are laid over.
+- `domain` — the `FixedDomain` whose grid the tiles are laid over.
 - `particles` — the [`PhaseParticles`](@ref) whose positions are ordered; the order is sized to
   their count and built from their current positions.
 - `automatic = true` — whether a run rebuilds the order every iteration (`true`) or leaves the
@@ -501,7 +501,7 @@ end
 # Built through the in-place rebuild with the working storage the run keeps: the allocating
 # `point_traversal_order` would make a second, temporary sorting working storage beside it. The identity
 # permutation is the starting order the rebuild overwrites.
-function ParticleTraversal(domain::Domain, particles::PhaseParticles; automatic::Bool = true)
+function ParticleTraversal(domain::FixedDomain, particles::PhaseParticles; automatic::Bool = true)
   coordinates = point_positions(particles.positions)
   scratch = PointTraversalOrderScratch(domain.grid, particles.positions)
   identity = similar(coordinates, Int32, size(coordinates, 1))
@@ -518,7 +518,7 @@ Rebuild a traversal order from the current positions of `particles`, in place.
 
 # Arguments
 - `traversal` — the [`ParticleTraversal`](@ref) to rebuild.
-- `domain` — the [`Domain`](@ref) whose grid the order is taken on.
+- `domain` — the [`FixedDomain`](@ref) whose grid the order is taken on.
 - `particles` — the [`PhaseParticles`](@ref) whose positions are ordered.
 
 Call it from a loop written by hand, at whatever cadence you choose; a run rebuilds its own
@@ -533,7 +533,7 @@ _order(::Nothing) = nothing
 _order(traversal::ParticleTraversal) = traversal.order
 
 
-function rebuild_traversal!(traversal::ParticleTraversal, domain::Domain, particles::PhaseParticles)
+function rebuild_traversal!(traversal::ParticleTraversal, domain::FixedDomain, particles::PhaseParticles)
   point_traversal_order!(traversal.order, domain.grid, particles.positions, traversal.scratch)
   return traversal
 end
@@ -1040,7 +1040,7 @@ end
 # physical ones, the concentration times the box's volume, rounded; a population that gives its
 # radii one by one fixes its own number. A set with no particle is `nothing`. The positions of all
 # three sets are one draw of N_w + N_i + N_tracers points, split by rows in that order.
-function dns_particles(system::CloudSystem, domain::Domain; N_w = nothing, N_i = nothing, N_tracers::Integer = 0,
+function dns_particles(system::CloudSystem, domain::FixedDomain; N_w = nothing, N_i = nothing, N_tracers::Integer = 0,
                        unwrapped::Bool = false, rng::AbstractRNG = default_rng())
   T = _real_type(domain)
   box = periodic_box(system)

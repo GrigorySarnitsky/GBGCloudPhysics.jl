@@ -71,7 +71,7 @@ const N = 16
 const L = 2π
 const ν = 0.1
 const box = PeriodicBox(L)
-const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoThirds by default
+const domain = FixedDomain(box; grid_points_per_axis = N)      # Float64, Array, TwoThirds by default
 
 @testset "DNSFields" begin
   û0 = new_vector_field_spectral(domain)
@@ -82,11 +82,11 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
 
   @testset "the domain is the scenario's box, a cuboid of cubic cells" begin
     @test domain.grid.grid_spacing == (L / N, L / N, L / N)
-    tall = Domain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = (8, 8, 16))
+    tall = FixedDomain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = (8, 8, 16))
     @test all(tall.grid.grid_spacing .≈ 1 / 8)
     @test tall.grid.domain_size == (1.0, 1.0, 2.0)
-    @test_throws ArgumentError Domain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = 8)       # 2.0/8 ≠ 1.0/8
-    @test_throws ArgumentError Domain(PeriodicBox(1.0); grid_points_per_axis = (8, 8, 16))
+    @test_throws ArgumentError FixedDomain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = 8)       # 2.0/8 ≠ 1.0/8
+    @test_throws ArgumentError FixedDomain(PeriodicBox(1.0); grid_points_per_axis = (8, 8, 16))
     @test_throws ArgumentError PeriodicBox(0.0)
     @test_throws ArgumentError PeriodicBox(1.0, -1.0, 1.0)
     # The retained band is the same on every axis: π/Δ, not (N/2)(2π/L) of any one side.
@@ -106,7 +106,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     κ, E = energy_spectrum(ûT, tall)
     @test length(κ) == length(E) && all(isfinite, E)
     # Float32 through the domain's precision keyword.
-    d32 = Domain(box; grid_points_per_axis = N, precision = Float32)
+    d32 = FixedDomain(box; grid_points_per_axis = N, element_type = Float32)
     @test eltype(d32.grid.domain_size) === Float32
     @test eltype(field_data(new_scalar_field_physical(d32))) === Float32
   end
@@ -124,7 +124,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
   end
 
   @testset "IFLowStorageRK4: fourth order at RK3's registers" begin
-    d32 = Domain(box; grid_points_per_axis = 32)
+    d32 = FixedDomain(box; grid_points_per_axis = 32)
     û = new_vector_field_spectral(d32)
     random_solenoidal_velocity_spectral!(û, d32, 0.5; peak_shell = sqrt(2), rng = MersenneTwister(7))
     truncate_to_band!(û, d32)
@@ -258,7 +258,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
 
     # In a cuboid the seeding fills the whole box, each coordinate up to its own side.
     tall_box = PeriodicBox(1.0, 1.0, 2.0)
-    tall = Domain(tall_box; grid_points_per_axis = (8, 8, 16))
+    tall = FixedDomain(tall_box; grid_points_per_axis = (8, 8, 16))
     tall_cloud = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
                              air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 1.0, r = 1e-6),
                              ice = CondensedPhase(n = 1.0, r = 1e-6), box = tall_box)

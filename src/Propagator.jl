@@ -54,7 +54,7 @@ module Propagator
 using Random: randn!, AbstractRNG, default_rng
 using GBGPeriodicFields
 
-using ..SimulationDomain: Domain, _retained_nyquist_fraction,
+using ..SimulationDomain: FixedDomain, _retained_nyquist_fraction,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..Observables: max_speed, vorticity_physical!, mean_water_supersaturation
 using ..State: ParcelState, PhaseSample, LangevinState,
@@ -842,13 +842,13 @@ end
 # E = exp(coefficient·|κ|² [+ offset_scale·A(κ)]) per mode from the wavenumber arrays, the bracket only
 # when a linear forcing rate A(κ) is present (the factor's `offset`, else `nothing`); no kernel field
 # exists.
-function _exponential_update!(dest, α, a, β, b, domain::Domain, ℰ)
+function _exponential_update!(dest, α, a, β, b, domain::FixedDomain, ℰ)
   exponential_convolve!(dest, α, a, β, b, domain.multipliers;
                         coefficient = ℰ.coefficient, offset = ℰ.offset, offset_scale = ℰ.offset_scale)
   return dest
 end
 
-function _exponential_rotate!(field, domain::Domain, ℰ)
+function _exponential_rotate!(field, domain::FixedDomain, ℰ)
   exponential_convolve!(field, field, domain.multipliers;
                         coefficient = ℰ.coefficient, offset = ℰ.offset, offset_scale = ℰ.offset_scale)
   return field
@@ -920,7 +920,7 @@ struct IFLowStorageRK3 <: AbstractIntegrator end
 
 
 function step!(::IFLowStorageRK3, state::ResolvedFields, generator::ResolvedGenerator,
-               domain::Domain, buffers::FieldIntegratorBuffers, cache::ObservablesCache, dt::Real)
+               domain::FixedDomain, buffers::FieldIntegratorBuffers, cache::ObservablesCache, dt::Real)
   T = field_scalar_type(state.velocity_spectral)
   a = (zero(T), T(-5 // 9), T(-153 // 128))
   b = (T(1 // 3), T(15 // 16), T(8 // 15))
@@ -957,7 +957,7 @@ struct IFLowStorageRK4 <: AbstractIntegrator end
 
 
 function step!(::IFLowStorageRK4, state::ResolvedFields, generator::ResolvedGenerator,
-               domain::Domain, buffers::FieldIntegratorBuffers, cache::ObservablesCache, dt::Real)
+               domain::FixedDomain, buffers::FieldIntegratorBuffers, cache::ObservablesCache, dt::Real)
   T = field_scalar_type(state.velocity_spectral)
   # Carpenter & Kennedy's exact rationals; the node increments d are differences of the abscissae
   # c = (0, B₁, …), rounded to T only after the exact subtraction is set up.
@@ -1003,7 +1003,7 @@ end
 # sequence for S = 3 is bit-identical to the pre-refactor IFLowStorageRK3 body.
 function _low_storage_2n_step!(a::Tuple, b::Tuple, d::Tuple,
                                state::ResolvedFields, generator::ResolvedGenerator,
-                               domain::Domain, buffers::FieldIntegratorBuffers,
+                               domain::FixedDomain, buffers::FieldIntegratorBuffers,
                                cache::ObservablesCache, dt::Real)
   # The stage count and the element type read off the tableau (an `NTuple{S, T}` signature leaves
   # both unbound on an empty tuple, which the package's Aqua gate refuses).
@@ -1099,10 +1099,10 @@ end
 # Per-scheme scratch — each scheme allocates exactly its working set; there is no `::AbstractIntegrator`
 # fallback, so a scheme with no method here is a hard error (never a silent over-allocation). The two
 # low-storage schemes share the same two arrays, the accumulator and the right-hand side.
-ScalarBuffers(::Union{IFLowStorageRK3, IFLowStorageRK4}, domain::Domain) =
+ScalarBuffers(::Union{IFLowStorageRK3, IFLowStorageRK4}, domain::FixedDomain) =
   ScalarBuffers(new_scalar_field_spectral(domain), new_scalar_field_spectral(domain))   # stage1, nonlinear
 
-allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, domain::Domain; scalar::Bool = false) =
+allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, domain::FixedDomain; scalar::Bool = false) =
   FieldIntegratorBuffers(new_vector_field_spectral(domain), new_vector_field_spectral(domain),   # stage1, nonlinear
                          scalar ? ScalarBuffers(scheme, domain) : nothing)
 
@@ -1121,7 +1121,7 @@ _recovery_scratch(sb::ScalarBuffers) = sb.nonlinear
 # fields epoch. Every recovery is work the next iteration's first stage would have done anyway. The
 # particle form, `deposit!(cache, state, generator, t; …traversal)`, is below. A DNS state is
 # deposited by this same method: its fields are read by the names a `ResolvedFields` has. Returns `cache`.
-function deposit!(cache::ObservablesCache, state::Union{ResolvedFields, DNSState}, domain::Domain,
+function deposit!(cache::ObservablesCache, state::Union{ResolvedFields, DNSState}, domain::FixedDomain,
                   buffers::FieldIntegratorBuffers)
   # A scalar-carrying state paired with a scalar-less cache used to deposit the velocity and the
   # vorticity and simply SKIP the scalar — leaving no slot to read, no error, and a run whose scalar
@@ -1162,7 +1162,7 @@ end
     recommended_cfl(scheme, domain)
 
 A conservative advective-CFL (Courant–Friedrichs–Lewy) ceiling ``C_{\\mathrm{CFL}}`` for the scheme
-`scheme` on the [`Domain`](@ref) `domain`, for a timestep
+`scheme` on the [`FixedDomain`](@ref) `domain`, for a timestep
 ``\\Delta t = C_{\\mathrm{CFL}} \\Delta x / \\max_{\\boldsymbol{x}}\\lvert\\boldsymbol{u}\\rvert``,
 with ``\\Delta x = L/N`` the grid spacing, ``L`` the box side and ``N`` the grid points per
 axis.
@@ -1208,7 +1208,7 @@ _base_cfl(::IFLowStorageRK4) = 0.96
 # Scale the base ceiling by the active dealiasing: factor = (2/3)/f, f the retained Nyquist fraction
 # (2/3 for TwoThirds ⇒ unchanged, 1 for HouLi ⇒ ×2/3, since it keeps modes to Nyquist, and 2√2/3 for
 # PhaseShift ⇒ ×1/√2).
-recommended_cfl(scheme::AbstractIntegrator, domain::Domain) =
+recommended_cfl(scheme::AbstractIntegrator, domain::FixedDomain) =
   _base_cfl(scheme) * (2 // 3) / _retained_nyquist_fraction(domain.dealiasing)
 
 
@@ -1465,7 +1465,7 @@ end
 # set of positions is needed. The unwrapped positions take the same terms through the grid-free
 # form, so the two records share every displacement by construction.
 function _advance_positions!(::Val{J}, corrected::Bool, particles::PhaseParticles, interpolation_scheme,
-                             u, domain::Domain, trail::ParticleTrail, h::Float64, traversal) where {J}
+                             u, domain::FixedDomain, trail::ParticleTrail, h::Float64, traversal) where {J}
   newest = trail[0]
   T = eltype(newest.value)
   samples = ntuple(i -> trail[1 - i].value, Val(J))
@@ -1508,7 +1508,7 @@ The arguments are:
 - `state` — the [`DNSState`](@ref GBGCloudPhysics.State.DNSState) whose particles move.
 - `generator` — the run's [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator), which
   supplies the scheme that interpolates the velocity to the particles.
-- `domain` — the [`Domain`](@ref), which supplies the box side the positions are wrapped into.
+- `domain` — the [`FixedDomain`](@ref), which supplies the box side the positions are wrapped into.
 - `cache` — the run's [`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache). The
   step reads two things from it: the velocity field at the end of the step, which the field form of
   [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) has just left there, and the
@@ -1529,7 +1529,7 @@ closing the iteration adds the samples at the new positions.
 While the trails hold fewer samples than the scheme integrates over, the step is taken with the
 member of the [`ABM`](@ref) family that the samples present allow.
 """
-function advect!(scheme::AbstractParticleIntegrator, state::DNSState, generator::DNSGenerator, domain::Domain,
+function advect!(scheme::AbstractParticleIntegrator, state::DNSState, generator::DNSGenerator, domain::FixedDomain,
                  cache::ObservablesCache, dt::Real;
                  droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   # A non-positive step would put the new sample at a repeated or earlier time, and the weights
@@ -1550,7 +1550,7 @@ end
 
 _advect_set!(scheme, ::Nothing, trail, interpolation_scheme, u, domain, h, traversal) = nothing
 function _advect_set!(scheme::AbstractParticleIntegrator, particles::PhaseParticles, trail::ParticleTrail,
-                      interpolation_scheme, u, domain::Domain, h::Float64, traversal)
+                      interpolation_scheme, u, domain::FixedDomain, h::Float64, traversal)
   if length(trail) >= _steps(scheme)
     # The full step: its number of samples is the scheme's own, known to the compiler.
     _advance_positions!(Val(_steps(scheme)), _corrects(scheme), particles, interpolation_scheme, u, domain,
@@ -1743,7 +1743,7 @@ scheme's per-step storage (a particle scheme has none of its own), the traversal
 of particles, and the radii's Runge–Kutta accumulators — sized to `state` (a [`DNSState`](@ref)) on
 `domain`.
 """
-function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::Domain;
+function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::FixedDomain;
                           droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   field = allocate_buffers(scheme, domain; scalar = true)
   accumulator(::Nothing) = nothing

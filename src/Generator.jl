@@ -47,7 +47,7 @@ using GBGPeriodicFields
 import ..Thermodynamics
 using ..Processes: DiffusionalGrowth, growth_rate
 using ..Systems: CloudSystem, process_onto, CondensedPhase, SupersaturationFluctuations, supersaturation_fluctuations, in_precision
-using ..SimulationDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
+using ..SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..State: ParcelState, PhaseSample, LangevinState, PhaseParticles, DNSState
 using ..Observables: mean_s_w, mean_cubed_radius, vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
@@ -1092,7 +1092,7 @@ end
 # spherical truncation (the averaging convolve applies both in one pass), and the
 # displaced-evaluation scratch; the scalar fields only when a scalar is evolved. A scalar kernel
 # translates a vector or scalar field alike.
-function PhaseShiftBuffers(domain::Domain, scalar::Bool)
+function PhaseShiftBuffers(domain::FixedDomain, scalar::Bool)
   δ = 0.5 .* domain.grid.grid_spacing
   back = translation_kernel(domain.multipliers, δ)
   return PhaseShiftBuffers(
@@ -1111,7 +1111,7 @@ end
 # The rate a forcing folds into the integrating factor, or `nothing`. `steady_linear_rate` is handed no field, so
 # a rate is steady by construction (decision 106); what is checked here is only that the integrating
 # factor can take it — a radial kernel, evaluated per mode, or a stored scalar field.
-function _steady_rate(domain::Domain, forcing)
+function _steady_rate(domain::FixedDomain, forcing)
   rate = steady_linear_rate(forcing, domain)
   rate === nothing || rate isa RadialKernel || rate isa ScalarFieldSpectral ||
     throw(ArgumentError("$(nameof(typeof(forcing)))'s steady_linear_rate returned a " *
@@ -1168,7 +1168,7 @@ subflows, and [`finalize!`](@ref) after the completed step. The scheme does only
 it can never assemble the right-hand side from a mismatched intermediate state.
 
 # Arguments
-- `domain` — the [`Domain`](@ref) the assembly storage is sized on.
+- `domain` — the [`FixedDomain`](@ref) the assembly storage is sized on.
 - `conditions` — the `FlowConditions` the generator resolves: the viscosity, the scalar
   diffusivity, and the two forcing strategies.
 - `scalar = false` — pass `true` when the run carries a passive scalar, as a scalar-forced run must.
@@ -1230,7 +1230,7 @@ mutable struct ResolvedGenerator{C<:FlowConditions, PS, PB, RK, SR}
   scalar_forcing_state::Any
 end
 
-function ResolvedGenerator(domain::Domain, conditions::FlowConditions; scalar::Bool = false)
+function ResolvedGenerator(domain::FixedDomain, conditions::FlowConditions; scalar::Bool = false)
   # `scalar = false` means this generator assembles no scalar right-hand side, so a scalar forcing
   # given alongside it has nowhere to act — it is never prepared, never applied, and never says so.
   # A run built this way integrates a scalar the forcing was supposed to drive and reports nothing
@@ -1284,12 +1284,12 @@ the generator was built.
 - `generator` — the [`ResolvedGenerator`](@ref) being opened.
 - `state` — the start-of-step [`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields)
   the forcings read, whose evolving states they advance.
-- `domain` — the [`Domain`](@ref) on which the forcings advance their states.
+- `domain` — the [`FixedDomain`](@ref) on which the forcings advance their states.
 - `dt` — the timestep the forcings prepare for.
 
 Returns `generator`.
 """
-function prepare!(generator::ResolvedGenerator, state, domain::Domain, dt::Real)
+function prepare!(generator::ResolvedGenerator, state, domain::FixedDomain, dt::Real)
   generator.displaced_velocity_source = nothing     # a new step opens with the displaced working storage stale
   generator.velocity_forcing_state = state.velocity_forcing_state
   generator.scalar_forcing_state = state.scalar_forcing_state
@@ -1316,11 +1316,11 @@ step-closing function, unrelated to `Base.finalize`, Julia's garbage-collection 
 - `generator` — the [`ResolvedGenerator`](@ref) whose forcings project.
 - `state` — the advanced [`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields) the
   projections act on.
-- `domain` — the [`Domain`](@ref) they act over.
+- `domain` — the [`FixedDomain`](@ref) they act over.
 
 Returns `state`.
 """
-function finalize!(generator::ResolvedGenerator, state, domain::Domain)
+function finalize!(generator::ResolvedGenerator, state, domain::FixedDomain)
   project_forcing!(generator.conditions.velocity_forcing, state.velocity_spectral, domain)
   state.scalar_spectral === nothing || project_forcing!(generator.conditions.scalar_forcing, state.scalar_spectral, domain)
   return state
@@ -1355,7 +1355,7 @@ written, not one: `N̂` receives the result, and `ω_consumed` is consumed in pl
   [`HouLi`](@ref)) leaves it unused.
 - `u` — the stage velocity in physical representation, only read.
 - `ω_consumed` — the stage vorticity in physical representation, consumed (see the note below).
-- `domain` — the [`Domain`](@ref) whose dealiasing strategy and transforms assemble the term.
+- `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the term.
 
 In physical space the rotational form writes the convective term through the Lamb vector
 ``\\boldsymbol{\\omega}\\times\\boldsymbol{u}``, by the identity
@@ -1407,7 +1407,7 @@ Returns `N̂`.
     to infer it. Only the spectral product working storage remains on the generator, and the operation
     allocates nothing.
 """
-velocity_rhs!(N̂, generator::ResolvedGenerator, û, u, ω_consumed, domain::Domain) =
+velocity_rhs!(N̂, generator::ResolvedGenerator, û, u, ω_consumed, domain::FixedDomain) =
   (_velocity_nonlinear!(domain.dealiasing, N̂, generator, û, u, ω_consumed, domain);
    mean_free_projection!(N̂);
    add_forcing_source!(generator.conditions.velocity_forcing, generator.velocity_forcing_state, N̂, û,
@@ -1415,7 +1415,7 @@ velocity_rhs!(N̂, generator::ResolvedGenerator, û, u, ω_consumed, domain::Dom
 
 # Mask strategies (TwoThirds / HouLi): one evaluation, the low-pass kernel folded into the
 # projection's own pass (the kernel-composed ℙ arity) — one pass fewer than project-then-convolve.
-function _velocity_nonlinear!(::DealiasingStrategy, nonlinear, generator, û, u, ω_consumed, domain::Domain)
+function _velocity_nonlinear!(::DealiasingStrategy, nonlinear, generator, û, u, ω_consumed, domain::FixedDomain)
   _velocity_advective_term!(nonlinear, u, ω_consumed, domain, generator.product_spectral, domain.dealias)
   return nonlinear
 end
@@ -1425,7 +1425,7 @@ end
 # into the passes rather than swept separately — the primary carries it inside its projection, and
 # the displaced term picks it up through the composed shift-back∘truncation kernel of the averaging
 # convolve, so no whole-field truncation pass remains.
-function _velocity_nonlinear!(::PhaseShift, nonlinear, generator, û, u, ω_consumed, domain::Domain)
+function _velocity_nonlinear!(::PhaseShift, nonlinear, generator, û, u, ω_consumed, domain::FixedDomain)
   phase_shift = generator.phase_shift
   product_spectral = generator.product_spectral
   T = field_scalar_type(nonlinear)
@@ -1451,7 +1451,7 @@ end
 # point's whole fiber before writing, so the destination may be an operand, and the product needs no
 # physical register of its own (ω is dead the instant after the cross — the projection's spectral
 # image carries the term from here).
-function _velocity_advective_term!(out, u, ω, domain::Domain, product_spectral, kernel = nothing)
+function _velocity_advective_term!(out, u, ω, domain::FixedDomain, product_spectral, kernel = nothing)
   cross!(ω, u, ω)
   to_spectral!(product_spectral, ω, domain.transform_plans)
   kernel === nothing ? helmholtz_projection!(out, product_spectral, domain.multipliers) :
@@ -1523,7 +1523,7 @@ the result, and `u_consumed` is consumed in place — the `_consumed` suffix mar
   consults them, and a mask strategy leaves both unused.
 - `u_consumed` — the stage velocity in physical representation, consumed (see the note below).
 - `φ` — the stage scalar in physical representation, only read.
-- `domain` — the [`Domain`](@ref) whose dealiasing strategy and transforms assemble the term.
+- `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the term.
 - `displaced_velocity_current = false` — the reuse promise for `PhaseShift`'s displaced velocity,
   explained below.
 
@@ -1571,7 +1571,7 @@ Returns `N̂`.
     by its position in the signature, and is named for it. Only the spectral product working storage remains
     on the generator, and the operation allocates nothing.
 """
-scalar_rhs!(N̂, generator::ResolvedGenerator, û, φ̂, u_consumed, φ, domain::Domain;
+scalar_rhs!(N̂, generator::ResolvedGenerator, û, φ̂, u_consumed, φ, domain::FixedDomain;
             displaced_velocity_current::Bool = false) =
   (_scalar_nonlinear!(domain.dealiasing, N̂, generator, û, φ̂, u_consumed, φ, domain,
                       displaced_velocity_current);
@@ -1580,7 +1580,7 @@ scalar_rhs!(N̂, generator::ResolvedGenerator, û, φ̂, u_consumed, φ, domain:
 
 # Mask strategies: one flux evaluation, then the divergence with the low-pass kernel AND the −∇·
 # sign folded into its own pass (the kernel-composed arity, α = −1) — one pass fewer.
-function _scalar_nonlinear!(::DealiasingStrategy, nonlinear, generator, û, φ̂, u_consumed, φ, domain::Domain,
+function _scalar_nonlinear!(::DealiasingStrategy, nonlinear, generator, û, φ̂, u_consumed, φ, domain::FixedDomain,
                             displaced_velocity_current::Bool = false)
   _scalar_flux_divergence!(nonlinear, u_consumed, φ, domain, generator.product_spectral, domain.dealias, -1)
   return nonlinear
@@ -1591,7 +1591,7 @@ end
 # both inside its divergence, the displaced term picks the truncation up through the composed
 # shift-back∘truncation kernel and the sign through the averaging α — so no whole-field truncation
 # pass remains.
-function _scalar_nonlinear!(::PhaseShift, nonlinear, generator, û, φ̂, u_consumed, φ, domain::Domain,
+function _scalar_nonlinear!(::PhaseShift, nonlinear, generator, û, φ̂, u_consumed, φ, domain::FixedDomain,
                             displaced_velocity_current::Bool = false)
   phase_shift = generator.phase_shift
   # The generator's `scalar` keyword gates the displaced-scalar scratch as well as the forcing-rate
@@ -1631,7 +1631,7 @@ end
 
 # ∇·(uφ) in spectral representation — with an optional dealias kernel and sign folded into the
 # divergence's own pass (the kernel-composed arity; `nothing` gives the raw divergence).
-function _scalar_flux_divergence!(out, u, φ, domain::Domain, product_spectral,
+function _scalar_flux_divergence!(out, u, φ, domain::FixedDomain, product_spectral,
                                   kernel = nothing, α = 1)
   _scalar_flux!(product_spectral, u, φ, domain)
   if kernel === nothing
@@ -1649,7 +1649,7 @@ end
 # over u's array (the pointwise multiply writes each grid point from its own operands, so the
 # destination may be an operand): u is dead the instant after the multiply, and the flux needs no
 # physical register of its own.
-function _scalar_flux!(flux_spectral, u, φ, domain::Domain)
+function _scalar_flux!(flux_spectral, u, φ, domain::FixedDomain)
   multiply!(u, φ, u)
   to_spectral!(flux_spectral, u, domain.transform_plans)
   return flux_spectral
@@ -1696,7 +1696,7 @@ end
     DNS()
 
 Direct numerical simulation of the cloud parcel: the turbulent velocity and the supersaturation
-field are resolved on the grid of a [`Domain`](@ref GBGCloudPhysics.SimulationDomain.Domain) built on
+field are resolved on the grid of a [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) built on
 the scenario's [`PeriodicBox`](@ref GBGCloudPhysics.Systems.PeriodicBox), and every droplet and
 ice particle is followed through them, growing on the supersaturation it meets and returning its
 condensation to the field. Nothing is assumed about the fluctuations: their statistics are an
@@ -1732,7 +1732,7 @@ struct DNS end
     DNSGenerator(domain, resolved, conditions, s_w_inv, droplets, ice;
                  interpolation_scheme)
 
-The right-hand sides of a DNS on `domain` (a [`Domain`](@ref GBGCloudPhysics.SimulationDomain.Domain)):
+The right-hand sides of a DNS on `domain` (a [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)):
 the resolved flow's ([`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator),
 `resolved` — the Navier–Stokes and scalar-advection terms with their forcings), the cloud's
 coefficients ([`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), `conditions` — the
@@ -1773,7 +1773,7 @@ struct DNSGenerator{D, RG, C, T, S, SA, GR, CO, SP, SS}
   cell_volume          :: T
 end
 
-function DNSGenerator(domain::Domain, resolved::ResolvedGenerator, conditions::Conditions, s_w_inv,
+function DNSGenerator(domain::FixedDomain, resolved::ResolvedGenerator, conditions::Conditions, s_w_inv,
                       droplets::Union{Nothing, PhaseParticles}, ice::Union{Nothing, PhaseParticles};
                       interpolation_scheme)
   T = _real_type(domain)

@@ -97,7 +97,7 @@ residual(record, k, t) = (p = record.generator.conditions;
   @testset "the direct numerical simulation: the same water in a resolved box" begin
     box = PeriodicBox(0.02)
     resolved = scenario(; box)
-    domain = Domain(box; grid_points_per_axis = 16)
+    domain = FixedDomain(box; grid_points_per_axis = 16)
     Random.seed!(3)
     record = simulate(DNS(), resolved; domain, N_i = 4, t_stop = 0.5, dt_save = 0.25)
     p = record.generator.conditions

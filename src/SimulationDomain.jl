@@ -2,7 +2,7 @@
 # layout, the transform plans, the spectral multipliers, and the lazy per-mode kernels (|k|² and the
 # dealias mask — compressed symbols, never materialized as arrays; decision 38).
 # Reusable and read-only; precision and backend enter here (element_type / array_family) and flow
-# everywhere from here. The concrete frame is `Domain` (fixed, orthogonal, unsheared); a sheared
+# everywhere from here. The concrete frame is `FixedDomain` (fixed, orthogonal, unsheared); a sheared
 # (Rogallo) frame is deferred (ARCHITECTURE §7). Field-sized allocators (new_vector_field_spectral, …) build
 # scratch fields sized to the domain.
 
@@ -11,7 +11,7 @@
 
 The discretized periodic box a direct numerical simulation lives on — the reusable, read-only
 frame, a cuboid box of cubic cells:
-- [`Domain`](@ref) — the fixed, unsheared box (grid, transform plans, spectral multipliers,
+- [`FixedDomain`](@ref) — the fixed, unsheared box (grid, transform plans, spectral multipliers,
   and the lazy ``\\lvert\\boldsymbol{\\kappa}\\rvert^2`` and dealias kernels).
 - [`DealiasingStrategy`](@ref) — the aliasing-control strategy, [`TwoThirds`](@ref), [`HouLi`](@ref), or
   [`PhaseShift`](@ref), and the two band limits it sets, [`max_retained_wavenumber`](@ref) and
@@ -29,7 +29,7 @@ module SimulationDomain
 using GBGPeriodicFields
 using ..Systems: PeriodicBox
 
-export Domain,
+export FixedDomain,
        new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
        new_tensor_field_spectral, new_tensor_field_physical,
        truncate_to_band!, DealiasingStrategy, TwoThirds, HouLi, PhaseShift,
@@ -44,7 +44,7 @@ export Domain,
 """
     DealiasingStrategy
 
-How the aliasing of the quadratic nonlinearity is controlled. A [`Domain`](@ref) is built
+How the aliasing of the quadratic nonlinearity is controlled. A [`FixedDomain`](@ref) is built
 with one; it fixes the `domain.dealias` kernel and, through
 [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl), the advective-CFL
 ceiling. They come in two families: a *mask* strategy
@@ -196,8 +196,9 @@ _resolved_nyquist_fraction(::PhaseShift) = 2 * sqrt(2) / 3
 
 
 """
-    Domain(box; grid_points_per_axis, dealiasing = TwoThirds(), precision = Float64,
-           array_family = Array, fft_flags = nothing, fft_timelimit = Inf)
+    FixedDomain(box; grid_points_per_axis, dealiasing = TwoThirds(),
+                element_type = Float64, array_family = Array, fft_flags = nothing,
+                fft_timelimit = Inf)
 
 The discretized periodic box a DNS lives on — the reusable, read-only frame: the scenario's
 [`PeriodicBox`](@ref GBGCloudPhysics.Systems.PeriodicBox) `box` sampled with
@@ -218,7 +219,7 @@ The box is positional; the rest keyword:
   ``2\\times`` the transforms). It controls the aliasing of the quadratic nonlinearity and sets the
   advective-CFL ceiling through
   [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl).
-- `precision` — the real element type of every field, `Float64` (the default) or `Float32`
+- `element_type` — the real element type of every field, `Float64` (the default) or `Float32`
   (GPU-friendly); the run's precision.
 - `array_family` — the storage backend: `Array` (CPU, the default) or `CuArray` / `ROCArray`
   (GPU).
@@ -234,9 +235,9 @@ The box is positional; the rest keyword:
 A cube, and a box twice as tall as it is wide, both with 3 mm cells:
 
 ```julia
-domain = Domain(PeriodicBox(0.192); grid_points_per_axis = 64)
-tall   = Domain(PeriodicBox(0.192, 0.192, 0.384); grid_points_per_axis = (64, 64, 128),
-                dealiasing = HouLi())
+domain = FixedDomain(PeriodicBox(0.192); grid_points_per_axis = 64)
+column = PeriodicBox(0.192, 0.192, 0.384)
+tall   = FixedDomain(column; grid_points_per_axis = (64, 64, 128), dealiasing = HouLi())
 ```
 
 # Fields
@@ -268,7 +269,7 @@ objects, each linked to its own documentation.
   `SpectralKernel`, evaluated per
   mode) and the [`DealiasingStrategy`](@ref) that built it.
 """
-struct Domain{G, L, TP, M, SK, UK, D, DS, SF}
+struct FixedDomain{G, L, TP, M, SK, UK, D, DS, SF}
   grid::G
   layout::L
   transform_plans::TP              # ONE rank-blind plan pair (PF decision 76) — every field, every rank
@@ -288,9 +289,9 @@ _zeros(array_family, ::Type{S}, dims::Tuple) where {S} = fill!(array_family{S}(u
 _unit_symbol(κ²) = one(κ²)
 
 
-function Domain(box::PeriodicBox; grid_points_per_axis,
+function FixedDomain(box::PeriodicBox; grid_points_per_axis,
                 dealiasing::DealiasingStrategy = TwoThirds(),
-                precision::Type{T} = Float64,
+                element_type::Type{T} = Float64,
                 array_family = Array,
                 fft_flags = nothing, fft_timelimit::Real = Inf) where {T<:AbstractFloat}
   N = _grid_points(grid_points_per_axis)
@@ -328,7 +329,7 @@ function Domain(box::PeriodicBox; grid_points_per_axis,
   unit_kernel = radial_kernel(_unit_symbol, multipliers)
   dealias = _build_dealias(dealiasing, multipliers, Δ[1], T)
 
-  return Domain(grid, layout, transform_plans, multipliers, squared_wavenumber_kernel, unit_kernel, dealias, dealiasing, array_family)
+  return FixedDomain(grid, layout, transform_plans, multipliers, squared_wavenumber_kernel, unit_kernel, dealias, dealiasing, array_family)
 end
 
 
@@ -391,14 +392,14 @@ end
 # the backend is the stored family, so no borrowed array stands witness for either (the
 # `_reference`/`_blank` composition this replaces read a multipliers axis vector off-label; PF
 # decision 74 closed it at the source).
-_real_type(domain::Domain) = eltype(domain.grid.domain_size)
+_real_type(domain::FixedDomain) = eltype(domain.grid.domain_size)
 
 
 
 """
     max_retained_wavenumber(domain)
 
-The highest wavenumber magnitude `domain` (a [`Domain`](@ref)) keeps energetic — the dealiasing
+The highest wavenumber magnitude `domain` (a [`FixedDomain`](@ref)) keeps energetic — the dealiasing
 cutoff, the limit of the *retained* band
 
 ```math
@@ -421,7 +422,7 @@ random seed's warning on its spectrum's peak
 ([`random_solenoidal_velocity_spectral!`](@ref GBGCloudPhysics.State.random_solenoidal_velocity_spectral!)),
 and each forcing's check of its band against it.
 """
-function max_retained_wavenumber(domain::Domain)
+function max_retained_wavenumber(domain::FixedDomain)
   Δ = domain.grid.grid_spacing[1]                   # one cubic cell: the same on every axis
   # Through the same expression, in the same element type, that `_build_dealias` truncates with —
   # so the number reported here is the band the domain actually keeps.
@@ -432,7 +433,7 @@ end
 """
     max_resolved_wavenumber(domain)
 
-The highest wavenumber magnitude whose dynamics `domain` (a [`Domain`](@ref)) resolves as
+The highest wavenumber magnitude whose dynamics `domain` (a [`FixedDomain`](@ref)) resolves as
 genuine Navier–Stokes — the *resolved*-band limit
 
 ```math
@@ -460,7 +461,7 @@ any practical viscosity, timestep, and filter strength. The convention is pinned
 order: a `HouLi` built with another `order` still reports ``\\tfrac{4}{5}``, which overstates the
 resolved range at a lower order (the crossover moves inward) and understates it at a higher one.
 """
-function max_resolved_wavenumber(domain::Domain)
+function max_resolved_wavenumber(domain::FixedDomain)
   Δ = domain.grid.grid_spacing[1]
   return _resolved_wavenumber(domain.dealiasing, Δ, typeof(Δ))
 end
@@ -469,9 +470,9 @@ end
 """
     new_vector_field_spectral(domain)
 
-Allocate a single zeroed vector field in spectral representation on the [`Domain`](@ref) `domain`'s backend and element type.
+Allocate a single zeroed vector field in spectral representation on the [`FixedDomain`](@ref) `domain`'s backend and element type.
 """
-new_vector_field_spectral(domain::Domain) =
+new_vector_field_spectral(domain::FixedDomain) =
   (f = VectorFieldSpectral(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
@@ -479,9 +480,9 @@ new_vector_field_spectral(domain::Domain) =
 """
     new_vector_field_physical(domain)
 
-Allocate a single zeroed vector field in physical representation on the [`Domain`](@ref) `domain`'s backend and element type.
+Allocate a single zeroed vector field in physical representation on the [`FixedDomain`](@ref) `domain`'s backend and element type.
 """
-new_vector_field_physical(domain::Domain) =
+new_vector_field_physical(domain::FixedDomain) =
   (f = VectorFieldPhysical(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
@@ -489,9 +490,9 @@ new_vector_field_physical(domain::Domain) =
 """
     new_scalar_field_spectral(domain)
 
-Allocate a single zeroed scalar field in spectral representation on the [`Domain`](@ref) `domain`'s backend and element type.
+Allocate a single zeroed scalar field in spectral representation on the [`FixedDomain`](@ref) `domain`'s backend and element type.
 """
-new_scalar_field_spectral(domain::Domain) =
+new_scalar_field_spectral(domain::FixedDomain) =
   (f = ScalarFieldSpectral(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
@@ -499,9 +500,9 @@ new_scalar_field_spectral(domain::Domain) =
 """
     new_scalar_field_physical(domain)
 
-Allocate a single zeroed scalar field in physical representation on the [`Domain`](@ref) `domain`'s backend and element type.
+Allocate a single zeroed scalar field in physical representation on the [`FixedDomain`](@ref) `domain`'s backend and element type.
 """
-new_scalar_field_physical(domain::Domain) =
+new_scalar_field_physical(domain::FixedDomain) =
   (f = ScalarFieldPhysical(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
@@ -509,9 +510,9 @@ new_scalar_field_physical(domain::Domain) =
 """
     new_tensor_field_spectral(domain)
 
-Allocate a single zeroed second-order tensor field in spectral representation on the [`Domain`](@ref) `domain`'s backend and element type.
+Allocate a single zeroed second-order tensor field in spectral representation on the [`FixedDomain`](@ref) `domain`'s backend and element type.
 """
-new_tensor_field_spectral(domain::Domain) =
+new_tensor_field_spectral(domain::FixedDomain) =
   (f = TensorFieldSpectral(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
@@ -519,9 +520,9 @@ new_tensor_field_spectral(domain::Domain) =
 """
     new_tensor_field_physical(domain)
 
-Allocate a single zeroed second-order tensor field in physical representation on the [`Domain`](@ref) `domain`'s backend and element type.
+Allocate a single zeroed second-order tensor field in physical representation on the [`FixedDomain`](@ref) `domain`'s backend and element type.
 """
-new_tensor_field_physical(domain::Domain) =
+new_tensor_field_physical(domain::FixedDomain) =
   (f = TensorFieldPhysical(domain.array_family, domain.grid; layout = domain.layout);
    fill!(field_data(f), zero(eltype(field_data(f)))); f)
 
@@ -529,7 +530,7 @@ new_tensor_field_physical(domain::Domain) =
 """
     truncate_to_band!(field, domain)
 
-Apply the run's dealias low-pass kernel `domain.dealias` — `domain` a [`Domain`](@ref) — to
+Apply the run's dealias low-pass kernel `domain.dealias` — `domain` a [`FixedDomain`](@ref) — to
 `field` in place: a coefficientwise multiply that
 controls the aliasing of the quadratic nonlinearity. The kernel is whatever the run's
 [`DealiasingStrategy`](@ref) built: the sharp ``2/3`` cutoff ([`TwoThirds`](@ref), exact dealiasing),
@@ -543,7 +544,7 @@ scalar field in spectral representation. Returns `field`.
     displaced-evaluation average stays aliased, so a hand-built assembly must pair the two as the
     [`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator) does.
 """
-truncate_to_band!(field, domain::Domain) = convolve!(field, field, domain.dealias)
+truncate_to_band!(field, domain::FixedDomain) = convolve!(field, field, domain.dealias)
 
 
 
@@ -575,11 +576,11 @@ end
 # what assembly working storage a generator is built with. The REPL form adds the resolved wavenumber the
 # strategy leaves — the one number the resolution checks (κ_max·η) read a strategy through —
 # beside the grid and strategy it derives from.
-Base.show(io::IO, domain::Domain) =
-  print(io, "Domain(", domain.grid, ", ", domain.dealiasing, ", ", nameof(domain.array_family), ")")
+Base.show(io::IO, domain::FixedDomain) =
+  print(io, "FixedDomain(", domain.grid, ", ", domain.dealiasing, ", ", nameof(domain.array_family), ")")
 
-function Base.show(io::IO, ::MIME"text/plain", domain::Domain)
-  print(io, "Domain")
+function Base.show(io::IO, ::MIME"text/plain", domain::FixedDomain)
+  print(io, "FixedDomain")
   print(io, "\n  grid        ", domain.grid)
   print(io, "\n  dealiasing  ", domain.dealiasing, ", max_resolved_wavenumber ", max_resolved_wavenumber(domain))
   print(io, "\n  storage     ", nameof(domain.array_family))

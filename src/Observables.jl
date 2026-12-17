@@ -49,7 +49,7 @@ using GBGPeriodicFields
 using Statistics: mean                    # the mapped mean — PF extends it, Statistics owns the name
 
 using ..Systems: CondensedPhase
-using ..SimulationDomain: Domain, new_tensor_field_physical
+using ..SimulationDomain: FixedDomain, new_tensor_field_physical
 
 export mean_cubed_radius, mean_s_w, mean_s_i, mean_water_supersaturation, mean_ice_supersaturation,
        supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
@@ -279,7 +279,7 @@ velocity, with no vorticity formed at all — use it to measure off the state, w
 - `ω` — the vorticity method: a vorticity field, in either representation, or its point values (then
   averaged over the points).
 - `û` — the velocity method: the velocity in spectral representation.
-- `domain` — the velocity method: the [`Domain`](@ref) supplying the
+- `domain` — the velocity method: the [`FixedDomain`](@ref) supplying the
   ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}`` multiplier.
 - `viscosity` — both methods: the kinematic viscosity ``\\nu``.
 
@@ -309,7 +309,7 @@ function dissipation end
 
 dissipation(ω, viscosity::Real) = (v = inner(ω, ω); oftype(v, viscosity) * v)
 
-dissipation(û, domain::Domain, viscosity::Real) =
+dissipation(û, domain::FixedDomain, viscosity::Real) =
   (v = weighted_inner(û, domain.squared_wavenumber_kernel); oftype(v, viscosity) * v)
 
 
@@ -330,13 +330,13 @@ wanted at the same state, as for the eddy-turnover time ``k/\\varepsilon``.
 - `û` — the velocity in spectral representation, divergence-free: the dissipation is measured by the
   velocity method of `dissipation`, exact only for a solenoidal field (its docstring carries the
   condition).
-- `domain` — the [`Domain`](@ref GBGCloudPhysics.SimulationDomain.Domain) supplying the
+- `domain` — the [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) supplying the
   squared-wavenumber weights.
 - `viscosity` — the kinematic viscosity ``\\nu`` scaling the dissipation.
 
 Returns a named tuple `(kinetic_energy, dissipation)`, each in the field's own real element type.
 """
-function kinetic_energy_and_dissipation(û, domain::Domain, viscosity::Real)
+function kinetic_energy_and_dissipation(û, domain::FixedDomain, viscosity::Real)
   whole, dirichlet = weighted_inner(û, (domain.unit_kernel, domain.squared_wavenumber_kernel))
   return (kinetic_energy = whole / 2, dissipation = oftype(dirichlet, viscosity) * dirichlet)
 end
@@ -401,7 +401,7 @@ reduction minus the retained part, so its relative precision is lower by the rat
 # Arguments
 - `û` — the velocity in spectral representation, divergence-free: the dissipation is measured by the
   velocity method of [`dissipation`](@ref), exact only for a solenoidal field.
-- `domain` — the [`Domain`](@ref GBGCloudPhysics.SimulationDomain.Domain) the
+- `domain` — the [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) the
   velocity lives on, which fixes ``N``, ``L`` and the windows.
 - `viscosity` — the kinematic viscosity ``\\nu`` scaling the dissipation.
 
@@ -417,7 +417,7 @@ in the field's own real element type: the sides ``l``, then ``k(l)`` and ``\\var
 # References
 - Pope, S. B. (2000). [*Turbulent Flows.*](https://doi.org/10.1017/CBO9780511840531) Cambridge University Press.
 """
-function kinetic_energy_and_dissipation_below_scale(û, domain::Domain, viscosity::Real)
+function kinetic_energy_and_dissipation_below_scale(û, domain::FixedDomain, viscosity::Real)
   whole, dirichlet = weighted_inner(û, (domain.unit_kernel, domain.squared_wavenumber_kernel))
   T = typeof(whole)
   N = domain.grid.grid_size[1]
@@ -486,7 +486,7 @@ representation and transformed to physical.
 # Arguments
 - `ω` — the vector field in physical representation receiving the vorticity.
 - `û` — the velocity in spectral representation; only read, and left unchanged.
-- `domain` — the [`Domain`](@ref) whose plans transform.
+- `domain` — the [`FixedDomain`](@ref) whose plans transform.
 - `spectral_scratch` — a vector field in spectral representation the curl is formed in; consumed —
   its coefficients are undefined on return.
 
@@ -496,7 +496,7 @@ The stored value is read back with
 [`vorticity_physical`](@ref GBGCloudPhysics.Cache.vorticity_physical), which serves that
 cached value or throws — measure with this function, read with that one.
 """
-function vorticity_physical!(ω, û, domain::Domain, spectral_scratch)
+function vorticity_physical!(ω, û, domain::FixedDomain, spectral_scratch)
   curl!(spectral_scratch, û, domain.multipliers)
   to_physical!(ω, spectral_scratch, domain.transform_plans)
   return ω
@@ -524,7 +524,7 @@ The function measures the mean scalar-variance dissipation rate
 
 # Arguments
 - `φ̂` — the scalar field in spectral representation.
-- `domain` — the [`Domain`](@ref) bundle.
+- `domain` — the [`FixedDomain`](@ref) bundle.
 - `diffusivity` — the scalar diffusivity ``\\varkappa``.
 
 The gradient energy ``\\langle\\lvert\\nabla\\varphi\\rvert^{2}\\rangle`` — the mean square of the
@@ -538,7 +538,7 @@ It is the scalar twin of [`dissipation`](@ref)'s velocity method, and unconditio
 needs a divergence-free velocity. It is the only method: ``\\nabla\\varphi`` is never
 recovered or cached, so there is no field-argument twin.
 """
-scalar_dissipation(φ̂, domain::Domain, diffusivity::Real) =
+scalar_dissipation(φ̂, domain::FixedDomain, diffusivity::Real) =
   (v = weighted_inner(φ̂, domain.squared_wavenumber_kernel); 2 * oftype(v, diffusivity) * v)
 
 
@@ -559,13 +559,13 @@ against the eddy-turnover time ``k/\\varepsilon`` gives the mechanical-to-scalar
 
 # Arguments
 - `φ̂` — the scalar field in spectral representation.
-- `domain` — the [`Domain`](@ref GBGCloudPhysics.SimulationDomain.Domain) supplying the
+- `domain` — the [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) supplying the
   squared-wavenumber weights.
 - `diffusivity` — the scalar diffusivity ``\\varkappa`` scaling the dissipation.
 
 Returns a named tuple `(scalar_variance, scalar_dissipation)`, each in the field's own real element type.
 """
-function scalar_variance_and_dissipation(φ̂, domain::Domain, diffusivity::Real)
+function scalar_variance_and_dissipation(φ̂, domain::FixedDomain, diffusivity::Real)
   whole, dirichlet = weighted_inner(φ̂, (domain.unit_kernel, domain.squared_wavenumber_kernel))
   return (scalar_variance = whole, scalar_dissipation = 2 * oftype(dirichlet, diffusivity) * dirichlet)
 end
@@ -602,7 +602,7 @@ reported value is the familiar ``S \\approx -0.5`` of developed turbulence, but 
 invariant rather than an axis-dependent gradient.
 
 The strain is formed from `û` directly in spectral representation, without the full velocity
-gradient, on the [`Domain`](@ref) `domain`, which also sizes the strain tensor this call
+gradient, on the [`FixedDomain`](@ref) `domain`, which also sizes the strain tensor this call
 allocates in physical representation. The mean ``\\langle\\det\\boldsymbol{S}\\rangle`` forms each determinant inside the
 reduction, storing no determinant field, and a field with no strain returns zero.
 
@@ -631,7 +631,7 @@ state is over.
 # References
 - Betchov, R. (1956). [*An inequality concerning the production of vorticity in isotropic turbulence*](https://doi.org/10.1017/S0022112056000317). *J. Fluid Mech.* 1(5), 497–504.
 """
-function derivative_skewness(û, domain::Domain)
+function derivative_skewness(û, domain::FixedDomain)
   strain = symmetric_gradient(û, domain.multipliers)                   # Ŝ = sym∇u (fused; skips the full ∇u)
   strain_physical = new_tensor_field_physical(domain)
   to_physical!(strain_physical, strain, domain.transform_plans)            # S in physical space (Ŝ is consumed)
@@ -655,7 +655,7 @@ The function measures the kinetic-energy spectral density ``E(\\kappa)`` of the 
 carried by wavenumber magnitudes in ``[\\kappa, \\kappa + \\mathrm{d}\\kappa]``, so
 ``k = \\int_0^\\infty E(\\kappa)\\,\\mathrm{d}\\kappa``. A model spectrum from the literature
 predicts the same density, so the two compare value for value. The `domain` (a
-[`Domain`](@ref)) supplies the wavenumber multipliers and the shell width.
+[`FixedDomain`](@ref)) supplies the wavenumber multipliers and the shell width.
 
 Returns a named tuple `(; wavenumbers, energy)`: the shell-center wavenumber magnitudes ``\\kappa``
 and the density estimate at each (positional destructuring `κ, E = energy_spectrum(û, domain)` also
@@ -668,7 +668,7 @@ Each value is the shell's energy — half the [`GBGPeriodicFields`](https://grig
 ``k = \\sum_n E(\\kappa_n) \\Delta\\kappa`` (exact by construction). At low ``\\kappa`` the
 integer shells hold few lattice modes, so the density estimate is correspondingly lumpy there.
 """
-function energy_spectrum(û, domain::Domain)
+function energy_spectrum(û, domain::FixedDomain)
   shells, spec = radial_spectrum(û, domain.multipliers)
   # The DENSITY, not the bin sum: each shell's energy over the shell width Δκ = 2π/L, so the return
   # is the object the theory states laws about (E(κ) = C_K ε^{2/3} κ^{-5/3} is a density) and is
@@ -699,7 +699,7 @@ The integral scale ``L_{11}`` is the large-eddy scale: the one flow parameter a 
 needs that the small scales do not fix.
 
 The first form measures the spectrum with [`energy_spectrum`](@ref), one pass over the field,
-and hands it to the second; the `domain` (a [`Domain`](@ref)) supplies the wavenumber
+and hands it to the second; the `domain` (a [`FixedDomain`](@ref)) supplies the wavenumber
 multipliers. The second form takes a `spectrum` already measured, the named tuple
 `energy_spectrum` returns, so a caller who wants both the spectrum and the scale traverses the
 field once.
@@ -730,7 +730,7 @@ the isotropic average of the one longitudinal and two transverse contributions.
 Returns a number in the spectrum's element type. A spectrum with no energy outside the
 ``\\kappa = 0`` shell has no integral scale and throws an `ArgumentError`.
 """
-integral_length(û, domain::Domain) = integral_length(energy_spectrum(û, domain))
+integral_length(û, domain::FixedDomain) = integral_length(energy_spectrum(û, domain))
 
 function integral_length(spectrum::NamedTuple{(:wavenumbers, :energy)})
   κ, E = spectrum

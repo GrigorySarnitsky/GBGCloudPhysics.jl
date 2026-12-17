@@ -70,7 +70,7 @@ export thermodynamic_parameters,
        AbstractIntegrator, LangevinBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step,
        # the resolved flow of the DNS: the domain, the fields, their forcing, schemes and tracers
-       Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
+       FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
        new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
        new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!,
        kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
@@ -103,7 +103,7 @@ using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, in
                 SupersaturationFluctuations, ForcedTurbulence, PeriodicBox, Process, Condensation, Deposition, CloudSystem
 
 include("SimulationDomain.jl")
-using .SimulationDomain: Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
+using .SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
                          new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
                          new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!
 
