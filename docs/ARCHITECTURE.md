@@ -569,20 +569,19 @@ not read).
   returns its water: it is in the equations of motion. HT's six verbs are its methods: `prepare!`,
   `velocity_rhs!`, `supersaturation_rhs!`, `velocity_integrating_factor`,
   `supersaturation_integrating_factor`, `finalize!` (two renamed because this generator knows its
-  scalar is $s'$; HT's generic code keeps "scalar"). The coupling adds three verbs, the arrays they
+  scalar is $s'$; HT's generic code keeps "scalar"). The coupling adds two verbs, the arrays they
   write first, the per-phase arrays as keywords `droplet_…`, `ice_…` so that a droplet array
   cannot silently stand where an ice array belongs, both phases in one call because they meet in one
   field:
   - `particle_growth_rates!(droplet_growth_rate, ice_growth_rate, generator; droplet_s_w, ice_s_w,
     droplet_r², ice_r²)`: the law's rate at the supersaturation given per particle and the stage
     $r^2$; no field, no positions, nothing interpolated;
-  - `add_supersaturation_depletion!(depletion, generator, domain; …)`: adds what the particles took
-    between two stages, per particle
+  - `advance_supersaturation_depletion!(depletion, generator, domain, δt; …)`: carries the step's
+    depletion over one interval between two stages (§8, step 3). Per particle the water taken is
     $\lambda_2 A_2 \tfrac{4\pi}{3} (\rho/\rho_0)\, m\, \Delta(r^3)/V_\mathrm{cell}$ with $m$ the
-    multiplicity, scattered by GBGPeriodicFields' `anterpolate!` at the positions given, transformed,
-    dealiased, its zero mode dropped (the mean is the state's);
-  - `add_depletion_linear_term!(N̂′, generator, depletion)`: the scalar's linear operator applied to
-    the step's depletion, with the minus sign, $(\varkappa \kappa^2 - A)\hat D$ (§8).
+    multiplicity, scattered by GBGPeriodicFields' `anterpolate!` at the positions given,
+    transformed, its zero mode dropped (the mean is the state's), weighted per mode by
+    $\varphi_1(z) = (e^z - 1)/z$ and dealiased.
 
 **The condition at $r = 0$** has two parts, kept apart. The propagator knows one thing, valid under
 any law: $r^2 \ge 0$; a step that would carry a particle's $r^2$ below zero ends for it at zero, and
@@ -679,15 +678,32 @@ $t_n \to t_n + \Delta t$ (decision 57):
    accumulator entry is cleared with it, so that the recursion's memory of earlier rates cannot lift
    it again. For the bare law the step is a quadrature of the extrapolated $s_\mathrm{w}$.
 3. The condensation terms are out of the field's right-hand side. The step's **supersaturation
-   depletion** $\hat D$, the field
-   $\lambda_{2,\mathrm{w}} A_{2,\mathrm{w}}\int C_\mathrm{w}\,\mathrm{d}t + \lambda_{2,\mathrm{i}} A_{2,\mathrm{i}}\int C_\mathrm{i}\,\mathrm{d}t$
-   from $t_n$, grows between consecutive stages by each particle's change of
-   $\lambda_2 A_2 \tfrac{4\pi}{3}(\rho/\rho_0)\, m\, r^3$, scattered at the midpoint of the particle's two
-   extrapolated positions. The scheme advances $\Sigma = \hat s' + \hat D$, whose equation has no
-   condensation term, with the explicit term $(\varkappa\kappa^2 - A)\hat D$ (`add_depletion_linear_term!`;
-   without it the scheme is first order); the stage's $\hat s' = \Sigma - \hat D$. Over a step the field
-   loses exactly the water the particles gained, at any step and through a complete evaporation,
-   with no correction.
+   depletion** $\hat D$ is the supersaturation the condensation took from $t_n$, diffused and linearly forced as the
+   fluctuation is:
+
+   ```math
+   \frac{\mathrm{d}\hat D}{\mathrm{d}t} = L\hat D + \hat C, \qquad L = A - \varkappa\kappa^2, \qquad \hat D(t_n) = 0,
+   ```
+
+   with $\hat C$ the rate of
+   $\lambda_{2,\mathrm{w}} A_{2,\mathrm{w}} C_\mathrm{w} + \lambda_{2,\mathrm{i}} A_{2,\mathrm{i}} C_\mathrm{i}$.
+   Over each interval $\delta = (c_{i+1} - c_i)\Delta t$ between consecutive stages the water taken,
+   $\Delta\hat D$, is each particle's change of
+   $\lambda_2 A_2 \tfrac{4\pi}{3}(\rho/\rho_0)\, m\, r^3$ scattered at the midpoint of its two
+   extrapolated positions. With the rate taken constant over the interval at $\Delta\hat D/\delta$,
+   the linear part is integrated exactly (`advance_supersaturation_depletion!`):
+
+   ```math
+   \hat D \leftarrow e^{z}\hat D + \varphi_1(z)\,\Delta\hat D, \qquad \varphi_1(z) = \frac{e^z - 1}{z}, \qquad z = L\delta.
+   ```
+
+   The scheme advances $\Sigma = \hat s' + \hat D$, whose equation
+   $\mathrm{d}\Sigma/\mathrm{d}t = L\Sigma + \hat N$ has no condensation term, under HT's integrating
+   factor; the stage's $\hat s' = \Sigma - \hat D$. Where $|z| \ll 1$ the update is
+   $\hat D + \Delta\hat D$; where $z \ll -1$ the water just taken is diffused as the field diffuses,
+   not held at its full depth (decision 70: an explicit $(\varkappa\kappa^2 - A)\hat D$ in the
+   right-hand side, the form before it, left about $\lambda\Delta t$ times too much at a mode with
+   $\lambda\Delta t = \varkappa\kappa^2\Delta t \gg 1$).
 4. At the end $\hat s' = \Sigma - \hat D$, $r = \sqrt{r^2}$, $h = h_n + u_\mathrm{vert}\Delta t$ and the mean
    the closed form. No stage reads the mean or $h$: the drive $A_1 g u_\mathrm{vert}$ acts on the mean
    through $h$ and never enters the field.
@@ -724,8 +740,9 @@ at fixed radii, at most $z_k$, the length of `AB(k)`'s stability interval on the
 ($6/11$ for `AB(3)`, $3/10$ for `AB(4)`). For the bare laws the rate is
 $(4\pi/\rho_0)(\lambda_{2,\mathrm{w}} A_{2,\mathrm{w}} \lambda_{3,\mathrm{w}} A_{3,\mathrm{w}} \rho_\mathrm{w} n_\mathrm{w} \langle r_\mathrm{w}\rangle + A_4 \lambda_{2,\mathrm{i}} A_{2,\mathrm{i}} \lambda_{3,\mathrm{i}} A_{3,\mathrm{i}} \rho_\mathrm{i} n_\mathrm{i} \langle r_\mathrm{i}\rangle)$,
 from the state at each step: global numbers, never a single particle's. With a flow this term is
-never the smallest; in still air it sets the step. It is necessary, not sufficient: in still air the
-modes between close particles can need a shorter step, which is the user's `max_dt` (§12). While the
+never the smallest; in still air it sets the step. It is necessary, not sufficient: in a dense
+cloud in still air `AB(3)` and `AB(4)` go unstable below it, which today the user's `max_dt` covers
+(§12). While the
 trails fill, the first steps are shortened (`shortened_first_steps`, HT's mechanism): the first is
 $\tau(\Delta t/\tau)^{q/2}$, $\tau$ the smaller of the Kolmogorov time and the phase relaxation time,
 then the step doubles; a step given by hand is refused only while the trails fill.
@@ -912,12 +929,16 @@ Langevin models need one. The package's statistical models stay on the CPU.
 ## 12. Open
 
 **Owed before the release.**
-- **The DNS step in still air.** A step given by hand at a fraction $\alpha$ of $z_k \tau_\mathrm{phase}$
-  in still air goes unstable from $\alpha \approx 0.6$–$0.9$, the threshold following the grid rather
-  than the particles per cell, and at the default still-air step the supersaturation at an ice
-  particle is not converged; it converges as `max_dt` goes to zero, which is what the step relies on
-  today. The suspect is the explicit term $(\varkappa\kappa^2 - A)\hat D$ at
-  $\varkappa\kappa_{\max}^2 \Delta t \gg 1$.
+- **The DNS step in still air.** Since decision 70 the depletion's linear part is integrated
+  exactly, and at the default still-air step the supersaturation at an ice particle is within a few
+  per cent of its converged value (the subsample case of `test/dns.jl`). The step is still not
+  stable up to $z_k \tau_\mathrm{phase}$ in a dense cloud: a step given by hand at a fraction
+  $\alpha$ of it, in still air on $16^3$ over 2 cm with droplets of 10 µm, goes unstable from
+  $\alpha \approx 0.85$ under `AB(3)` at $n_\mathrm{w} = 10^9\,\mathrm{m}^{-3}$, and from
+  $\alpha \approx 0.6$ under `AB(4)` at $10^8\,\mathrm{m}^{-3}$ (stable to 0.75 before decision
+  70); `AB(1)` and `AB(2)` are stable to $\alpha = 0.5$, the largest tried. The suspect, untested:
+  each particle reads the depletion it has just made through the extrapolation of its lagged trail,
+  and the extrapolation weights of `AB(k)` amplify it.
 - **The projectors** of §11, and with them the cross-model checks of their limits, postponed.
 - **The kernel closure's bursts.** On a few seeds the nSLM under `ConditionalRatesKDE` departs: the
   tracers' spread collapses while the droplets' stays, and `noise_correction` grows large at the
@@ -2947,6 +2968,42 @@ phases.
     publishable run is `Float64`, so the height's round-off in `Float32` is accepted, not fixed; and
     the Langevin models' step and its stability are studied after the release. What moved: nothing
     in the code. Check: the docs build.
+
+70. **The DNS's depletion is diffused exactly.** *(2026-12-17; owner's approval)* The step's
+    depletion $\hat D$ (decision 57) is the supersaturation the condensation took since the step's
+    start. The scheme advances $\Sigma = \hat s' + \hat D$ under HT's integrating factor, which
+    integrates $\Sigma$'s diffusion exactly; $\hat D$'s own diffusion was added back as an explicit
+    term $(\varkappa\kappa^2 - A)\hat D$ in the right-hand side (`add_depletion_linear_term!`), and
+    the water taken was summed into $\hat D$ undiffused (`add_supersaturation_depletion!`). At a mode
+    with $\lambda\Delta t \gg 1$, $\lambda = \varkappa\kappa^2$, an explicit term cannot follow
+    the decay: on one mode at a constant rate the scheme leaves about $\lambda\Delta t$ times the
+    exact fluctuation. In still air at the default step (the diffusive bound) the modes between
+    nearby particles are of that kind, and the supersaturation at an ice particle came out seven
+    times its converged value, with a droplet far from the ice growing. The two verbs are replaced
+    by one, `advance_supersaturation_depletion!(depletion, generator, domain, δt; …)`: over each
+    interval between consecutive stages it carries $\hat D$ by the fluctuation's own linear flow and
+    adds the water taken weighted by $\varphi_1(z) = (e^z - 1)/z$, $z = (A - \varkappa\kappa^2)\delta$,
+    the exact integral at a rate constant over the interval (§8, step 3); the explicit term is gone.
+    A form taking the rate linear over the interval ($\varphi_2$, with the rate at the interval's
+    start scattered too) was built and measured first: third order on a resolved mode where
+    $\varphi_1$ is second, but in the coupled order test the two give the same errors, and its
+    second scatter per stage cost 72 % per step; it was not kept.
+    What moved: at the default still-air step (the subsample case of `test/dns.jl`, 5 steps to
+    1.046 s) the supersaturation at the first ice particle is $-9.73 \times 10^{-5}$ against
+    $-6.65 \times 10^{-4}$ before and $-9.52 \times 10^{-5}$ converged, and every droplet shrinks; that
+    test now runs at the default step, no longer at `max_dt` = 20 ms. The coupled order test is
+    unchanged (`AB(3)` ratios 7.94 and 7.92 per halving, `AB(1)` 2.44 and 6.72). The hand-step scan
+    of §12 (still air, 16³ over 2 cm, droplets of 10 µm at $s_\mathrm{w} = 0.01$, 300 steps) moved:
+    at $n_\mathrm{w} = 10^8\,\mathrm{m}^{-3}$ `AB(1)` and `AB(2)` were unstable from $\alpha = 0.2$
+    and are stable to 0.5, `AB(3)` was unstable at every $\alpha$ tried and is stable to 0.85, but
+    `AB(4)` (with `IFLowStorageRK4`), stable to 0.75 before, is unstable from 0.6; at
+    $10^9\,\mathrm{m}^{-3}$ `AB(1)`, unstable at 0.5 before, is stable to it, and `AB(3)` goes
+    unstable from 0.85 against 0.65. The cost: 23.4 ms per step against
+    22.9 at 32³ with 20 000 droplets and 200 ice particles, 238 ms against 234 at 64³ with 200 000
+    and 2000 (forced flow, 1 ms steps, median). Check: the new oracle that the verb advances each
+    mode as $e^z\hat D + \varphi_1(z)\Delta\hat D$, with $z$ from $-1.3$ to $-250$ ($10^{-12}$ relative);
+    $\varphi_1$ against `BigFloat`, within one unit in the last place in `Float32` and `Float64`;
+    the DNS tests; the suite; the docs build.
 
 ## 14. References
 

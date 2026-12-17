@@ -67,7 +67,7 @@ using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!,
                    fluctuation_sink!,
                    prepare!, finalize!, velocity_rhs!, supersaturation_rhs!,
                    velocity_integrating_factor, supersaturation_integrating_factor,
-                   DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
+                   DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!
 # One generic closes an advance on every model and on both sides of a DNS run — the field step's and
 # the particle step's — because it is one concept: deposit what the advance has just made measurable.
 import ..Generator: deposit!
@@ -1528,12 +1528,15 @@ of its trails ([`velocity_at_droplets_trail`](@ref GBGCloudPhysics.Cache.velocit
 [`water_supersaturation_at_droplets_trail`](@ref GBGCloudPhysics.Cache.water_supersaturation_at_droplets_trail)),
 and nothing is interpolated inside the step. The squared radii ride the field scheme's own stages,
 growing at the extrapolated supersaturation; a particle whose squared radius would pass zero at a
-stage lands on zero there and stays. The water the particles take between two stages is scattered
-onto the grid at the midpoint of their two extrapolated positions and summed into the step's
-depletion ``D`` of the supersaturation; the scheme advances the fluctuation plus the depletion,
-``s' + D``, whose equation carries no condensation term, and the fluctuation at a stage, and at the
-step's end, is that sum minus ``D``. Over a step the field thus loses exactly the water the
-particles gained. At the step's end the height is ``h_n + u_\\text{vert}\\,\\Delta t`` and the mean
+stage lands on zero there and stays. The water the particles take enters through the step's
+depletion ``D`` of the supersaturation, the fluctuation the condensation removed since the step's
+start, diffused and linearly forced as the fluctuation itself is
+([`advance_supersaturation_depletion!`](@ref GBGCloudPhysics.Generator.advance_supersaturation_depletion!)):
+the water taken between two stages is scattered at the midpoint of the particle's two extrapolated
+positions, and the depletion's linear part is integrated exactly over the interval. The scheme
+advances the fluctuation plus the depletion, ``s' + D``, whose equation carries no condensation
+term, and the fluctuation at a stage, and at the step's end, is that sum minus ``D``. At the step's
+end the height is ``h_n + u_\\text{vert}\\,\\Delta t`` and the mean
 supersaturation the closed form at the new radii. The positions do not move here: they follow by
 [`advect!`](@ref), along the same extrapolation.
 """
@@ -1598,7 +1601,6 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     velocity_rhs!(fb.nonlinear, generator, û, u, ω, domain)
     if carries
       supersaturation_rhs!(sb.nonlinear, generator, û, stage_φ̂, u, φ, domain; displaced_velocity_current = true)
-      couples && i > 1 && add_depletion_linear_term!(sb.nonlinear, generator, D̂)
     end
 
     if i == 1
@@ -1626,18 +1628,18 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
                              droplet_r² = _phase_field(bw, :squared_radii), ice_r² = _phase_field(bi, :squared_radii))
       _advance_stage_radii!(bw, i == 1, a[i], b[i], dt_T)
       _advance_stage_radii!(bi, i == 1, a[i], b[i], dt_T)
-      # The water taken between this stage and the next, scattered at the midpoints of the two
-      # extrapolated positions, the cache's scalar array (consumed by the right-hand side above) as
-      # the working storage of the scatter.
+      # The depletion carried to the next stage, with the water taken between this stage and the
+      # next scattered at the midpoints of the two extrapolated positions; the cache's scalar array
+      # (consumed by the right-hand side above) as the working storage of the scatter.
       _midpoints!(bw, state.droplets, u_w, k, Float64(c) * Float64(dt), Float64(c + d[i]) * Float64(dt), domain)
       _midpoints!(bi, state.ice, u_i, k, Float64(c) * Float64(dt), Float64(c + d[i]) * Float64(dt), domain)
-      add_supersaturation_depletion!(D̂, generator, domain;
-                                     droplet_r²_before = _phase_field(bw, :previous_squared_radii), droplet_r²_after = _phase_field(bw, :squared_radii),
-                                     ice_r²_before = _phase_field(bi, :previous_squared_radii), ice_r²_after = _phase_field(bi, :squared_radii),
-                                     droplet_positions = _phase_field(bw, :deposit_positions), ice_positions = _phase_field(bi, :deposit_positions),
-                                     droplet_weights = _rates(bw), ice_weights = _rates(bi),
-                                     droplet_traversal = droplet_order, ice_traversal = ice_order,
-                                     physical_working = φ, spectral_working = ŝ)
+      advance_supersaturation_depletion!(D̂, generator, domain, d[i] * dt_T;
+                                         droplet_r²_before = _phase_field(bw, :previous_squared_radii), droplet_r²_after = _phase_field(bw, :squared_radii),
+                                         ice_r²_before = _phase_field(bi, :previous_squared_radii), ice_r²_after = _phase_field(bi, :squared_radii),
+                                         droplet_positions = _phase_field(bw, :deposit_positions), ice_positions = _phase_field(bi, :deposit_positions),
+                                         droplet_weights = _rates(bw), ice_weights = _rates(bi),
+                                         droplet_traversal = droplet_order, ice_traversal = ice_order,
+                                         physical_working = φ, spectral_working = ŝ)
     end
     c += d[i]
   end

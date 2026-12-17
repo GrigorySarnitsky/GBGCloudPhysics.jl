@@ -91,7 +91,7 @@ export thermodynamic_parameters,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
        ParticleTrail, time_derivative!, time_derivative,
        DNSState, DNSGenerator, DNSBuffers, PhaseBuffers,
-       particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!,
+       particle_growth_rates!, advance_supersaturation_depletion!,
        # the HDF5 files (methods loaded with the HDF5 package)
        write_simulation, read_simulation, write_state, read_state, write_domain, read_domain, write_forcing, read_forcing
 
@@ -142,7 +142,7 @@ using .Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLang
                   estimate_closure, fluctuation_sink!, conditional_condensation_rate, conditional_deposition_rate, deposit!,
                   prepare!, velocity_rhs!, supersaturation_rhs!,
                   velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
-                  DNS, DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
+                  DNS, DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!
 
 include("Propagator.jl")
 using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers,

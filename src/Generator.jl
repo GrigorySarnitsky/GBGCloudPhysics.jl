@@ -33,8 +33,8 @@ particles and the supersaturation field.
 - [`velocity_integrating_factor`](@ref), [`supersaturation_integrating_factor`](@ref) — each field's viscous
   or diffusive integrating factor, with any linear forcing rate folded in.
 - [`finalize!`](@ref) — apply the post-step forcing projections.
-- [`particle_growth_rates!`](@ref), [`add_supersaturation_depletion!`](@ref),
-  [`add_depletion_linear_term!`](@ref) — the coupling of the particles and the supersaturation field.
+- [`particle_growth_rates!`](@ref), [`advance_supersaturation_depletion!`](@ref) — the coupling of
+  the particles and the supersaturation field.
 """
 module Generator
 
@@ -63,7 +63,7 @@ export Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_condensation_rate,
        conditional_deposition_rate, deposit!,
        prepare!, velocity_rhs!, supersaturation_rhs!, velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
-       DNS, DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
+       DNS, DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!
 
 
 #####################################################
@@ -1516,8 +1516,7 @@ supersaturation. The arguments are:
 [`velocity_rhs!`](@ref) and [`supersaturation_rhs!`](@ref) at each stage,
 [`velocity_integrating_factor`](@ref) and [`supersaturation_integrating_factor`](@ref) for the exact
 linear parts, and [`finalize!`](@ref) after the step; the coupling through
-[`particle_growth_rates!`](@ref), [`add_supersaturation_depletion!`](@ref) and
-[`add_depletion_linear_term!`](@ref). The working storage of these evaluations is the generator's
+[`particle_growth_rates!`](@ref) and [`advance_supersaturation_depletion!`](@ref). The working storage of these evaluations is the generator's
 own; the physical quadratic products are formed in place over the cached fields' arrays, the
 negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}`` over the vorticity and the
 supersaturation flux over the velocity, so no product field in physical representation is
@@ -1860,7 +1859,7 @@ supersaturation_integrating_factor(generator::DNSGenerator, δt::Real) =
 
 Assemble the explicit right-hand side of the equation of the supersaturation fluctuation ``\\varphi``
 (advected as a passive scalar) into `N̂` — the dealiased advection term plus any additive forcing
-source; the condensation enters through [`add_depletion_linear_term!`](@ref). Two arguments are written, not one: `N̂` receives
+source; the condensation enters through [`advance_supersaturation_depletion!`](@ref). Two arguments are written, not one: `N̂` receives
 the result, and `u_consumed` is consumed in place — the `_consumed` suffix marks it, since Julia's
 `!` convention flags only the first.
 
@@ -2209,40 +2208,64 @@ end
 
 
 """
-    add_supersaturation_depletion!(supersaturation_depletion, generator, domain;
+    advance_supersaturation_depletion!(supersaturation_depletion, generator, domain, δt;
         droplet_r²_before, droplet_r²_after, ice_r²_before, ice_r²_after,
         droplet_positions, ice_positions, droplet_weights, ice_weights,
         droplet_traversal = nothing, ice_traversal = nothing,
         physical_working, spectral_working)
 
-Add to `supersaturation_depletion` (a scalar field in spectral representation on `domain`) the
-depletion of the supersaturation fluctuation by the water the particles took between two squared
-radii, `…_r²_before` and `…_r²_after` [m²]: each particle's
+Advance `supersaturation_depletion` ``\\hat D`` (a scalar field in spectral representation on
+`domain`) over an interval `δt` [s] in which the particles' squared radii went from `…_r²_before`
+to `…_r²_after` [m²]. The depletion is the supersaturation fluctuation the condensation removed,
+diffused and linearly forced as the fluctuation itself is:
+
+```math
+\\frac{\\mathrm{d}\\hat D}{\\mathrm{d}t} = L\\,\\hat D + \\hat C, \\qquad
+L = A(\\boldsymbol{\\kappa}) - \\varkappa\\lvert\\boldsymbol{\\kappa}\\rvert^2,
+```
+
+with ``\\varkappa`` the diffusivity, ``A`` the rate of a linear supersaturation forcing (zero
+without one) and ``\\hat C`` the rate at which the particles take water, in units of
+supersaturation. Over the interval the rate is taken constant, at the value that gives the water
+``\\Delta\\hat D`` the particles took: each particle's
 ``\\lambda_2 A_2 \\tfrac{4}{3}\\pi (\\rho/\\rho_0)\\, m\\, (r_\\text{after}^3 - r_\\text{before}^3)``,
 with ``\\rho = \\rho_\\text{w}`` or ``\\rho_\\text{i}`` and ``m`` the phase's multiplicity, divided by
 the cell volume and scattered onto the grid at `…_positions` by the generator's interpolation
-scheme, the adjoint of the interpolation that reads the field at a particle. The scattered field
-is transformed, dealiased, and its mean dropped: the mean supersaturation is held apart, in closed
-form. Summed over a step from its start, the depletion is the water the particles took from the
-vapour in that step, in units of supersaturation.
+scheme, the adjoint of the interpolation that reads the field at a particle. The linear part is
+then integrated exactly:
+
+```math
+\\hat D \\leftarrow e^{z}\\,\\hat D + \\varphi_1(z)\\,\\Delta\\hat D, \\qquad
+\\varphi_1(z) = \\frac{e^z - 1}{z}, \\qquad z = L\\,\\delta t;
+```
+
+where ``z \\to 0`` this is ``\\hat D + \\Delta\\hat D``, and where ``z \\ll -1`` the water just taken
+is diffused, not held. The scattered field is transformed, dealiased, and its mean dropped: the
+mean supersaturation is held apart, in closed form.
 
 The arguments are:
 - `…_weights` — one value per particle (`ScalarPointValues`), overwritten with what each particle
   scatters.
 - `…_traversal` — the order the particles are visited in, or `nothing`.
 - `physical_working`, `spectral_working` — a scalar field in each representation on `domain`,
-  overwritten: the first holds the scattered depletion on return, before its transform.
+  overwritten: the first holds the scattered water ``\\Delta D`` on return, before its transform.
 
 Every argument of an absent phase is `nothing`. Returns `supersaturation_depletion`.
 """
-function add_supersaturation_depletion!(supersaturation_depletion, generator::DNSGenerator, domain::FixedDomain;
-                                        droplet_r²_before, droplet_r²_after, ice_r²_before, ice_r²_after,
-                                        droplet_positions, ice_positions, droplet_weights, ice_weights,
-                                        droplet_traversal = nothing, ice_traversal = nothing,
-                                        physical_working, spectral_working)
+function advance_supersaturation_depletion!(supersaturation_depletion, generator::DNSGenerator, domain::FixedDomain, δt::Real;
+                                            droplet_r²_before, droplet_r²_after, ice_r²_before, ice_r²_after,
+                                            droplet_positions, ice_positions, droplet_weights, ice_weights,
+                                            droplet_traversal = nothing, ice_traversal = nothing,
+                                            physical_working, spectral_working)
   T = _real_type(domain)
   p = _typed(generator.conditions, T)
+  δ = T(δt)
   cell_volume = T(prod(domain.grid.grid_spacing))
+  # The depletion so far, carried through the interval by the fluctuation's own linear flow.
+  ℰ = supersaturation_integrating_factor(generator, δt)
+  exponential_convolve!(supersaturation_depletion, supersaturation_depletion, domain.multipliers;
+                        coefficient = ℰ.coefficient, offset = ℰ.offset, offset_scale = ℰ.offset_scale)
+  # The water taken over the interval, scattered.
   fill!(field_data(physical_working), zero(T))
   scheme = generator.interpolation_scheme
   if droplet_weights !== nothing
@@ -2257,41 +2280,29 @@ function add_supersaturation_depletion!(supersaturation_depletion, generator::DN
   end
   to_spectral!(spectral_working, physical_working, domain.transform_plans)
   view(field_data(spectral_working), 1:1, 1:1, 1:1) .= zero(eltype(field_data(spectral_working)))   # the mean, through a view: a device array too
-  convolve!(supersaturation_depletion, spectral_working, domain.dealias, one(T), one(T))             # D̂ ← D̂ + dealias(increment)
+  _weigh_by_φ₁!(spectral_working, T(generator.conditions.ϰ) * δ, δ, generator.supersaturation_linear_forcing_rate, domain.multipliers)
+  convolve!(supersaturation_depletion, spectral_working, domain.dealias, one(T), one(T))             # D̂ ← D̂ + dealias(φ₁ ΔD̂)
   return supersaturation_depletion
 end
 
-
-"""
-    add_depletion_linear_term!(N̂, generator, supersaturation_depletion)
-
-Add to the supersaturation fluctuation's right-hand side `N̂` (spectral) the linear operator of its
-equation applied to the step's `supersaturation_depletion`, with the opposite sign:
-``(\\varkappa \\lvert\\boldsymbol{\\kappa}\\rvert^2 - A(\\boldsymbol{\\kappa}))\\,\\hat{D}``, with
-``\\varkappa`` the diffusivity and ``A`` the linear forcing's rate where the supersaturation is forced
-linearly. Through a step the scheme advances the fluctuation plus the depletion,
-``s' + D``, whose equation carries no condensation term but this one, because the integrating factor
-acts on the sum. Returns `N̂`.
-"""
-function add_depletion_linear_term!(N̂, generator::DNSGenerator, supersaturation_depletion)
-  domain = generator.model.domain
-  T = _real_type(domain)
-  ϰ = T(generator.conditions.ϰ)
-  _add_linear_term!(N̂, supersaturation_depletion, ϰ, generator.supersaturation_linear_forcing_rate, domain.multipliers, T)
-  return N̂
-end
-
-_add_linear_term!(N̂, D̂, ϰ, ::Nothing, multipliers, ::Type{T}) where {T} =
-  convolve!(N̂, D̂, radial_kernel(κ² -> ϰ * κ², multipliers), one(T), one(T))
-function _add_linear_term!(N̂, D̂, ϰ, rate::RadialKernel, multipliers, ::Type{T}) where {T}
+# Each mode weighed by φ₁(z), z = (A − ϰ|κ|²) δt: as a radial kernel where the rate A is one (or
+# absent), over the stored rate's values otherwise, with |κ|² broadcast as the field library's
+# radial pass forms it.
+_weigh_by_φ₁!(f, ϰδ, δ, ::Nothing, multipliers) = convolve!(f, f, radial_kernel(κ² -> _φ₁(-ϰδ * κ²), multipliers))
+function _weigh_by_φ₁!(f, ϰδ, δ, rate::RadialKernel, multipliers)
   A = rate.sigma
-  return convolve!(N̂, D̂, radial_kernel(κ² -> ϰ * κ² - A(κ²), multipliers), one(T), one(T))
+  return convolve!(f, f, radial_kernel(κ² -> _φ₁(δ * A(κ²) - ϰδ * κ²), multipliers))
 end
-function _add_linear_term!(N̂, D̂, ϰ, rate::ScalarFieldSpectral, multipliers, ::Type{T}) where {T}
-  convolve!(N̂, D̂, radial_kernel(κ² -> ϰ * κ², multipliers), one(T), one(T))
-  field_data(N̂) .-= field_data(rate) .* field_data(D̂)
-  return N̂
+function _weigh_by_φ₁!(f, ϰδ, δ, rate::ScalarFieldSpectral, multipliers)
+  κ² = Base.broadcasted(+, reshape(multipliers.squared_wavenumber_1, :, 1, 1), reshape(multipliers.squared_wavenumber_2, 1, :, 1),
+                        reshape(multipliers.squared_wavenumber_3, 1, 1, :))
+  field_data(f) .*= _φ₁.(δ .* real.(field_data(rate)) .- ϰδ .* κ²)
+  return f
 end
+
+# φ₁(z) = (eᶻ − 1)/z, its limit 1 at z = 0 (the mean mode without a forcing), where the quotient is
+# 0/0; elsewhere `expm1` keeps it to the type's precision, however small z.
+_φ₁(z) = iszero(z) ? one(z) : expm1(z) / z
 
 
 end # module Generator
