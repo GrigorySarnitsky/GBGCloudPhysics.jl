@@ -61,11 +61,11 @@ using ..SimulationDomain: FixedDomain, _retained_nyquist_fraction, DealiasingStr
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..Observables: max_speed, vorticity_physical!, mean_water_supersaturation
 using ..State: ParcelState, PhaseSample, LangevinState,
-               ResolvedFields, PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
+               PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
 import ..State: trail_capacity
 using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition, noise_correction,
-                   ResolvedGenerator, prepare!, finalize!, velocity_rhs!, scalar_rhs!,
-                   velocity_integrating_factor, scalar_integrating_factor,
+                   prepare!, finalize!, velocity_rhs!, supersaturation_rhs!,
+                   velocity_integrating_factor, supersaturation_integrating_factor,
                    DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
 # One generic closes an advance on every model and on both sides of a DNS run — the field step's and
 # the particle step's — because it is one concept: deposit what the advance has just made measurable.
@@ -857,8 +857,8 @@ end
 # Propagator — the interchangeable time-marching schemes, as concrete `AbstractIntegrator` subtypes
 # dispatched by `step!`. All schemes are of the integrating-factor family: the stiff diffusive part
 # is advanced exactly through exp(-diffusivity·|κ|²Δt), and the nonlinear term is advanced explicitly
-# by a Runge–Kutta stage combination. A scheme consumes the physics only through the ResolvedGenerator
-# protocol (prepare!/velocity_rhs!/scalar_rhs!/velocity_integrating_factor/scalar_integrating_factor/finalize!) — it does
+# by a Runge–Kutta stage combination. A scheme consumes the physics only through the DNSGenerator
+# protocol (prepare!/velocity_rhs!/supersaturation_rhs!/velocity_integrating_factor/supersaturation_integrating_factor/finalize!) — it does
 # stage arithmetic and stage-state recoveries, never assembling the right-hand side itself.
 #
 # `step!` advances the velocity û and the passive scalar φ̂ *together* through the same RK stages: the
@@ -904,7 +904,7 @@ backend's fused exponential convolution
 evaluated per mode from the factor's parameters, so no
 kernel field is ever built or stored. The right-hand-side assembly working storage (the quadratic
 products, the phase-shift buffers, any steady forcing rate) lives with the generator, on the
-[`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator) — the buffers here
+[`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator) — the buffers here
 are
 only the scheme's own spectral stage arrays.
 
@@ -946,22 +946,6 @@ end
 # allocate `stage1` and `nonlinear`. The DNS form, `allocate_buffers(scheme, state, cache, domain; …)`, is
 # below. A scheme with no method here is a hard error; there is no over-allocating fallback.
 
-# `step!(scheme, state, generator, domain, buffers, cache, dt)` — the field form of the package's
-# generic `step!`, whose docstring is the home:
-#
-# Advance the velocity û and scalar φ̂ held in `state` by one timestep `dt` in place. Dispatches on
-# the concrete `scheme` type.
-
-# The arguments: `scheme` (the dispatch tag), `state` (the `ResolvedFields`, mutated), `generator`
-# (the `ResolvedGenerator`), `domain`, `buffers` (the scheme's `FieldIntegratorBuffers`), `cache` (the
-# run's `ObservablesCache`), `dt`. A scheme does only stage arithmetic: it opens the step with the
-# generator's `prepare!`, evaluates the right-hand sides and exact linear factors through the
-# generator protocol at each stage, and closes with `finalize!`. The first stage reads the deposited
-# velocity, vorticity and scalar in physical representation from the cache; the later stages compute
-# their recoveries into those same slots. The cache's fields epoch is advanced when the step
-# completes; the caller closes the iteration with `deposit!`. Returns `state`.
-
-
 """
     IFLowStorageRK3()
 
@@ -972,7 +956,7 @@ The diffusive integrating factor ``\\mathcal{E}_D(\\delta t)`` over a substep in
 (``D = \\nu`` for the velocity, the scalar diffusivity ``\\varkappa`` for the scalar) takes its
 parameters from the generator's
 [`velocity_integrating_factor`](@ref GBGCloudPhysics.Generator.velocity_integrating_factor) /
-[`scalar_integrating_factor`](@ref GBGCloudPhysics.Generator.scalar_integrating_factor) and
+[`supersaturation_integrating_factor`](@ref GBGCloudPhysics.Generator.supersaturation_integrating_factor) and
 is applied per mode by [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)' fused exponential convolution, never built as a field. With
 ``\\widehat{\\boldsymbol{N}}`` each field's right-hand side, the step carries a state ``\\hat q``
 and a single accumulator ``\\boldsymbol{h}`` through three stages ``i = 1,2,3``,
@@ -1007,16 +991,6 @@ struct IFLowStorageRK3 <: AbstractIntegrator end
 order(::IFLowStorageRK3) = 3
 
 
-function step!(::IFLowStorageRK3, state::ResolvedFields, generator::ResolvedGenerator,
-               domain::FixedDomain, buffers::FieldIntegratorBuffers, cache::ObservablesCache, dt::Real)
-  T = field_scalar_type(state.velocity_spectral)
-  a = (zero(T), T(-5 // 9), T(-153 // 128))
-  b = (T(1 // 3), T(15 // 16), T(8 // 15))
-  d = (T(1 // 3), T(5 // 12), T(1 // 4))
-  return _low_storage_2n_step!(a, b, d, state, generator, domain, buffers, cache, dt)
-end
-
-
 """
     IFLowStorageRK4()
 
@@ -1045,28 +1019,9 @@ struct IFLowStorageRK4 <: AbstractIntegrator end
 order(::IFLowStorageRK4) = 4
 
 
-function step!(::IFLowStorageRK4, state::ResolvedFields, generator::ResolvedGenerator,
-               domain::FixedDomain, buffers::FieldIntegratorBuffers, cache::ObservablesCache, dt::Real)
-  T = field_scalar_type(state.velocity_spectral)
-  # Carpenter & Kennedy's exact rationals; the node increments d are differences of the abscissae
-  # c = (0, B₁, …), rounded to T only after the exact subtraction is set up.
-  a = (zero(T), T(-567301805773 // 1357537059087), T(-2404267990393 // 2016746695238),
-       T(-3550918686646 // 2091501179385), T(-1275806237668 // 842570457699))
-  b = (T(1432997174477 // 9575080441755), T(5161836677717 // 13612068292357),
-       T(1720146321549 // 2090206949498), T(3134564353537 // 4481467310338),
-       T(2277821191437 // 14882151754819))
-  c₂ = T(1432997174477 // 9575080441755)
-  c₃ = T(2526269341429 // 6820363962896)
-  c₄ = T(2006345519317 // 3224310063776)
-  c₅ = T(2802321613138 // 2924317926251)
-  d = (c₂, c₃ - c₂, c₄ - c₃, c₅ - c₄, one(T) - c₅)
-  return _low_storage_2n_step!(a, b, d, state, generator, domain, buffers, cache, dt)
-end
-
-
-# The tableaux of the two low-storage schemes, in the element type T, for a step written outside this
-# module (the cloud DNS rides its radii on the same stages): the same coefficients the `step!`
-# methods above spell.
+# The tableaux of the two low-storage schemes in the element type T, Williamson's 2N form: the
+# accumulator's coefficients a, the state's b and the node increments d (c_{i+1} = c_i + d_i). The DNS
+# step advances the fields and the particles' squared radii on them.
 function _tableau(::IFLowStorageRK3, ::Type{T}) where {T}
   a = (zero(T), T(-5 // 9), T(-153 // 128))
   b = (T(1 // 3), T(15 // 16), T(8 // 15))
@@ -1087,102 +1042,6 @@ function _tableau(::IFLowStorageRK4, ::Type{T}) where {T}
   return a, b, d
 end
 
-# The shared 2N (Williamson-form) loop both low-storage schemes instantiate: S stages over one
-# accumulator, the per-stage integrating-factor rotation skipped at the last stage. The op
-# sequence for S = 3 is bit-identical to the pre-refactor IFLowStorageRK3 body.
-function _low_storage_2n_step!(a::Tuple, b::Tuple, d::Tuple,
-                               state::ResolvedFields, generator::ResolvedGenerator,
-                               domain::FixedDomain, buffers::FieldIntegratorBuffers,
-                               cache::ObservablesCache, dt::Real)
-  # The stage count and the element type read off the tableau (an `NTuple{S, T}` signature leaves
-  # both unbound on an empty tuple, which the package's Aqua gate refuses).
-  S, T = length(a), eltype(a)
-  û, φ̂ = state.velocity_spectral, state.scalar_spectral
-  dt_T = T(dt)
-  hu = buffers.stage1                                                             # velocity accumulator
-  sb = buffers.scalar                                                             # ScalarBuffers, or nothing
-  has_scalar = φ̂ !== nothing
-
-  prepare!(generator, state, domain, dt)          # per-step forcing state advance
-
-  for i in 1:S
-    if i == 1
-      u = velocity_physical(cache)                     # the deposited observables, deposited by the
-      ω = vorticity_physical(cache)                    # previous iteration's closing deposit (never recomputed)
-      take_vorticity!(cache)                           # the assembly forms u×ω, the negated Lamb vector, in ω's stage array
-      has_scalar && take_velocity!(cache)              # …and, with a scalar, the flux in u's stage array
-    else
-      # From stage 2 on the cache slots ARE the recovery registers: take them (their epochs go to
-      # scratch, so a mid-iteration read throws) and recover the stage state into them. The spectral
-      # scratch is `nonlinear` — dead here, consumed into the accumulator at the previous stage.
-      u, ω = take_velocity!(cache), take_vorticity!(cache)
-      to_physical!(u, û, domain.transform_plans, buffers.nonlinear)
-      vorticity_physical!(ω, û, domain, buffers.nonlinear)
-    end
-
-    # BOTH right-hand sides are evaluated at the stage state before either field is updated: the
-    # PhaseShift displaced evaluations read û (and φ̂), so an assembly after the velocity update
-    # would pair u at the next stage with φ at this one — breaking the alias cancellation and
-    # degrading the scalar's coupling to first order (caught by the convergence-matrix test).
-    velocity_rhs!(buffers.nonlinear, generator, û, u, ω, domain)                  # N̂_u
-    if has_scalar
-      if i == 1
-        φ = scalar_physical(cache)                                             # the deposited scalar
-      else
-        φ = take_scalar!(cache)
-        to_physical!(φ, φ̂, domain.transform_plans, sb.nonlinear)                          # φ at the stage state
-      end
-      scalar_rhs!(sb.nonlinear, generator, û, φ̂, u, φ, domain;                   # N̂_φ (N̂_u already banked)
-                  displaced_velocity_current = true)
-    end
-
-    if i == 1
-      multiply!(hu, dt_T, buffers.nonlinear)                                      # A₁ = 0
-    else
-      combine!(hu, a[i], hu, dt_T, buffers.nonlinear)                             # hu ← Aᵢ hu + Δt N̂_u
-    end
-    # The stage update and its integrating-factor rotation fuse into ONE pass: the fused exponential
-    # evaluates E(dᵢΔt) per mode from the factor's parameters — nothing built, stored, or swept.
-    ℰ = velocity_integrating_factor(generator, d[i] * dt)
-    _exponential_update!(û, one(T), û, b[i], hu, domain, ℰ)                       # ûᵢ ← E_ν (ûᵢ + Bᵢ hu)
-    i < S && _exponential_rotate!(hu, domain, ℰ)
-
-    # The passive scalar rides the same stages (skipped, with its buffers unallocated, when absent).
-    if has_scalar
-      hφ = sb.stage1                                                              # scalar accumulator
-      if i == 1
-        multiply!(hφ, dt_T, sb.nonlinear)
-      else
-        combine!(hφ, a[i], hφ, dt_T, sb.nonlinear)
-      end
-      ℰφ = scalar_integrating_factor(generator, d[i] * dt)
-      _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)                    # φ̂ᵢ ← E_ϰ (φ̂ᵢ + Bᵢ hφ)
-      i < S && _exponential_rotate!(hφ, domain, ℰφ)
-    end
-  end
-
-  finalize!(generator, state, domain)             # post-step forcing projections (e.g. VarianceRescaling)
-  # Re-project the advanced STATE. Every stage's tendency is projected, but the state's own
-  # divergence — injected at roundoff by the stage combinations — is damped only by exp(−νκ²Δt),
-  # nearly nothing at the largest scales, and it compounds: measured in Float32 at 32³, |∇·u| grew
-  # ×120 per 1500 steps, reaching 800×eps by step 2000. One in-place pointwise pass (the backend's
-  # projection may alias destination and source) pins it at roundoff every step. Placed AFTER
-  # finalize! so whatever a post-step forcing did to the state is covered too.
-  helmholtz_projection!(û, û, domain.multipliers)
-  # …and onto real-field spectra (decision 88, the twin of decision 61 for the second linear
-  # constraint the discretisation does not hold by construction). The rfft layout stores both
-  # members of a conjugate pair on the folded axis's zero plane. Their anti-Hermitian part is
-  # invisible to the inverse real transform (so the nonlinear term neither sees nor feeds it), is
-  # damped only by νκ² at κ ≈ 1, and is AMPLIFIED by every forcing proportional to the field with
-  # the same coefficient as the physical modes. From the transform's round-off floor it grew at
-  # ≈ 0.26 per time unit and held all of k by t ≈ 70 while the physical field died (six Float32 seeds
-  # at 96³). One O(N²) pass on one or two planes per field pins it at exactly zero every step; the
-  # nonlinear term is decoupled from it, so once per step suffices and a stage-wise pass buys nothing.
-  reality_projection!(û)
-  has_scalar && reality_projection!(φ̂)
-  advance_fields_epoch!(cache)                # the step advanced the fields — the cache goes stale
-  return state                                # the in-place convention: the advanced state itself
-end
 
 
 # Per-scheme scratch — each scheme allocates exactly its working set; there is no `::AbstractIntegrator`
@@ -1208,9 +1067,8 @@ _recovery_scratch(sb::ScalarBuffers) = sb.nonlinear
 # observables — the velocity, vorticity and (when carried) scalar recoveries in physical
 # representation, then the maximum-speed reduction — into `cache`, each cached value recorded at the current
 # fields epoch. Every recovery is work the next iteration's first stage would have done anyway. The
-# particle form, `deposit!(cache, state, generator, t; …traversal)`, is below. A DNS state is
-# deposited by this same method: its fields are read by the names a `ResolvedFields` has. Returns `cache`.
-function deposit!(cache::ObservablesCache, state::Union{ResolvedFields, DNSState}, domain::FixedDomain,
+# particle form, `deposit!(cache, state, generator, t; …traversal)`, is below. Returns `cache`.
+function deposit!(cache::ObservablesCache, state::DNSState, domain::FixedDomain,
                   buffers::FieldIntegratorBuffers)
   # A scalar-carrying state paired with a scalar-less cache used to deposit the velocity and the
   # vorticity and simply SKIP the scalar — leaving no slot to read, no error, and a run whose scalar
@@ -1659,7 +1517,7 @@ supersaturation the closed form at the new radii. The positions do not move here
 """
 function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, generator::DNSGenerator,
                buffers::DNSBuffers, cache::ObservablesCache, dt; droplet_traversal = nothing, ice_traversal = nothing)
-  domain, resolved = generator.domain, generator.resolved
+  domain = generator.model.domain
   û, φ̂ = state.velocity_spectral, state.scalar_spectral
   T = real(eltype(field_data(û)))
   a, b, d = _tableau(scheme, T)
@@ -1690,7 +1548,7 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   end
   c = zero(T)                                     # the stage's fraction of the step: c_{i+1} = c_i + d_i
 
-  prepare!(resolved, state, domain, dt)
+  prepare!(generator, state, domain, dt)
 
   for i in 1:S
     if i == 1
@@ -1715,9 +1573,9 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
       end
     end
 
-    velocity_rhs!(fb.nonlinear, resolved, û, u, ω, domain)
+    velocity_rhs!(fb.nonlinear, generator, û, u, ω, domain)
     if carries
-      scalar_rhs!(sb.nonlinear, resolved, û, stage_φ̂, u, φ, domain; displaced_velocity_current = true)
+      supersaturation_rhs!(sb.nonlinear, generator, û, stage_φ̂, u, φ, domain; displaced_velocity_current = true)
       couples && i > 1 && add_depletion_linear_term!(sb.nonlinear, generator, D̂)
     end
 
@@ -1728,11 +1586,11 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
       combine!(hu, a[i], hu, dt_T, fb.nonlinear)
       carries && combine!(hφ, a[i], hφ, dt_T, sb.nonlinear)
     end
-    ℰ = velocity_integrating_factor(resolved, d[i] * dt)
+    ℰ = velocity_integrating_factor(generator, d[i] * dt)
     _exponential_update!(û, one(T), û, b[i], hu, domain, ℰ)
     i < S && _exponential_rotate!(hu, domain, ℰ)
     if carries
-      ℰφ = scalar_integrating_factor(resolved, d[i] * dt)
+      ℰφ = supersaturation_integrating_factor(generator, d[i] * dt)
       _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)
       i < S && _exponential_rotate!(hφ, domain, ℰφ)
     end
@@ -1771,7 +1629,7 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     state.mean_s_w = mean_water_supersaturation(generator, state)
   end
 
-  finalize!(resolved, state, domain)
+  finalize!(generator, state, domain)
   helmholtz_projection!(û, û, domain.multipliers)
   reality_projection!(û)
   carries && reality_projection!(φ̂)
@@ -1898,7 +1756,7 @@ deposit, each set gathered in the order of its traversal, if given. Returns `cac
 """
 function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real;
                   droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
-  deposit!(cache, state, generator.domain, buffers.field)
+  deposit!(cache, state, generator.model.domain, buffers.field)
   _carries_particles(state) && deposit!(cache, state, generator, t; droplet_traversal, ice_traversal, tracer_traversal)
   return cache
 end

@@ -47,7 +47,7 @@ using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_depos
                velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 using ..Forcing: AbstractForcing, NoForcing, DeferredForcing, StochasticOU, StochasticOUState, initial_forcing_state,
                  kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _stated_variance, _takes_design
-using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator
+using ..Generator: DNS, DNSGenerator
 using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles, _steps, _order_of_accuracy, AB
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
 
@@ -910,10 +910,7 @@ function _assemble(model::DNS, conditions::Conditions, state::DNSState, s_w_inv,
   domain = model.domain
   carries = state.scalar_spectral !== nothing
   w, i, tr = state.droplets, state.ice, state.tracers
-  flow = FlowConditions(; viscosity = conditions.ν, diffusivity = conditions.ϰ, velocity_forcing = model.velocity_forcing,
-                        scalar_forcing = carries ? model.supersaturation_forcing : NoForcing())
-  resolved = ResolvedGenerator(domain, flow; scalar = carries)
-  generator = DNSGenerator(domain, resolved, conditions, model, s_w_inv, w, i)
+  generator = DNSGenerator(conditions, model, domain, w, i, s_w_inv)
   carries && (state.mean_s_w = mean_water_supersaturation(generator, state))   # the closed form, to the last bit
   cache = ObservablesCache(domain; scalar = carries, droplets = w, ice = i, tracers = tr,
                            particle_integration_scheme = all(isnothing, (w, i, tr)) ? nothing : model.particle_integration_scheme)

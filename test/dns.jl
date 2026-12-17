@@ -114,7 +114,7 @@ end
     x = sim.state
     @test length(x.droplets.r) == round(Int, 20e6 * 0.02^3) && length(x.ice.r) == 4 && x.tracers === nothing
     @test npoints(x.droplets.positions) == length(x.droplets.r) && npoints(x.ice.positions) == 4
-    @test sim.generator.multiplicity_w ≈ 1 && sim.generator.multiplicity_i ≈ 0.1e6 * 0.02^3 / 4
+    @test sim.generator.droplet_multiplicity ≈ 1 && sim.generator.ice_multiplicity ≈ 0.1e6 * 0.02^3 / 4
     @test all(x.droplets.r .== 5e-6) && all(x.ice.r .== 1e-6)
     @test all(0 .<= point_positions(x.droplets.positions) .< 0.02) && all(0 .<= point_positions(x.ice.positions) .< 0.02)
   end

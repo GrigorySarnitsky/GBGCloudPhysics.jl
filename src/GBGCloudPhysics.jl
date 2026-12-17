@@ -75,14 +75,14 @@ export thermodynamic_parameters,
        scalar_variance, scalar_dissipation, scalar_variance_and_dissipation, derivative_skewness, energy_spectrum,
        integral_length, kinetic_energy_and_dissipation_below_scale, taylor_length, kolmogorov_length, kolmogorov_time,
        kolmogorov_velocity, reynolds_box, reynolds_taylor,
-       ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
+       random_solenoidal_velocity_spectral!, random_scalar_spectral!,
        ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
        water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail,
        AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
        StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
        add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction,
-       FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
-       velocity_integrating_factor, scalar_integrating_factor, finalize!,
+       prepare!, velocity_rhs!, supersaturation_rhs!,
+       velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
        IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
        PhaseParticles, AbstractParticleIntegrator, AB,
        ParticleTraversal, rebuild_traversal!, advect!, interpolate_at_particles!,
@@ -115,7 +115,7 @@ using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersatur
 
 include("State.jl")
 using .State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase, Tracers,
-              ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
+              random_solenoidal_velocity_spectral!, random_scalar_spectral!,
               PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
               unwrapped_positions, new_vector_point_values, new_scalar_point_values,
               ParticleTrail, time_derivative!, time_derivative, DNSState, write_state, read_state
@@ -136,8 +136,8 @@ using .Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLang
                   KDEConditionalRates, LinearConditionalRates,
                   stage_growth_rates, rhs!, fluctuation_transition, noise_correction, growth_rhs!, relaxation_rate, noise_amplitude,
                   estimate_closure, fluctuation_sink!, conditional_sink, deposit!, empty_closure,
-                  FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
-                  velocity_integrating_factor, scalar_integrating_factor, finalize!,
+                  prepare!, velocity_rhs!, supersaturation_rhs!,
+                  velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
                   DNS, DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
 
 include("Propagator.jl")

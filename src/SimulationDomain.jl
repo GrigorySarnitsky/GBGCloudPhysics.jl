@@ -534,7 +534,7 @@ scalar field in spectral representation. Returns `field`.
     For `TwoThirds` this call is the whole of it; for `HouLi` the taper damps the aliases rather than
     removing them. Under `PhaseShift` it is only the second half — a product assembled without the
     displaced-evaluation average stays aliased, so a hand-built assembly must pair the two as the
-    [`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator) does.
+    [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator) does.
 """
 truncate_to_band!(field, domain::FixedDomain) = convolve!(field, field, domain.dealias)
 

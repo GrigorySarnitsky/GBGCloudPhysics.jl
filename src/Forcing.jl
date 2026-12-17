@@ -71,10 +71,9 @@ One object serves construction:
   [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) has built the domain; a
   construction-time object that no step calls.
 
-The velocity and the scalar are forced independently:
-[`FlowConditions`](@ref GBGCloudPhysics.Generator.FlowConditions) — the parameter record
-bundling the viscosity, the scalar diffusivity, and the two forcings — takes a
-separate `velocity_forcing` and `scalar_forcing`, so a run can force one, both, or neither.
+The velocity and the scalar are forced independently: the
+[`DNS`](@ref GBGCloudPhysics.Generator.DNS) model takes a separate `velocity_forcing` and
+`supersaturation_forcing`, so a run can force one, both, or neither.
 
 """
 module Forcing
@@ -117,7 +116,7 @@ This is the supertype of the energy-injection strategies — the interchangeable
 velocity or its scalar.
 
 A strategy enters the time step through four functions and defines whichever it needs; each does
-nothing by default. The [`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator),
+nothing by default. The [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator),
 which assembles the right-hand side and the integrating factor, calls the first once, when it is
 built, and a step calls the other three in a fixed order:
 
@@ -126,7 +125,7 @@ built, and a step calls the other three in a fixed order:
 - [`prepare_forcing!`](@ref) — once, before the Runge–Kutta stages, the intermediate evaluations a
   scheme makes within one step: advance the strategy's own evolving state, such as a stochastic
   forcing's random process. [`initial_forcing_state`](@ref) creates that state and the run's
-  [`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields) holds it.
+  [`DNSState`](@ref GBGCloudPhysics.State.DNSState) holds it.
 - [`add_forcing_source!`](@ref) — at every stage: add a source term to the right-hand side.
 - [`project_forcing!`](@ref) — once, after the completed step: project or rescale the advanced field.
 
@@ -153,7 +152,7 @@ arguments they are given.
 !!! warning "One instance per forced field, for a strategy with mutable bookkeeping"
     A strategy that mutates its own fields as it runs must not drive both fields from one instance,
     or their bookkeeping is conflated;
-    [`FlowConditions`](@ref GBGCloudPhysics.Generator.FlowConditions) throws an
+    the [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator) throws an
     `ArgumentError` rather than let that happen. Every strategy here may be shared: none carries
     anything from one call to the next, since what a strategy evolves lives in the run's state, one
     entry per field, and its working storage is overwritten before each use.
@@ -308,7 +307,7 @@ strategy but [`StochasticOU`](@ref), which returns a
 [`StochasticOUState`](@ref) holding its random process.
 
 A run calls this once per forced field and keeps the result as a forcing state of its
-[`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields), which
+[`DNSState`](@ref GBGCloudPhysics.State.DNSState), which
 [`prepare_forcing!`](@ref) advances in place every step. The strategy holds only parameters and
 working storage, so a checkpoint of the state resumes a forced run exactly.
 """
@@ -766,9 +765,8 @@ in the band if the run depends on the controller taking hold.
   ([`kinetic_energy_in_box_units`](@ref)), and refuses a band that model does not cover. A run that
   sets ``\\nu`` against a very different regime should pass its own value. The
   derivation reads `target` as a kinetic energy, so it is valid only for the velocity: a
-  controller left at the default and handed to
-  [`FlowConditions`](@ref GBGCloudPhysics.Generator.FlowConditions) as a `scalar_forcing` with a
-  positive gain is refused there — a scalar variance is not an energy, and the derived settling
+  controller left at the default and bound to the supersaturation with a
+  positive gain is refused by the [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator) — a scalar variance is not an energy, and the derived settling
   time would depend on the scalar's amplitude unit, breaking the scalar equation's exact
   linearity in ``\\varphi`` (at `gain = 0` the settling time never enters the dynamics and the
   marginal law stays legal). Driving the scalar, pass the *flow's* turnover time
@@ -802,7 +800,7 @@ dynamical variable with an equation of motion of its own.
 - `band` — the band-pass kernel, evaluated per mode where used; the controller convolves against it and stores nothing.
 - `target`, `gain`, `turnover_time` — ``k_\\infty``, ``G`` and ``t_\\ell``.
 - `turnover_time_derived` — `true` when ``t_\\ell`` came from the kinetic-energy default rather
-  than the caller; `FlowConditions` refuses such a controller as a `scalar_forcing` at a
+  than the caller; such a controller is refused as the supersaturation's forcing at a
   positive gain.
 - `lowest_shell`, `highest_shell` — the forced band's shell bounds: the parameters `band` is derived
   from.
@@ -1186,13 +1184,13 @@ order, but the forcing itself is resolved in time only step by step, so ``T_{\\m
 
 The process lives in the run's state, not in this strategy. A run keeps it as a
 [`StochasticOUState`](@ref) — a forcing state of its
-[`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields) — held on a small grid of its own
+[`DNSState`](@ref GBGCloudPhysics.State.DNSState) — held on a small grid of its own
 over the same box, large enough to carry the band and no larger, so the whole forcing costs a few
 kilobytes and runs no transform at the resolution of the run. A checkpoint of the state therefore
 resumes the same realization. This strategy holds its parameters and the working storage of one
 draw, so one instance may drive both fields.
 
-A `ResolvedFields` built by hand that carries no state for this forcing is refused: preparing it
+A `DNSState` built by hand that carries no state for this forcing is refused: preparing it
 throws an `ArgumentError` rather than leave the run unforced without saying so. A `Simulation`
 builds it for you.
 
@@ -1238,7 +1236,7 @@ A [`StochasticOU`](@ref) forcing's evolving state holds two things: the force it
 spectral representation on the forcing's companion grid, and the number of increments drawn so far.
 It is created by [`initial_forcing_state`](@ref), advanced in place every step by
 [`prepare_forcing!`](@ref), and kept by a run as the forced field's forcing state in
-[`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields). There is no
+[`DNSState`](@ref GBGCloudPhysics.State.DNSState). There is no
 reason to build one by hand.
 
 Holding the force as an ordinary field is what keeps the rest simple. The draw is made real-valued and
@@ -1381,13 +1379,13 @@ function initial_forcing_state(ou::StochasticOU{T}, field, domain::FixedDomain) 
 end
 
 
-# A `ResolvedFields` built by hand without the forcing's state would hand `nothing` here, and the generic
+# A `DNSState` built by hand without the forcing's state would hand `nothing` here, and the generic
 # do-nothing method would then leave the force at zero for the whole run — refused instead.
 prepare_forcing!(::StochasticOU, ::Nothing, field, domain::FixedDomain, dt::Real) =
   throw(ArgumentError("a StochasticOU was prepared with no forcing state: this field's forcing " *
-                      "state in the `ResolvedFields` is `nothing`. Start one with " *
+                      "state in the `DNSState` is `nothing`. Start one with " *
                       "`initial_forcing_state(forcing, field, domain)` and pass it in the " *
-                      "`ResolvedFields`, or let `Simulation` build them."))
+                      "`DNSState`, or let `Simulation` build them."))
 
 function prepare_forcing!(ou::StochasticOU{T}, state::StochasticOUState, field, domain::FixedDomain,
                           dt::Real) where {T}

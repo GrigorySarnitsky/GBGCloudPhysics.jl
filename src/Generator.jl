@@ -26,14 +26,10 @@ The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
 A direct numerical simulation is the [`DNS`](@ref) model, with a [`DNSGenerator`](@ref): the
 resolved flow's right-hand side, the cloud's [`Conditions`](@ref), and the coupling between the
 particles and the supersaturation field.
-- [`FlowConditions`](@ref) — the physical conditions of the resolved flow (the viscosity, the scalar
-  diffusivity, the forcings).
-- [`ResolvedGenerator`](@ref) — those conditions with the working arrays the right-hand side is
-  assembled in.
 - [`prepare!`](@ref) — open a step: advance the forcings' internal state.
-- [`velocity_rhs!`](@ref), [`scalar_rhs!`](@ref) — the explicit right-hand sides (each dealiased term
-  plus its additive forcing source) at a stage state.
-- [`velocity_integrating_factor`](@ref), [`scalar_integrating_factor`](@ref) — each field's viscous
+- [`velocity_rhs!`](@ref), [`supersaturation_rhs!`](@ref) — the explicit right-hand sides (each
+  dealiased term plus its additive forcing source) at a stage state.
+- [`velocity_integrating_factor`](@ref), [`supersaturation_integrating_factor`](@ref) — each field's viscous
   or diffusive integrating factor, with any linear forcing rate folded in.
 - [`finalize!`](@ref) — apply the post-step forcing projections.
 - [`particle_growth_rates!`](@ref), [`add_supersaturation_depletion!`](@ref),
@@ -66,8 +62,7 @@ export Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition, noise_correction,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
        deposit!, empty_closure,
-       FlowConditions, ResolvedGenerator,
-       prepare!, velocity_rhs!, scalar_rhs!, velocity_integrating_factor, scalar_integrating_factor, finalize!,
+       prepare!, velocity_rhs!, supersaturation_rhs!, velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
        DNS, DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
 
 
@@ -172,7 +167,7 @@ struct Conditions{DG, IG}
   end
 end
 
-# The keyword form carries the defaults, as HT's `FlowConditions` has both forms: the physical
+# The keyword form carries the defaults, as HT's `FlowConditions` had both forms: the physical
 # laws and multipliers, the reference state required.
 Conditions(; p_0, T_0, s_w_0, droplet_growth = DiffusionalGrowth(), ice_growth = DiffusionalGrowth(),
            λ_3_w = 1, λ_3_i = 1, λ_2_w = 1, λ_2_i = 1) =
@@ -1439,105 +1434,6 @@ end
 # everything diagonal-in-Fourier is a GBGPeriodicFields operator.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
-"""
-    FlowConditions(; viscosity, diffusivity, velocity_forcing, scalar_forcing)
-
-The physical conditions the generator is built from — the kinematic viscosity ``\\nu``
-(`viscosity`, [m²/s]), the diffusivity ``\\varkappa`` [m²/s] of the scalar (`diffusivity`; for the
-supersaturation field the single diffusivity of vapor and heat the thermodynamic coefficients are
-evaluated with), and the velocity and scalar forcing strategies (`velocity_forcing`,
-`scalar_forcing`, both [`AbstractForcing`](@ref GBGCloudPhysics.Forcing.AbstractForcing)).
-
-Read through the [`ResolvedGenerator`](@ref) a scheme is handed —
-[`step!`](@ref GBGCloudPhysics.Propagator.step!) never holds conditions itself.
-
-# Arguments
-All keyword, all required:
-- `viscosity` — the kinematic viscosity ``\\nu`` [m²/s].
-- `diffusivity` — the scalar diffusivity ``\\varkappa`` [m²/s].
-- `velocity_forcing`, `scalar_forcing` — the forcing strategies for the velocity and the scalar, each
-  an `AbstractForcing` (pass `NoForcing()` to leave a field undriven).
-
-!!! warning "A strategy with mutable bookkeeping cannot drive both fields"
-    Its bookkeeping belongs to one field, so passing the same *mutable* strategy instance as both
-    `velocity_forcing` and `scalar_forcing` throws an `ArgumentError` naming it. Build two. The
-    package's own strategies carry nothing between calls and may be shared.
-
-!!! warning "A defaulted controller settling time never drives the scalar"
-    A [`VarianceController`](@ref GBGCloudPhysics.Forcing.VarianceController) whose
-    `turnover_time` was left at its default derives the settling time from a kinetic-energy law,
-    which is meaningless for a scalar variance — passed as `scalar_forcing` with a positive gain
-    it throws an `ArgumentError`. Pass the flow's turnover time explicitly.
-
-# Fields
-The plain constructor `FlowConditions(viscosity, diffusivity, velocity_forcing, scalar_forcing)` takes the
-four fields directly, in the order shown:
-- `viscosity`, `diffusivity` — ``\\nu`` and ``\\varkappa``, as the keywords of the same names, stored as
-  `Float64`.
-- `velocity_forcing`, `scalar_forcing` — the two forcing strategies, as the keywords of the same names.
-"""
-struct FlowConditions{VF<:AbstractForcing, SF<:AbstractForcing}
-  viscosity::Float64
-  diffusivity::Float64
-  velocity_forcing::VF
-  scalar_forcing::SF
-
-  # The guards live in the INNER constructor so that no construction path skips them — the docstring
-  # advertises the plain positional form alongside the keyword one, and both must honour the same
-  # contract (the auto-generated positional form once bypassed the guards; a run built through it
-  # could carry ν ≤ 0, ϰ ≤ 0, or one mutable forcing driving both fields, and each failed far from
-  # the call that caused it).
-  function FlowConditions(viscosity::Float64, diffusivity::Float64, velocity_forcing::VF,
-                          scalar_forcing::SF) where {VF<:AbstractForcing, SF<:AbstractForcing}
-    # A non-positive diffusivity is not a physical regime, and nothing downstream notices — the
-    # run's blow-up guard reads the velocity, which stays perfectly finite while the scalar is
-    # entirely NaN — so the check belongs here, where the value arrives.
-    isfinite(viscosity) && viscosity > 0 ||
-      throw(ArgumentError("`viscosity` must be positive and finite [m²/s], got $viscosity"))
-    isfinite(diffusivity) && diffusivity > 0 ||
-      throw(ArgumentError("`diffusivity` must be positive and finite [m²/s], got $diffusivity"))
-    # One instance driving both fields conflates their bookkeeping — but only for a strategy that HAS
-    # per-field state to conflate. An immutable forcing (`VarianceRescaling`, `Linear`, `ConstantPower`)
-    # carries only its band and its target, so sharing one is harmless; `===` would not even
-    # distinguish two separately-built copies of it, since Julia compares immutables by value. The
-    # hazard is exactly the mutable strategies, whose working storage and random stream are per-field. Caught
-    # here rather than left to a docstring warning, since the run would otherwise proceed quietly wrong.
-    ismutable(velocity_forcing) && velocity_forcing === scalar_forcing &&
-      throw(ArgumentError("the same $(nameof(typeof(velocity_forcing))) instance was given as both " *
-                          "`velocity_forcing` and `scalar_forcing`; that strategy carries per-field " *
-                          "state, so construct one instance per forced field"))
-    # A defaulted controller settling time is Bassenne's kinetic-energy law — valid only when the
-    # target IS a kinetic energy. Bound to the scalar, the derived tℓ would scale with the scalar's
-    # amplitude unit and break the scalar equation's exact linearity in φ (owner-ruled 2026-08-25).
-    # At gain = 0 the restoring term vanishes and tℓ never enters the dynamics, so the marginal
-    # law stays legal whatever the provenance.
-    scalar_forcing isa VarianceController && scalar_forcing.turnover_time_derived &&
-      scalar_forcing.gain > 0 &&
-      throw(ArgumentError("this `VarianceController` is bound as `scalar_forcing` but its " *
-                          "`turnover_time` was left at the default, which derives the settling " *
-                          "time from a kinetic-energy law; a scalar variance is not an energy, so " *
-                          "the derived value would depend on the scalar's amplitude unit. Pass " *
-                          "`turnover_time` explicitly — the flow's large-eddy turnover time " *
-                          "2k/(3ε) is the physical choice."))
-    return new{VF, SF}(viscosity, diffusivity, velocity_forcing, scalar_forcing)
-  end
-end
-
-# The positional form with non-Float64 diffusivities promotes, then runs the same inner guards.
-FlowConditions(viscosity::Real, diffusivity::Real, velocity_forcing::AbstractForcing,
-               scalar_forcing::AbstractForcing) =
-  FlowConditions(Float64(viscosity), Float64(diffusivity), velocity_forcing, scalar_forcing)
-
-
-"""
-    scalar_diffusivity(conditions) -> Float64
-
-The scalar diffusivity ``\\varkappa`` the [`FlowConditions`](@ref) `conditions` carry for the scalar.
-"""
-scalar_diffusivity(conditions::FlowConditions) = conditions.diffusivity
-
-FlowConditions(; viscosity, diffusivity, velocity_forcing, scalar_forcing) =
-  FlowConditions(Float64(viscosity), Float64(diffusivity), velocity_forcing, scalar_forcing)
 
 
 # Phase-shift dealiasing scratch + the two translation kernels (present only when `dealiasing isa
@@ -1614,127 +1510,127 @@ end
 
 
 """
-    ResolvedGenerator(domain, conditions; scalar = false)
+    DNSGenerator(conditions, model, domain, droplets, ice, s_w_inv)
 
-The `ResolvedGenerator` packs the flow's generator into one value a scheme can hold. It carries the
-[`FlowConditions`](@ref) parameter record together with the assembly working storage its evaluations write
-through: the quadratic-product fields, any steady forcing rate, and — when the domain
-dealiases by [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift) — the
-buffers for evaluating on the half-cell-shifted grid.
+The right-hand sides of a direct numerical simulation on `domain` (a
+[`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain), the model's): the
+incompressible Navier–Stokes equations for the velocity and the advection–diffusion of the
+supersaturation fluctuation, with the kinematic viscosity ``\\nu`` and the diffusivity
+``\\varkappa`` of `conditions` (a [`Conditions`](@ref), which also hold the thermodynamic
+coefficients, the growth laws and their multipliers) and the forcings of `model` (a
+[`DNS`](@ref), its forcings built on `domain`), and the condensation coupling of the particles to the
+supersaturation. The arguments are:
+- `conditions`, `model`, `domain` — as above;
+- `droplets`, `ice` — the state's [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles) of
+  each condensed phase, or `nothing` for a phase the box does not hold; their concentrations and
+  counts give the multiplicities;
+- `s_w_inv` — the conserved supersaturation combination fixed by the initial state
+  ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)), or
+  `nothing` on a run of the velocity alone, whose supersaturation forcing is then not used.
 
-That working storage is the generator's own storage, distinct from the run's
-[`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache). The two
-do meet at one point: the physical quadratic products are formed *in place over the cache's arrays*,
-the negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}`` over the cached vorticity and the scalar flux over the
-cached velocity, so no product field in physical representation is allocated anywhere.
+`Simulation` builds one. A scheme reads the flow through [`prepare!`](@ref) once per step,
+[`velocity_rhs!`](@ref) and [`supersaturation_rhs!`](@ref) at each stage,
+[`velocity_integrating_factor`](@ref) and [`supersaturation_integrating_factor`](@ref) for the exact
+linear parts, and [`finalize!`](@ref) after the step; the coupling through
+[`particle_growth_rates!`](@ref), [`add_supersaturation_depletion!`](@ref) and
+[`add_depletion_linear_term!`](@ref). The working storage of these evaluations is the generator's
+own; the physical quadratic products are formed in place over the cached fields' arrays, the
+negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}`` over the vorticity and the
+supersaturation flux over the velocity, so no product field in physical representation is
+allocated.
 
-A time-marching scheme consumes the generator through a fixed protocol: [`prepare!`](@ref) once per
-step, [`velocity_rhs!`](@ref) / [`scalar_rhs!`](@ref) at each stage state,
-[`velocity_integrating_factor`](@ref) / [`scalar_integrating_factor`](@ref) for the exact linear
-subflows, and [`finalize!`](@ref) after the completed step. The scheme does only stage arithmetic, so
-it can never assemble the right-hand side from a mismatched intermediate state.
-
-# Arguments
-- `domain` — the [`FixedDomain`](@ref) the assembly storage is sized on.
-- `conditions` — the `FlowConditions` the generator resolves: the viscosity, the scalar
-  diffusivity, and the two forcing strategies.
-- `scalar = false` — pass `true` when the run carries a passive scalar, as a scalar-forced run must.
-
-[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds one for
-you.
-
-!!! note "One optimization crosses two protocol functions"
-    Under `PhaseShift`, `velocity_rhs!` leaves the stage's displaced velocity (the velocity
-    recovered on the grid shifted by half a cell) fresh for the same stage's `scalar_rhs!` to
-    reuse. Neither function's signature carries the handoff: the generator records which `û` the
-    displaced velocity was taken of, and `scalar_rhs!` reuses the working storage only when that record
-    matches its own `û` and its caller promises, through its keyword `displaced_velocity_current`,
-    that the working storage is still fresh. The record is never load-bearing: a mismatch only forces a
-    rebuild of the same value.
+!!! note "One optimization crosses two of these functions"
+    Under [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift) dealiasing,
+    `velocity_rhs!` leaves the stage's velocity on the grid shifted by half a cell fresh for the same
+    stage's `supersaturation_rhs!`. The generator records which `û` it was taken of, and
+    `supersaturation_rhs!` reuses it only when that record matches its own `û` and its caller
+    promises, through the keyword `displaced_velocity_current`, that it is still fresh; a mismatch
+    only forces it to be computed again.
 
 # Fields
-- `conditions` — the `FlowConditions` parameter record (``\\nu``, ``\\varkappa``, the forcings).
-- `product_spectral` — the quadratic products' spectral image (the transformed negated Lamb vector
-  ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}``, or the transformed scalar flux
-  ``\\boldsymbol{u}\\varphi``). In physical representation each product is formed in place over an
-  operand's own array — the negated Lamb vector over the vorticity's, the flux over the velocity's —
-  so no physical product array exists.
-- `phase_shift` — the displaced-evaluation working storage and translation kernels (`PhaseShift` dealiasing
-  only), else `nothing`.
-- `velocity_rate`, `scalar_rate` — each field's steady linear forcing rate
-  ``A(\\boldsymbol{\\kappa})``, as its forcing's
-  [`steady_linear_rate`](@ref GBGCloudPhysics.Forcing.steady_linear_rate) returned it when
-  the generator was built. For [`Linear`](@ref GBGCloudPhysics.Forcing.Linear) it is a
-  radial kernel, evaluated per mode from the wavenumber magnitude and never stored. The
-  integrating-factor functions return them alongside the viscous coefficient, so the forcing rides the
-  exact linear solve instead of being added afterwards. Each is `nothing` for a field driven any
-  other way, and `scalar_rate` also for a scalar-free generator.
-- `displaced_velocity_source` — the `û` whose displaced velocity the `phase_shift` buffer holds,
-  left fresh by `velocity_rhs!` for the same stage's `scalar_rhs!` (`PhaseShift` only). Reuse takes
-  two conditions together: this record must match the caller's `û`, and the caller must promise
-  through `displaced_velocity_current` that the working storage is still fresh. The record alone can only
-  force a rebuild.
-- `velocity_forcing_state`, `scalar_forcing_state` — each forcing's evolving state for the step
-  `prepare!` opened, taken from the run's state so the forcing's per-stage source term can read it; `nothing` for a
-  forcing that evolves none.
+- `conditions`, `model`, `s_w_inv`, `interpolation_scheme` (the model's grid-to-point scheme, every
+  gather and scatter at the particles) — as above.
+- `droplet_multiplicity`, `ice_multiplicity` — the physical particles each computational droplet or
+  ice particle stands for, the concentration times the box's volume over the number of particles;
+  `nothing` for an absent phase.
+- `product_spectral` — the spectral image of the quadratic products.
+- `phase_shift` — the working storage and translation kernels of `PhaseShift` dealiasing, else
+  `nothing`.
+- `velocity_linear_forcing_rate`, `supersaturation_linear_forcing_rate` — each field's steady
+  linear forcing rate ``A(\\boldsymbol{\\kappa})``, as its forcing's
+  [`steady_linear_rate`](@ref GBGCloudPhysics.Forcing.steady_linear_rate) returned it, folded into
+  the exact linear solve; `nothing` for a field forced any other way, and the second also without
+  the supersaturation.
+- `displaced_velocity_source` — the `û` whose displaced velocity `phase_shift` holds
+  (`PhaseShift` only).
+- `velocity_forcing_state`, `supersaturation_forcing_state` — each forcing's evolving state for
+  the step `prepare!` opened, taken from the run's state; `nothing` for a forcing that evolves none.
 """
-mutable struct ResolvedGenerator{C<:FlowConditions, PS, PB, RK, SR}
-  const conditions::C
-  const product_spectral::PS
-  const phase_shift::PB
-  const velocity_rate::RK
-  const scalar_rate::SR
+mutable struct DNSGenerator{C <: Conditions, M, S, MW, MI, I, PS, PB, RK, SR}
+  const conditions                          :: C
+  const model                               :: M
+  const s_w_inv                             :: S
+  const droplet_multiplicity                :: MW
+  const ice_multiplicity                    :: MI
+  const interpolation_scheme                :: I
+  const product_spectral                    :: PS
+  const phase_shift                         :: PB
+  const velocity_linear_forcing_rate        :: RK
+  const supersaturation_linear_forcing_rate :: SR
   # PhaseShift: WHICH û the displaced velocity in u_shifted was built from, or `nothing` when the
-  # scratch is stale. Identity rather than a bare freshness flag, because the reuse is only valid for
-  # the very field the shift was taken of — a flag says "fresh" just as readily about a different
-  # stage's velocity, and the mismatch is silent.
+  # working storage is stale (HT's: identity rather than a freshness flag, because the reuse is valid
+  # only for the very field the shift was taken of).
   displaced_velocity_source::Any
   # Each forcing's evolving state for the step `prepare!` opened, taken from the run's state so the
-  # per-stage source term can read it: the right-hand-side verbs are handed a stage FIELD, not the
-  # record it came from. Refreshed every step beside the working storage above, and `nothing` for a strategy
-  # with no state of its own.
+  # per-stage source term can read it: the right-hand-side verbs are handed a stage field, not the
+  # state it came from.
   velocity_forcing_state::Any
-  scalar_forcing_state::Any
+  supersaturation_forcing_state::Any
 end
 
-function ResolvedGenerator(domain::FixedDomain, conditions::FlowConditions; scalar::Bool = false)
-  # `scalar = false` means this generator assembles no scalar right-hand side, so a scalar forcing
-  # given alongside it has nowhere to act — it is never prepared, never applied, and never says so.
-  # A run built this way integrates a scalar the forcing was supposed to drive and reports nothing
-  # wrong, which is the quiet-wrong-answer this constructor already refuses in its sibling case.
-  scalar || conditions.scalar_forcing isa NoForcing ||
-    throw(ArgumentError("a $(nameof(typeof(conditions.scalar_forcing))) scalar forcing was given, " *
-                        "but this generator is built with `scalar = false` and assembles no scalar " *
-                        "right-hand side, so the forcing could never be applied. Pass " *
-                        "`scalar = true`, or leave `scalar_forcing` at `NoForcing()`."))
-  # `add_forcing_source!` gained the stage field and the diffusivity when state-dependent forcings
-  # moved onto it, and `prepare_forcing!` the forcing's evolving state when that state moved into the run's
-  # state. A strategy still written to an old form defines a method the run never calls —
-  # dispatch simply falls through to the do-nothing default — so the forcing goes silently
-  # unapplied. Refuse at construction.
-  for forcing in (conditions.velocity_forcing, conditions.scalar_forcing)
+function DNSGenerator(conditions::Conditions, model, domain::FixedDomain, droplets::Union{Nothing, PhaseParticles},
+                      ice::Union{Nothing, PhaseParticles}, s_w_inv)
+  T = _real_type(domain)
+  carries = s_w_inv !== nothing
+  # A strategy written to an older form of a hook defines a method the run never calls, and the
+  # forcing goes silently unapplied (HT's guard). The supersaturation's forcing is checked when the
+  # run carries the supersaturation; without it the forcing is not used.
+  for forcing in (carries ? (model.velocity_forcing, model.supersaturation_forcing) : (model.velocity_forcing,))
     _defines_outdated_method(prepare_forcing!, forcing, 5) &&
-      throw(ArgumentError("$(nameof(typeof(forcing))) defines prepare_forcing! with fewer than " *
-                          "five arguments. Its form is now " *
-                          "`prepare_forcing!(forcing, forcing_state, field, domain, dt)` — it is " *
-                          "handed the forcing's evolving state, which the run's `ResolvedFields` keeps " *
-                          "(see `initial_forcing_state`). A method written to the old form is never " *
-                          "called, so the forcing would be silently ignored."))
+      throw(ArgumentError("$(nameof(typeof(forcing))) defines prepare_forcing! with fewer than five arguments. Its form is " *
+                          "`prepare_forcing!(forcing, forcing_state, field, domain, dt)`, handed the forcing's evolving " *
+                          "state; a method written to the old form is never called, and the forcing would be silently ignored."))
     _defines_outdated_method(add_forcing_source!, forcing, 6) &&
-      throw(ArgumentError("$(nameof(typeof(forcing))) defines add_forcing_source! with fewer than " *
-                          "six arguments. Its form is now " *
-                          "`add_forcing_source!(forcing, forcing_state, N̂, field, domain, diffusivity)` " *
-                          "— it is called at every Runge-Kutta stage and is handed the forcing's " *
-                          "evolving state, that stage's own field, and the diffusivity acting on it. " *
-                          "A method written to an old form is never called, so the forcing would be " *
-                          "silently ignored."))
+      throw(ArgumentError("$(nameof(typeof(forcing))) defines add_forcing_source! with fewer than six arguments. Its form is " *
+                          "`add_forcing_source!(forcing, forcing_state, N̂, field, domain, diffusivity)`, called at every " *
+                          "stage with the forcing's evolving state, the stage's field and the diffusivity acting on it; a " *
+                          "method written to an old form is never called, and the forcing would be silently ignored."))
   end
-  return ResolvedGenerator(conditions,
-                    new_vector_field_spectral(domain),
-                    domain.dealiasing isa PhaseShift ? PhaseShiftBuffers(domain, scalar) : nothing,
-                    _steady_rate(domain, conditions.velocity_forcing),
-                    scalar ? _steady_rate(domain, conditions.scalar_forcing) : nothing,
-                    nothing, nothing, nothing)
+  if carries
+    velocity_forcing, supersaturation_forcing = model.velocity_forcing, model.supersaturation_forcing
+    # HT's guards, from its `FlowConditions`: one mutable strategy driving both fields conflates their
+    # per-field working storage and random stream; a controller whose settling time was derived from
+    # the kinetic-energy law, bound to the supersaturation, would make that time depend on the
+    # amplitude unit of a variance that is no energy (HT, owner-ruled 2026-08-25). At gain zero the
+    # settling time never enters.
+    ismutable(velocity_forcing) && velocity_forcing === supersaturation_forcing &&
+      throw(ArgumentError("the same $(nameof(typeof(velocity_forcing))) instance forces the velocity and the supersaturation; " *
+                          "that forcing carries per-field state, so give one instance per forced field"))
+    supersaturation_forcing isa VarianceController && supersaturation_forcing.turnover_time_derived &&
+      supersaturation_forcing.gain > 0 &&
+      throw(ArgumentError("the supersaturation's `VarianceController` derives its settling time from a kinetic-energy law, " *
+                          "and a variance of the supersaturation is no energy: give its `turnover_time`, or leave its target " *
+                          "to the run, which sets the settling time to the flow's turnover time 2k/(3ε)"))
+  end
+  volume = prod(T.(domain.grid.domain_size))
+  multiplicity(::Nothing) = nothing
+  multiplicity(particles::PhaseParticles) = particles.n * volume / length(particles.r)
+  return DNSGenerator(conditions, model, carries ? T(s_w_inv) : nothing, multiplicity(droplets), multiplicity(ice),
+                      model.interpolation_scheme, new_vector_field_spectral(domain),
+                      domain.dealiasing isa PhaseShift ? PhaseShiftBuffers(domain, carries) : nothing,
+                      _steady_rate(domain, model.velocity_forcing),
+                      carries ? _steady_rate(domain, model.supersaturation_forcing) : nothing,
+                      nothing, nothing, nothing)
 end
 
 
@@ -1748,22 +1644,22 @@ prepared. The steady per-mode linear forcing rates are not touched here: they we
 the generator was built.
 
 # Arguments
-- `generator` — the [`ResolvedGenerator`](@ref) being opened.
-- `state` — the start-of-step [`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields)
+- `generator` — the [`DNSGenerator`](@ref) being opened.
+- `state` — the start-of-step [`DNSState`](@ref GBGCloudPhysics.State.DNSState)
   the forcings read, whose evolving states they advance.
 - `domain` — the [`FixedDomain`](@ref) on which the forcings advance their states.
 - `dt` — the timestep the forcings prepare for.
 
 Returns `generator`.
 """
-function prepare!(generator::ResolvedGenerator, state, domain::FixedDomain, dt::Real)
+function prepare!(generator::DNSGenerator, state, domain::FixedDomain, dt::Real)
   generator.displaced_velocity_source = nothing     # a new step opens with the displaced working storage stale
   generator.velocity_forcing_state = state.velocity_forcing_state
-  generator.scalar_forcing_state = state.scalar_forcing_state
-  conditions = generator.conditions
-  prepare_forcing!(conditions.velocity_forcing, state.velocity_forcing_state, state.velocity_spectral, domain, dt)
+  generator.supersaturation_forcing_state = state.scalar_forcing_state
+  model = generator.model
+  prepare_forcing!(model.velocity_forcing, state.velocity_forcing_state, state.velocity_spectral, domain, dt)
   state.scalar_spectral === nothing ||
-    prepare_forcing!(conditions.scalar_forcing, state.scalar_forcing_state, state.scalar_spectral, domain, dt)
+    prepare_forcing!(model.supersaturation_forcing, state.scalar_forcing_state, state.scalar_spectral, domain, dt)
   return generator
 end
 
@@ -1774,22 +1670,22 @@ end
 Close a step of the generator: apply each of its forcings' post-step projections (the
 [`project_forcing!`](@ref GBGCloudPhysics.Forcing.project_forcing!) — e.g. the energy
 rescale of a [`VarianceRescaling`](@ref GBGCloudPhysics.Forcing.VarianceRescaling)) to the
-advanced state, velocity first, then the scalar when the run carries one. A scheme calls this once
+advanced state, velocity first, then the supersaturation fluctuation when the run carries it. A scheme calls this once
 after its final stage, so everything that follows the step — the diagnostics, the derived
 observables, the tracer advance — sees the forced end-of-step fields. The name is this protocol's
 step-closing function, unrelated to `Base.finalize`, Julia's garbage-collection finalizer vocabulary.
 
 # Arguments
-- `generator` — the [`ResolvedGenerator`](@ref) whose forcings project.
-- `state` — the advanced [`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields) the
+- `generator` — the [`DNSGenerator`](@ref) whose forcings project.
+- `state` — the advanced [`DNSState`](@ref GBGCloudPhysics.State.DNSState) the
   projections act on.
 - `domain` — the [`FixedDomain`](@ref) they act over.
 
 Returns `state`.
 """
-function finalize!(generator::ResolvedGenerator, state, domain::FixedDomain)
-  project_forcing!(generator.conditions.velocity_forcing, state.velocity_spectral, domain)
-  state.scalar_spectral === nothing || project_forcing!(generator.conditions.scalar_forcing, state.scalar_spectral, domain)
+function finalize!(generator::DNSGenerator, state, domain::FixedDomain)
+  project_forcing!(generator.model.velocity_forcing, state.velocity_spectral, domain)
+  state.scalar_spectral === nothing || project_forcing!(generator.model.supersaturation_forcing, state.scalar_spectral, domain)
   return state
 end
 
@@ -1816,7 +1712,7 @@ written, not one: `N̂` receives the result, and `ω_consumed` is consumed in pl
 
 # Arguments
 - `N̂` — the field in spectral representation receiving the assembled term.
-- `generator` — the [`ResolvedGenerator`](@ref) whose conditions and assembly working storage are used.
+- `generator` — the [`DNSGenerator`](@ref) whose conditions and assembly working storage are used.
 - `û` — the stage velocity in spectral representation, only read: [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)'s
   evaluation on the half-cell-shifted grid consults it, and a mask strategy ([`TwoThirds`](@ref),
   [`HouLi`](@ref)) leaves it unused.
@@ -1870,15 +1766,15 @@ Returns `N̂`.
 
     Which operand is consumed follows the physics, not the argument position: the negated Lamb
     vector forms over the vorticity here, and the scalar flux over the velocity in
-    [`scalar_rhs!`](@ref) — which is why both name the consumed argument rather than leaving a caller
+    [`supersaturation_rhs!`](@ref) — which is why both name the consumed argument rather than leaving a caller
     to infer it. Only the spectral product working storage remains on the generator, and the operation
     allocates nothing.
 """
-velocity_rhs!(N̂, generator::ResolvedGenerator, û, u, ω_consumed, domain::FixedDomain) =
+velocity_rhs!(N̂, generator::DNSGenerator, û, u, ω_consumed, domain::FixedDomain) =
   (_velocity_nonlinear!(domain.dealiasing, N̂, generator, û, u, ω_consumed, domain);
    mean_free_projection!(N̂);
-   add_forcing_source!(generator.conditions.velocity_forcing, generator.velocity_forcing_state, N̂, û,
-                       domain, generator.conditions.viscosity))
+   add_forcing_source!(generator.model.velocity_forcing, generator.velocity_forcing_state, N̂, û,
+                       domain, generator.conditions.ν))
 
 # Mask strategies (TwoThirds / HouLi): one evaluation, the low-pass kernel folded into the
 # projection's own pass (the kernel-composed ℙ arity) — one pass fewer than project-then-convolve.
@@ -1931,7 +1827,7 @@ end
     velocity_integrating_factor(generator, δt)
 
 The function gives the velocity's exact linear subflow over a substep ``\\delta t`` (`δt`) as the
-parameters of its exponential rather than a materialized kernel. The `generator` (a [`ResolvedGenerator`](@ref))
+parameters of its exponential rather than a materialized kernel. The `generator` (a [`DNSGenerator`](@ref))
 supplies the viscosity ``\\nu`` and the linear forcing rate; `δt` is the sub-interval the stage advances.
 
 The linear part of the momentum equation — the diffusion
@@ -1955,41 +1851,42 @@ Returns the named tuple `(; coefficient, offset_scale, offset)` that function ta
 ``\\texttt{offset\\_scale} = \\delta t``, and ``\\texttt{offset} = A(\\boldsymbol{\\kappa})``, a radial
 kernel or a stored field, or `nothing` without a linear forcing.
 """
-velocity_integrating_factor(generator::ResolvedGenerator, δt::Real) =
-  (coefficient = -generator.conditions.viscosity * δt, offset_scale = δt,
-   offset = generator.velocity_rate)
+velocity_integrating_factor(generator::DNSGenerator, δt::Real) =
+  (coefficient = -generator.conditions.ν * δt, offset_scale = δt,
+   offset = generator.velocity_linear_forcing_rate)
 
 
 """
-    scalar_integrating_factor(generator, δt)
+    supersaturation_integrating_factor(generator, δt)
 
-The function gives the passive scalar's exact linear subflow over a substep `δt` as the same exponential parameters
-[`velocity_integrating_factor`](@ref) returns for `generator`, with the scalar diffusivity
-``\\varkappa`` in place of
-``\\nu`` and the scalar forcing's linear rate in place of the velocity's.
+The exact linear subflow of the supersaturation fluctuation over a substep `δt`, as the same
+exponential parameters [`velocity_integrating_factor`](@ref) returns for `generator`, with the
+diffusivity ``\\varkappa`` of its conditions in place of ``\\nu`` and the supersaturation forcing's
+linear rate in place of the velocity's.
 """
-scalar_integrating_factor(generator::ResolvedGenerator, δt::Real) =
-  (coefficient = -scalar_diffusivity(generator.conditions) * δt,
+supersaturation_integrating_factor(generator::DNSGenerator, δt::Real) =
+  (coefficient = -generator.conditions.ϰ * δt,
    offset_scale = δt,
-   offset = generator.scalar_rate)
+   offset = generator.supersaturation_linear_forcing_rate)
 
 
 """
-    scalar_rhs!(N̂, generator, û, φ̂, u_consumed, φ, domain;
+    supersaturation_rhs!(N̂, generator, û, φ̂, u_consumed, φ, domain;
                 displaced_velocity_current = false)
 
-Assemble the explicit right-hand side of the passive-scalar equation into `N̂` — the dealiased
-advection term plus any additive forcing source. Two arguments are written, not one: `N̂` receives
+Assemble the explicit right-hand side of the equation of the supersaturation fluctuation ``\\varphi``
+(advected as a passive scalar) into `N̂` — the dealiased advection term plus any additive forcing
+source; the condensation enters through [`add_depletion_linear_term!`](@ref). Two arguments are written, not one: `N̂` receives
 the result, and `u_consumed` is consumed in place — the `_consumed` suffix marks it, since Julia's
 `!` convention flags only the first.
 
 # Arguments
 - `N̂` — the field in spectral representation receiving the assembled term.
-- `generator` — the [`ResolvedGenerator`](@ref) whose conditions and assembly working storage are used.
-- `û`, `φ̂` — the stage velocity and scalar in spectral representation, only read: [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)
+- `generator` — the [`DNSGenerator`](@ref) whose forcing and assembly working storage are used.
+- `û`, `φ̂` — the stage velocity and supersaturation fluctuation in spectral representation, only read: [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)
   consults them, and a mask strategy leaves both unused.
 - `u_consumed` — the stage velocity in physical representation, consumed (see the note below).
-- `φ` — the stage scalar in physical representation, only read.
+- `φ` — the stage supersaturation fluctuation in physical representation, only read.
 - `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the term.
 - `displaced_velocity_current = false` — the reuse promise for `PhaseShift`'s displaced velocity,
   explained below.
@@ -2002,18 +1899,18 @@ that mode untouched.
 
 The term is computed pseudospectrally as
 ``- \\operatorname{dealias}\\bigl(\\mathrm{i}\\boldsymbol{\\kappa}\\cdot\\widehat{\\boldsymbol{u}\\varphi}\\bigr)``,
-plus the per-stage additive source of the generator's scalar forcing (its
+plus the per-stage additive source of the model's supersaturation forcing (its
 [`add_forcing_source!`](@ref GBGCloudPhysics.Forcing.add_forcing_source!)).
 
 The dealiasing strategy controls the aliasing of the quadratic product. A mask strategy
 ([`TwoThirds`](@ref), [`HouLi`](@ref)) forms the flux once from `u_consumed`, `φ`, leaving `û` and
 `φ̂` unused. `PhaseShift` instead averages it with the flux recovered on a grid displaced
 half a cell — using `φ̂` and the generator's displaced-evaluation working storage, and reading the displaced
-velocity the same stage's [`velocity_rhs!`](@ref) left fresh there (a bare `scalar_rhs!` with no
+velocity the same stage's [`velocity_rhs!`](@ref) left fresh there (a bare `supersaturation_rhs!` with no
 preceding velocity evaluation rebuilds it from `û` instead) — before the spherical truncation.
 
 The diffusion ``\\varkappa\\nabla^{2}\\varphi`` and the exactly-linear part of a forcing are not in
-`N̂`: they are advanced exactly by [`scalar_integrating_factor`](@ref).
+`N̂`: they are advanced exactly by [`supersaturation_integrating_factor`](@ref).
 
 Pass `displaced_velocity_current = true` only if nothing has changed since this generator's
 `velocity_rhs!` was called on the same `û` — a time-stepping scheme knows this because it evaluates
@@ -2038,12 +1935,12 @@ Returns `N̂`.
     by its position in the signature, and is named for it. Only the spectral product working storage remains
     on the generator, and the operation allocates nothing.
 """
-scalar_rhs!(N̂, generator::ResolvedGenerator, û, φ̂, u_consumed, φ, domain::FixedDomain;
+supersaturation_rhs!(N̂, generator::DNSGenerator, û, φ̂, u_consumed, φ, domain::FixedDomain;
             displaced_velocity_current::Bool = false) =
   (_scalar_nonlinear!(domain.dealiasing, N̂, generator, û, φ̂, u_consumed, φ, domain,
                       displaced_velocity_current);
-   add_forcing_source!(generator.conditions.scalar_forcing, generator.scalar_forcing_state, N̂, φ̂, domain,
-                       scalar_diffusivity(generator.conditions)))
+   add_forcing_source!(generator.model.supersaturation_forcing, generator.supersaturation_forcing_state, N̂, φ̂, domain,
+                       generator.conditions.ϰ))
 
 # Mask strategies: one flux evaluation, then the divergence with the low-pass kernel AND the −∇·
 # sign folded into its own pass (the kernel-composed arity, α = −1) — one pass fewer.
@@ -2074,7 +1971,7 @@ function _scalar_nonlinear!(::PhaseShift, nonlinear, generator, û, φ̂, u_cons
   _scalar_flux_divergence!(nonlinear, u_consumed, φ, domain, product_spectral, domain.dealias, -1)   # primary −𝔻∇·(uφ)
   # The same stage's velocity assembly left the displaced velocity fresh in u_shifted (its displaced
   # assembly consumes only ω_shifted), so the re-recovery — one shift convolve and three inverse
-  # transforms — exists only on the fallback path a hand-run bare `scalar_rhs!` takes (decision 45).
+  # transforms — exists only on the fallback path a hand-run bare `supersaturation_rhs!` takes (decision 45).
   # The reuse needs BOTH: the caller's assurance that no field has changed since `velocity_rhs!`
   # (only a scheme evaluating both right-hand sides at one stage can give it), and a matching `û`.
   # Identity alone is not enough — these containers are written in place, so the same object holds a
@@ -2132,10 +2029,6 @@ end
 # `Linear` forcing (its `steady_linear_rate`), so their absence is a fact of the conditions, not of
 # the moment. An optional part prints through its own display when present and as `no …` when not.
 
-Base.show(io::IO, conditions::FlowConditions) =
-  print(io, "FlowConditions(viscosity ", conditions.viscosity, ", diffusivity ", conditions.diffusivity,
-        ", velocity_forcing ", conditions.velocity_forcing, ", scalar_forcing ", conditions.scalar_forcing, ")")
-
 function Base.show(io::IO, buffers::PhaseShiftBuffers)
   print(io, "PhaseShiftBuffers(", buffers.velocity_shifted)
   isnothing(buffers.scalar_shifted) ? print(io, ", no scalar") :
@@ -2146,11 +2039,10 @@ end
 _show_optional(io::IO, name, value, absent) =
   isnothing(value) ? print(io, ", no ", absent) : print(io, ", ", name, " ", value)
 
-function Base.show(io::IO, generator::ResolvedGenerator)
-  print(io, "ResolvedGenerator(", generator.conditions, ", product_spectral ", generator.product_spectral)
-  _show_optional(io, "phase_shift", generator.phase_shift, "phase-shift scratch")
-  _show_optional(io, "velocity_rate", generator.velocity_rate, "velocity-rate slot")
-  _show_optional(io, "scalar_rate", generator.scalar_rate, "scalar-rate slot")
+function Base.show(io::IO, generator::DNSGenerator)
+  print(io, "DNSGenerator(", generator.conditions, ", ", nameof(typeof(generator.model.velocity_forcing)), " velocity forcing")
+  generator.s_w_inv === nothing || print(io, ", s_w_inv ", generator.s_w_inv)
+  _show_optional(io, "phase_shift", generator.phase_shift, "phase-shift working storage")
   print(io, ")")
 end
 
@@ -2296,57 +2188,11 @@ end
 _unforced(f) = f isa NoForcing || f isa DeferredForcing{NoForcing}
 
 
-"""
-    DNSGenerator(domain, resolved, conditions, model, s_w_inv, droplets, ice)
-
-The right-hand sides of a DNS on `domain` (a [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)):
-the resolved flow's ([`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator),
-`resolved` — the Navier–Stokes and scalar-advection terms with their forcings), the cloud's
-coefficients ([`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), `conditions` — the
-thermodynamic coefficients, the growth laws and their multipliers), the model value `model` (a
-[`DNS`](@ref), its forcings built on `domain`), the conserved supersaturation
-combination `s_w_inv` fixed by the initial state
-([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)), and the
-grid-to-point scheme every gather and scatter at the particles uses (the model's). `droplets` and
-`ice` are the state's [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles), or `nothing`
-for a phase the box does not hold; their concentrations and counts give the multiplicities.
-`Simulation` builds one. The coupling's right-hand side is
-[`particle_growth_rates!`](@ref), [`add_supersaturation_depletion!`](@ref) and
-[`add_depletion_linear_term!`](@ref).
-
-# Fields
-- `domain`, `resolved`, `conditions`, `model`, `s_w_inv`, `interpolation_scheme` — as above.
-- `multiplicity_w`, `multiplicity_i` — the physical particles each computational droplet or ice
-  particle stands for: the concentration the particles carry times the box's volume over their
-  number.
-- `cell_volume` — the volume [m³] of one grid cell, which turns a scattered quantity into a density.
-"""
-struct DNSGenerator{D, RG, C, M, SI, T, S}
-  domain               :: D
-  resolved             :: RG
-  conditions           :: C
-  model                :: M
-  s_w_inv              :: SI
-  interpolation_scheme :: S
-  multiplicity_w       :: T
-  multiplicity_i       :: T
-  cell_volume          :: T
-end
-
-function DNSGenerator(domain::FixedDomain, resolved::ResolvedGenerator, conditions::Conditions, model::DNS, s_w_inv,
-                      droplets::Union{Nothing, PhaseParticles}, ice::Union{Nothing, PhaseParticles})
-  T = _real_type(domain)
-  volume = prod(T.(domain.grid.domain_size))
-  multiplicity(::Nothing) = zero(T)
-  multiplicity(particles::PhaseParticles) = particles.n * volume / length(particles.r)
-  return DNSGenerator(domain, resolved, conditions, model, s_w_inv === nothing ? nothing : T(s_w_inv), model.interpolation_scheme,
-                      multiplicity(droplets), multiplicity(ice), T(prod(domain.grid.grid_spacing)))
-end
 
 
 # The mean supersaturation over water of a DNS state: the closed form of the budget at the
 # particles' radii and concentrations and the state's height, an absent phase holding no water.
-function mean_water_supersaturation(generator::DNSGenerator{<:Any, <:Any, <:Any, <:Any, <:Real}, x::DNSState)
+function mean_water_supersaturation(generator::DNSGenerator{<:Any, <:Any, <:Real}, x::DNSState)
   p, T = generator.conditions, typeof(generator.s_w_inv)
   q_w = x.droplets === nothing ? zero(T) : liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
   q_i = x.ice === nothing      ? zero(T) : ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
@@ -2368,7 +2214,7 @@ and its rate is zero. Every argument of an absent phase is `nothing`. Returns `n
 """
 function particle_growth_rates!(droplet_growth_rate, ice_growth_rate, generator::DNSGenerator;
                                 droplet_s_w, ice_s_w, droplet_r², ice_r²)
-  T = typeof(generator.cell_volume)
+  T = _real_type(generator.model.domain)
   p = _typed(generator.conditions, T)
   droplet_growth_rate === nothing ||
     (droplet_growth_rate .= dr²dt.(Ref(p.droplet_growth), p.λ_3_w, p.A_3_w, droplet_s_w, sqrt.(droplet_r²)))
@@ -2410,17 +2256,18 @@ function add_supersaturation_depletion!(supersaturation_depletion, generator::DN
                                         droplet_positions, ice_positions, droplet_weights, ice_weights,
                                         droplet_traversal = nothing, ice_traversal = nothing,
                                         physical_working, spectral_working)
-  T = typeof(generator.cell_volume)
+  T = _real_type(domain)
   p = _typed(generator.conditions, T)
+  cell_volume = T(prod(domain.grid.grid_spacing))
   fill!(field_data(physical_working), zero(T))
   scheme = generator.interpolation_scheme
   if droplet_weights !== nothing
-    c_w = T(4) / 3 * (p.λ_2_w * p.A_2_w) * p.ρ_w / p.ρ_0 * generator.multiplicity_w / generator.cell_volume * T(π)   # π last: `4/3π` alone is Float64
+    c_w = T(4) / 3 * (p.λ_2_w * p.A_2_w) * p.ρ_w / p.ρ_0 * generator.droplet_multiplicity / cell_volume * T(π)   # π last: `4/3π` alone is Float64
     point_values(droplet_weights) .= c_w .* (sqrt.(droplet_r²_after) .^ 3 .- sqrt.(droplet_r²_before) .^ 3)
     anterpolate!(physical_working, droplet_positions, droplet_weights, scheme, one(T), one(T); traversal = droplet_traversal)
   end
   if ice_weights !== nothing
-    c_i = T(4) / 3 * (p.λ_2_i * p.A_2_i) * p.ρ_i / p.ρ_0 * generator.multiplicity_i / generator.cell_volume * T(π)
+    c_i = T(4) / 3 * (p.λ_2_i * p.A_2_i) * p.ρ_i / p.ρ_0 * generator.ice_multiplicity / cell_volume * T(π)
     point_values(ice_weights) .= c_i .* (sqrt.(ice_r²_after) .^ 3 .- sqrt.(ice_r²_before) .^ 3)
     anterpolate!(physical_working, ice_positions, ice_weights, scheme, one(T), one(T); traversal = ice_traversal)
   end
@@ -2443,10 +2290,10 @@ linearly. Through a step the scheme advances the fluctuation plus the depletion,
 acts on the sum. Returns `N̂`.
 """
 function add_depletion_linear_term!(N̂, generator::DNSGenerator, supersaturation_depletion)
-  resolved, domain = generator.resolved, generator.domain
+  domain = generator.model.domain
   T = _real_type(domain)
-  ϰ = T(scalar_diffusivity(resolved.conditions))
-  _add_linear_term!(N̂, supersaturation_depletion, ϰ, resolved.scalar_rate, domain.multipliers, T)
+  ϰ = T(generator.conditions.ϰ)
+  _add_linear_term!(N̂, supersaturation_depletion, ϰ, generator.supersaturation_linear_forcing_rate, domain.multipliers, T)
   return N̂
 end
 

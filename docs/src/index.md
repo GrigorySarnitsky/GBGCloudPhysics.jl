@@ -200,7 +200,8 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   right-hand side of a model's equations — a `ParcelGenerator` or a `LangevinGenerator`, holding
   the conditions, the model and the conserved supersaturation invariant, or the `DNSGenerator`,
   which joins the pseudospectral
-  right-hand side of the resolved flow (`ResolvedGenerator`, `FlowConditions`) to the coupling: every
+  right-hand side of the resolved flow, at the viscosity and diffusivity of the conditions and
+  under the model's forcings, to the coupling: every
   droplet and ice particle grows on the supersaturation interpolated to its position and returns
   its condensation to the field.
 - [`Propagator`](api/Propagator.md): the interchangeable time-stepping schemes and their step-size

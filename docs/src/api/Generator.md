@@ -73,15 +73,13 @@ GBGCloudPhysics.Generator.add_supersaturation_depletion!
 GBGCloudPhysics.Generator.add_depletion_linear_term!
 ```
 
-## The resolved flow: its conditions and right-hand side
+## The resolved flow: its right-hand side
 
 ```@docs
-GBGCloudPhysics.Generator.FlowConditions
-GBGCloudPhysics.Generator.ResolvedGenerator
 GBGCloudPhysics.Generator.prepare!
 GBGCloudPhysics.Generator.velocity_rhs!
-GBGCloudPhysics.Generator.scalar_rhs!
+GBGCloudPhysics.Generator.supersaturation_rhs!
 GBGCloudPhysics.Generator.velocity_integrating_factor
-GBGCloudPhysics.Generator.scalar_integrating_factor
+GBGCloudPhysics.Generator.supersaturation_integrating_factor
 GBGCloudPhysics.Generator.finalize!
 ```

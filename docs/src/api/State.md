@@ -24,7 +24,6 @@ GBGCloudPhysics.State.PhaseSample
 
 ```@docs
 GBGCloudPhysics.State.DNSState
-GBGCloudPhysics.State.ResolvedFields
 GBGCloudPhysics.State.random_solenoidal_velocity_spectral!
 GBGCloudPhysics.State.random_scalar_spectral!
 ```

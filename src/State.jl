@@ -18,8 +18,6 @@ new radii and height
 
 A direct numerical simulation advances resolved fields and the particles carried through them:
 - [`DNSState`](@ref) — the fields, the forcings' states and the three sets of particles together.
-- [`ResolvedFields`](@ref) — the velocity and a passive scalar in spectral representation, and any
-  forcing's evolving state, for a resolved flow without particles advanced by hand.
 - [`random_solenoidal_velocity_spectral!`](@ref), [`random_scalar_spectral!`](@ref) — the random
   initial conditions (a divergence-free velocity, a mean-zero scalar) that seed it.
 - [`PhaseParticles`](@ref) — one set of particles: the droplets, the ice particles or the empty
@@ -47,7 +45,7 @@ import ..Observables: mean_cubed_radius
 using ..Observables: kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
 
 export ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase, Tracers,
-       ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
+       random_solenoidal_velocity_spectral!, random_scalar_spectral!,
        PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
        ParticleTrail, time_derivative!, time_derivative,
@@ -130,9 +128,9 @@ mutable struct LangevinState{Tr, W, I, T}   # the tracers' type first: LangevinS
 end
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
-# State — the DNS realization of the Mori–Zwanzig State role: `ResolvedFields` (the evolving spectral
-# velocity and scalar — the single source of truth; the physical fields are recovered from it, never
-# held in the state) and the random initial conditions that seed a run. The physical representations
+# State — the DNS realization of the Mori–Zwanzig State role: the random initial conditions that seed
+# a run's spectral velocity and supersaturation fluctuation (the single source of truth, held in
+# `DNSState` below; the physical fields are recovered from it, never held in the state). The physical representations
 # are recovered where they are consumed — through the source-preserving four-argument form of PF's `to_physical!`
 # (the state is never consumed; PF decision 64) and, for the vorticity, `Observables.vorticity_physical!`
 # — and land in `Cache` (`ObservablesCache`); the per-step scratch lives with the scheme
@@ -175,80 +173,8 @@ function _seed_envelope(domain, peak_shell, ::Type{T}) where {T}
 end
 
 
-"""
-    ResolvedFields(domain; scalar = false)
-    ResolvedFields(velocity_spectral, scalar_spectral,
-                   velocity_forcing_state = nothing, scalar_forcing_state = nothing)
-
-This is the record of what a run advances: the evolving fields in spectral representation (the
-single source of truth) and the evolving state of any forcing that carries one. The velocity, vorticity, and
-scalar in physical representation are recoveries of the fields, not part of the record — since it
-holds no derived copies, nothing in it can fall out of date. The
-[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) that closes each step recovers the
-physical representations into the
-[`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache).
-
-The positional form wraps existing fields without copying them.
-
-# Arguments
-- `domain` — the [`FixedDomain`](@ref) to build the fields on, in the first form.
-- `scalar = false` — `true` to carry a passive scalar.
-- `velocity_spectral`, `scalar_spectral` — existing fields in spectral representation, in the second
-  form, wrapped as they are; `scalar_spectral` is `nothing` for a run without a scalar.
-- `velocity_forcing_state`, `scalar_forcing_state` — the forcing states, in the second form. The first form, and the second without them,
-  leave them empty.
-
-# Fields
-- `velocity_spectral` — the velocity in spectral representation, ``\\hat{\\boldsymbol{u}}``.
-- `scalar_spectral` — the scalar in spectral representation, ``\\hat\\varphi``, or `nothing` when the
-  run carries no passive scalar.
-- `velocity_forcing_state`, `scalar_forcing_state` — each forcing's evolving state. A forcing's
-  [`initial_forcing_state`](@ref GBGCloudPhysics.Forcing.initial_forcing_state) creates
-  it and its [`prepare_forcing!`](@ref GBGCloudPhysics.Forcing.prepare_forcing!) advances it
-  once per step; it is `nothing` for a forcing without one, which is every forcing but
-  [`StochasticOU`](@ref GBGCloudPhysics.Forcing.StochasticOU), whose state is a
-  [`StochasticOUState`](@ref GBGCloudPhysics.Forcing.StochasticOUState). A stochastic forcing's
-  process lives here rather than in the forcing, so this record is the whole evolving state of the
-  run: saving it saves everything that advances.
-"""
-struct ResolvedFields{UH, PH, VF, SF}
-  velocity_spectral::UH          # û (spectral) — the resolved velocity, the single source of truth
-  scalar_spectral::PH            # φ̂ (spectral), or nothing when the run carries no scalar
-  velocity_forcing_state::VF     # the velocity forcing's evolving state (decision 23(c)), or nothing
-  scalar_forcing_state::SF       # the scalar forcing's evolving state, or nothing
-end
-
-# The seeders' default peak shell, which `Simulation` forwards as its own default, so the two cannot
-# drift apart. Shell 2 starts the seed near the stationary state of a band forced at shells 1–2: it
-# holds about 0.7 of its energy there (stationary: 0.53–0.77) and its L₁₁ is about 0.22 L (a model
-# stationary spectrum gives 0.16–0.23 L); a peak at shell √2 holds 0.94, with L₁₁ ≈ 0.29 L.
 const DEFAULT_PEAK_SHELL = 2.0
 
-ResolvedFields(velocity_spectral, scalar_spectral, velocity_forcing_state = nothing) =
-  ResolvedFields(velocity_spectral, scalar_spectral, velocity_forcing_state, nothing)
-
-ResolvedFields(domain::FixedDomain; scalar::Bool = false) =
-  ResolvedFields(new_vector_field_spectral(domain), scalar ? new_scalar_field_spectral(domain) : nothing)
-
-# Display (the convention is stated once, at `SimulationDomain`'s display section). The two
-# representations-of-record, each through the field library's own `show` — grid, element type,
-# storage — which is exactly what a run checks a state against; the scalar's absence is said aloud,
-# and a forcing state appears only when one is carried.
-function Base.show(io::IO, state::ResolvedFields)
-  print(io, "ResolvedFields(û ", state.velocity_spectral)
-  isnothing(state.scalar_spectral) ? print(io, ", no scalar") : print(io, ", φ̂ ", state.scalar_spectral)
-  isnothing(state.velocity_forcing_state) || print(io, ", velocity forcing state ", state.velocity_forcing_state)
-  isnothing(state.scalar_forcing_state) || print(io, ", scalar forcing state ", state.scalar_forcing_state)
-  print(io, ")")
-end
-
-function Base.show(io::IO, ::MIME"text/plain", state::ResolvedFields)
-  print(io, "ResolvedFields")
-  print(io, "\n  velocity_spectral  û  ", state.velocity_spectral)
-  print(io, "\n  scalar_spectral    φ̂  ", something(state.scalar_spectral, "nothing (no scalar)"))
-  print(io, "\n  velocity_forcing_state  ", something(state.velocity_forcing_state, "nothing"))
-  print(io, "\n  scalar_forcing_state    ", something(state.scalar_forcing_state, "nothing"))
-end
 
 
 # Standard normal noise drawn on the HOST, so a seed gives the same field on every backend (decision
