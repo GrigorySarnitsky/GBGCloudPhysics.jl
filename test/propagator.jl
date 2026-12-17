@@ -2,13 +2,13 @@
 module TestPropagator
 
 using GBGCloudPhysics
-using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
+using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, LangevinState
 using GBGCloudPhysics.Generator: ParcelGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
                                  KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
-using GBGCloudPhysics.Cache: StochasticModelCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
+using GBGCloudPhysics.Cache: LangevinCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation
-using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, ParcelBuffers, allocate_buffers, step!,
+using GBGCloudPhysics.Propagator: AbstractIntegrator, LangevinBuffers, ParcelBuffers, allocate_buffers, step!,
                                   StepController, error_norm, initial_step, crosses, land_on_crossing
 using Random
 using Statistics
@@ -47,10 +47,10 @@ langevin_generator(system, closure, state) = GBGCloudPhysics.SimulationRun._lang
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
 function assemble(scheme; N = 1000, rng = MersenneTwister(1))
   r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
-  state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), nothing,
+  state = LangevinState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), nothing,
                                0.0, 0.0, 0.0)
   generator = langevin_generator(system, StationaryFluctuations(), state)
-  cache = deposit!(StochasticModelCache(state), state, generator)               # the run's seeding deposit
+  cache = deposit!(LangevinCache(state), state, generator)               # the run's seeding deposit
   return state, generator, cache, allocate_buffers(scheme, state)
 end
 
@@ -132,7 +132,7 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "registers are per scheme, with no fallback" begin
     state, _, _, heun = assemble(ExponentialHeun())
-    @test heun.predictor isa StochasticModelState && heun.noise === nothing && length(heun.rhs.droplets) == 1000
+    @test heun.predictor isa LangevinState && heun.noise === nothing && length(heun.rhs.droplets) == 1000
     @test size(heun.predictor.droplets.r) == size(state.droplets.r)
     euler = allocate_buffers(ExponentialEuler(), state)
     @test euler.predictor === nothing && euler.noise.tracers === nothing && length(euler.noise.droplets) == 1000
@@ -256,11 +256,11 @@ struct NoSuchScheme <: AbstractIntegrator end
     rng = MersenneTwister(2)
     r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
     tracers = σ * randn(rng, 2N); tracers .-= mean(tracers)
-    state = StochasticModelState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), TracerSamples(tracers),
+    state = LangevinState(PhaseSamples(r_w, σ * randn(rng, N), 20e6), PhaseSamples(r_i, σ * randn(rng, N), 0.1e6), TracerSamples(tracers),
                                  0.0, 0.0, 0.0)
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
       generator = langevin_generator(system, closure, state)
-      cache = StochasticModelCache(state; closure = empty_closure(generator, state))
+      cache = LangevinCache(state; closure = empty_closure(generator, state))
       @test_throws ErrorException conditional_rates(cache)     # a fresh cache is unseeded: never deposited
       @test_throws ErrorException mean_s_w(cache)
       deposit!(cache, state, generator)                         # the run's seeding deposit

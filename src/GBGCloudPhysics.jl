@@ -53,12 +53,12 @@ export thermodynamic_parameters,
        StationaryLangevin, NonstationaryLangevin,
        DNS, DNSRecord,
        ExponentialHeun, ExponentialEuler, RosenbrockW34,
-       Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord,
+       Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, LangevinRecord,
        initial_state, initial_radii,
        # the hand-run protocol: the state structs, the observables, the generators and their verbs,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as HT exports it
-       ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
+       ParcelState, PhaseSamples, TracerSamples, LangevinState,
        mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
        supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
        Conditions, ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
@@ -66,8 +66,8 @@ export thermodynamic_parameters,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
        deposit!, empty_closure,
-       StochasticModelCache, ParcelCache, fluctuation_drift, conditional_rates, tracer_variance,
-       AbstractIntegrator, IntegratorBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
+       LangevinCache, ParcelCache, fluctuation_drift, conditional_rates, tracer_variance,
+       AbstractIntegrator, LangevinBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step,
        # the resolved flow of the DNS: the domain, the fields, their forcing, schemes and tracers
        Domain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
@@ -116,14 +116,14 @@ using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersatur
                     kolmogorov_velocity, reynolds_box, reynolds_taylor
 
 include("State.jl")
-using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
+using .State: ParcelState, PhaseSamples, TracerSamples, LangevinState,
               ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
               PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
               unwrapped_positions, new_vector_point_values, new_scalar_point_values,
               ParticleTrail, time_derivative!, time_derivative, DNSState
 
 include("Cache.jl")
-using .Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
+using .Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
               tracer_variance, ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 
 include("Forcing.jl")
@@ -141,7 +141,7 @@ using .Generator: Conditions, ParcelGenerator, LangevinGenerator, StationaryFluc
                   DNS, DNSGenerator, supersaturation_at_particles
 
 include("Propagator.jl")
-using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractIntegrator, IntegratorBuffers,
+using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers,
                    ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing, StepController, error_norm, initial_step,
                    IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
                    AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!, DNSBuffers
@@ -153,7 +153,7 @@ include("StochasticModels.jl")
 using .StochasticModels: StationaryLangevin, NonstationaryLangevin
 
 include("SimulationRun.jl")
-using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, StochasticModelRecord,
+using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, LangevinRecord,
                       initial_state, DNSRecord, simulate
 
 

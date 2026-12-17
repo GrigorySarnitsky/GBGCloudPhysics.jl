@@ -11,20 +11,20 @@ built, and its entries are filled by [`deposit!`](@ref GBGCloudPhysics.Generator
 end of every step; a cache never computes anything itself.
 
 ```@docs
-GBGCloudPhysics.Cache.StochasticModelCache
+GBGCloudPhysics.Cache.LangevinCache
 GBGCloudPhysics.Cache.ParcelCache
 ```
 
 ## Reading the stored values
 
 ```@docs
-GBGCloudPhysics.Cache.mean_s_w(::GBGCloudPhysics.Cache.StochasticModelCache)
-GBGCloudPhysics.Cache.mean_s_i(::GBGCloudPhysics.Cache.StochasticModelCache)
-GBGCloudPhysics.Cache.mean_cubed_radius(::GBGCloudPhysics.Cache.StochasticModelCache, ::Symbol)
+GBGCloudPhysics.Cache.mean_s_w(::GBGCloudPhysics.Cache.LangevinCache)
+GBGCloudPhysics.Cache.mean_s_i(::GBGCloudPhysics.Cache.LangevinCache)
+GBGCloudPhysics.Cache.mean_cubed_radius(::GBGCloudPhysics.Cache.LangevinCache, ::Symbol)
 GBGCloudPhysics.Cache.mean_s_w(::GBGCloudPhysics.Cache.ParcelCache)
 GBGCloudPhysics.Cache.mean_s_i(::GBGCloudPhysics.Cache.ParcelCache)
 GBGCloudPhysics.Cache.growth_rates
-GBGCloudPhysics.Cache.growth_rates(::GBGCloudPhysics.Cache.StochasticModelCache)
+GBGCloudPhysics.Cache.growth_rates(::GBGCloudPhysics.Cache.LangevinCache)
 GBGCloudPhysics.Cache.fluctuation_drift
 GBGCloudPhysics.Cache.conditional_rates
 GBGCloudPhysics.Cache.tracer_variance

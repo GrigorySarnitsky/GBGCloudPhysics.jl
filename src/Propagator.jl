@@ -25,7 +25,7 @@ activation once a curvature correction is composed in.
   evaluation per step; the comparison scheme).
 - [`RosenbrockW34`](@ref) — the parcel scheme: the Rosenbrock-W method ROS34PW1a of Rang &
   Angermann, order 3 with an embedded order-2 error estimate.
-- [`IntegratorBuffers`](@ref), [`ParcelBuffers`](@ref), [`allocate_buffers`](@ref) — the
+- [`LangevinBuffers`](@ref), [`ParcelBuffers`](@ref), [`allocate_buffers`](@ref) — the
   preallocated workspace a step writes into.
 - [`step!`](@ref) — advance the state one timestep; [`order`](@ref) — the order a
   scheme declares for its step control.
@@ -57,7 +57,7 @@ using GBGPeriodicFields
 using ..SimulationDomain: Domain, _retained_nyquist_fraction,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..Observables: max_speed, vorticity_physical!, mean_water_supersaturation
-using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
+using ..State: ParcelState, PhaseSamples, TracerSamples, LangevinState,
                ResolvedFields, PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
 import ..State: trail_capacity
 using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition,
@@ -67,7 +67,7 @@ using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!,
 # One generic closes an advance on every model and on both sides of a DNS run — the field step's and
 # the particle step's — because it is one concept: deposit what the advance has just made measurable.
 import ..Generator: deposit!
-using ..Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
+using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
                tracer_variance, take_closure!, take_drift!, advance_epoch!,
                ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, advance_fields_epoch!,
                take_velocity!, take_vorticity!, take_scalar!,
@@ -76,7 +76,7 @@ using ..Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian,
                advance_particles_epoch!, _any_trail
 
 export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
-       IntegratorBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
+       LangevinBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step,
        IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl, deposit!,
        AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!,
@@ -156,7 +156,7 @@ struct ExponentialEuler <: AbstractIntegrator end
 
 
 """
-    IntegratorBuffers
+    LangevinBuffers
 
 The preallocated workspace a scheme writes into, built per scheme by
 [`allocate_buffers`](@ref)`(scheme, state)` so that a step allocates nothing at the ensemble's
@@ -168,7 +168,7 @@ overwrites it, so the workspace holds nothing you should read between steps.
 
 # Fields
 - `predictor` — the predictor state ``(r^{*}, s^{*})``, an
-  [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState) of arrays shaped like the state;
+  [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) of arrays shaped like the state;
   [`ExponentialHeun`](@ref) only, else `nothing`.
 - `noise` — the named tuple `(; droplets, ice, tracers)` of arrays the Gaussian increments are
   drawn into (`tracers` is `nothing` in the stationary model); [`ExponentialEuler`](@ref) only, else
@@ -178,14 +178,14 @@ overwrites it, so the workspace holds nothing you should read between steps.
   which the scheme overwrites part-way through the step); [`ExponentialHeun`](@ref) only, else
   `nothing`.
 """
-struct IntegratorBuffers{P, N, R}
+struct LangevinBuffers{P, N, R}
   predictor :: P
   noise     :: N
   rhs       :: R
 end
 
 """
-    allocate_buffers(scheme, state) -> IntegratorBuffers
+    allocate_buffers(scheme, state) -> LangevinBuffers
 
 Allocate the workspace `scheme` (an [`AbstractIntegrator`](@ref)) needs for `state`. Each scheme
 builds **exactly** the arrays it writes into, and the two Langevin schemes need different ones:
@@ -200,13 +200,13 @@ _similar_samples(x::PhaseSamples) = PhaseSamples(similar(x.r), similar(x.fluct_s
 _similar_tracers(::Nothing) = nothing
 _similar_tracers(x::TracerSamples) = TracerSamples(similar(x.fluct_s_w))
 
-allocate_buffers(::ExponentialHeun, state::StochasticModelState) =
-  IntegratorBuffers(StochasticModelState(_similar_samples(state.droplets), _similar_samples(state.ice),
+allocate_buffers(::ExponentialHeun, state::LangevinState) =
+  LangevinBuffers(LangevinState(_similar_samples(state.droplets), _similar_samples(state.ice),
                                          _similar_tracers(state.tracers), state.mean_s_w, state.h, state.u_vert),
                     nothing, (droplets = similar(state.droplets.r), ice = similar(state.ice.r)))
 
-allocate_buffers(::ExponentialEuler, state::StochasticModelState) =
-  IntegratorBuffers(nothing, (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
+allocate_buffers(::ExponentialEuler, state::LangevinState) =
+  LangevinBuffers(nothing, (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
                               tracers = state.tracers === nothing ? nothing : similar(state.tracers.fluct_s_w)), nothing)
 
 
@@ -220,7 +220,7 @@ _advance_radius(r, Δy) = (y = muladd(r, r, Δy); y > 0 ? sqrt(y) : zero(y))
 
 # The height and the mean supersaturation of a Langevin state the radii have just been advanced in:
 # the height lifted by the updraft over the step, the mean the closed form there.
-function _complete!(x::StochasticModelState, generator, h, Δt)
+function _complete!(x::LangevinState, generator, h, Δt)
   x.h = h + x.u_vert * Δt
   x.mean_s_w = mean_water_supersaturation(generator, x)
   return x
@@ -230,7 +230,7 @@ end
 """
     step!(scheme, state, generator, buffers, cache, t, dt; rng)
 
-Advance the ensemble `state` (an [`StochasticModelState`](@ref GBGCloudPhysics.State.StochasticModelState)) from
+Advance the ensemble `state` (an [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)) from
 time `t` by one timestep `dt` [s] in place, under the concrete `scheme` (see
 [`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref)).
 
@@ -239,8 +239,8 @@ The arguments are:
 - `state` — the ensemble this call mutates.
 - `generator` — the [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator): the
   equations of motion, their conditions, and the closure.
-- `buffers` — the scheme's [`IntegratorBuffers`](@ref).
-- `cache` — the run's [`StochasticModelCache`](@ref GBGCloudPhysics.Cache.StochasticModelCache).
+- `buffers` — the scheme's [`LangevinBuffers`](@ref).
+- `cache` — the run's [`LangevinCache`](@ref GBGCloudPhysics.Cache.LangevinCache).
 - `t`, `dt` — the current time and the timestep.
 - `rng` — the random stream the Gaussian increments are drawn from, required: the run's own.
 
@@ -258,9 +258,9 @@ Returns `state`.
 """
 function step! end
 
-function step!(::ExponentialHeun, state::StochasticModelState, generator::LangevinGenerator,
-               buffers::IntegratorBuffers, cache::StochasticModelCache, t, dt; rng::AbstractRNG)
-  buffers.predictor === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no predictor: they were not built for `ExponentialHeun` (use `allocate_buffers(ExponentialHeun(), state)`)"))
+function step!(::ExponentialHeun, state::LangevinState, generator::LangevinGenerator,
+               buffers::LangevinBuffers, cache::LangevinCache, t, dt; rng::AbstractRNG)
+  buffers.predictor === nothing && throw(ArgumentError("these `LangevinBuffers` carry no predictor: they were not built for `ExponentialHeun` (use `allocate_buffers(ExponentialHeun(), state)`)"))
   x, x★ = state, buffers.predictor
   T = eltype(x.droplets.r)
   Δt = T(dt); half = Δt / 2
@@ -320,9 +320,9 @@ function step!(::ExponentialHeun, state::StochasticModelState, generator::Langev
   return state
 end
 
-function step!(::ExponentialEuler, state::StochasticModelState, generator::LangevinGenerator,
-               buffers::IntegratorBuffers, cache::StochasticModelCache, t, dt; rng::AbstractRNG)
-  buffers.noise === nothing && throw(ArgumentError("these `IntegratorBuffers` carry no arrays for the Gaussian increments: they were not built for `ExponentialEuler` (use `allocate_buffers(ExponentialEuler(), state)`)"))
+function step!(::ExponentialEuler, state::LangevinState, generator::LangevinGenerator,
+               buffers::LangevinBuffers, cache::LangevinCache, t, dt; rng::AbstractRNG)
+  buffers.noise === nothing && throw(ArgumentError("these `LangevinBuffers` carry no arrays for the Gaussian increments: they were not built for `ExponentialEuler` (use `allocate_buffers(ExponentialEuler(), state)`)"))
   x, ξ = state, buffers.noise
   T = eltype(x.droplets.r)
   Δt = T(dt)

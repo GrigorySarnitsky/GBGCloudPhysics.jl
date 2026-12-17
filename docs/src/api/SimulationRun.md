@@ -20,7 +20,7 @@ GBGCloudPhysics.SimulationRun.current_step
 
 ```@docs
 GBGCloudPhysics.SimulationRun.ParcelRecord
-GBGCloudPhysics.SimulationRun.StochasticModelRecord
+GBGCloudPhysics.SimulationRun.LangevinRecord
 GBGCloudPhysics.SimulationRun.DNSRecord
 GBGCloudPhysics.SimulationRun.simulate
 ```

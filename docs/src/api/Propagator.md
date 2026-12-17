@@ -16,7 +16,7 @@ GBGCloudPhysics.Propagator.RosenbrockW34
 ## Workspace and stepping
 
 ```@docs
-GBGCloudPhysics.Propagator.IntegratorBuffers
+GBGCloudPhysics.Propagator.LangevinBuffers
 GBGCloudPhysics.Propagator.allocate_buffers
 GBGCloudPhysics.Propagator.step!
 GBGCloudPhysics.Propagator.ParcelBuffers

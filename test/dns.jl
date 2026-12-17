@@ -124,7 +124,7 @@ end
                            droplets = turbulent.phases.droplets, ice = turbulent.phases.ice)
     Random.seed!(6)
     slm = simulate(StationaryLangevin(), langevin; N_w = 100, N_i = 100, t_stop = 1.0, dt = 0.01, dt_save = 0.5)
-    @test slm isa StochasticModelRecord
+    @test slm isa LangevinRecord
     # The velocity at the particles and the supersaturation they see are readable between steps.
     @test all(isfinite, point_values(velocity_at_tracers_trail(sim.cache)[0].value))
     @test all(isfinite, point_values(velocity_at_droplets_trail(sim.cache)[0].value))

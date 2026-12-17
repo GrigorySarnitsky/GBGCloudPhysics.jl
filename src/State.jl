@@ -2,7 +2,7 @@
     State
 
 The evolving state a model advances. There are two representations: [`ParcelState`](@ref), the
-parcel means, and [`StochasticModelState`](@ref), the particle ensemble of the Langevin models,
+parcel means, and [`LangevinState`](@ref), the particle ensemble of the Langevin models,
 assembled from one [`PhaseSamples`](@ref) per condensed phase together with the optional
 [`TracerSamples`](@ref). The radii are held in the variable the physics is written in — the radius
 ``r`` [m] itself, not some numerically convenient function of it. Each state also holds the mean
@@ -12,7 +12,7 @@ new radii and height
 ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 
 - [`ParcelState`](@ref) — the parcel: the mean supersaturation, two radii, the height, the updraft.
-- [`StochasticModelState`](@ref) — the particle ensemble of a Langevin model.
+- [`LangevinState`](@ref) — the particle ensemble of a Langevin model.
 - [`PhaseSamples`](@ref) — one condensed phase's samples: radii and supersaturation fluctuations.
 - [`TracerSamples`](@ref) — the empty tracers' fluctuations (nonstationary Langevin model).
 
@@ -47,7 +47,7 @@ using ..SimulationDomain: Domain, max_retained_wavenumber, new_vector_field_spec
 import ..Observables: mean_cubed_radius
 using ..Observables: kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
 
-export ParcelState, PhaseSamples, TracerSamples, StochasticModelState,
+export ParcelState, PhaseSamples, TracerSamples, LangevinState,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
        PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
@@ -116,7 +116,7 @@ struct TracerSamples{S}
 end
 
 """
-    StochasticModelState(droplets, ice, tracers, mean_s_w, h, u_vert)
+    LangevinState(droplets, ice, tracers, mean_s_w, h, u_vert)
 
 The state of a Langevin model: the [`PhaseSamples`](@ref) of the `droplets` and of the `ice`, the
 [`TracerSamples`](@ref) `tracers` — or `nothing` for the stationary model, which carries no
@@ -129,7 +129,7 @@ costs nothing at runtime.
 The mean supersaturation is never stepped: after every step it is the closed form of the
 supersaturation budget at the new radii and height.
 """
-mutable struct StochasticModelState{W, I, Tr, T}
+mutable struct LangevinState{W, I, Tr, T}
   const droplets :: W
   const ice      :: I
   const tracers  :: Tr
@@ -145,7 +145,7 @@ end
 # are recovered where they are consumed — through the source-preserving four-argument form of PF's `to_physical!`
 # (the state is never consumed; PF decision 64) and, for the vorticity, `Observables.vorticity_physical!`
 # — and land in `Cache` (`ObservablesCache`); the per-step scratch lives with the scheme
-# (`IntegratorBuffers` in `Propagator`). Everything is sized to a `Domain` from `SimulationDomain`.
+# (`LangevinBuffers` in `Propagator`). Everything is sized to a `Domain` from `SimulationDomain`.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 # The seed spectrum's peak wavenumber κ_p from its shell. The seed is stated in units of the box's

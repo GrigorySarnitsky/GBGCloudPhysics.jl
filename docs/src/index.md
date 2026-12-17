@@ -82,7 +82,7 @@ particles through the supersaturation fluctuations the scenario states. There th
 `N_i` of droplets and ice particles to sample, the time budget `t_stop`, the step `dt` and the
 interval `dt_save` between recorded instants are given explicitly, and the cadence has to divide
 the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a whole multiple of
-`dt_save`. Either model returns a record — a `ParcelRecord` above, a `StochasticModelRecord` here —
+`dt_save`. Either model returns a record — a `ParcelRecord` above, a `LangevinRecord` here —
 which holds the run's time series and is callable at any time within the run.
 
 ```julia
@@ -187,12 +187,12 @@ way round, from the scenario to the model to the run, so the names it used appea
   scalar variance, the energy spectrum and the scales of the turbulence.
 - [`State`](api/State.md): the variables a model integrates, with the number concentrations of the
   phases — the parcel's two mean radii (`ParcelState`), or a sampled ensemble
-  (`StochasticModelState`) of `PhaseSamples`, each particle's radius and the supersaturation
+  (`LangevinState`) of `PhaseSamples`, each particle's radius and the supersaturation
   fluctuation it sees, and `TracerSamples` for particles carrying no condensed phase; or, for the direct numerical simulation, the `DNSState` — the velocity and
   supersaturation fields with their random seeding, and the droplets, ice particles and empty
   tracers carried through them, one `PhaseParticles` each, with the `ParticleTrail` of a quantity
   sampled along their paths.
-- [`Cache`](api/Cache.md): `ParcelCache`, `StochasticModelCache` and the direct numerical
+- [`Cache`](api/Cache.md): `ParcelCache`, `LangevinCache` and the direct numerical
   simulation's `ObservablesCache` — the observables computed at the latest iteration, kept for the
   next one and for your callback to read: the mean supersaturations, the growth rates and, on the
   nonstationary model, the closure estimate and the variance of the fluctuations, or the fields in
@@ -229,7 +229,7 @@ way round, from the scenario to the model to the run, so the names it used appea
   settings — the precision, tolerances, the step, the numbers of sampled particles; `advance!` and
   `run!`, the time loop and its callback;
   `GlaciationCriterion`, the ready-made stopping rule; `current_time` and `current_step`; the records
-  `ParcelRecord`, `StochasticModelRecord` and `DNSRecord`, a run's time series — the radii, the mean
+  `ParcelRecord`, `LangevinRecord` and `DNSRecord`, a run's time series — the radii, the mean
   supersaturations, the water contents and the ice fraction — and its interpolant; and `simulate`,
   the shorthand for all of it.
 
