@@ -2709,6 +2709,17 @@ the fixed phases become first-class (§5).
     (`GBGCloudPhysics.Observables.mean_cubed_radius`), no longer listed on the API page; the
     `run!` example averages the cubes itself. What moved: nothing. Check: the suite; the docs build.
 
+68. **The DNS's cache holds what the next step reads.** *(2026-12-17; owner's ruling)* The target
+    listed five more cached values for a direct numerical simulation: the supersaturation fluctuation
+    $s'$ at the droplets, the ice and the tracers, and the growth rates of the droplets and the ice.
+    None is added. The newest sample of a trail of $s_w$ (decision 57) is the fluctuation interpolated
+    at the particle plus the state's mean, so $s'$ there would repeat it; no step reads the growth
+    rates; $s'$ at the tracers is `interpolate_at_particles!` on
+    `water_supersaturation_fluctuation_physical(cache)`, as the `ParticleTrail` example does. The rule
+    is decision 65's: a cache holds what the next step reads and nothing the state holds. The owner
+    chose this over storing the tracers' $s'$ alone (one more interpolation per step on every run with
+    tracers) or all five. What moved: nothing; the code had none of them. Check: the docs build.
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).
