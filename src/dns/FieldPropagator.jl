@@ -1,6 +1,6 @@
 # Propagator — the interchangeable time-marching schemes, as concrete `AbstractIntegrator` subtypes
 # dispatched by `step!`. All schemes are of the integrating-factor family: the stiff diffusive part
-# is advanced exactly through exp(-diffusivity·|k|²Δt), and the nonlinear term is advanced explicitly
+# is advanced exactly through exp(-diffusivity·|κ|²Δt), and the nonlinear term is advanced explicitly
 # by a Runge–Kutta stage combination. A scheme consumes the physics only through the ResolvedGenerator
 # protocol (prepare!/velocity_rhs!/scalar_rhs!/velocity_integrating_factor/scalar_integrating_factor/finalize!) — it does
 # stage arithmetic and stage-state recoveries, never assembling the right-hand side itself.
@@ -8,12 +8,14 @@
 # `step!` advances the velocity û and the passive scalar φ̂ *together* through the same RK stages: the
 # scalar is passive, so the only time-accurate coupling is to evaluate both nonlinear terms at each
 # stage's state — the velocity rotated by its viscous integrating factor E_ν, the scalar by its
-# diffusive one E_κ (κ = ν/Sc), both reaching the same lab time each substep. Advancing velocity
+# diffusive one E_ϰ (ϰ = ν/Sc), both reaching the same lab time each substep. Advancing velocity
 # fully and then the scalar would drop the substage velocities and degrade the coupling to first order.
 #
-# IFLowStorageRK3 (Williamson 2N) is the general-purpose workhorse; IFHeun trades a register
-# for a transform (cheaper in transforms, dearer in memory) and is an option that is
-# imaginary-axis unstable for advection (see its docstring). Each `step!` reads the deposited velocity
+# IFLowStorageRK3 (Williamson 2N) is the general-purpose workhorse; IFLowStorageRK4 is its
+# fourth-order sibling in the same two stage arrays; IFSSPRK3 is the third-order scheme in TurTLE's
+# stage arrangement, for a code-to-code comparison; IFHeun trades a stage array for a transform
+# (cheaper in transforms, dearer in memory) and is an option that is imaginary-axis unstable for
+# advection (see its docstring). Each `step!` reads the deposited velocity
 # and vorticity from the `ObservablesCache` (deposited by the previous iteration's closing `deposit!`,
 # nothing recomputed), takes the same slots as its stage recovery registers from stage 2 on, and
 # advances the cache's fields epoch on completion; the caller closes the iteration with `deposit!`.
@@ -30,7 +32,7 @@ explicitly by a Runge–Kutta stage combination.
 
 - [`IFLowStorageRK3`](@ref), [`IFLowStorageRK4`](@ref), [`IFSSPRK3`](@ref), [`IFHeun`](@ref) — the
   schemes (RK3 low-storage, the workhorse; the Carpenter–Kennedy fourth-order sibling at the same
-  two field-sized stage arrays, for stability-limited runs; the Shu–Osher SSPRK3 as arranged in the
+  two field-sized [stage arrays](@ref IntegratorBuffers), for stability-limited runs; the Shu–Osher SSPRK3 as arranged in the
   DNS code TurTLE, for
   code-to-code comparison; IFHeun a two-stage Heun — cheaper in transforms, dearer by one stage array
   per field, and imaginary-axis unstable).
@@ -49,7 +51,7 @@ using ..FieldGenerator: ResolvedGenerator, prepare!, finalize!,
                    velocity_rhs!, scalar_rhs!, velocity_integrating_factor, scalar_integrating_factor
 using ..FieldState: ResolvedFields
 using ..FieldCache: ObservablesCache, velocity_physical, vorticity_physical, scalar_physical,
-               fields_modified!, advance_fields_epoch!,
+               advance_fields_epoch!,
                take_velocity!, take_vorticity!, take_scalar!,
                deposit_velocity!, deposit_vorticity!, deposit_scalar!, deposit_max_speed!
 using ..FieldObservables: max_speed, vorticity_physical!
@@ -67,7 +69,7 @@ export IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, IntegratorBuffers,
 # `nothing` otherwise (so a velocity-only run allocates none of them).
 struct ScalarBuffers{SS, ST2, SST, NL}
   stage1::SS
-  stage2::ST2                    # IFHeun only (nothing for IFLowStorageRK3)
+  stage2::ST2                    # IFHeun only (nothing for every other scheme)
   predictor_spectral::SST             # IFHeun only
   nonlinear::NL                  # every scheme but IFHeun (nothing there)
 end
@@ -82,14 +84,13 @@ exactly that scheme's working set: an array another scheme would use is left `no
 allocated.
 
 Each such array is a *stage array*: storage a scheme computes one stage into and overwrites at the
-next, holding nothing a caller should read between steps. The observables cache's cached values serve the
-same purpose mid-iteration — the step computes its stage recoveries into them — which is why a cached
-field is meaningful only between iterations.
+next, holding nothing a caller should read between steps.
 
-There are deliberately no physical-representation stage arrays here: the substage velocity,
-vorticity, and scalar recoveries write into the run's
-[`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache) cached values, taken as working storage
-mid-iteration and re-deposited at the iteration's end by [`deposit!`](@ref) — a cached value IS its producer's stage array.
+There are deliberately no physical-representation stage arrays here. The step recovers each stage's
+velocity, vorticity and scalar in physical representation into the cached values of the run's
+[`ObservablesCache`](@ref GBGCloudPhysics.FieldCache.ObservablesCache), its storage of one
+observable each, taken as working storage mid-iteration and refilled at the iteration's end by
+[`deposit!`](@ref); a cached field is therefore meaningful only between iterations.
 Likewise there is no integrating-factor stage array: the exact linear subflow is applied by the
 backend's fused exponential convolution
 (`exponential_convolve!`),
@@ -117,7 +118,7 @@ only the scheme's own spectral stage arrays.
 """
 struct IntegratorBuffers{VS, ST2, VSS, NL, SB}
   stage1::VS
-  stage2::ST2                    # IFHeun only (nothing for IFLowStorageRK3)
+  stage2::ST2                    # IFHeun only (nothing for every other scheme)
   velocity_predictor_spectral::VSS    # IFHeun only
   nonlinear::NL                  # every scheme but IFHeun (nothing there)
   scalar::SB                     # ScalarBuffers, or nothing when no passive scalar is evolved
@@ -126,8 +127,8 @@ end
 
 # The two shapes the fused exponential serves in a stage: the update fuses a weighted combination
 # with the factor — dest ← E ⊙ (α a + β b) — and the rotation applies the factor alone. Both evaluate
-# E = exp(coefficient·|κ|² [+ offset_scale·Â]) per mode from the wavenumber arrays, the bracket only
-# when a linear forcing rate is present (the factor's `offset`, else `nothing`); no kernel field
+# E = exp(coefficient·|κ|² [+ offset_scale·A(κ)]) per mode from the wavenumber arrays, the bracket only
+# when a linear forcing rate A(κ) is present (the factor's `offset`, else `nothing`); no kernel field
 # exists.
 function _exponential_update!(dest, α, a, β, b, domain::Domain, ℰ)
   exponential_convolve!(dest, α, a, β, b, domain.multipliers;
@@ -166,12 +167,12 @@ end
 """
     IFLowStorageRK3()
 
-Integrating-factor third-order low-storage Runge–Kutta of the Williamson (1980) 2N-array family. The
-general-purpose workhorse: third-order and stable on the imaginary axis (limit ``\\sqrt{3}``),
+Integrating-factor third-order low-storage Runge–Kutta of the Williamson (1980) 2N-array family. It
+is the general-purpose workhorse, third-order and stable on the imaginary axis (limit ``\\sqrt{3}``),
 unlike [`IFHeun`](@ref).
 
 The diffusive integrating factor ``\\mathcal{E}_D(\\delta t)`` over a substep interval ``\\delta t``
-(``D = \\nu`` for the velocity, ``\\varkappa = \\nu/\\mathrm{Sc}`` for the scalar) takes its
+(``D = \\nu`` for the velocity, the scalar diffusivity ``\\varkappa = \\nu/\\mathrm{Sc}`` for the scalar) takes its
 parameters from the generator's
 [`velocity_integrating_factor`](@ref GBGCloudPhysics.FieldGenerator.velocity_integrating_factor) /
 [`scalar_integrating_factor`](@ref GBGCloudPhysics.FieldGenerator.scalar_integrating_factor) and
@@ -197,7 +198,7 @@ advanced in lockstep (the same ``A,B,d``), each with its own diffusivity, and an
 projection ([`project_forcing!`](@ref GBGCloudPhysics.FieldForcing.project_forcing!)) is applied after the third stage.
 
 The cost is three nonlinear evaluations per step and — in Williamson's 2N-storage count, whose
-label is unrelated to the grid's ``N`` — two stage arrays per field: the state's own array plus one accumulator
+label is unrelated to the grid's ``N`` — two [stage arrays](@ref IntegratorBuffers) per field: the state's own array plus one accumulator
 (`stage1`). The [`IntegratorBuffers`](@ref) a run allocates also holds `nonlinear`, the stage array the
 right-hand-side assembly and its dealiasing pass write through: the 2N count measures the scheme,
 not the solver it is embedded in.
@@ -232,16 +233,17 @@ Use it when the run is stability-limited and the transforms dominate: its stabil
 ``R(z) = \\sum_{k \\le 4} z^{k}/k! + z^{5}/200``, whose imaginary-axis stability limit is
 
 ```math
-y_s = \\sqrt{\\tfrac{5(\\sqrt{2041} - 5)}{18}} \\approx 3.3407,
+y_{\\mathrm{s}} = \\sqrt{\\tfrac{5(\\sqrt{2041} - 5)}{18}} \\approx 3.3407,
 ```
 
-That limit is a factor ``1.93`` above the ``\\sqrt{3}`` of `IFLowStorageRK3`, and a step makes ``5/3``
-as many nonlinear evaluations. Every per-stage cost scales with the five stages alike, so a step costs
-``5/3`` of `IFLowStorageRK3`'s, and a stability-limited run advances ``1.93/(5/3) \\approx 1.16``
-times the physical time per unit compute. Its fourth-order accuracy also removes the field's own time error as the limit on an
-[`AdamsBashforth(order = 4)`](@ref GBGCloudPhysics.Particles.AdamsBashforth) tracer,
-whose [`TrajectoryHeun`](@ref GBGCloudPhysics.Particles.TrajectoryHeun) bootstrap still caps its measured
-convergence near third order.
+a factor ``1.93`` above the ``\\sqrt{3}`` of `IFLowStorageRK3`. A step of five stages costs
+``5/3`` as much as one of three, so a stability-limited run advances
+``1.93/(5/3) \\approx 1.16`` times the physical time per unit compute. The tracers keep its
+fourth order with the settings
+[`ParticleTracking`](@ref GBGCloudPhysics.SimulationRun.ParticleTracking) names.
+
+# References
+- Carpenter, M. H. & Kennedy, C. A. (1994). [*Fourth-order 2N-storage Runge–Kutta schemes.*](https://ntrs.nasa.gov/citations/19940028444) NASA TM-109112. *(No DOI.)*
 """
 struct IFLowStorageRK4 <: AbstractIntegrator end
 
@@ -357,7 +359,7 @@ function _low_storage_2n_step!(a::Tuple, b::Tuple, d::Tuple,
         combine!(hφ, a[i], hφ, dt_T, sb.nonlinear)
       end
       ℰφ = scalar_integrating_factor(generator, d[i] * dt)
-      _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)                    # φ̂ᵢ ← E_κ (φ̂ᵢ + Bᵢ hφ)
+      _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)                    # φ̂ᵢ ← E_ϰ (φ̂ᵢ + Bᵢ hφ)
       i < S && _exponential_rotate!(hφ, domain, ℰφ)
     end
   end
@@ -372,8 +374,8 @@ function _low_storage_2n_step!(a::Tuple, b::Tuple, d::Tuple,
   helmholtz_projection!(û, û, domain.multipliers)
   # …and onto real-field spectra (decision 88, the twin of decision 61 for the second linear
   # constraint the discretisation does not hold by construction). The rfft layout stores both
-  # members of a conjugate pair on the folded axis's zero plane; their anti-Hermitian part is
-  # invisible to the inverse real transform — so the nonlinear term neither sees nor feeds it — is
+  # members of a conjugate pair on the folded axis's zero plane. Their anti-Hermitian part is
+  # invisible to the inverse real transform (so the nonlinear term neither sees nor feeds it), is
   # damped only by νκ² at κ ≈ 1, and is AMPLIFIED by every forcing proportional to the field with
   # the same coefficient as the physical modes. From the transform's round-off floor it grew at
   # ≈ 0.26 per time unit and held all of k by t ≈ 70 while the physical field died (six Float32 seeds
@@ -382,11 +384,7 @@ function _low_storage_2n_step!(a::Tuple, b::Tuple, d::Tuple,
   reality_projection!(û)
   has_scalar && reality_projection!(φ̂)
   advance_fields_epoch!(cache)                # the step advanced the fields — the cache goes stale
-  # `state`, as the single home docstring says and as the in-place convention requires.
-  # Both methods returned the bare `(û, φ̂)` tuple, so a hand-run loop written to the
-  # documented shape — `state = step!(...)` — silently rebound `state` to a Tuple and the
-  # next call failed on a type nothing in the docs had mentioned.
-  return state
+  return state                                # the in-place convention: the advanced state itself
 end
 
 
@@ -436,8 +434,9 @@ function step!(::IFHeun, state::ResolvedFields, generator::ResolvedGenerator,
   prepare!(generator, state, domain, dt)          # per-step forcing state advance
 
   # stage 1 — right-hand sides at the state between iterations, read from the cache (deposited by the previous
-  # iteration's closing deposit; never recomputed). The assemblies consume the chart stage arrays — the negated Lamb
-  # vector u×ω forms in the vorticity's, and the scalar flux in the velocity's — so those cached values are taken first.
+  # iteration's closing deposit; never recomputed). The assemblies consume the cache's cached values as
+  # stage arrays — the negated Lamb vector u×ω forms in the vorticity's, and the scalar flux in the
+  # velocity's — so those cached values are taken first.
   u = velocity_physical(cache)
   ω = vorticity_physical(cache)
   take_vorticity!(cache)
@@ -458,10 +457,10 @@ function step!(::IFHeun, state::ResolvedFields, generator::ResolvedGenerator,
   _exponential_rotate!(buffers.stage1, domain, ℰ)                                                # E_ν N̂_u,1
   _exponential_rotate!(û, domain, ℰ)                                                             # E_ν ûₙ
   if has_scalar
-    ℰφ = scalar_integrating_factor(generator, dt)                                                            # E_κ parameters
-    _exponential_update!(sb.predictor_spectral, one(T), φ̂, dt_T, sb.stage1, domain, ℰφ)               # φ̂* ← E_κ(φ̂ₙ + Δt N̂_φ,1)
-    _exponential_rotate!(sb.stage1, domain, ℰφ)                                                  # E_κ N̂_φ,1
-    _exponential_rotate!(φ̂, domain, ℰφ)                                                          # E_κ φ̂ₙ
+    ℰφ = scalar_integrating_factor(generator, dt)                                                            # E_ϰ parameters
+    _exponential_update!(sb.predictor_spectral, one(T), φ̂, dt_T, sb.stage1, domain, ℰφ)               # φ̂* ← E_ϰ(φ̂ₙ + Δt N̂_φ,1)
+    _exponential_rotate!(sb.stage1, domain, ℰφ)                                                  # E_ϰ N̂_φ,1
+    _exponential_rotate!(φ̂, domain, ℰφ)                                                          # E_ϰ φ̂ₙ
   end
 
   # stage 2 — right-hand sides at the predictor state. The cache slots are taken as the recovery
@@ -481,37 +480,20 @@ function step!(::IFHeun, state::ResolvedFields, generator::ResolvedGenerator,
   combine!(û, one(T), û, half, buffers.stage1)                                             # ûₙ₊₁ += (Δt/2)(E_ν N̂_u,1 + N̂_u,2)
   combine!(û, one(T), û, half, buffers.stage2)
 
-  # scalar update: φ̂ₙ₊₁ = E_κ φ̂ₙ + (Δt/2)(E_κ N̂_φ,1 + N̂_φ,2)
+  # scalar update: φ̂ₙ₊₁ = E_ϰ φ̂ₙ + (Δt/2)(E_ϰ N̂_φ,1 + N̂_φ,2)
   if has_scalar
-    combine!(φ̂, one(T), φ̂, half, sb.stage1)                                  # φ̂ₙ₊₁ += (Δt/2)(E_κ N̂_φ,1 + N̂_φ,2)
+    combine!(φ̂, one(T), φ̂, half, sb.stage1)                                  # φ̂ₙ₊₁ += (Δt/2)(E_ϰ N̂_φ,1 + N̂_φ,2)
     combine!(φ̂, one(T), φ̂, half, sb.stage2)
   end
 
   finalize!(generator, state, domain)             # post-step forcing projections (e.g. VarianceRescaling)
-  # Re-project the advanced STATE. Every stage's tendency is projected, but the state's own
-  # divergence — injected at roundoff by the stage combinations — is damped only by exp(−νκ²Δt),
-  # nearly nothing at the largest scales, and it compounds: measured in Float32 at 32³, |∇·u| grew
-  # ×120 per 1500 steps, reaching 800×eps by step 2000. One in-place pointwise pass (the backend's
-  # projection may alias destination and source) pins it at roundoff every step. Placed AFTER
-  # finalize! so whatever a post-step forcing did to the state is covered too.
+  # The two exit projections of the low-storage loop, for the reasons given there: divergence-free
+  # (decision 61) and real-field spectra (decision 88).
   helmholtz_projection!(û, û, domain.multipliers)
-  # …and onto real-field spectra (decision 88, the twin of decision 61 for the second linear
-  # constraint the discretisation does not hold by construction). The rfft layout stores both
-  # members of a conjugate pair on the folded axis's zero plane; their anti-Hermitian part is
-  # invisible to the inverse real transform — so the nonlinear term neither sees nor feeds it — is
-  # damped only by νκ² at κ ≈ 1, and is AMPLIFIED by every forcing proportional to the field with
-  # the same coefficient as the physical modes. From the transform's round-off floor it grew at
-  # ≈ 0.26 per time unit and held all of k by t ≈ 70 while the physical field died (six Float32 seeds
-  # at 96³). One O(N²) pass on one or two planes per field pins it at exactly zero every step; the
-  # nonlinear term is decoupled from it, so once per step suffices and a stage-wise pass buys nothing.
   reality_projection!(û)
   has_scalar && reality_projection!(φ̂)
   advance_fields_epoch!(cache)                # the step advanced the fields — the cache goes stale
-  # `state`, as the single home docstring says and as the in-place convention requires.
-  # Both methods returned the bare `(û, φ̂)` tuple, so a hand-run loop written to the
-  # documented shape — `state = step!(...)` — silently rebound `state` to a Tuple and the
-  # next call failed on a type nothing in the docs had mentioned.
-  return state
+  return state                                # the in-place convention: the advanced state itself
 end
 
 
@@ -521,8 +503,8 @@ end
 Integrating-factor strong-stability-preserving third-order Runge–Kutta of Shu & Osher (1988) — the SSPRK3 tableau, in exactly the stage arrangement of
 TurTLE, the reference pseudospectral solver, so a code-to-code comparison against it shares the time
 discretization. Choose it for that comparison; for everything else it and [`IFLowStorageRK3`](@ref)
-are interchangeable — same order, same three right-hand-side evaluations, same two stage arrays per
-field, and the same linear stability (every three-stage third-order explicit Runge–Kutta has
+are interchangeable — same order, same three right-hand-side evaluations, same two
+[stage arrays](@ref IntegratorBuffers) per field, and the same linear stability (every three-stage third-order explicit Runge–Kutta has
 stability function ``R(z) = 1 + z + z^2/2 + z^3/6``, imaginary-axis limit ``\\sqrt{3}``), differing
 only in the nonlinear error constants.
 
@@ -572,9 +554,11 @@ function step!(::IFSSPRK3, state::ResolvedFields, generator::ResolvedGenerator,
   û, φ̂ = state.velocity_spectral, state.scalar_spectral
   T = field_scalar_type(û)
   dt_T = T(dt)
-  s = buffers.stage1                                    # the STAGE STATE q⁽¹⁾, then q⁽²⁾ — where
-  nl = buffers.nonlinear                                # IFLowStorageRK3 accumulates, this holds the
-  sb = buffers.scalar                                   # stage; û stays at t_n until the last line
+  # `stage1` holds the STAGE STATE q⁽¹⁾, then q⁽²⁾, where IFLowStorageRK3 accumulates; û stays at
+  # t_n until stage 3 combines it.
+  s = buffers.stage1
+  nl = buffers.nonlinear
+  sb = buffers.scalar
   has_scalar = φ̂ !== nothing
 
   prepare!(generator, state, domain, dt)          # per-step forcing state advance
@@ -643,29 +627,20 @@ function step!(::IFSSPRK3, state::ResolvedFields, generator::ResolvedGenerator,
   end
 
   finalize!(generator, state, domain)             # post-step forcing projections (e.g. VarianceRescaling)
-  # Same rationale as IFLowStorageRK3 (decision 61): the stage tendencies are projected, the state's
-  # own roundoff divergence is not, and it compounds — one in-place pass pins it every step.
+  # The two exit projections of the low-storage loop, for the reasons given there: divergence-free
+  # (decision 61) and real-field spectra (decision 88).
   helmholtz_projection!(û, û, domain.multipliers)
-  # …and onto real-field spectra (decision 88, the twin of decision 61 for the second linear
-  # constraint the discretisation does not hold by construction). The rfft layout stores both
-  # members of a conjugate pair on the folded axis's zero plane; their anti-Hermitian part is
-  # invisible to the inverse real transform — so the nonlinear term neither sees nor feeds it — is
-  # damped only by νκ² at κ ≈ 1, and is AMPLIFIED by every forcing proportional to the field with
-  # the same coefficient as the physical modes. From the transform's round-off floor it grew at
-  # ≈ 0.26 per time unit and held all of k by t ≈ 70 while the physical field died (six Float32 seeds
-  # at 96³). One O(N²) pass on one or two planes per field pins it at exactly zero every step; the
-  # nonlinear term is decoupled from it, so once per step suffices and a stage-wise pass buys nothing.
   reality_projection!(û)
   has_scalar && reality_projection!(φ̂)
   advance_fields_epoch!(cache)                # the step advanced the fields — the cache goes stale
-  return state
+  return state                                # the in-place convention: the advanced state itself
 end
 
 
 # Per-scheme scratch — each scheme allocates exactly its working set; there is no `::AbstractIntegrator`
 # fallback, so a scheme with no method here is a hard error (never a silent over-allocation).
-# IFLowStorageRK3 uses stage1 + nonlinear; IFHeun uses stage1 + stage2 + velocity_predictor_spectral; each
-# leaves the other scheme's registers `nothing`.
+# IFLowStorageRK3, IFLowStorageRK4 and IFSSPRK3 use stage1 + nonlinear; IFHeun uses stage1 + stage2 +
+# velocity_predictor_spectral; each leaves the stage arrays it does not use `nothing`.
 ScalarBuffers(::IFLowStorageRK3, domain::Domain) = ScalarBuffers(
   new_scalar_field_spectral(domain), nothing, nothing, new_scalar_field_spectral(domain),           # stage1, stage2, predictor_spectral, nonlinear
 )
@@ -710,8 +685,8 @@ allocate_buffers(::IFHeun, domain::Domain; scalar::Bool = false) = IntegratorBuf
 )
 
 
-# The closing deposit's spectral working space is a stage register that is dead once the step closes
-# (and, before the first step, merely zeroed): `nonlinear` for IFLowStorageRK3, `stage2` for IFHeun —
+# The closing deposit's spectral working space is a stage array that is dead once the step closes
+# (and, before the first step, merely zeroed): `stage2` for IFHeun, `nonlinear` for every other scheme —
 # each consumed into its update before `step!` returns.
 _recovery_scratch(buffers::IntegratorBuffers) =
   buffers.nonlinear === nothing ? buffers.stage2 : buffers.nonlinear
@@ -722,10 +697,9 @@ _recovery_scratch(sb::ScalarBuffers) =
 # `deposit!(cache, state, domain, buffers)` — the field form of the package's generic `deposit!`
 # (its docstring is the home, in `Generator`): close the step by depositing the field-derived
 # observables — the velocity, vorticity and (when carried) scalar recoveries in physical
-# representation, then the maximum-speed reduction — into `cache`, each slot recorded at the current
+# representation, then the maximum-speed reduction — into `cache`, each cached value recorded at the current
 # fields epoch. Every recovery is work the next iteration's first stage would have done anyway. The
-# particle form, `deposit!(cache, tracers, u; traversal)`, is in `Particles`; the run form
-# `deposit!(sim)` in `SimulationRun`. Returns `cache`.
+# particle form, `deposit!(cache, tracers, t; traversal)`, is in `ParticlePropagator`. Returns `cache`.
 function deposit!(cache::ObservablesCache, state::ResolvedFields, domain::Domain,
                   buffers::IntegratorBuffers)
   # A scalar-carrying state paired with a scalar-less cache used to deposit the velocity and the
@@ -835,7 +809,8 @@ _base_cfl(::IFSSPRK3) = 0.5
 _base_cfl(::IFLowStorageRK4) = 0.96
 
 # Scale the base ceiling by the active dealiasing: factor = (2/3)/f, f the retained Nyquist fraction
-# (2/3 for TwoThirds ⇒ unchanged, 1 for HouLi ⇒ ×2/3, since it keeps modes to Nyquist).
+# (2/3 for TwoThirds ⇒ unchanged, 1 for HouLi ⇒ ×2/3, since it keeps modes to Nyquist, and 2√2/3 for
+# PhaseShift ⇒ ×1/√2).
 recommended_cfl(scheme::AbstractIntegrator, domain::Domain) =
   _base_cfl(scheme) * (2 // 3) / _retained_nyquist_fraction(domain.dealiasing)
 

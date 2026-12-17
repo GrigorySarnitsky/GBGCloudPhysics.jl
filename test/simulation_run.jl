@@ -99,26 +99,9 @@ const quiet  = scenario(turbulent = false)     # no turbulence stated at all
     @test sim.state.r_w > 0
   end
 
-  @testset "the run-level deposit! and state_modified! forms" begin
-    sim = run!(Simulation(ParcelModel(), system); t_stop = 10.0) do s; current_time(s) < 10.0; end
-    dt_before = sim.dt
-    sim.state = GBGCloudPhysics.State.ParcelState(3e-6, sim.state.r_i)   # a radius written by hand — the cache cannot know
-    stale = growth_rates(sim.cache).droplets                         # it still serves the old deposit
-    state_modified!(sim)
-    @test growth_rates(sim.cache).droplets != stale                  # re-deposited at the current time, from the new state
-    @test mean_s_w(sim.cache) == mean_s_w(sim.state, current_time(sim), sim.generator.conditions, sim.generator.s_w_inv)
-    @test sim.dt != dt_before                                        # and a fresh first step proposed
-    run!(sim; t_stop = 20.0) do s; current_time(s) < 20.0; end
-    @test current_time(sim) == 20.0
-    ens = Simulation(StationaryLangevin(), system; N_w = 20, N_i = 20, dt = 0.05)
-    ens.state.droplets.r .*= 2
-    @test deposit!(state_modified!(ens)) === ens
-    @test mean_cubed_radius(ens.cache, :droplets) ≈ mean(ens.state.droplets.r .^ 3)
-  end
-
   @testset "a non-finite state is an error, raised after the closing deposit" begin
     ens = Simulation(StationaryLangevin(), system; N_w = 20, N_i = 20, dt = 0.05)
-    ens.state.droplets.fluct_s_w[1] = NaN; state_modified!(ens)
+    ens.state.droplets.fluct_s_w[1] = NaN
     @test_throws ErrorException advance!(ens)
     @test isnan(ens.state.droplets.fluct_s_w[1])                    # the state stands where it blew up
     @test_throws ArgumentError Simulation(StationaryLangevin(), system; N_w = 2, N_i = 2, dt = Inf)

@@ -30,6 +30,28 @@ function integrate(scheme, domain, û0, φ̂0, conditions, dt, nsteps)
   return û, φ̂
 end
 
+# A velocity written by formula, put into the cache the way the field step and its deposit put
+# theirs (HT's test helper `test/prescribed_flow.jl`): to the particle step it is a field step.
+using GBGCloudPhysics.FieldCache: take_velocity!, deposit_velocity!, advance_fields_epoch!
+function deposit_prescribed_velocity!(write!, cache; step::Bool = true)
+  step && advance_fields_epoch!(cache)
+  write!(take_velocity!(cache))
+  deposit_velocity!(cache)
+  return cache
+end
+function advect_in_prescribed_flow!(write!, scheme, tracers, domain, cache, steps; t0 = 0.0)
+  deposit_prescribed_velocity!(u -> write!(u, t0), cache; step = false)
+  deposit!(cache, tracers, t0)
+  t = t0
+  for h in steps
+    deposit_prescribed_velocity!(u -> write!(u, t + h), cache)
+    advect!(scheme, tracers, domain, cache, h)
+    t += h
+    deposit!(cache, tracers, t)
+  end
+  return t
+end
+
 diffnorm(a, b) = sqrt(sum(abs2, field_data(a) .- field_data(b)))
 set_uniform_x!(uf, cx) = (d = field_data(uf); d .= 0; @views(d[:, :, :, 1] .= cx); uf)
 
@@ -41,7 +63,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
 
 @testset "DNSFields" begin
   û0 = new_vector_field_spectral(domain)
-  random_solenoidal_velocity_spectral!(û0, domain, 0.5; envelope_wavenumber = 2.0, rng = MersenneTwister(7))
+  random_solenoidal_velocity_spectral!(û0, domain, 0.5; peak_shell = sqrt(2), rng = MersenneTwister(7))
   truncate_to_band!(û0, domain)
   zero_scalar = new_scalar_field_spectral(domain)
   unforced = FlowConditions(viscosity = ν, diffusivity = ν, velocity_forcing = NoForcing(), scalar_forcing = NoForcing())
@@ -63,9 +85,9 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     @test f isa ConstantPower
     # A cuboid runs: a few steps of forced flow with a scalar stay finite.
     û = new_vector_field_spectral(tall)
-    random_solenoidal_velocity_spectral!(û, tall, 0.5; envelope_wavenumber = 4.0, rng = MersenneTwister(1))
+    random_solenoidal_velocity_spectral!(û, tall, 0.5; peak_shell = 2sqrt(2) / 2π, rng = MersenneTwister(1))
     φ̂ = new_scalar_field_spectral(tall)
-    random_scalar_spectral!(φ̂, tall, 1.0; envelope_wavenumber = 4.0, rng = MersenneTwister(2))
+    random_scalar_spectral!(φ̂, tall, 1.0; peak_shell = 2sqrt(2) / 2π, rng = MersenneTwister(2))
     conditions = FlowConditions(viscosity = 0.05, diffusivity = 0.05, velocity_forcing = f, scalar_forcing = NoForcing())
     ûT, φ̂T = integrate(IFLowStorageRK3(), tall, û, φ̂, conditions, 0.005, 20)
     @test isfinite(kinetic_energy(ûT)) && isfinite(scalar_variance(φ̂T))
@@ -98,7 +120,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
   @testset "IFLowStorageRK4: fourth order at RK3's registers" begin
     d32 = Domain(box; grid_points_per_axis = 32)
     û = new_vector_field_spectral(d32)
-    random_solenoidal_velocity_spectral!(û, d32, 0.5; envelope_wavenumber = 2.0, rng = MersenneTwister(7))
+    random_solenoidal_velocity_spectral!(û, d32, 0.5; peak_shell = sqrt(2), rng = MersenneTwister(7))
     truncate_to_band!(û, d32)
     φ̂ = new_scalar_field_spectral(d32)
     conditions = FlowConditions(viscosity = 0.02, diffusivity = 0.02, velocity_forcing = NoForcing(), scalar_forcing = NoForcing())
@@ -163,7 +185,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
   @testset "the scalar: exact diffusion, coupled order, mean conservation, dissipation" begin
     ϰ = ν / 0.7
     φ̂0 = new_scalar_field_spectral(domain)
-    random_scalar_spectral!(φ̂0, domain, 1.0; envelope_wavenumber = 2.0, rng = MersenneTwister(3))
+    random_scalar_spectral!(φ̂0, domain, 1.0; peak_shell = sqrt(2), rng = MersenneTwister(3))
     still = FlowConditions(viscosity = ν, diffusivity = ϰ, velocity_forcing = NoForcing(), scalar_forcing = NoForcing())
     dt, nsteps = 0.02, 25
     _, φ̂ = integrate(IFLowStorageRK3(), domain, new_vector_field_spectral(domain), φ̂0, still, dt, nsteps)
@@ -190,45 +212,35 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
   end
 
   @testset "tracers: exact advection, second order, wrapping, sampling, allocation" begin
-    uniform = VectorFieldPhysical(zeros(N, N, N, 3), domain.grid)
     X0 = [0.1 0.2 0.3; 1.0 2.0 3.0; 2.0 3.0 4.0]
-    tracers = Tracers(domain; positions = PointSet(copy(X0)), interpolation_scheme = CatmullRom)
-    cache = ObservablesCache(domain; number_of_particles = npoints(tracers.positions))
-    buffers = allocate_buffers(TrajectoryHeun(), tracers, cache)
-    set_uniform_x!(uniform, 0.5)
-    for _ in 1:20
-      deposit!(cache, tracers, uniform)
-      advect!(TrajectoryHeun(), tracers, uniform, domain, buffers, 0.005)
+    for scheme in (TrajectoryHeun(), AB(1), AB(3), ABM(3))
+      tracers = Tracers(domain; positions = PointSet(copy(X0)), interpolation_scheme = CatmullRom)
+      cache = ObservablesCache(domain; tracers, particle_integration_scheme = scheme)
+      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 0.5), scheme, tracers, domain, cache, fill(0.005, 20))
+      X = point_positions(tracers.positions)
+      @test X[:, 1] ≈ mod.(X0[:, 1] .+ 0.5 * 20 * 0.005, L) && X[:, 2] ≈ X0[:, 2] && X[:, 3] ≈ X0[:, 3]
     end
-    X = point_positions(tracers.positions)
-    @test X[:, 1] ≈ mod.(X0[:, 1] .+ 0.5 * 20 * 0.005, L) && X[:, 2] ≈ X0[:, 2] && X[:, 3] ≈ X0[:, 3]
 
     ω = 1.0; Tfinal = 0.5
     exact_x = 1.0 + sin(ω * Tfinal) / ω
     final_x(nsteps) = begin
       tr = Tracers(domain; positions = PointSet([1.0 1.0 1.0]), interpolation_scheme = CatmullRom)
-      c = ObservablesCache(domain; number_of_particles = 1)
-      b = allocate_buffers(TrajectoryHeun(), tr, c)
-      u_start = VectorFieldPhysical(zeros(N, N, N, 3), domain.grid); u_end = VectorFieldPhysical(zeros(N, N, N, 3), domain.grid)
-      dt = Tfinal / nsteps
-      for k in 0:nsteps-1
-        set_uniform_x!(u_start, cos(ω * k * dt)); set_uniform_x!(u_end, cos(ω * (k + 1) * dt))
-        deposit!(c, tr, u_start); advect!(TrajectoryHeun(), tr, u_end, domain, b, dt)
-      end
+      c = ObservablesCache(domain; tracers = tr, particle_integration_scheme = TrajectoryHeun())
+      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, cos(ω * t)), TrajectoryHeun(), tr, domain, c,
+                                 fill(Tfinal / nsteps, nsteps))
       point_positions(tr.positions)[1, 1]
     end
-    @test 3.0 < abs(final_x(8) - exact_x) / abs(final_x(16) - exact_x) < 6.0
+    @test 3.0 < abs(final_x(8) - exact_x) / abs(final_x(16) - exact_x) < 6.0     # second order
 
     near = Tracers(domain; positions = PointSet([6.2 6.2 6.2]), interpolation_scheme = CatmullRom)
-    c = ObservablesCache(domain; number_of_particles = 1); b = allocate_buffers(TrajectoryHeun(), near, c)
-    set_uniform_x!(uniform, 1.0)
-    for _ in 1:30; deposit!(c, near, uniform); advect!(TrajectoryHeun(), near, uniform, domain, b, 0.02); end
+    c = ObservablesCache(domain; tracers = near, particle_integration_scheme = TrajectoryHeun())
+    advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), TrajectoryHeun(), near, domain, c, fill(0.02, 30))
     @test all(0 .<= point_positions(near.positions) .< L)
 
     for scheme in (CatmullRom, LagrangeSpline(2))
       tr = Tracers(domain; number_of_particles = 50, interpolation_scheme = scheme, rng = MersenneTwister(1))
-      c = ObservablesCache(domain; number_of_particles = 50); b = allocate_buffers(TrajectoryHeun(), tr, c)
-      for _ in 1:10; deposit!(c, tr, uniform); advect!(TrajectoryHeun(), tr, uniform, domain, b, 0.01); end
+      c = ObservablesCache(domain; tracers = tr, particle_integration_scheme = TrajectoryHeun())
+      advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), TrajectoryHeun(), tr, domain, c, fill(0.01, 10))
       @test all(isfinite, point_positions(tr.positions)) && all(0 .<= point_positions(tr.positions) .< L)
     end
 
@@ -243,36 +255,41 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     Xt = point_positions(tr.positions)
     @test maximum(Xt[:, 3]) > 1.5 && maximum(Xt[:, 1]) < 1.0 && all(0 .<= Xt)
 
-    # A real flow: the two-verb push allocates nothing at the tracer scale.
+    # A real flow: the particle step and its closing deposit allocate nothing at the tracer scale.
     forced = FlowConditions(viscosity = 0.05, diffusivity = 0.05,
                             velocity_forcing = VarianceRescaling(domain; target = 0.5, over = :band), scalar_forcing = NoForcing())
     fb = allocate_buffers(IFLowStorageRK3(), domain; scalar = true)
     û = new_vector_field_spectral(domain); copyto!(field_data(û), field_data(û0))
     state = ResolvedFields(û, new_scalar_field_spectral(domain))
     generator = ResolvedGenerator(domain, forced; scalar = true)
-    cache = ObservablesCache(domain; scalar = true, number_of_particles = 200)
-    deposit!(cache, state, domain, fb)
     tr = Tracers(domain; number_of_particles = 200, interpolation_scheme = CatmullRom, rng = MersenneTwister(5))
-    pb = allocate_buffers(TrajectoryHeun(), tr, cache)
+    cache = ObservablesCache(domain; scalar = true, tracers = tr, particle_integration_scheme = TrajectoryHeun())
+    deposit!(cache, state, domain, fb)
+    deposit!(cache, tr, 0.0)
+    t = 0.0
     for _ in 1:50
       dt = 0.4 * (L / N) / max(max_speed(cache), 1e-6)
-      deposit!(cache, tr, velocity_physical(cache))
       step!(IFLowStorageRK3(), state, generator, domain, fb, cache, dt)
       deposit!(cache, state, domain, fb)
-      advect!(TrajectoryHeun(), tr, velocity_physical(cache), domain, pb, dt)
+      advect!(TrajectoryHeun(), tr, domain, cache, dt)
+      t += dt
+      deposit!(cache, tr, t)
     end
-    @test all(isfinite, point_positions(tr.positions)) && all(isfinite, point_values(cache.velocity_at_particles))
-    u = velocity_physical(cache)
-    bytes = @allocated (deposit!(cache, tr, u); advect!(TrajectoryHeun(), tr, u, domain, pb, 0.001))
+    @test all(isfinite, point_positions(tr.positions)) && all(isfinite, point_values(velocity_at_particles_trail(cache)[0].value))
+    step!(IFLowStorageRK3(), state, generator, domain, fb, cache, 0.001)
+    deposit!(cache, state, domain, fb)
+    bytes = @allocated (advect!(TrajectoryHeun(), tr, domain, cache, 0.001); deposit!(cache, tr, t + 0.001))
     @test bytes < 4096
   end
 
-  @testset "AdamsBashforth weights reduce to the classical coefficients" begin
-    AB(h, steps, k) = GBGCloudPhysics.Particles._adams_bashforth_weights(zeros(k), zeros(k), h, steps, k)
-    @test AB(1.0, [1.0, 1.0, 1.0], 4) ≈ [55, -59, 37, -9] ./ 24
-    @test AB(1.0, [1.0, 1.0], 3) ≈ [23, -16, 5] ./ 12
-    @test AB(1.0, [1.0], 2) ≈ [3, -1] ./ 2
-    @test sum(AB(0.7, [0.3, 0.9, 0.2], 4)) ≈ 0.7
+  @testset "the Adams weights reduce to the classical coefficients" begin
+    weights = GBGCloudPhysics.ParticlePropagator._adams_weights
+    nodes(k) = ntuple(i -> -(i - 1.0), k)
+    @test collect(weights(nodes(2), 1.0)) ≈ [3, -1] ./ 2
+    @test collect(weights(nodes(3), 1.0)) ≈ [23, -16, 5] ./ 12
+    @test collect(weights(nodes(4), 1.0)) ≈ [55, -59, 37, -9] ./ 24
+    @test collect(weights((1.0, nodes(1)...), 1.0)) ≈ [1, 1] ./ 2
+    @test sum(weights((0.0, -0.3, -1.2, -1.4), 0.7)) ≈ 0.7
   end
 
   @testset "the cache refuses stale, taken and never-deposited reads" begin
@@ -289,8 +306,6 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     @test_throws ErrorException max_speed(cache)
     deposit!(cache, state, domain, buffers)
     @test isfinite(max_speed(cache))
-    fields_modified!(cache)
-    @test_throws ErrorException scalar_physical(cache)
   end
 end
 

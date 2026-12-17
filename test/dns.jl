@@ -121,14 +121,9 @@ reconstructed(record, k) = mean_s_w_from_cubed_radii(record.mean_r_w_cubed[k], r
     slm = simulate(StationaryLangevin(), langevin; N_w = 100, N_i = 100, t_stop = 1.0, dt = 0.01, dt_save = 0.5)
     @test slm isa StochasticModelRecord
     # The velocity at the particles and the supersaturation they see are readable between steps.
-    @test all(isfinite, velocity_at_particles(sim.cache))
+    @test all(isfinite, point_values(velocity_at_particles_trail(sim.cache)[0].value))
     @test length(supersaturation_at_particles(sim.generator)) == npoints(sim.state.particles.tracers.positions)
     @test string(record) == "DNSRecord: 31 snapshots from t = 0.0 to 3.0 s"
-    # A run continues after an announced change of state.
-    steps = current_step(sim)
-    state_modified!(sim)
-    advance!(sim)
-    @test current_step(sim) == steps + 1 && current_time(sim) > 3.0
   end
 
   @testset "the representations refuse each other, and the box is checked" begin

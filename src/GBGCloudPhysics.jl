@@ -63,7 +63,7 @@ export thermodynamic_parameters,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
        deposit!, empty_closure,
-       StochasticModelCache, ParcelCache, fluctuation_drift, conditional_rates, tracer_variance, state_modified!,
+       StochasticModelCache, ParcelCache, fluctuation_drift, conditional_rates, tracer_variance,
        AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, propose, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step,
        # the resolved flow of the DNS: the domain, the fields, their forcing, schemes and tracers
@@ -75,17 +75,17 @@ export thermodynamic_parameters,
        integral_length, kinetic_energy_and_dissipation_below_scale, taylor_length, kolmogorov_length, kolmogorov_time,
        kolmogorov_velocity, reynolds_box, reynolds_taylor,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
-       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles,
-       fields_modified!, particles_modified!,
+       ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles_trail,
        AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
        StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
        add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction,
        FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
        velocity_integrating_factor, scalar_integrating_factor, finalize!,
        IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
-       Tracers, AbstractParticleIntegrator, TrajectoryHeun, AdamsBashforth, ParticleIntegratorBuffers,
-       ParticleTraversal, rebuild_traversal!, advect!, restart!, history_depth, interpolate_at_particles!,
+       Tracers, AbstractParticleIntegrator, TrajectoryHeun, ABM, AB,
+       ParticleTraversal, rebuild_traversal!, advect!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
+       ParticleTrail, time_derivative!, time_derivative,
        CloudParticles, DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles
 
 include("Thermodynamics.jl")
@@ -108,7 +108,7 @@ using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 
 include("Cache.jl")
 using .Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
-              tracer_variance, state_modified!
+              tracer_variance
 
 include("Generator.jl")
 using .Generator: Conditions, ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
@@ -137,9 +137,13 @@ using .FieldObservables: kinetic_energy, dissipation, kinetic_energy_and_dissipa
 include("dns/FieldState.jl")
 using .FieldState: ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!
 
+include("dns/Particles.jl")
+using .Particles: Tracers, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
+                  unwrapped_positions, new_vector_point_values, new_scalar_point_values,
+                  ParticleTrail, time_derivative!, time_derivative
+
 include("dns/FieldCache.jl")
-using .FieldCache: ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles,
-                   fields_modified!, particles_modified!
+using .FieldCache: ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_particles_trail
 
 include("dns/FieldForcing.jl")
 using .FieldForcing: AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
@@ -154,10 +158,8 @@ include("dns/FieldPropagator.jl")
 using .FieldPropagator: IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, recommended_cfl
 using .FieldPropagator: IntegratorBuffers as FieldIntegratorBuffers
 
-include("dns/Particles.jl")
-using .Particles: Tracers, AbstractParticleIntegrator, TrajectoryHeun, AdamsBashforth, ParticleIntegratorBuffers,
-                  ParticleTraversal, rebuild_traversal!, advect!, restart!, history_depth, interpolate_at_particles!,
-                  unwrapped_positions, new_vector_point_values, new_scalar_point_values
+include("dns/ParticlePropagator.jl")
+using .ParticlePropagator: AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!
 
 include("dns/CloudDNS.jl")
 using .CloudDNS: DNS, CloudParticles, DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles

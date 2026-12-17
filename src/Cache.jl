@@ -28,8 +28,6 @@ for any of the three throws an `ArgumentError`.
 - [`growth_rates`](@ref), [`fluctuation_drift`](@ref), [`conditional_rates`](@ref),
   [`tracer_variance`](@ref), [`growth_jacobian`](@ref) — the growth rates, the supersaturation sink
   at every particle, the closure estimate, the tracer variance, and the parcel model's Jacobian.
-- [`state_modified!`](@ref) — call after changing the state outside the normal step, so the stored
-  values are not read as if they still matched it.
 """
 module Cache
 
@@ -37,7 +35,7 @@ using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius
 
 export StochasticModelCache, ParcelCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
-       growth_jacobian, state_modified!
+       growth_jacobian
 
 # The two generics shared with the generator, homed here in the lower module (the one-generic
 # rule: the same name reads the deposited value off a cache and evaluates it on a state through a
@@ -116,8 +114,7 @@ was never stored. Nothing is recomputed on a read.
     are meaningful only between steps. Treat every returned array as read-only.
 
 # Fields
-`epoch` counts the iterations; it is advanced by every completed step and by
-[`state_modified!`](@ref). Every other `*_epoch` field records the iteration at which its value was
+`epoch` counts the iterations; it is advanced by every completed step. Every other `*_epoch` field records the iteration at which its value was
 stored, and a value is readable exactly while the two agree.
 - `mean_s_w`, `mean_s_i`, `mean_r_w_cubed`, `mean_r_i_cubed`, `tracer_variance` — the stored numbers
   (`tracer_variance` is `NaN` for the stationary model); `numbers_epoch` is the iteration they were
@@ -341,7 +338,7 @@ stored value or throws if it is out of date or was never stored, and nothing is 
 - `mean_s_w`, `mean_s_i` — the stored mean supersaturations; `numbers_epoch` is their iteration.
 - `growth_rate_w`, `growth_rate_i` — the stored parcel-mean growth rates; `growth_epoch` is their iteration.
 - `jacobian` — the named tuple `growth_jacobian` returns (zeros until the first values are stored); `jacobian_epoch` is its iteration.
-- `epoch` — the current iteration, advanced by every completed step and by [`state_modified!`](@ref).
+- `epoch` — the current iteration, advanced by every completed step.
   Every `*_epoch` field above records the iteration at which its value was stored, and a value is
   readable exactly while the two agree.
 """
@@ -427,18 +424,5 @@ function check_deposits(cache::ParcelCache)
   return cache
 end
 
-state_modified!(cache::ParcelCache) = advance_epoch!(cache)
-
-
-"""
-    state_modified!(cache)
-
-Announce that the state was changed outside the normal step — a re-seeded ensemble, or any direct
-write to the state's arrays. Every value in `cache` (an [`StochasticModelCache`](@ref) or a
-[`ParcelCache`](@ref)) then counts as belonging to an earlier iteration, so reads throw until the
-next `deposit!` stores the observables at the new state; nothing can be read as if it still matched
-the state. A completed step of the run does this by itself. Returns `cache`.
-"""
-state_modified!(cache::StochasticModelCache) = advance_epoch!(cache)
 
 end # module Cache

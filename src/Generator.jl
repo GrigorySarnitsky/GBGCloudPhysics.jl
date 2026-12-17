@@ -630,9 +630,7 @@ The arguments are:
 - `t` — the time [s] the state stands at.
 
 A `Simulation` stores the observables of the initial state when it is built and calls this after
-every step. In a loop you write yourself, call it after each `step!`, and after any change of the
-state made outside the loop and announced with
-[`state_modified!`](@ref GBGCloudPhysics.Cache.state_modified!).
+every step. In a loop you write yourself, call it after each `step!`.
 
 Returns `cache`.
 """

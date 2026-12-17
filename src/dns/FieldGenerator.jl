@@ -4,16 +4,16 @@
 # the numerical propagator (Propagator) advances; the `Observables` are the functions of that state.
 #
 # The momentum equation is advanced as ∂û/∂t = −ℙ(ω×u)^ − ν|κ|²û (+ forcing), ω×u the Lamb vector, with the viscous term
-# integrated exactly through the integrating factor ℰ = exp(-ν|k|²Δt) (built here, applied in
-# Propagator). This module owns the nonlinear-term assembly and the integrating factor;
+# integrated exactly through the integrating factor ℰ = exp((A − ν|κ|²)Δt), A the steady linear-forcing
+# rate where there is one (its coefficients given here, the factor applied in Propagator). This module owns the nonlinear-term assembly and the integrating factor;
 # everything diagonal-in-Fourier is a GBGPeriodicFields operator.
 
 """
     FieldGenerator
 
-The module holds the flow's equations of motion — the incompressible Navier–Stokes right-hand side
-in rotational form (the dealiased, Leray-projected nonlinear term), the passive-scalar advection,
-and the exact viscous integrating factor — in these parts:
+The module holds the flow's *generator*, the right-hand side of its equations of motion that
+advances the state: the incompressible Navier–Stokes right-hand side in rotational form, the
+passive-scalar advection, and the exact viscous integrating factor. Its parts are these:
 
 - [`FlowConditions`](@ref) — the physical conditions the right-hand side is built from (the viscosity,
   the scalar diffusivity, the forcings).
@@ -24,8 +24,10 @@ and the exact viscous integrating factor — in these parts:
   dealiased term plus its additive forcing source) at a stage state.
 - [`velocity_integrating_factor`](@ref), [`scalar_integrating_factor`](@ref) — supply each field's
   viscous/diffusive integrating factor, with any linear forcing rate folded in.
-- [`finalize!`](@ref) — apply the post-step forcing projections; the *iteration* closes later, when
-  [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) writes the step's observables into the observables cache.
+- [`finalize!`](@ref) — apply the post-step forcing projections; the *iteration* ends later,
+  when [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!)
+  writes the step's observables into the
+  [observables cache](@ref GBGCloudPhysics.FieldCache.ObservablesCache).
 """
 module FieldGenerator
 
@@ -86,7 +88,7 @@ struct FlowConditions{VF<:AbstractForcing, SF<:AbstractForcing}
 
   # The guards live in the INNER constructor so that no construction path skips them — the docstring
   # advertises the plain positional form alongside the keyword one, and both must honour the same
-  # contract (the auto-generated positional form once bypassed all three; a run built through it
+  # contract (the auto-generated positional form once bypassed the guards; a run built through it
   # could carry ν ≤ 0, Sc ≤ 0, or one mutable forcing driving both fields, and each failed far from
   # the call that caused it).
   function FlowConditions(viscosity::Float64, diffusivity::Float64, velocity_forcing::VF,
@@ -192,8 +194,8 @@ end
 
 # Does this forcing define a method the run cannot call — one written to an earlier, shorter form of the function?
 # `add_forcing_source!` gained the stage field and the diffusivity, `prepare_forcing!` the forcing's
-# evolving state. The arity is the whole question, so the method table is enumerated exactly as the
-# rate probe does it, and for the same reason: `which` resolves a call, not a definition.
+# evolving state. The arity is the whole question, so the method table is enumerated rather than
+# asked through `which`, which resolves a call, not a definition.
 function _defines_outdated_method(f, forcing, arguments::Int)
   overrides = false
   callable = false
@@ -245,15 +247,14 @@ it can never assemble the right-hand side from a mismatched intermediate state.
 [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds one for
 you.
 
-!!! note "One optimization crosses two verbs"
-    Under `PhaseShift`, `velocity_rhs!` leaves the stage's displaced velocity fresh for the same
-    stage's `scalar_rhs!` to reuse. Neither verb's signature carries the handoff: the generator
-    records which `û` the displaced velocity was taken of, and `scalar_rhs!` reuses the working storage only
-    when that record matches its own `û` and its caller promises through
-    `displaced_velocity_current` that the working storage is still fresh. The record is opportunistic,
-    never load-bearing — a
-    mismatch only forces a redundant rebuild with the same value: a `scalar_rhs!` handed a different
-    `û` than the recorded one rebuilds the displaced velocity itself, value-identically.
+!!! note "One optimization crosses two protocol functions"
+    Under `PhaseShift`, `velocity_rhs!` leaves the stage's displaced velocity (the velocity
+    recovered on the grid shifted by half a cell) fresh for the same stage's `scalar_rhs!` to
+    reuse. Neither function's signature carries the handoff: the generator records which `û` the
+    displaced velocity was taken of, and `scalar_rhs!` reuses the working storage only when that record
+    matches its own `û` and its caller promises, through its keyword `displaced_velocity_current`,
+    that the working storage is still fresh. The record is never load-bearing: a mismatch only forces a
+    rebuild of the same value.
 
 # Fields
 - `conditions` — the `FlowConditions` parameter record (``\\nu``, ``\\mathrm{Sc}``, the forcings).
@@ -267,11 +268,12 @@ you.
 - `velocity_rate`, `scalar_rate` — each field's steady linear forcing rate
   ``A(\\boldsymbol{\\kappa})``, as its forcing's
   [`steady_linear_rate`](@ref GBGCloudPhysics.FieldForcing.steady_linear_rate) returned it when
-  the generator was built: a radial kernel for [`Linear`](@ref GBGCloudPhysics.FieldForcing.Linear), which stores nothing. The
-  integrating-factor verbs return them alongside the viscous coefficient, so the forcing rides the
+  the generator was built. For [`Linear`](@ref GBGCloudPhysics.FieldForcing.Linear) it is a
+  radial kernel, evaluated per mode from the wavenumber magnitude and never stored. The
+  integrating-factor functions return them alongside the viscous coefficient, so the forcing rides the
   exact linear solve instead of being added afterwards. Each is `nothing` for a field driven any
   other way, and `scalar_rate` also for a scalar-free generator.
-- `displaced_velocity_source` — the `û` whose displaced velocity `phase_shift.u_shifted` holds,
+- `displaced_velocity_source` — the `û` whose displaced velocity the `phase_shift` buffer holds,
   left fresh by `velocity_rhs!` for the same stage's `scalar_rhs!` (`PhaseShift` only). Reuse takes
   two conditions together: this record must match the caller's `û`, and the caller must promise
   through `displaced_velocity_current` that the working storage is still fresh. The record alone can only
@@ -353,19 +355,19 @@ the generator was built.
 - `generator` — the [`ResolvedGenerator`](@ref) being opened.
 - `state` — the start-of-step [`ResolvedFields`](@ref GBGCloudPhysics.FieldState.ResolvedFields)
   the forcings read, whose evolving states they advance.
-- `domain` — the [`Domain`](@ref) the rates are formed on.
+- `domain` — the [`Domain`](@ref) on which the forcings advance their states.
 - `dt` — the timestep the forcings prepare for.
 
 Returns `generator`.
 """
 function prepare!(generator::ResolvedGenerator, state, domain::Domain, dt::Real)
   generator.displaced_velocity_source = nothing     # a new step opens with the displaced working storage stale
-  generator.velocity_forcing_state = state.modeled.velocity_forcing
-  generator.scalar_forcing_state = state.modeled.scalar_forcing
+  generator.velocity_forcing_state = state.velocity_forcing_state
+  generator.scalar_forcing_state = state.scalar_forcing_state
   conditions = generator.conditions
-  prepare_forcing!(conditions.velocity_forcing, state.modeled.velocity_forcing, state.velocity_spectral, domain, dt)
+  prepare_forcing!(conditions.velocity_forcing, state.velocity_forcing_state, state.velocity_spectral, domain, dt)
   state.scalar_spectral === nothing ||
-    prepare_forcing!(conditions.scalar_forcing, state.modeled.scalar_forcing, state.scalar_spectral, domain, dt)
+    prepare_forcing!(conditions.scalar_forcing, state.scalar_forcing_state, state.scalar_spectral, domain, dt)
   return generator
 end
 
@@ -379,7 +381,7 @@ rescale of a [`VarianceRescaling`](@ref GBGCloudPhysics.FieldForcing.VarianceRes
 advanced state, velocity first, then the scalar when the run carries one. A scheme calls this once
 after its final stage, so everything that follows the step — the diagnostics, the derived
 observables, the tracer advance — sees the forced end-of-step fields. The name is this protocol's
-step-closing verb, unrelated to `Base.finalize`, Julia's garbage-collection finalizer vocabulary.
+step-closing function, unrelated to `Base.finalize`, Julia's garbage-collection finalizer vocabulary.
 
 # Arguments
 - `generator` — the [`ResolvedGenerator`](@ref) whose forcings project.
@@ -448,11 +450,11 @@ generator's velocity forcing (its
 sign costs nothing: the product is formed as the negated Lamb vector
 ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}``, operands in the order that carries the sign.
 
-A mask
-strategy (`TwoThirds`, `HouLi`) forms the term once from `u`, `ω` and multiplies by the low-pass `domain.dealias`,
-leaving `û` unused; `PhaseShift` forms it twice — from `u`, `ω`, and from the fields
-recovered on a grid displaced by half a cell (using `û` and the generator's displaced-evaluation
-working storage) — averages the two to cancel the aliasing, then truncates spherically with `domain.dealias`.
+A mask strategy (`TwoThirds`, `HouLi`) forms the term once from `u`, `ω_consumed` and multiplies
+by the domain's dealiasing multiplier, leaving `û` unused; `PhaseShift` forms it twice — from `u`,
+`ω_consumed`, and from the fields recovered on a grid displaced by half a cell (using `û` and the
+generator's displaced-evaluation working storage) — averages the two to cancel the aliasing, then truncates
+spherically with that multiplier.
 
 Two linear pieces are deliberately not in `N̂`: the viscous term and the exactly-linear part of a
 forcing are advanced exactly by the integrating factor ([`velocity_integrating_factor`](@ref)).
@@ -599,8 +601,8 @@ the result, and `u_consumed` is consumed in place — the `_consumed` suffix mar
 In conservative form the advection is ``-\\nabla\\cdot(\\boldsymbol{u}\\varphi)`` (equal to
 ``-\\boldsymbol{u}\\cdot\\nabla\\varphi`` since ``\\nabla\\cdot\\boldsymbol{u} = 0``). The conservative
 form conserves the scalar mean exactly: the divergence has no ``\\boldsymbol{\\kappa}=\\boldsymbol{0}``
-component, and the dealias kernel `domain.dealias` (the sharp ``2/3`` rule by default) leaves that
-mode untouched.
+component, and the domain's dealiasing multiplier (the sharp ``2/3`` rule by default) leaves
+that mode untouched.
 
 The term is computed pseudospectrally as
 ``- \\operatorname{dealias}\\bigl(\\mathrm{i}\\boldsymbol{\\kappa}\\cdot\\widehat{\\boldsymbol{u}\\varphi}\\bigr)``,

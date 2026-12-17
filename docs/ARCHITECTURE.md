@@ -2071,3 +2071,20 @@ The works this package implements or pins to (cited short in the text above; ful
       state-typed methods of `mean_s_w` move into `State`, which imports the generic from `Observables`;
       the generic and its docstring stay. Check: the suite 584/584 and every series of a fixed set of
       parcel, Langevin and DNS runs bitwise against the previous commit.
+    - *Stage 0, first part: the lifted solver at HT's head, and the announcement verbs gone.* The
+      files in `src/dns/` were merged three-way from HT `3bfaf887` to its committed head `e11008fb`
+      (HT's decisions 117–121: the velocity at the particles kept as a trail of time-labelled samples,
+      `ParticleTrail`, the Adams family `AB(k)`/`ABM(k)` with `TrajectoryHeun = ABM(1)`, the particle
+      schemes owning no storage, the seed counted by its peak shell). Of 42 conflicts, the
+      cloud's own modifications were kept (the cuboid box and its band, the diffusivity in place of
+      HT's Schmidt number, the low-storage tableau's `Tuple` signature) and HT's text taken
+      elsewhere; `Particles.jl` and the new `ParticlePropagator.jl` are HT's, with the cuboid's
+      seeding restored. The cloud's run takes the new particle protocol (`advect!` reading the
+      cache, `deposit!` with the sample's time, no particle buffers), and seeds at
+      `peak_shell = √2` (the old envelope, up to one rounding of its rate). HT 0.2.0's removal of the
+      announcement verbs is taken on every model: `state_modified!` (cache and run forms) and
+      `deposit!(sim)` go, with their tests; a run is changed by building a new one from its state,
+      which the models gain in stage 4. Check: the suite 578/578 (HT's oracles ported to the new
+      particle API in `test/dns_fields.jl`, the removed route's tests deleted); the parcel and
+      Langevin runs bitwise; the still and rising DNS runs bitwise; the forced DNS run to round-off
+      (largest normwise difference 3e-13, in the mean supersaturation of a fluctuating field).

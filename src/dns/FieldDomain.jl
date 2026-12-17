@@ -64,7 +64,7 @@ The sharp isotropic ``2/3``-rule truncation of Orszag (1971).
 Keep the modes
 ``\\kappa \\le \\kappa_{\\max} = \\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}`` and zero the rest, where
 ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` is the Nyquist wavenumber of ``N``
-points per side of length ``L``, and ``\\kappa_{\\max}`` the dealiased maximum — two-thirds of the way out to Nyquist. It dealiases
+points per side of length ``L``, and ``\\kappa_{\\max}`` the resolved-band limit, which a sharp cutoff makes the retained limit too. It dealiases
 the quadratic nonlinearity exactly, with the narrowest retained band of the three and no taper to evaluate.
 
 # References
@@ -105,8 +105,8 @@ CFL step than the ``2/3`` rule — handled automatically by
   bit-identically.
 
 On the fly, every traversal recomputes the filter's exponential and power per mode;
-`materialized = true` makes that an array read, but the integrating factor's exponential stays
-per mode, so only part of the cost is recovered. Prefer `true` when compute is the scarce resource, `false` when memory is.
+`materialized = true` makes that an array read, but the integrating factor's exponential is still
+computed per mode, so only part of the cost is recovered. Prefer `true` when compute is the scarce resource, `false` when memory is.
 
 !!! note "Retained is not resolved"
     The filter keeps every mode energetic ([`max_retained_wavenumber`](@ref) is the Nyquist), but
@@ -157,8 +157,8 @@ further than the [`TwoThirds`](@ref) rule's ``\\tfrac{2}{3}\\kappa_{\\mathrm{Ny}
 
 Use it when the recovered bulk of that discarded top third — out to
 ``\\approx 0.94\\kappa_{\\mathrm{Ny}}``, never the Nyquist-adjacent remainder — is worth the price: a second nonlinear-term transform
-per stage (``2\\times`` the transforms) and the displaced-evaluation working storage (a field-scale
-spectral-representation buffer per phase-shifted term). Because it retains energy out to
+per stage (``2\\times`` the transforms) and the second evaluation's buffers (a field-scale
+spectral-representation array per phase-shifted term). Because it retains energy out to
 ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` it takes a proportionally smaller advective-CFL step
 than the ``2/3`` rule — handled automatically by
 [`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl).
@@ -273,7 +273,7 @@ struct Domain{G, L, TP, M, SK, UK, D, DS, SF}
   layout::L
   transform_plans::TP              # ONE rank-blind plan pair (PF decision 76) — every field, every rank
   multipliers::M
-  squared_wavenumber_kernel::SK    # |k|² as a lazy RadialKernel — the Dirichlet-energy weight for `weighted_inner`
+  squared_wavenumber_kernel::SK    # |κ|² as a lazy RadialKernel — the Dirichlet-energy weight for `weighted_inner`
   unit_kernel::UK                  # the constant-1 weight, same lazy form — lets a variance join a fused multi-weight reduction
   dealias::D                       # isotropic low-pass kernel (compressed, per-mode), built by `dealiasing`
   dealiasing::DS                   # the DealiasingStrategy that built `dealias` (TwoThirds / HouLi / PhaseShift)
@@ -322,8 +322,8 @@ function Domain(box::PeriodicBox; grid_points_per_axis,
   # occupies no field (the stored |κ|² arrays this frame once carried are gone with PF's decision 60).
   squared_wavenumber_kernel = radial_kernel(identity, multipliers)
   # The constant-1 symbol under the same lazy form, so a whole-field variance can ride the SAME
-  # fused traversal as its weighted siblings (inner(f, f) == weighted_inner(f, unit), verified
-  # against the backend). A named function, not a closure: the kernel's type is then a constant
+  # fused traversal as its weighted siblings (inner(f, f) and weighted_inner(f, unit) agree to
+  # rounding, not to the last bit). A named function, not a closure: the kernel's type is then a constant
   # across constructions, which keeps every downstream specialization stable.
   unit_kernel = radial_kernel(_unit_symbol, multipliers)
   dealias = _build_dealias(dealiasing, multipliers, Δ[1], T)
@@ -387,9 +387,7 @@ function _build_dealias(strategy::HouLi, multipliers, Δ, ::Type{T}) where {T}
 end
 
 
-# Internal: the array type and element type are read off the multipliers' axis arrays — O(N) vectors
-# that live on the domain's backend — so every scratch buffer lands on the same backend (CPU/GPU), the
-# The element type is the grid's own — PF's family-taking constructors state that contract — and
+# Internal: the element type is the grid's own — PF's family-taking constructors state that contract — and
 # the backend is the stored family, so no borrowed array stands witness for either (the
 # `_reference`/`_blank` composition this replaces read a multipliers axis vector off-label; PF
 # decision 74 closed it at the source).
@@ -419,7 +417,9 @@ Retained is not resolved: a mode can carry energy while its dynamics is dominate
 rather than by Navier–Stokes — [`max_resolved_wavenumber`](@ref) bounds the trusted band. The
 retained cutoff is the one for everything that must see every energetic mode: the advective-CFL
 step ([`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl)), the
-seeders' warning on the initial spectrum's peak, and each forcing's check of its band against it.
+random seed's warning on its spectrum's peak
+([`random_solenoidal_velocity_spectral!`](@ref GBGCloudPhysics.FieldState.random_solenoidal_velocity_spectral!)),
+and each forcing's check of its band against it.
 """
 function max_retained_wavenumber(domain::Domain)
   Δ = domain.grid.grid_spacing[1]                   # one cubic cell: the same on every axis
@@ -569,11 +569,12 @@ function Base.show(io::IO, strategy::HouLi)
   print(io, "HouLi(", join(parts, ", "), ")")
 end
 
-# The grid (size, extent, element type — the library's spelling) and the array family, which a run
-# checks a state against before adopting it (a tracer set against the array family alone), and
-# the dealiasing strategy, which decides what assembly working storage a generator is built with. The REPL
-# form adds the resolved wavenumber the strategy leaves — the one number the resolution checks
-# (``\kappa_{\max}\eta``) read a strategy through — beside the grid and strategy it derives from.
+# The one-line form carries what a run refuses on: the grid (size, extent, element type — the
+# library's spelling) and the array family, which a run checks a state against before adopting it
+# (and a tracer set against the array family alone), and the dealiasing strategy, which decides
+# what assembly working storage a generator is built with. The REPL form adds the resolved wavenumber the
+# strategy leaves — the one number the resolution checks (κ_max·η) read a strategy through —
+# beside the grid and strategy it derives from.
 Base.show(io::IO, domain::Domain) =
   print(io, "Domain(", domain.grid, ", ", domain.dealiasing, ", ", nameof(domain.array_family), ")")
 

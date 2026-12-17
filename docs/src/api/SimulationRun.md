@@ -14,8 +14,6 @@ GBGCloudPhysics.SimulationRun.run!
 GBGCloudPhysics.SimulationRun.GlaciationCriterion
 GBGCloudPhysics.SimulationRun.current_time
 GBGCloudPhysics.SimulationRun.current_step
-GBGCloudPhysics.SimulationRun.deposit!(::GBGCloudPhysics.SimulationRun.Simulation)
-GBGCloudPhysics.SimulationRun.state_modified!(::GBGCloudPhysics.SimulationRun.Simulation)
 ```
 
 ## The records, and `simulate`

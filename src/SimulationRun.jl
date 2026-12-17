@@ -32,7 +32,6 @@ using ..State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, liquid_water_content, ice_water_content, ice_fraction
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius
 using ..Cache: ParcelCache, StochasticModelCache, check_deposits, advance_epoch!, growth_rates
-import ..Cache: state_modified!
 import ..Generator: deposit!
 using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, propose, crosses, land_on_crossing,
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!, order, restart!
@@ -40,7 +39,7 @@ using ..ParcelModels: ParcelModel
 using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
 import ..Systems: simulate
 
-export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, deposit!, state_modified!, initial_state,
+export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, initial_state,
        ParcelRecord, StochasticModelRecord, DNSRecord, simulate
 
 const LangevinModel = Union{StationaryLangevin, NonstationaryLangevin}
@@ -204,42 +203,6 @@ function Simulation(model::NonstationaryLangevin, system::CloudSystem; dt, preci
                     rng, Float64(dt), Clock(0.0, 0))
 end
 
-
-"""
-    deposit!(sim)
-
-Compute the observables of `sim`'s current state, store them in its cache at the current time, and
-check that every one of them was stored — the run-level form of
-`deposit!(cache, state, generator, t)`, for a loop you write yourself that has stepped the state on
-its own. Returns `sim`.
-"""
-function deposit!(sim::Simulation)
-  deposit!(sim.cache, sim.state, sim.generator, current_time(sim))
-  check_deposits(sim.cache)
-  return sim
-end
-
-"""
-    state_modified!(sim)
-
-Announce that `sim`'s state was changed from outside the time loop — a re-seeded ensemble, a radius
-written by hand — so that the run continues from the new state rather than from stale numbers
-computed at the old one. The stored observables are marked as belonging to the previous step and
-recomputed at the current time, and on the parcel the step-size control forgets its history and
-proposes a fresh first step from the new state. The run-level form of `state_modified!(cache)`,
-which on its own would leave the parcel's step-size control and its next step size stale. Returns
-`sim`.
-"""
-function state_modified!(sim::Simulation)
-  state_modified!(sim.cache)
-  deposit!(sim)
-  if sim.controller !== nothing
-    restart!(sim.controller)
-    sim.dt = Float64(initial_step(sim.generator, sim.state, sim.cache, current_time(sim);
-                                  abstol = sim.controller.abstol, reltol = sim.controller.reltol, order = order(sim.scheme)))
-  end
-  return sim
-end
 
 """
     current_time(sim)

@@ -13,7 +13,6 @@ end of every step; a cache never computes anything itself.
 ```@docs
 GBGCloudPhysics.Cache.StochasticModelCache
 GBGCloudPhysics.Cache.ParcelCache
-GBGCloudPhysics.Cache.state_modified!
 ```
 
 ## Reading the stored values

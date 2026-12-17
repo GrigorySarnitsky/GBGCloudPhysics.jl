@@ -6,7 +6,7 @@ using GBGCloudPhysics.State: ParcelState, PhaseSamples, TracerSamples, Stochasti
 using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
                                  KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
 using GBGCloudPhysics.Cache: StochasticModelCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
-                             conditional_rates, tracer_variance, state_modified!
+                             conditional_rates, tracer_variance
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using GBGCloudPhysics.Propagator: AbstractIntegrator, IntegratorBuffers, allocate_buffers, step!, propose,
                                   StepController, error_norm, initial_step, crosses, land_on_crossing
@@ -210,11 +210,6 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test_throws ErrorException check_deposits(cache)
     deposit!(cache, state, generator, 0.05)
     @test check_deposits(cache) === cache
-    @test mean_s_w(cache) ≈ mean_s_w(state, 0.05, generator.conditions, generator.s_w_inv)
-    state.droplets.r .+= 1e-7                                  # an out-of-band mutation …
-    state_modified!(cache)                                     # … announced
-    @test_throws ErrorException mean_s_w(cache)
-    deposit!(cache, state, generator, 0.05)
     @test mean_s_w(cache) ≈ mean_s_w(state, 0.05, generator.conditions, generator.s_w_inv)
   end
 

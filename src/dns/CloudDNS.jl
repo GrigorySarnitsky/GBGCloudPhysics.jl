@@ -22,7 +22,7 @@ time step; the run is set up in `SimulationRun`.
 - [`CloudParticles`](@ref) — the droplets, ice particles and empty tracers: one set of positions, and a radius per particle.
 - [`DNSState`](@ref) — the fields and the particles together.
 - [`DNSGenerator`](@ref) — the right-hand sides: the resolved flow's, the cloud's coefficients, and the coupling's working storage.
-- [`DNSBuffers`](@ref) — the per-step storage of the field scheme, the particle scheme and the radii.
+- [`DNSBuffers`](@ref) — the per-step storage of the field scheme and the radii.
 - [`supersaturation_at_particles`](@ref) — the supersaturation each particle sees, read after a step.
 """
 module CloudDNS
@@ -46,7 +46,8 @@ using ..FieldGenerator: FlowConditions, ResolvedGenerator, prepare!, finalize!, 
                         velocity_integrating_factor, scalar_integrating_factor
 using ..FieldPropagator: IFLowStorageRK3, IFLowStorageRK4, IntegratorBuffers, _tableau, _exponential_update!, _exponential_rotate!
 using ..FieldObservables: vorticity_physical!
-using ..Particles: Tracers, ParticleIntegratorBuffers, ParticleTraversal, AbstractParticleIntegrator, TrajectoryHeun
+using ..Particles: Tracers, ParticleTraversal
+using ..ParticlePropagator: AbstractParticleIntegrator, TrajectoryHeun
 
 export DNS, CloudParticles, DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles
 
@@ -165,9 +166,8 @@ the [`ParticleTraversal`](@ref GBGCloudPhysics.Particles.ParticleTraversal) the 
 scatters visit the particles in (or `nothing`), and the Runge–Kutta accumulator of the radii —
 the radii ride the field scheme's stages, so their accumulator sits beside the fields'.
 """
-struct DNSBuffers{FB, PB, TV, RA}
+struct DNSBuffers{FB, TV, RA}
   field             :: FB
-  particle          :: PB
   traversal         :: TV
   radii_accumulator :: RA
 end
@@ -311,33 +311,33 @@ end
 
 
 """
-    allocate_buffers(scheme, state, cache, domain; particle_scheme, traversal)
+    allocate_buffers(scheme, state, cache, domain; traversal)
 
 The DNS form of the package's `allocate_buffers`: the [`DNSBuffers`](@ref) of a run — the field
-scheme's and the particle scheme's per-step storage, the traversal order, and the radii's
+scheme's per-step storage (a particle scheme has none of its own), the traversal order, and the radii's
 Runge–Kutta accumulator — sized to `state` (a [`DNSState`](@ref)) on `domain`.
 """
 function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::Domain;
-                          particle_scheme::AbstractParticleIntegrator = TrajectoryHeun(), traversal = nothing)
+                          traversal = nothing)
   field = allocate_buffers(scheme, domain; scalar = true)
-  particle = allocate_buffers(particle_scheme, state.particles.tracers, cache)
   accumulator = similar(point_values(state.particles.radii))
   fill!(accumulator, zero(eltype(accumulator)))
-  return DNSBuffers(field, particle, traversal, accumulator)
+  return DNSBuffers(field, traversal, accumulator)
 end
 
 
 """
-    deposit!(cache, state, generator, buffers)
+    deposit!(cache, state, generator, buffers, t)
 
 The DNS form of the package's `deposit!`: close a step by recovering the velocity, vorticity and
 supersaturation of `state` (a [`DNSState`](@ref)) into `cache` in physical representation, with
-the fastest flow speed, and then the velocity at every particle — the field deposit of the resolved
-flow followed by the particle deposit. Returns `cache`.
+the fastest flow speed, and then the velocity at every particle as the newest sample of its trail,
+labelled with the time `t` — the field deposit of the resolved flow followed by the particle
+deposit. Returns `cache`.
 """
-function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers)
+function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real)
   deposit!(cache, state.fields, generator.domain, buffers.field)
-  deposit!(cache, state.particles.tracers, velocity_physical(cache); traversal = buffers.traversal)
+  deposit!(cache, state.particles.tracers, t; traversal = buffers.traversal)
   return cache
 end
 

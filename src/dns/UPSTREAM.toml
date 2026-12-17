@@ -4,7 +4,7 @@
 # genuine collision shows as a conflict marker), and rewrites `commit` on success. The other files
 # here — CloudDNS.jl, DNSRun.jl — are this package's own and are not listed.
 repository = "https://github.com/GrigorySarnitsky/GBGHomogeneousTurbulence.jl"
-commit = "3bfaf887a7f6ccee1a03efcf153621ee960de797"
+commit = "e11008fb"   # HT's committed head on 2026-12-14, taken by hand from an exported copy (decision 46, stage 0); these files go with the next change
 
 [files]                         # ours = theirs, both under src/
 "dns/FieldDomain.jl"      = "SimulationDomain.jl"
@@ -15,6 +15,7 @@ commit = "3bfaf887a7f6ccee1a03efcf153621ee960de797"
 "dns/FieldGenerator.jl"   = "Generator.jl"
 "dns/FieldPropagator.jl"  = "Propagator.jl"
 "dns/Particles.jl"        = "Particles.jl"
+"dns/ParticlePropagator.jl" = "ParticlePropagator.jl"
 
 # The systematic modifications, applied to HT's text (at the base and at the target) before the
 # merge, so that a line HT did not change reads as ours and does not conflict, and a line HT did
