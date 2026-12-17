@@ -1192,13 +1192,16 @@ function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing, t_stop = Inf)
   step!(model.field_integration_scheme, state, sim.generator, sim.buffers, sim.cache, Δt)
   deposit!(sim.cache, state, domain, sim.buffers.field)             # the fields' closing deposit
   traversals = sim.buffers.traversals
-  _rebuild!(traversals.droplets, domain, state.droplets)
-  _rebuild!(traversals.ice, domain, state.ice)
-  _rebuild!(traversals.tracers, domain, state.tracers)
   traversal_keywords = (droplet_traversal = traversals.droplets, ice_traversal = traversals.ice,
                         tracer_traversal = traversals.tracers)
   if _carries_particles(state)
     advect!(model.particle_integration_scheme, state, sim.generator, domain, sim.cache, Δt; traversal_keywords...)
+    # The orders follow the particles to their new positions, so the deposit there and the next
+    # step share one order, a function of the state alone: a run continued from this state visits
+    # the particles in the same order.
+    _rebuild!(traversals.droplets, domain, state.droplets)
+    _rebuild!(traversals.ice, domain, state.ice)
+    _rebuild!(traversals.tracers, domain, state.tracers)
     deposit!(sim.cache, state, sim.generator, sim.clock.time + Δt; traversal_keywords...)
   end
   check_field_deposits(sim.cache)
@@ -1211,7 +1214,7 @@ function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing, t_stop = Inf)
   return sim
 end
 
-# A traversal is rebuilt before each advance from the positions it orders, unless its caller rebuilds it.
+# A traversal is rebuilt from the positions it orders once they have moved, unless its caller rebuilds it.
 _rebuild!(::Nothing, domain, particles) = nothing
 _rebuild!(traversal::ParticleTraversal, domain, particles) =
   traversal.automatic && rebuild_traversal!(traversal, domain, particles)

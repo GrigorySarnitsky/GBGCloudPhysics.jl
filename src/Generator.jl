@@ -2177,7 +2177,8 @@ The arguments are:
 - `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with and
   the grid-to-point scheme every gather and scatter at the particles uses.
 - `traversal_mode` — `:automatic` (the particles visited in the order of their cells, rebuilt
-  every step), `:manual` (built once, rebuilt by the caller) or `:none`.
+  from their positions each time they move, so a continued run repeats the original to the last
+  bit), `:manual` (built once, rebuilt by the caller, which gives that up) or `:none`.
 - `unwrapped` — whether the run also keeps the particles' unwrapped positions.
 
 A forced field with no level is refused, and so is a level beside `NoForcing()`, which nothing

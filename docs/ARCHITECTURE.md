@@ -2285,7 +2285,7 @@ the fixed phases become first-class (§5).
     - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing), 48 (the
       tracers' mean fluctuation held at zero), 49 (the Langevin predictor's landing), 50 (the noise
       correction), 51 (the closures' composed law), 52 (the glaciation test), 53 (the DNS-to-Langevin
-      estimator deleted). The parcel's
+      estimator deleted); stage 6, the DNS numerics: 54 (the traversal from the current positions). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
@@ -2436,6 +2436,22 @@ the fixed phases become first-class (§5).
     (and would have refused, the example's supersaturation being unforced), now reads the recorded
     variance. Check: no name left in the code, the tests, the API pages, the front page and
     `CLAUDE.md`; the suite; the docs build.
+
+54. **The DNS's traversal order is rebuilt from the particles' current positions.** *(2026-12-17;
+    decision 46, stage 6)* `advance!` rebuilt each set's order before `advect!`, from the positions
+    the step had started at, so the field step of the next iteration scattered the sinks in an order
+    built from positions one step old. A run continued from a state builds its orders from the
+    current positions, and the scatter's sums depend on the order (an atomic accumulation, its
+    sequence the order's), so a continued run could not repeat the original to the last bit. The
+    orders are now rebuilt right after `advect!`, before the particle deposit: the deposit and the
+    next step share one order, a function of the state alone. `traversal_mode = :manual` gives that
+    up, as its docstring says. The values move at round-off (the scatter's summation order). Check:
+    `test/dns.jl`, "the particles' order is a function of the state": twelve steps of a forced run
+    with polydisperse droplets, with and without a rebuild from the current positions before the
+    seventh, bitwise equal in the supersaturation field, the radii, the positions and the mean;
+    the scalar field differing on the previous commit (with monodisperse droplets the deposits are
+    too alike for a changed order to show in the bits, which is why the test is polydisperse); the
+    suite; the docs build.
 
 ## 14. References
 

@@ -119,6 +119,34 @@ end
     @test string(record) == "DNSRecord: 31 snapshots from t = 0.0 to 3.0 s"
   end
 
+  @testset "the particles' order is a function of the state: a rebuild mid-run changes no bit" begin
+    # A run continued from a state builds its orders from the current positions; the run that reached
+    # that state must have been visiting them in the same order, or the scatter's sums differ. The
+    # droplets are polydisperse, so that their deposits differ and a changed order shows in the bits.
+    radii = 5e-6 .* (1 .+ 0.5 .* rand(Xoshiro(3), 160))
+    function twelve_steps(rebuild_at)
+      sim = Simulation(forced(); conditions, air = GasPhase(; s_w = 0.0), droplets = CondensedPhase(; n = 20e6, r = radii),
+                       ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 4),
+                       tracers = Tracers(; number_of_particles = 50), rng = Xoshiro(5))
+      for k in 1:12
+        if k == rebuild_at
+          for (traversal, particles) in ((sim.buffers.traversals.droplets, sim.state.droplets),
+                                         (sim.buffers.traversals.ice, sim.state.ice),
+                                         (sim.buffers.traversals.tracers, sim.state.tracers))
+            rebuild_traversal!(traversal, sim.domain, particles)
+          end
+        end
+        advance!(sim; dt = 5e-3)
+      end
+      return sim
+    end
+    a, b = twelve_steps(0), twelve_steps(7)
+    @test field_data(a.state.scalar_spectral) == field_data(b.state.scalar_spectral)
+    @test a.state.droplets.r == b.state.droplets.r && a.state.ice.r == b.state.ice.r
+    @test point_positions(a.state.droplets.positions) == point_positions(b.state.droplets.positions)
+    @test a.state.mean_s_w == b.state.mean_s_w
+  end
+
   @testset "a model refuses what it cannot hold, and the state is checked" begin
     @test_throws ArgumentError Simulation(still; conditions, scenario()..., air = GasPhase(; s_w = 0.0, var_s_w = 1e-4))   # the level is the model's
     @test_throws ArgumentError Simulation(still; conditions, droplets = scenario().droplets)   # a phase without the supersaturation

@@ -461,9 +461,11 @@ tile-by-tile turns the gather into a sweep, and `GBGPeriodicFields`' `interpolat
 order through its `traversal` keyword. The order only reorders the visits — it changes no value,
 so a run with and without it produces to the last bit-identical trajectories and samples.
 
-A run builds one for you: the `ordered_interpolation` keyword of its
-[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) decides whether, and the run
-rebuilds it, one for each set of particles, before each advance.
+A run builds one for you, one for each set of particles, as the `traversal_mode` of its
+[`DNS`](@ref GBGCloudPhysics.Generator.DNS) model says: under `:automatic` it builds the order from
+the particles' positions at the start and rebuilds it each time they move, so the order is always
+that of the current positions, and a run continued from a state visits its particles in the same
+order as the run that reached it.
 A caller's own gather takes it through the `traversal` keyword of
 [`interpolate_at_particles!`](@ref); on a run, those are `sim.buffers.traversals.droplets`,
 `.ice` and `.tracers`.
@@ -521,8 +523,8 @@ Rebuild a traversal order from the current positions of `particles`, in place.
 - `domain` — the [`FixedDomain`](@ref) whose grid the order is taken on.
 - `particles` — the [`PhaseParticles`](@ref) whose positions are ordered.
 
-Call it from a loop written by hand, at whatever cadence you choose; a run rebuilds its own
-traversal before every advance, so there the call is never needed. The rebuild allocates nothing
+Call it from a loop written by hand, at whatever cadence you choose; a run under `traversal_mode = :automatic`
+rebuilds its own each time the particles move, so there the call is never needed. The rebuild allocates nothing
 at the particle scale.
 """
 function rebuild_traversal! end
