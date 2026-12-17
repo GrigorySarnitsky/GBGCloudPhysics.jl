@@ -378,13 +378,14 @@ end
 
 The full closure of the nonstationary Langevin model: the conditional condensation and deposition
 rates ``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle`` are estimated from the particle ensemble by
-kernel smoothing of the size-versus-fluctuation statistics. The formulas are given with
+kernel smoothing of the statistics of the particles' condensation rates given their fluctuation. The formulas are given with
 [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin).
 
 At every state the fluctuations of the tracers, the droplets and the ice are each accumulated into
 a `Histogram1D` of the `GBGStreamingStatistics` package over a common interval — the range of the
-data, in `bins` bins — and the (fluctuation, radius) pairs of the two condensed phases each into a
-`Histogram2D`. The marginal densities and the conditional mean radii are then evaluated from those
+data, in `bins` bins — and the (fluctuation, condensation rate) pairs of the two condensed phases
+each into a `Histogram2D`, a particle's condensation rate being what its own growth law takes from
+the vapour. The marginal densities and the conditional mean rates are then evaluated from those
 histograms at the normal-reference bandwidth of each, a local-linear estimate in the fluctuation,
 on a grid of `query_points` points spanning the interval. The rates are tabulated on that grid and
 interpolated linearly to the individual particles.
@@ -768,13 +769,16 @@ The last term is the dissipation of the variance; the longer ``\\tau_{\\varepsil
 The fluctuating conditional condensation and deposition rates are
 
 ```math
-\\begin{aligned}
-  \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle
-	&= 4 \\pi \\frac{\\rho_\\text{w}}{\\rho_0} A_{3, \\text{w}} \\langle n_\\text{w} \\rangle \\frac{f_\\text{w}(s_\\text{w}', t)}{f(s_\\text{w}', t)} \\langle r_\\text{w} \\mid s_\\text{w}', t \\rangle s_\\text{w} - \\langle C_\\text{w} \\rangle, \\\\[2ex]
-  \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle
-	&= 4 \\pi \\frac{\\rho_\\text{i}}{\\rho_0} A_{3, \\text{i}} \\langle n_\\text{i} \\rangle \\frac{f_\\text{i}(s_\\text{w}', t)}{f(s_\\text{w}', t)} \\langle r_\\text{i} \\mid s_\\text{w}', t \\rangle s_\\text{i} - \\langle C_\\text{i} \\rangle.
-\\end{aligned}
+\\langle C_\\phi' \\mid s_\\text{w}' \\rangle
+	= \\frac{f_\\phi(s_\\text{w}', t)}{f(s_\\text{w}', t)} \\langle C_\\phi \\mid s_\\text{w}', t \\rangle - \\langle C_\\phi \\rangle,
+\\qquad
+C_\\phi = 2 \\pi \\frac{\\rho_\\phi}{\\rho_0} n_\\phi\\, r \\frac{\\mathrm{d} r^2}{\\mathrm{d} t},
 ```
+
+for the droplets ``\\phi = \\text{w}`` and the ice ``\\phi = \\text{i}``, with ``C_\\phi`` the condensation rate of one
+particle: the rate at which its growth, by the phase's own law at the supersaturation it sees, takes
+water from the vapour. For the uncorrected law ``\\mathrm{d} r^2/\\mathrm{d} t = 2 \\lambda_3 A_3 s`` this is
+``C_\\text{w} = 4 \\pi (\\rho_\\text{w}/\\rho_0) \\lambda_{3,\\text{w}} A_{3, \\text{w}} n_\\text{w} r s_\\text{w}``.
 
 Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the particle ensemble. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
 """
@@ -1174,19 +1178,20 @@ histograms the tabulation was computed from are kept as well, with their bandwid
 further quantities can still be evaluated from them with the readout functions of the
 `GBGStreamingStatistics` package, which is where the histogram types come from. For instance
 `conditional_expectation_with_standard_error(closure.droplets_joint, identity, s; h = closure.h_w)`,
-that package's readout, gives the conditional mean radius with its standard error.
+that package's readout, gives the droplets' conditional mean condensation rate with its standard
+error.
 
 # Fields
 - `tracers`, `droplets`, `ice` — the `GBGStreamingStatistics.Histogram1D` of each population's
   fluctuations, over one common interval.
 - `droplets_joint`, `ice_joint` — the `GBGStreamingStatistics.Histogram2D` of the
-  (fluctuation, radius) pairs.
+  (fluctuation, condensation rate) pairs of each phase's particles.
 - `h_tracers`, `h_w`, `h_i` — the normal-reference bandwidths of the three fluctuation histograms.
+- `grid` — the query grid; `C_w`, `C_i` — the rates tabulated on it.
+- `A_2_w`, `A_2_i` — the coefficients with which the two rates enter the supersaturation sink.
 
 A phase the ensemble does not have has no histograms and no bandwidth (`nothing`), and its rate is
 zero on the whole grid.
-- `grid` — the query grid; `C_w`, `C_i` — the rates tabulated on it.
-- `A_2_w`, `A_2_i` — the coefficients with which the two rates enter the supersaturation sink.
 """
 struct KDEConditionalRates{H1, HW, HI, JW, JI, T, BW, BI, G}
   tracers        :: H1
@@ -1209,8 +1214,10 @@ end
 
 The linear (Gaussian-closure) estimate of the conditional rates at one state of the ensemble —
 what [`estimate_closure`](@ref) returns under [`ConditionalRatesLinear`](@ref): the regression slopes
-``\\langle C_\\phi' s_\\text{w}' \\rangle / \\langle s_\\text{w}'^2 \\rangle`` of the two phases, so
-that ``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle \\approx \\texttt{slope}_\\phi\\, s_\\text{w}'``.
+``\\langle C_\\phi' s_\\text{w}' \\rangle / \\langle s_\\text{w}'^2 \\rangle`` of the two phases' particles'
+own condensation rates (see [`NonstationaryLangevin`](@ref)) on their fluctuations, with the tracers'
+variance in the denominator, so that
+``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle \\approx \\texttt{slope}_\\phi\\, s_\\text{w}'``.
 
 # Fields
 - `slope_w`, `slope_i` — the regression slopes of the condensation and deposition rates.
@@ -1307,20 +1314,6 @@ function fluctuation_sink!(d, ::LangevinGenerator, x::LangevinState, closure)
 end
 
 
-# The population's two moments the closure needs: ⟨r⟩ and ⟨r s⟩ with s the total supersaturation
-# the particle sees — one fused pass, no temporaries. An evaporated particle has r = 0 and
-# contributes nothing, by the arithmetic.
-function _radius_moments(radii, fluct, mean_s, factor)
-  T = eltype(radii)
-  sum_r = zero(T); sum_rs = zero(T)
-  @inbounds for i in eachindex(radii, fluct)
-    r = radii[i]
-    sum_r += r
-    sum_rs += r * (mean_s + factor * fluct[i])
-  end
-  return sum_r / length(radii), sum_rs / length(radii)
-end
-
 # The common box of the fluctuation populations — the tracers' and those of the phases present —
 # padded by 1 % of its width (a degenerate box — all fluctuations equal — is widened to a unit
 # interval so the summaries stay well-formed).
@@ -1335,39 +1328,45 @@ function _fluctuation_box(populations::Tuple)
   return lo - width / 100, hi + width / 100
 end
 
-# One phase's part of the kernel closure: its fluctuation summary, its joint summary with the radii
-# (the radius axis needs few cells: the conditional mean is exact in the cell power sums), its
-# bandwidth, and ⟨C_φ' | s⟩ tabulated on the query grid against the tracers' density `f`. An absent
-# phase has none of them and a rate of zero.
-function _phase_rates(::Nothing, lo, hi, nbins, grid, f, mean_s, factor, ρ, A_3, p, ::Type{T}) where {T}
+# The condensation rate of one particle [kg/kg/s per unit concentration factor folded in]: the rate
+# at which it changes the phase's mixing ratio, 2π (ρ_φ/ρ_0) n_φ r (d r²/dt), with d r²/dt the
+# generator's own law — composed (Köhler, accommodation) and scaled by λ_3 — at the supersaturation
+# the particle sees, ⟨s_φ⟩ + factor·s' (factor 1 for water, A_4 for ice). It is what the particle's
+# growth takes from the vapour, so the conditional sink and the particles' growth are one law.
+_particle_condensation(law, λ_3, A_3, mean_s, factor, pref, r, s′) = pref * r * dr²dt(law, λ_3, A_3, mean_s + factor * s′, r)
+
+# One phase's part of the kernel closure: its fluctuation summary, its joint summary with the
+# particles' condensation rates (the rate axis needs few cells: the conditional mean is exact in
+# the cell power sums), its bandwidth, and ⟨C_φ' | s⟩ tabulated on the query grid against the
+# tracers' density `f`. An absent phase has none of them and a rate of zero.
+function _phase_rates(::Nothing, lo, hi, nbins, grid, f, mean_s, factor, ρ, A_3, law, λ_3, p, ::Type{T}) where {T}
   return (fluctuations = nothing, joint = nothing, h = nothing, C = zeros(T, length(grid)))
 end
-function _phase_rates(phase::PhaseSample, lo, hi, nbins, grid, f, mean_s, factor, ρ, A_3, p, ::Type{T}) where {T}
+function _phase_rates(phase::PhaseSample, lo, hi, nbins, grid, f, mean_s, factor, ρ, A_3, law, λ_3, p, ::Type{T}) where {T}
   fluctuations = Histogram1D(lo, hi, nbins); observe!(fluctuations, phase.fluct_s_w)
-  r_max = T(maximum(phase.r))
-  joint = Histogram2D(lo, hi, nbins, zero(T), max(r_max, eps(T)) * (1 + T(1e-3)), 8)
-  observe_pairs!(joint, phase.fluct_s_w, phase.r)
+  pref = 2 * ρ / p.ρ_0 * phase.n * π                       # π last: the product stays in the ensemble's type
+  rates = _particle_condensation.(Ref(law), λ_3, A_3, mean_s, factor, pref, phase.r, phase.fluct_s_w)
+  c_lo, c_hi = extrema(rates)
+  pad = max(c_hi - c_lo, abs(c_hi), abs(c_lo), floatmin(T)) * T(1e-3)    # a range that holds every rate, equal ones too
+  joint = Histogram2D(lo, hi, nbins, c_lo - pad, c_hi + pad, 8)
+  observe_pairs!(joint, phase.fluct_s_w, rates)
+  mean_C = mean(rates)
   h = T(bandwidth(fluctuations))
-  var"⟨r⟩", var"⟨r s⟩" = _radius_moments(phase.r, phase.fluct_s_w, mean_s, factor)
-  prefactor = 4 * ρ / p.ρ_0 * A_3 * phase.n * π            # π last: the product stays in the ensemble's type
   f_φ = density(fluctuations, grid; h); m_φ = conditional_mean(joint, grid; h)
   C = Vector{T}(undef, length(grid))
   @inbounds for k in eachindex(grid)
-    s = grid[k]
     tail = !(f[k] > 1e-2)                                    # the tails, and any undefined readout
-    C[k] = (tail || iszero(var"⟨r⟩") || !isfinite(m_φ[k]) || !isfinite(f_φ[k])) ? zero(T) :
-      T(prefactor * (m_φ[k] * f_φ[k] / f[k] * (mean_s + factor * s) - var"⟨r s⟩"))
+    C[k] = (tail || !isfinite(m_φ[k]) || !isfinite(f_φ[k])) ? zero(T) : T(m_φ[k] * f_φ[k] / f[k] - mean_C)
   end
   return (fluctuations = fluctuations, joint = joint, h = h, C = C)
 end
 
 # Conditional condensation/deposition rates ⟨C' | s_w'⟩ estimated from the ensemble by kernel
 # smoothing of GBGStreamingStatistics summaries (the full nSLM closure), tabulated on a query grid.
-# For phase φ, ⟨C_φ' | s⟩ = 4π (ρ_φ/ρ_0) A_3,φ n_φ · [ f_φ(s) ⟨r_φ | s⟩ / f(s) · (⟨s_φ⟩ + s_φ) − ⟨r_φ s_φ⟩ ],
-# with the conditions `p` in the ensemble's element type and the concentration n_φ the phase's;
-# with f the tracers' fluctuation density, f_φ the phase's, ⟨r_φ | s⟩ the conditional mean radius
-# of the phase given its fluctuation, and s_φ the fluctuation over the phase's own surface (A_4 s
-# for ice). Where the tracers' density is below 1e-2 — the tails — the rate is zero.
+# For phase φ, ⟨C_φ' | s⟩ = f_φ(s) ⟨C_φ | s⟩ / f(s) − ⟨C_φ⟩, with C_φ the particles' own condensation
+# rates (`_particle_condensation`), f the tracers' fluctuation density, f_φ the phase's, ⟨C_φ | s⟩ the
+# phase's conditional mean rate given its fluctuation and ⟨C_φ⟩ its mean; the conditions `p` in the
+# ensemble's element type. Where the tracers' density is below 1e-2 — the tails — the rate is zero.
 function conditional_condensation_rates(closure::ConditionalRatesKDE, droplets, ice, fluct_s_w, mean_s_w, mean_s_i, p)
   T = promote_type(eltype(fluct_s_w), typeof(mean_s_w))
   nbins, nquery = closure.bins, closure.query_points
@@ -1377,36 +1376,36 @@ function conditional_condensation_rates(closure::ConditionalRatesKDE, droplets, 
   # The post-hoc readouts on the query grid, and the rates tabulated there.
   grid = range(lo, hi, length = nquery)
   f = density(tracers, grid; h = h_t)
-  w = _phase_rates(droplets, lo, hi, nbins, grid, f, mean_s_w, one(T), p.ρ_w, p.A_3_w, p, T)
-  i = _phase_rates(ice,      lo, hi, nbins, grid, f, mean_s_i, T(p.A_4), p.ρ_i, p.A_3_i, p, T)
+  w = _phase_rates(droplets, lo, hi, nbins, grid, f, mean_s_w, one(T), p.ρ_w, p.A_3_w, p.droplet_growth, p.λ_3_w, p, T)
+  i = _phase_rates(ice,      lo, hi, nbins, grid, f, mean_s_i, T(p.A_4), p.ρ_i, p.A_3_i, p.ice_growth, p.λ_3_i, p, T)
   return KDEConditionalRates(tracers, w.fluctuations, i.fluctuations, w.joint, i.joint, h_t, w.h, i.h, grid, w.C, i.C,
                              T(p.λ_2_w * p.A_2_w), T(p.λ_2_i * p.A_2_i))
 end
 
 
-# The regression slope ⟨C' s'⟩ / ⟨s'²⟩ of a phase's condensation rate C = pref · r · (⟨s⟩ + factor·s')
-# on its fluctuation, with ⟨s'²⟩ the tracers' variance — one fused pass over the phase, no temporaries.
-function _condensation_slope(radii, fluct, mean_s, factor, pref, variance)
+# The regression slope ⟨C' s'⟩ / ⟨s'²⟩ of a phase's particles' condensation rates C on their
+# fluctuation, with ⟨s'²⟩ the tracers' variance — one fused pass over the phase, no temporaries.
+# An absent phase condenses nothing: its slope is zero.
+_condensation_slope(::Nothing, mean_s, factor, ρ, A_3, law, λ_3, p, variance) = zero(mean_s)
+function _condensation_slope(phase::PhaseSample, mean_s, factor, ρ, A_3, law, λ_3, p, variance)
+  radii, fluct = phase.r, phase.fluct_s_w
+  pref = 2 * ρ / p.ρ_0 * phase.n * π
   T = eltype(radii)
   sum_C = zero(T); sum_Cs = zero(T); sum_s = zero(T)
   @inbounds for i in eachindex(radii, fluct)
-    C = pref * radii[i] * (mean_s + factor * fluct[i])
+    C = _particle_condensation(law, λ_3, A_3, mean_s, factor, pref, radii[i], fluct[i])
     sum_C += C; sum_Cs += C * fluct[i]; sum_s += fluct[i]
   end
   N = length(radii)
   return (sum_Cs / N - sum_C / N * sum_s / N) / variance
 end
-# An absent phase condenses nothing: its slope is zero.
-_condensation_slope(::Nothing, mean_s, factor, ρ, A_3, p, variance) = zero(mean_s)
-_condensation_slope(phase::PhaseSample, mean_s, factor, ρ, A_3, p, variance) =
-  _condensation_slope(phase.r, phase.fluct_s_w, mean_s, factor, 4 * ρ / p.ρ_0 * A_3 * phase.n * π, variance)
 
 # Linear (Gaussian-closure) approximation of the conditional rates: the regression slopes
 # ⟨C' s_w'⟩ / ⟨s_w'²⟩ used by the fast condensation model.
 function linear_conditional_condensation_rate_factors(droplets, ice, fluct_s_w, mean_s_w, mean_s_i, p)
   var"⟨s_w'²⟩" = var(fluct_s_w)
-  slope_w = _condensation_slope(droplets, mean_s_w, one(mean_s_w), p.ρ_w, p.A_3_w, p, var"⟨s_w'²⟩")
-  slope_i = _condensation_slope(ice,      mean_s_i, p.A_4,         p.ρ_i, p.A_3_i, p, var"⟨s_w'²⟩")
+  slope_w = _condensation_slope(droplets, mean_s_w, one(mean_s_w), p.ρ_w, p.A_3_w, p.droplet_growth, p.λ_3_w, p, var"⟨s_w'²⟩")
+  slope_i = _condensation_slope(ice,      mean_s_i, p.A_4,         p.ρ_i, p.A_3_i, p.ice_growth,     p.λ_3_i, p, var"⟨s_w'²⟩")
   return slope_w, slope_i
 end
 

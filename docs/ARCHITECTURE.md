@@ -2282,7 +2282,7 @@ the fixed phases become first-class (§5).
       at 20 s; the suite; the docs build.
     - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing), 48 (the
       tracers' mean fluctuation held at zero), 49 (the Langevin predictor's landing), 50 (the noise
-      correction). The parcel's
+      correction), 51 (the closures' composed law). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
@@ -2374,6 +2374,31 @@ the fixed phases become first-class (§5).
     seeds' noise. The parcel and stationary fingerprints and their `Float32` runs bitwise; the
     nonstationary ones move by up to $10^{-3}$ relative (`Float32`: $7 \times 10^{-4}$); a step allocates
     nothing; the suite.
+
+51. **The nonstationary closures are built from the law the particles grow by.** *(2026-12-17;
+    decision 46, stage 5)* Both closures built the condensation rate from the uncorrected law,
+    $4\pi (\rho_\phi/\rho_0) A_3 n r (\langle s \rangle + s')$: the multiplier $\lambda_3$ and any
+    composed law (an accommodation or Köhler correction) were dropped, so the sink on the
+    fluctuations disagreed with what the particles took from the vapour (at $\lambda_3 = 2.5$ the
+    linear slope was $1/2.5$ of it). A particle's condensation rate is now its own mass rate,
+    $C_\phi = 2\pi (\rho_\phi/\rho_0) n_\phi\, r\, \mathrm{d}r^2/\mathrm{d}t$, with
+    $\mathrm{d}r^2/\mathrm{d}t$ the generator's composed, scaled law at the supersaturation the
+    particle sees. The linear closure regresses these rates on the fluctuations; the kernel closure
+    accumulates the (fluctuation, rate) pairs in its joint histograms, in place of the (fluctuation,
+    radius) pairs, and takes
+    $\langle C_\phi' \mid s' \rangle = (f_\phi/f) \langle C_\phi \mid s' \rangle - \langle C_\phi \rangle$.
+    That last is a choice: a composed law is not linear in $s$, so the
+    conditional mean radius times the law at the query point, the previous form, has no
+    counterpart; the conditional mean of the rates is exact for any law in the histogram's power
+    sums, and differs from the previous form under the uncorrected law at the order of the kernel's
+    smoothing in $s'$. Check: the witness
+    `test/regressions/2026-12-17-nslm-closures-use-the-particles-own-law.jl` (the uncorrected law at
+    $\lambda_3 = 1$ and $2.5$, an accommodation law at $2.5$; the linear slope equal to the
+    regression of the particles' own rates to $10^{-12}$, the kernel estimate within 2 % of that line
+    in the bulk), 10 of its 15 checks failing before the change; the parcel and stationary
+    fingerprints bitwise; under the linear closure the uncorrected law moves at round-off
+    ($3.5 \times 10^{-15}$); under the kernel closure the fingerprints' mean supersaturation by up to
+    1.4 %; the suite.
 
 ## 14. References
 
