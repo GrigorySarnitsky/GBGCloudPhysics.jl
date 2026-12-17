@@ -8,9 +8,12 @@ particle-growth equations are written, and the conversions between the water vap
 the supersaturations.
 
 Everything here is a small function of pressure `p` [Pa], temperature `T` [K] and, where it enters,
-the supersaturation `s_w` over liquid water; nothing carries a state. A model evaluates them once at
-its reference pressure, temperature and supersaturation, through
-[`thermodynamic_parameters`](@ref), and thereafter works with the numbers that returns.
+the supersaturation `s_w` over liquid water; nothing carries a state. A simulation evaluates them
+once at its reference pressure, temperature and supersaturation, in its
+[`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), and thereafter works with those numbers;
+[`thermodynamic_parameters`](@ref) gives the whole set at a reference state at once. The names are
+public but not exported: call them qualified, `GBGCloudPhysics.Thermodynamics.A_3_w(p, T)`, or import
+them by name, `using GBGCloudPhysics.Thermodynamics: A_3_w`.
 
 - [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`g`](@ref), [`ρ_w`](@ref), [`ρ_i`](@ref) — the constants: the specific gas constants of dry air and of water vapor, the heat capacity of dry air at constant pressure, the gravitational acceleration, and the densities of liquid water and of ice.
 - [`ρ_a`](@ref) — the density of dry air at a given pressure and temperature.
@@ -23,10 +26,12 @@ its reference pressure, temperature and supersaturation, through
 """
 module Thermodynamics
 
-export R_a, R_v, c_p, g, ρ_w, ρ_i,
+# Public, not exported: the relations are the notes' symbols, called qualified, so they take no
+# short name from a user's namespace (the target architecture's naming policy).
+public R_a, R_v, c_p, g, ρ_w, ρ_i,
        ρ_a, p_v_w, p_v_i, L_w, L_i, ν, ϰ_T, ϰ_q_v, ϰ, A_1, A_2_w, A_2_i, A_3_w, A_3_i, A_4,
        s_w, s_i, q_v,
-       thermodynamic_parameters 
+       thermodynamic_parameters
 
 """
     R_a
@@ -310,7 +315,7 @@ q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_v_w(T) / p
 
 
 """
-    thermodynamic_parameters(p_0, T_0, s_w_0)
+    thermodynamic_parameters(; p_0, T_0, s_w_0)
 
 Return a `NamedTuple` with thermodynamic parameters evaluated at the reference values of pressure `p_0` [Pa], temperature `T_0` [K] and supersaturation with respect to
 liquid water `s_w_0`. These reference values ``p_0``, ``T_0`` and ``s_{\\text{w}, 0}`` correspond to the domain-averaged values of the Oberbeck–Boussinesq approximation.
@@ -336,13 +341,20 @@ The returned tuple has the fields
   - `R_a`, `R_v`: specific gas constants ``R_\\text{a}`` and ``R_\\text{v}``, [J/(kg K)], of dry air and water vapor, see [`R_a`](@ref), [`R_v`](@ref).
   - `g`: gravitational acceleration ``g`` [m/s²], see [`g`](@ref).
 
-This function is a convenience constructor for passing a self-consistent set of thermodynamic parameters to cloud models.
+This function gives the user every coefficient at a reference state at once; the simulations evaluate
+the same relations themselves, in their [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions),
+and do not call it.
 
 Every number is returned in the floating-point element type of the arguments — `Float32` in,
-`Float32` out, the constants included — so a model set up from a `Float32` reference state stays in
-`Float32` throughout.
+`Float32` out, the constants included.
+
+# Examples
+```julia
+p = thermodynamic_parameters(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+p.A_3_w                                   # the droplets' growth coefficient [m²/s]
+```
 """
-function thermodynamic_parameters(p_0, T_0, s_w_0)
+function thermodynamic_parameters(; p_0, T_0, s_w_0)
   parameters = (
     p_0 = p_0,
     T_0 = T_0,
@@ -363,8 +375,7 @@ function thermodynamic_parameters(p_0, T_0, s_w_0)
     R_v = R_v,
     g = g,
   )
-  # Every number in the element type of the reference state — `Float32` in, `Float32` out — so the
-  # conditions a run compiles from it, and everything downstream, carry one element type.
+  # Every number in the element type of the reference state — `Float32` in, `Float32` out.
   T = float(promote_type(typeof(p_0), typeof(T_0), typeof(s_w_0)))
   return map(x -> T(x), parameters)
 end

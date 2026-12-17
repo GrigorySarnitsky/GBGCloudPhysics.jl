@@ -2210,7 +2210,10 @@ the fixed phases become first-class (§5).
       fields `equilibrium`, `kinetic` become `equilibrium_supersaturation`, `accommodation_factor`
       (the quantities they model), `kinetic_factor` becomes `accommodation_factor`, and
       `KineticCorrection(r_A3)` becomes `AccommodationCorrection(r_A_3)`, after the notes'
-      condensation accommodation correction and their length $r_{A_3}$.
+      condensation accommodation correction and their length $r_{A_3}$. `Thermodynamics`' 25 names
+      are declared `public` and no longer exported (called qualified); `thermodynamic_parameters`
+      takes its three arguments as required keywords, stays exported at the top level for the user,
+      and is pinned equal to `Conditions` on every coefficient the two share.
 
 ## 14. References
 

@@ -105,6 +105,15 @@ struct NoSuchScheme <: AbstractIntegrator end
     q = C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 2, 3, 4, 5)
     @test (q.λ_3_w, q.λ_3_i, q.λ_2_w, q.λ_2_i) === (2.0, 3.0, 4.0, 5.0) && q.A_2_w === p.A_2_w
     @test !hasproperty(q, :u_vert)                                               # the updraft is the state's
+    # The user's function and the package's evaluation cannot drift apart: every coefficient the two
+    # share is equal, at reference states in Float64, whatever the multipliers (none is folded in).
+    for (p_0, T_0, s_w_0) in ((700e2, 258.15, 0.0), (900e2, 270.0, -0.05), (500e2, 240.0, 0.02))
+      tp = thermodynamic_parameters(; p_0, T_0, s_w_0)
+      c = C(p_0, T_0, s_w_0, DiffusionalGrowth(), DiffusionalGrowth(), 2, 3, 4, 5)
+      @test all(name -> getfield(c, name) === getfield(tp, name), intersect(fieldnames(typeof(c)), keys(tp)))
+      @test length(intersect(fieldnames(typeof(c)), keys(tp))) == 15
+    end
+    @test_throws UndefKeywordError thermodynamic_parameters(p_0 = 700e2, T_0 = 258.15)
     @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, -1, 1)
     @test_throws ArgumentError C(700e2, 258.15, NaN, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1)
     @test_throws ArgumentError C(-1.0, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1)
