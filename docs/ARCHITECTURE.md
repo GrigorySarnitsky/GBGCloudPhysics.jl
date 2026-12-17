@@ -2281,7 +2281,7 @@ the fixed phases become first-class (§5).
       model with the ice absent against the parcel with the droplets alone, to $10^{-7}$ relative
       at 20 s; the suite; the docs build.
     - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing), 48 (the
-      tracers' mean fluctuation held at zero). The parcel's
+      tracers' mean fluctuation held at zero), 49 (the Langevin predictor's landing). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
@@ -2330,6 +2330,24 @@ the fixed phases become first-class (§5).
     previous code the same seed's tracers did not fall below $1.2 \times 10^{-3}$. That the
     kernel closure's ratio of particle to tracer density, large in the tracers' tails once the
     particles are spread wider, drives the growth is a hypothesis, not checked.
+
+49. **A Langevin particle whose predictor reaches zero ends the step at zero.** *(2026-12-17; decision
+    46, stage 5)* `IFHeun` landed a particle's $r^2$ on zero at the predictor, where the law gives a
+    rate of zero, and the trapezoid then revived it, $r_n^2 + \tfrac{\Delta t}{2}(F_n + 0)$
+    being positive whenever $r_n^2 > -F_n \Delta t/2$: an evaporating particle survived one step
+    more, landing on average a whole step after its crossing, against half a step for `IFEuler`
+    (setting a rate to zero abruptly inside a step is the kink this package's own self-guards warn
+    against). The propagator knows one thing valid under any growth law, $r^2 \ge 0$: a particle
+    whose predictor reaches zero now ends the step there, and one whose corrected $r^2$ would pass zero
+    lands on it, as before (owner, 2026-12-15: "Yes."). A particle predicted to vanish that would
+    have survived, its supersaturation turning positive within the step, is removed: the cost of the
+    rule. Check: dilute droplets at a frozen supersaturation (a constant rate, the exact crossing
+    $t^* = r_0^2/|F|$, 500 random starts) now land in $[0, 1)\,\Delta t$ after $t^*$, mean
+    $0.50\,\Delta t$, under both schemes (`IFHeun` was in $[0.5, 1.5]\,\Delta t$, mean
+    $1.00\,\Delta t$), in `test/propagator.jl`; the order tests unchanged (Heun's Cauchy ratio in
+    $(3, 6)$, Euler's in $(1.5, 3)$); the parcel fingerprints bitwise; the Langevin fingerprints move
+    only where a droplet evaporates (the radii by up to 1.7 %, the mean supersaturation by at most
+    $4 \times 10^{-6}$ relative); the suite.
 
 ## 14. References
 

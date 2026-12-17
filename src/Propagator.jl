@@ -134,7 +134,10 @@ model ``c = b \\sqrt{(\\alpha^2 - 1)/(2\\lambda)}``, the exact Ornstein–Uhlenb
 fluctuations' stationary variance; under a nonstationary closure, whose variance decays over the
 step, it is instead the scale that carries that decaying variance exactly across the step — holding
 ``b`` fixed over the step would be only first order there. A squared radius that would fall below
-zero lands on zero, where the particle has evaporated and its rate is zero.
+zero lands on zero, where the particle has evaporated and its rate is zero: a particle whose
+predictor reaches zero ends the step at zero, and one whose corrected ``r^2`` would pass zero lands
+there. At a constant rate a particle so lands at the end of the step in which it crosses, half a
+step late on average.
 
 Both channels are then exact in their own exactly-integrable part. The increment is the exact
 Ornstein–Uhlenbeck transition over ``\\Delta t``: in the stationary model, where ``G \\equiv 0``, the
@@ -235,8 +238,12 @@ _advance_radius(r, Δy) = (y = muladd(r, r, Δy); y > 0 ? sqrt(y) : zero(y))
 # The radii advanced over Δt at the growth rate F, or at the mean of the rates F and R.
 _advance_radii!(::Nothing, x, Δt, F) = nothing
 _advance_radii!(dest::PhaseSample, x::PhaseSample, Δt, F) = (dest.r .= _advance_radius.(x.r, Δt .* F); nothing)
-_advance_radii!(::Nothing, x, half, F, R) = nothing
-_advance_radii!(dest::PhaseSample, x::PhaseSample, half, F, R) = (dest.r .= _advance_radius.(x.r, half .* (F .+ R)); nothing)
+# The corrector: a particle whose predictor landed on zero ends the step there; it is not revived
+# by the trapezoid, whose second rate, the law's at r = 0, is zero (decision 49).
+_advance_radii!(::Nothing, x, x★, half, F, R) = nothing
+_advance_radii!(dest::PhaseSample, x::PhaseSample, x★::PhaseSample, half, F, R) =
+  (dest.r .= _corrected_radius.(x.r, x★.r, half .* (F .+ R)); nothing)
+_corrected_radius(r, r★, Δy) = r★ > 0 ? _advance_radius(r, Δy) : zero(r)
 # The Gaussian increments drawn into a phase's fluctuation array; the tracers' are centred, their
 # sample mean removed, so that the noise moves no mean: the tracers' ⟨s'⟩ stays zero. Centring
 # leaves the sample variance (N − 1 in the denominator) an unbiased estimate of the increment's.
@@ -344,8 +351,8 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
         tracers  = nonstationary ? PhaseSample(nothing, G★.tracers, nothing) : nothing)
   rhs!(d★, generator, x★)
   # The trapezoid: r² by the mean of the two growth rates, s by the mean of the two sinks.
-  _advance_radii!(x.droplets, x.droplets, half, F.droplets, R.droplets)
-  _advance_radii!(x.ice,      x.ice,      half, F.ice,      R.ice)
+  _advance_radii!(x.droplets, x.droplets, x★.droplets, half, F.droplets, R.droplets)
+  _advance_radii!(x.ice,      x.ice,      x★.ice,      half, F.ice,      R.ice)
   if nonstationary
     _add_half_sink!(_fluctuations(x.droplets), half, G★.droplets)
     _add_half_sink!(_fluctuations(x.ice),      half, G★.ice)

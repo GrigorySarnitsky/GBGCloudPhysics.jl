@@ -233,6 +233,30 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test heun > euler
   end
 
+  @testset "an evaporating particle lands in the step it crosses zero" begin
+    # Dilute droplets at a frozen supersaturation (σ = 0): a constant rate F < 0, and each droplet's
+    # exact crossing t* = r₀²/|F|. Both schemes land it at the end of the step that contains t*: the
+    # Heun predictor reaching zero ends the step there (it was revived by the corrector, one step
+    # late on average, before decision 49).
+    s_w, dt = -0.1, 1.0
+    F = 2 * conditions.A_3_w * s_w
+    y0 = rand(Xoshiro(1), 500) .* 49.5 .+ 0.5                       # r₀² in units of |F| dt
+    for scheme in (IFHeun(), IFEuler())
+      model = StationaryLangevin(; var_s_w = 0.0, τ_s_w = 60.0, dt, integration_scheme = scheme)
+      sim = Simulation(model; conditions, air = GasPhase(; s_w), droplets = CondensedPhase(; n = 1e-300, r = sqrt.(y0 .* abs(F) * dt)))
+      landed = fill(NaN, length(y0))
+      run!(sim) do s
+        for k in eachindex(landed)
+          isnan(landed[k]) && s.state.droplets.r[k] == 0 && (landed[k] = current_time(s))
+        end
+        any(isnan, landed)
+      end
+      late = (landed .- y0 .* dt) ./ dt
+      @test all(x -> -1e-9 ≤ x < 1 + 1e-9, late)                    # the step containing t*
+      @test 0.45 < mean(late) < 0.55                                 # half a step, on average
+    end
+  end
+
   @testset "the cache refuses stale, taken, and never-deposited reads" begin
     state, generator, cache, buffers = assemble(IFHeun(); N = 50)
     @test mean_s_w(cache) == state.mean_s_w == mean_water_supersaturation(generator, state)
