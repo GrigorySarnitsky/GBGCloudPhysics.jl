@@ -2649,6 +2649,23 @@ the fixed phases become first-class (§5).
     checkpoint's group names were already the new ones. What moved: no run's numbers (the five DNS
     fingerprints of decision 62, bitwise). Check: those fingerprints; the suite; the docs build.
 
+64. **A composed growth law keeps the element type.** *(2026-12-17; a defect, witnessed)*
+    `KöhlerKelvin` and `AccommodationCorrection` hold their parameters as given, `Float64` from a
+    literal, and the law's arithmetic promoted: at `Float32` arguments `growth_rate` returned
+    `Float64`. A Float32 nonstationary Langevin run with either correction threw under both closures
+    (the closure estimate, typed by the run, met rates in `Float64`); the Float32 parcel and
+    stationary runs evaluated the law in `Float64` and rounded the rate. The law now takes its
+    parameters in the radius's type (`oftype(r, …)`), as `_typed` takes the coefficients in the
+    state's type (decision 27). What moved: no `Float64` run (parcel, both laws; the four Langevin
+    variants, with and without ice: bitwise); a `Float32` run with a composed law now evaluates the law
+    in `Float32` — the stationary model's radii move by ≈ 2e-6 relative after 400 steps, and on the
+    parcel's haze case (droplets at their Köhler equilibrium, where s − s_K is a difference of nearly
+    equal numbers) the distance of the `Float32` run from the `Float64` one at t = 1000 s goes from
+    1.6e-4 to 1.5e-3 relative in ⟨s_w⟩ (3e-5 absolute), in 683 steps against 748. Check: the witness
+    `test/regressions/2026-12-17-composed-law-keeps-the-element-type.jl`, failing on the commit
+    before (five failures and the throw) and passing now; the suite; `bench/parcel.jl` unchanged
+    (296 steps, 0.048 ms/run).
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).

@@ -69,8 +69,13 @@ struct KöhlerKelvin{T}
   r_σ   :: T
 end
 
-equilibrium_supersaturation(e::KöhlerKelvin, r) =
-  (r^3 - e.r_dry^3) / (r^3 - e.r_dry^3 * (1 - e.κ)) * exp(e.r_σ / r) - 1
+# The parameters are taken in the radius's type, so the law keeps the type it is evaluated in: stored
+# as given (a `Float64` from a literal), they promoted a `Float32` run to `Float64` (witness
+# 2026-12-17-composed-law-keeps-the-element-type).
+function equilibrium_supersaturation(e::KöhlerKelvin, r)
+  κ, r_dry, r_σ = oftype(r, e.κ), oftype(r, e.r_dry), oftype(r, e.r_σ)
+  return (r^3 - r_dry^3) / (r^3 - r_dry^3 * (1 - κ)) * exp(r_σ / r) - 1
+end
 
 
 #####################################################
@@ -103,7 +108,7 @@ struct AccommodationCorrection{T}
   r_A_3 :: T
 end
 
-accommodation_factor(a::AccommodationCorrection, r) = inv(1 + a.r_A_3 / r)
+accommodation_factor(a::AccommodationCorrection, r) = inv(1 + oftype(r, a.r_A_3) / r)   # in r's type, as above
 
 
 #####################################################
@@ -129,10 +134,11 @@ The arguments are:
   accommodation factor ``a_3(r) \\in (0, 1]``. `nothing` means ``a_3 = 1``, the continuum limit.
 
 The law describes how vapor diffuses to one particle, and nothing else. The two dimensionless
-factors with which a phase change can be rescaled — `rate_scale`, multiplying the particle's growth
-rate, and `sink_scale`, multiplying the supersaturation sink the growing particles exert, together
-setting the Damköhler numbers of the phase change — are not properties of the law: they are given to
-the condensation or deposition process that carries it. See [`growth_rate`](@ref).
+factors with which a phase change can be rescaled — ``\\lambda_3``, multiplying the particle's growth
+rate, and ``\\lambda_2``, multiplying the supersaturation sink the growing particles exert, together
+setting the Damköhler numbers of the phase change — are not properties of the law: they are the
+`λ_3_w`, `λ_3_i`, `λ_2_w`, `λ_2_i` of the [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)
+that carry the law. See [`growth_rate`](@ref).
 """
 struct DiffusionalGrowth{E, A}
   equilibrium_supersaturation :: E
@@ -159,9 +165,9 @@ The arguments are:
 
 The expression is written for one particle and broadcast over a population,
 `growth_rate.(Ref(law), A_3, s, r)`; every model of the package evaluates this same rate. It is
-generic in the floating-point type and allocates nothing. The `rate_scale` factor of a condensation
-or deposition process is not applied here: each model multiplies it onto the rate when it forms its
-growth term.
+generic in the floating-point type, evaluated in the type of `r`, and allocates nothing. The
+multiplier ``\\lambda_3`` of the conditions is not applied here: each model multiplies it onto the
+rate when it forms its growth term.
 """
 growth_rate(law::DiffusionalGrowth, A_3, s, r) =
   2 * A_3 * accommodation_factor(law.accommodation_factor, r) * (s - equilibrium_supersaturation(law.equilibrium_supersaturation, r))
