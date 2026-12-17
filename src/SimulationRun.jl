@@ -858,13 +858,14 @@ function _forcings(turbulence::ForcedTurbulence, domain)
 end
 
 function Simulation(model::DNS, system::CloudSystem; domain::Domain, precision::Type = _real_type(domain),
-                    scheme::AbstractIntegrator = IFLowStorageRK3(), cfl::Real = recommended_cfl(scheme, domain), max_dt::Real = Inf,
+                    scheme::AbstractIntegrator = IFLowStorageRK3(), cfl = nothing, max_dt::Real = Inf,
                     particle_scheme::AbstractParticleIntegrator = TrajectoryHeun(), ordered_interpolation::Bool = true,
                     N_w = nothing, N_i = nothing, N_tracers = 0, interpolation_scheme = CatmullRom,
                     peak_shell = nothing, velocity = nothing, rng = nothing)
   rng = _run_rng(rng)
   scheme isa Union{IFLowStorageRK3, IFLowStorageRK4} ||
     throw(ArgumentError("a DNS advances with `IFLowStorageRK3()` (the default) or `IFLowStorageRK4()`, got $(typeof(scheme))"))
+  cfl = cfl === nothing ? recommended_cfl(scheme, domain) : cfl   # the scheme's ceiling, once the scheme is known to be a field scheme
   isfinite(cfl) && cfl > 0 || throw(ArgumentError("`cfl` must be a positive, finite number, got $cfl"))
   max_dt > 0 || throw(ArgumentError("`max_dt` must be positive, got $max_dt"))
   state = initial_state(model, system; domain, precision, N_w, N_i, N_tracers, rng, peak_shell, velocity)

@@ -145,7 +145,7 @@ end
     other = Domain(PeriodicBox(0.04); grid_points_per_axis = 16)
     @test_throws ArgumentError Simulation(DNS(), still; domain = other)       # the domain's box is not the scenario's
     @test_throws ArgumentError Simulation(DNS(), still; domain, precision = Float32)
-    @test_throws ArgumentError Simulation(DNS(), still; domain, scheme = IFHeun())
+    @test_throws ArgumentError Simulation(DNS(), still; domain, scheme = ExponentialHeun())   # a Langevin scheme
     @test_throws ArgumentError Simulation(DNS(), still; domain, cfl = 0.0)
     @test_throws ArgumentError Simulation(DNS(), still; domain, N_w = 0)
     @test_throws ArgumentError ForcedTurbulence(kinetic_energy = 0.0)

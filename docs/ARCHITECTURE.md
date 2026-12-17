@@ -2216,7 +2216,10 @@ the fixed phases become first-class (§5).
       and is pinned equal to `Conditions` on every coefficient the two share. `StochasticModelState`,
       `StochasticModelCache`, `StochasticModelRecord` become `LangevinState`, `LangevinCache`,
       `LangevinRecord`, one prefix per model as `Parcel*` and `DNS*` (reversing decision 38's
-      names), and the Langevin schemes' `IntegratorBuffers` become `LangevinBuffers`.
+      names), and the Langevin schemes' `IntegratorBuffers` become `LangevinBuffers`. HT's field schemes
+      `IFSSPRK3` and `IFHeun` are removed with their stage arrays (`FieldIntegratorBuffers` keeps
+      `stage1`, `nonlinear`, `scalar`): the DNS steps with the two low-storage schemes alone, and
+      the name `IFHeun` is freed for the Langevin models' scheme.
 
 ## 14. References
 

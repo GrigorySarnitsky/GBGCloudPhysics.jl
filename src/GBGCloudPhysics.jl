@@ -84,7 +84,7 @@ export thermodynamic_parameters,
        add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction,
        FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
        velocity_integrating_factor, scalar_integrating_factor, finalize!,
-       IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
+       IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
        PhaseParticles, AbstractParticleIntegrator, TrajectoryHeun, ABM, AB,
        ParticleTraversal, rebuild_traversal!, advect!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
@@ -143,7 +143,7 @@ using .Generator: Conditions, ParcelGenerator, LangevinGenerator, StationaryFluc
 include("Propagator.jl")
 using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers,
                    ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing, StepController, error_norm, initial_step,
-                   IFHeun, IFLowStorageRK3, IFLowStorageRK4, IFSSPRK3, FieldIntegratorBuffers, recommended_cfl,
+                   IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
                    AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!, DNSBuffers
 
 include("ParcelModels.jl")

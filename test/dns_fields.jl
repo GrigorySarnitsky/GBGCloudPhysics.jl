@@ -111,7 +111,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     @test eltype(field_data(new_scalar_field_physical(d32))) === Float32
   end
 
-  @testset "temporal convergence order of every scheme" begin
+  @testset "temporal convergence order of IFLowStorageRK3" begin
     Tfinal = 0.5; n = 8
     ratio(scheme) = begin
       u1, _ = integrate(scheme, domain, û0, zero_scalar, unforced, Tfinal / n, n)
@@ -119,14 +119,8 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
       u4, _ = integrate(scheme, domain, û0, zero_scalar, unforced, Tfinal / (4n), 4n)
       (diffnorm(u1, u2) / diffnorm(u2, u4), u1, u4)
     end
-    rk3, u1_rk3, u4_rk3 = ratio(IFLowStorageRK3())
-    rk2, _, _ = ratio(IFHeun())
-    ssp, u1_ssp, u4_ssp = ratio(IFSSPRK3())
+    rk3, _, _ = ratio(IFLowStorageRK3())
     @test 5.0 < rk3 < 12.0      # third order ⇒ ≈ 8
-    @test 5.0 < ssp < 12.0      # third order ⇒ ≈ 8 (same order, different error constants)
-    @test 3.0 < rk2 < 6.0       # second order ⇒ ≈ 4
-    @test rk3 > rk2
-    @test diffnorm(u4_rk3, u4_ssp) < diffnorm(u1_rk3, u1_ssp) > 0   # two tableaux, one equation
   end
 
   @testset "IFLowStorageRK4: fourth order at RK3's registers" begin
@@ -143,7 +137,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     @test 10.0 < diffnorm(u1, u2) / diffnorm(u2, u4) < 26.0    # fourth order ⇒ ≈ 16
     @test recommended_cfl(IFLowStorageRK4(), d32) > 1.8 * recommended_cfl(IFLowStorageRK3(), d32)
     b3 = allocate_buffers(IFLowStorageRK3(), d32); b4 = allocate_buffers(IFLowStorageRK4(), d32)
-    @test (b4.stage2 === nothing) == (b3.stage2 === nothing)
+    @test fieldnames(typeof(b4)) == fieldnames(typeof(b3)) == (:stage1, :nonlinear, :scalar)   # the same 2N arrays
   end
 
   @testset "forced run: invariants, divergence, allocation" begin
@@ -173,7 +167,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
     bytes = @allocated step!(scheme, state, generator, domain, buffers, cache, dt)
     bytes += @allocated deposit!(cache, state, domain, buffers)
     @test bytes < length(field_data(û)) * sizeof(eltype(field_data(û)))
-    @test recommended_cfl(IFLowStorageRK3(), domain) > recommended_cfl(IFHeun(), domain) > 0
+    @test recommended_cfl(IFLowStorageRK3(), domain) > 0
   end
 
   @testset "the scheme keeps its order under the rate and source forcing routes" begin

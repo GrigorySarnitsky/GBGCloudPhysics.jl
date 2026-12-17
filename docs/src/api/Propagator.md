@@ -43,8 +43,6 @@ GBGCloudPhysics.Propagator.initial_step
 ```@docs
 GBGCloudPhysics.Propagator.IFLowStorageRK3
 GBGCloudPhysics.Propagator.IFLowStorageRK4
-GBGCloudPhysics.Propagator.IFSSPRK3
-GBGCloudPhysics.Propagator.IFHeun
 GBGCloudPhysics.Propagator.recommended_cfl
 GBGCloudPhysics.Propagator.FieldIntegratorBuffers
 GBGCloudPhysics.Propagator.DNSBuffers
