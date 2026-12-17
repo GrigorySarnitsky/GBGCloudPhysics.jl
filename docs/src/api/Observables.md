@@ -19,7 +19,6 @@ GBGCloudPhysics.Observables.liquid_water_mixing_ratio
 GBGCloudPhysics.Observables.ice_water_mixing_ratio
 GBGCloudPhysics.Observables.water_content
 GBGCloudPhysics.Observables.ice_fraction
-GBGCloudPhysics.Observables.mean_cubed_radius
 ```
 
 ## The resolved flow: energies and their dissipation

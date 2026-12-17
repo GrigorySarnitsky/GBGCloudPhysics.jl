@@ -447,7 +447,8 @@ sim = Simulation(model; conditions, cloud...)
 radii = Float64[]
 
 run!(sim) do sim
-  push!(radii, mean_cubed_radius(sim.state.droplets.r)^(1/3))
+  r = sim.state.droplets.r
+  push!(radii, cbrt(sum(x -> x^3, r) / length(r)))
   return current_step(sim) < 1000                 # its value: a 1000-step budget
 end
 ```

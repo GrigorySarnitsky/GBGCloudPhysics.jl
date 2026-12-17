@@ -57,7 +57,7 @@ export thermodynamic_parameters,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as HT exports it
        ParcelState, PhaseSample, LangevinState,
-       mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
+       mean_water_supersaturation, mean_ice_supersaturation,
        supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
        ParcelGenerator, LangevinGenerator, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
@@ -108,7 +108,7 @@ using .SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, Phas
                          new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!, write_domain, read_domain
 
 include("Observables.jl")
-using .Observables: mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
+using .Observables: mean_water_supersaturation, mean_ice_supersaturation,
                     supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
                     kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
                     scalar_variance, scalar_dissipation, scalar_variance_and_dissipation, derivative_skewness, energy_spectrum,

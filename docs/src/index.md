@@ -167,7 +167,7 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
 - [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —
   `mean_water_supersaturation`, the parcel-mean supersaturation over water,
   reconstructed from a conserved combination (`supersaturation_invariant`) of supersaturation and
-  condensed water, and `mean_ice_supersaturation`, the one over ice; `mean_cubed_radius`; and the
+  condensed water, and `mean_ice_supersaturation`, the one over ice; and the
   water the cloud holds in each phase: `liquid_water_mixing_ratio`, `ice_water_mixing_ratio`, the
   `water_content` per volume of air and the `ice_fraction` they give; and, on the resolved fields, the kinetic energy, the dissipation, the
   scalar variance, the energy spectrum and the scales of the turbulence.

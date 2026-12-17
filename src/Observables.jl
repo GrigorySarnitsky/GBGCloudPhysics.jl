@@ -10,7 +10,6 @@ thermodynamic conditions.
 - [`mean_water_supersaturation`](@ref) — the mean supersaturation over water, from the conserved combination, the height and the mixing ratios of the condensed phases.
 - [`supersaturation_invariant`](@ref) — the conserved combination itself, from a supersaturation and the mixing ratios.
 - [`mean_ice_supersaturation`](@ref) — the mean supersaturation over ice, from the one over water.
-- [`mean_cubed_radius`](@ref) — the mean cubed radius ``\\langle r^3 \\rangle`` of a phase.
 - [`liquid_water_mixing_ratio`](@ref), [`ice_water_mixing_ratio`](@ref) — the mass of each condensed phase per mass of air.
 - [`water_content`](@ref) — the mass of a condensed phase per volume of air, from its mixing ratio.
 - [`ice_fraction`](@ref) — the share of the condensed water that is ice.
@@ -50,7 +49,7 @@ using Statistics: mean                    # the mapped mean — PF extends it, S
 
 using ..SimulationDomain: FixedDomain, new_tensor_field_physical
 
-export mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
+export mean_water_supersaturation, mean_ice_supersaturation,
        supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
        kinetic_energy, dissipation, kinetic_energy_and_dissipation,
        kinetic_energy_and_dissipation_below_scale, max_speed, vorticity_physical!,
@@ -58,6 +57,8 @@ export mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
        energy_spectrum, integral_length, reynolds_box, reynolds_taylor, taylor_length,
        kolmogorov_length, kolmogorov_time, kolmogorov_velocity
 
+# Internal (the target's export rule: the observables exported, this one excepted); a callback
+# averages the cubes itself.
 """
     mean_cubed_radius(r)
 
@@ -152,7 +153,7 @@ q_\\text{w} = \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\l
 
 with the densities of liquid water ``\\rho_\\text{w}`` and of the air ``\\rho_0`` read off
 `conditions` (a [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)). `r_w` is one radius for
-every droplet, or the radii of a sample, whose cubes are averaged ([`mean_cubed_radius`](@ref)).
+every droplet, or the radii of a sample, whose cubes are averaged.
 The result is in the floating-point type of the radii.
 """
 liquid_water_mixing_ratio(n_w, r_w, p) = _mixing_ratio(n_w, r_w, p.ρ_w, p.ρ_0)

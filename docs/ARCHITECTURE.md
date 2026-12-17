@@ -2703,6 +2703,12 @@ the fixed phases become first-class (§5).
     cache keeps its name. Nothing else changes, the checkpoint included (it writes no type name).
     What moved: nothing. Check: the suite; the docs build.
 
+67. **`mean_cubed_radius` is internal.** *(2026-12-17; the target's export rule)* The cloud's
+    observables are exported, `mean_cubed_radius` excepted, as the target states it (its
+    Observables and its export rule); the package exported it. It is now called qualified
+    (`GBGCloudPhysics.Observables.mean_cubed_radius`), no longer listed on the API page; the
+    `run!` example averages the cubes itself. What moved: nothing. Check: the suite; the docs build.
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).
