@@ -212,14 +212,15 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Thermodynamics`** | Physical constants, thermodynamic relations, and the reference-state coefficients — a small set of constants (the $A$-parameters $A_1,\dots,A_4$, including the growth coefficient $A_3$ above) obtained by linearizing the governing equations about the reference state. |
 | **`Processes`** (constitutive) | The representation-independent physical laws, as composable types — diffusional growth plus optional curvature/solute/kinetic corrections; later sedimentation, collisions. Pure, broadcastable rate functions. |
 | **`Systems`** | The declarative physical scenario: the phases and the processes that exchange water between them, the reference state, the environment. Representation-independent — what the user specifies. |
-| **`State`** | The evolving state a rung advances, as a bare struct with every operation external: `ParcelState` (the parcel means) and `StochasticModelState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). |
-| **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). |
-| **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). |
-| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). |
-| **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable struct: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). |
-| **`FieldDomain` … `Particles`** (`src/dns/`) | The resolved turbulent flow of the DNS rung, lifted from GBGHomogeneousTurbulence with its file-by-file carving intact (decision 42): `Domain` (the discretized `PeriodicBox` of the scenario — a cuboid of cubic cells — with plans, multipliers and the dealias kernel), `FieldObservables`, `FieldState` (`ResolvedFields`: the velocity and scalar in spectral representation), `FieldCache` (`ObservablesCache`), `FieldForcing`, `FieldGenerator` (`ResolvedGenerator` behind HT's six-verb protocol), `FieldPropagator` (the integrating-factor Runge–Kutta schemes, extending this package's `step!`/`allocate_buffers`/`deposit!`/`AbstractIntegrator`) and `Particles` (`Tracers` and their trajectory schemes). Included after `Propagator`, before the model types. |
-| **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS and LES rungs are unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
-| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `StochasticModelRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). |
+| **`SimulationDomain`** | The discretized periodic box of the DNS (`Domain`: the scenario's `PeriodicBox` — a cuboid of cubic cells — with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
+| **`Observables`** | The measured functions of the state: the parcel-mean supersaturations `mean_s_w` / `mean_s_i`, *reconstructed* from the conserved invariant rather than integrated (§9). On the DNS, the measured functions of the resolved fields: kinetic energy, dissipation, scalar variance, the spectrum, the scales (HT's `Observables`, decision 46). Before `State`, whose seeders rescale by them. |
+| **`State`** | The evolving state a rung advances, as a bare struct with every operation external: `ParcelState` (the parcel means) and `StochasticModelState` (the SoA particle ensemble of the Langevin rungs, one `PhaseSamples` per condensed phase plus the optional empty `TracerSamples`). What is integrated, nothing derived (§8, §9). On the DNS, `DNSState`: the fields (`ResolvedFields`, their random seeders) and the particles (`CloudParticles` over one `Tracers` set, with `ParticleTrail` and `ParticleTraversal`) (decision 46). |
+| **`Cache`** | The observables cache of a run (`StochasticModelCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation and the trail of the velocity at the particles, under a fields counter and a particles counter (decision 46). |
+| **`Forcing`** | The forcing strategies of the resolved flow (`VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`, `StochasticOU`, `NoForcing`) and the four points of the step they act through; HT's module of the same name, before `Generator`, whose `FlowConditions` holds them (decision 46). |
+| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and a time and returns the whole right-hand side there — the growth of the radii and the sink on the fluctuations, the means reconstructed and the closure estimated inside — plus the fluctuations' exact transition over a step. A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, and the coupling — the supersaturation interpolated to the particles and their condensation scattered back (decision 46). |
+| **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `ExponentialHeun` (default) and `ExponentialEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by the pure `step` on the immutable struct: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams schemes of the particle paths (`TrajectoryHeun`, `AB(k)`, `ABM(k)`, `advect!`), and the DNS `step!` with its `DNSBuffers`, the radii riding the field scheme's stages (decision 46). |
+| **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS model type is in `Generator` (decision 46), the LES rung is unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
+| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `StochasticModelRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). The DNS run (`Simulation(DNS(), system; domain, …)`, `DNSRecord`) is in the same module. |
 
 Cross-module access is through explicit `using ..Module: name` lists.
 
@@ -649,7 +650,7 @@ implemented:
    every step. (The other loose end — the crossing located by bisection — closed with decision 26.)
 1. DNS on GBGPeriodicFields — **landed, decision 42**: turbulent velocity + supersaturation field
    + Lagrangian droplets/ice + two-way vapor exchange, GBGHomogeneousTurbulence's solver lifted file
-   by file into `src/dns/` and the cloud's coupling written on it. It brought the one structural
+   by file into `src/dns/` (since decision 46 merged into the role modules) and the cloud's coupling written on it. It brought the one structural
    object the 0-D rungs have no use for — the **`Domain`**: the discretized periodic box, carrying
    the grid, the real–Fourier layout, the transform plans, the spectral multipliers, the dealias
    kernel and the storage family, reusable and read-only, as `SimulationDomain` is in
@@ -2001,7 +2002,7 @@ the fixed phases become first-class (§5).
     1024/256 if it is back near 1.5–7 ms); the DNS did not, which decision 45 takes. (§3, §9)
 
 45. **The lifted DNS solver is synchronized with HT by a three-way merge over a recorded base and a
-    substitution table.** *(2026-10)* Decision 42 lifted eight of HT's files "verbatim, with named
+    substitution table.** *(2026-10; retired by decision 46)* Decision 42 lifted eight of HT's files "verbatim, with named
     modifications" and ruled "sync them from HT when HT moves" — but recorded neither the commit
     they were lifted at nor the modifications as anything a program could reapply, so the first
     sync began by rediscovering both: the base is HT `ce1f4d8c` (2026-09-05; found as the commit
@@ -2028,6 +2029,53 @@ the fixed phases become first-class (§5).
     suite 584/584, the strict docs build clean. Two defects of the tool's own surfaced on the way
     and are now rules: `\b` after `!` never matches before `)`, and a line-anchored pattern needs
     its scope, not `^`. (§9, §12)
+
+46. **The target architecture lands in stages; this entry grows with them.** *(2026-12)* The owner settled a
+    new architecture (HT-shaped, one physics package with HT's code merged into its role modules, a run
+    started from descriptions of the air and the phases, the numerical settings on the model values) and
+    approved its staged migration (2026-12-17: "Yes, I approve the order. Implement"). The design is kept
+    outside the repository; each stage lands here with its check.
+    - *Stage 1: `Observables` before `State`*, HT's order (HT's seeders rescale by the observables). The
+      state-typed methods of `mean_s_w` move into `State`, which imports the generic from `Observables`;
+      the generic and its docstring stay. Check: the suite 584/584 and every series of a fixed set of
+      parcel, Langevin and DNS runs bitwise against the previous commit.
+    - *Stage 0, first part: the lifted solver at HT's head, and the announcement verbs gone.* The
+      files in `src/dns/` were merged three-way from HT `3bfaf887` to its committed head `e11008fb`
+      (HT's decisions 117–121: the velocity at the particles kept as a trail of time-labelled samples,
+      `ParticleTrail`, the Adams family `AB(k)`/`ABM(k)` with `TrajectoryHeun = ABM(1)`, the particle
+      schemes owning no storage, the seed counted by its peak shell). Of 42 conflicts, the
+      cloud's own modifications were kept (the cuboid box and its band, the diffusivity in place of
+      HT's Schmidt number, the low-storage tableau's `Tuple` signature) and HT's text taken
+      elsewhere; `Particles.jl` and the new `ParticlePropagator.jl` are HT's, with the cuboid's
+      seeding restored. The cloud's run takes the new particle protocol (`advect!` reading the
+      cache, `deposit!` with the sample's time, no particle buffers), and seeds at
+      `peak_shell = √2` (the old envelope, up to one rounding of its rate). HT 0.2.0's removal of the
+      announcement verbs is taken on every model: `state_modified!` (cache and run forms) and
+      `deposit!(sim)` go, with their tests; a run is changed by building a new one from its state,
+      which the models gain in stage 4. Check: the suite 578/578 (HT's oracles ported to the new
+      particle API in `test/dns_fields.jl`, the removed route's tests deleted); the parcel and
+      Langevin runs bitwise; the still and rising DNS runs bitwise; the forced DNS run to round-off
+      (largest normwise difference 3e-13, in the mean supersaturation of a fluctuating field).
+    - *Stage 0, second part: `src/dns/` dissolved into the role modules.* HT's code sits in the
+      module of its role, in that module's own file, beside the cloud's: `FieldDomain` became
+      `SimulationDomain` and `FieldForcing` became `Forcing`, two modules of their own in HT's places;
+      `FieldObservables` merged into `Observables`; `FieldState`, `Particles` and the cloud's
+      `CloudParticles` and `DNSState` into `State`; `FieldCache` into `Cache` (one `NEVER_DEPOSITED`
+      and `SCRATCH`); `FieldGenerator`, the `DNS` model type, `DNSGenerator` and the coupling's
+      right-hand side into `Generator`; `FieldPropagator`, `ParticlePropagator`, `DNSBuffers` and the
+      DNS step into `Propagator`; `DNSRun.jl` inlined into `SimulationRun`. The one name two of them
+      declared, the field scheme's `IntegratorBuffers`, takes `FieldIntegratorBuffers`, the name the
+      package already exported it under, so no public name changes; the Langevin
+      `IntegratorBuffers` keeps its own until its rename. `src/dns/UPSTREAM.toml` and
+      `tools/sync_from_ht.jl` go (decision 45 is retired): HT's later changes are followed by hand.
+      The particle docstrings taken whole from HT's head in the first part lost the package's
+      adaptations, and HT's head added references to its own run (`ParticleTracking`, `warmup!`,
+      `PassiveScalar`); both are restored to what this package's run does (`particle_scheme`,
+      `ordered_interpolation`, `sim.buffers.traversal`, `sim.state.particles.tracers`), the
+      `rebuild_traversal!(sim)` form no method had is no longer documented, and HT's Schmidt
+      number is gone from the docstrings, the package taking the diffusivity itself. Check: the
+      suite 578/578; every series of the fixed parcel, Langevin and DNS runs bitwise against the
+      first part; the strict docs build.
 
 ## 14. References
 
@@ -2061,30 +2109,3 @@ The works this package implements or pins to (cited short in the text above; ful
   [github.com/GrigorySarnitsky/GBGHomogeneousTurbulence.jl](https://github.com/GrigorySarnitsky/GBGHomogeneousTurbulence.jl)
   — the sibling DNS package whose carving (state, generator, observables, cache, propagator, the
   observation-first run layer) this package adopted (decisions 15–19).
-
-46. **The target architecture lands in stages; this entry grows with them.** *(2026-12)* The owner settled a
-    new architecture (HT-shaped, one physics package with HT's code merged into its role modules, a run
-    started from descriptions of the air and the phases, the numerical settings on the model values) and
-    approved its staged migration (2026-12-17: "Yes, I approve the order. Implement"). The design is kept
-    outside the repository; each stage lands here with its check.
-    - *Stage 1: `Observables` before `State`*, HT's order (HT's seeders rescale by the observables). The
-      state-typed methods of `mean_s_w` move into `State`, which imports the generic from `Observables`;
-      the generic and its docstring stay. Check: the suite 584/584 and every series of a fixed set of
-      parcel, Langevin and DNS runs bitwise against the previous commit.
-    - *Stage 0, first part: the lifted solver at HT's head, and the announcement verbs gone.* The
-      files in `src/dns/` were merged three-way from HT `3bfaf887` to its committed head `e11008fb`
-      (HT's decisions 117–121: the velocity at the particles kept as a trail of time-labelled samples,
-      `ParticleTrail`, the Adams family `AB(k)`/`ABM(k)` with `TrajectoryHeun = ABM(1)`, the particle
-      schemes owning no storage, the seed counted by its peak shell). Of 42 conflicts, the
-      cloud's own modifications were kept (the cuboid box and its band, the diffusivity in place of
-      HT's Schmidt number, the low-storage tableau's `Tuple` signature) and HT's text taken
-      elsewhere; `Particles.jl` and the new `ParticlePropagator.jl` are HT's, with the cuboid's
-      seeding restored. The cloud's run takes the new particle protocol (`advect!` reading the
-      cache, `deposit!` with the sample's time, no particle buffers), and seeds at
-      `peak_shell = √2` (the old envelope, up to one rounding of its rate). HT 0.2.0's removal of the
-      announcement verbs is taken on every model: `state_modified!` (cache and run forms) and
-      `deposit!(sim)` go, with their tests; a run is changed by building a new one from its state,
-      which the models gain in stage 4. Check: the suite 578/578 (HT's oracles ported to the new
-      particle API in `test/dns_fields.jl`, the removed route's tests deleted); the parcel and
-      Langevin runs bitwise; the still and rising DNS runs bitwise; the forced DNS run to round-off
-      (largest normwise difference 3e-13, in the mean supersaturation of a fluctuating field).

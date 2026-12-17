@@ -25,17 +25,14 @@ copy_rationale_pages()
 using Documenter
 using GBGCloudPhysics
 
-# The modules lifted from GBGHomogeneousTurbulence for the DNS carry that package's docstrings, swept
-# word by word into this package's voice (a "slot" is a cached value, "scratch" is working storage,
-# a "register" a stage array); the vocabulary lint covers them like everything else.
-const LIFTED = [GBGCloudPhysics.FieldDomain, GBGCloudPhysics.FieldObservables, GBGCloudPhysics.FieldState,
-                GBGCloudPhysics.FieldCache, GBGCloudPhysics.FieldForcing, GBGCloudPhysics.FieldGenerator,
-                GBGCloudPhysics.FieldPropagator, GBGCloudPhysics.Particles]
-const OWN = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysics.Processes, GBGCloudPhysics.Systems,
-             GBGCloudPhysics.State, GBGCloudPhysics.Observables, GBGCloudPhysics.Cache, GBGCloudPhysics.Generator,
-             GBGCloudPhysics.Propagator, GBGCloudPhysics.CloudDNS, GBGCloudPhysics.ParcelModels, GBGCloudPhysics.StochasticModels,
-             GBGCloudPhysics.SimulationRun]
-const MODULES = vcat(OWN, LIFTED)
+# Every module of the package; the code taken from GBGHomogeneousTurbulence for the DNS sits in the
+# modules of its role, its docstrings swept word by word into this package's voice (a "slot" is a
+# cached value, "scratch" is working storage, a "register" a stage array), so the lints cover it
+# like everything else.
+const MODULES = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysics.Processes, GBGCloudPhysics.Systems,
+                 GBGCloudPhysics.SimulationDomain, GBGCloudPhysics.Observables, GBGCloudPhysics.State, GBGCloudPhysics.Cache,
+                 GBGCloudPhysics.Forcing, GBGCloudPhysics.Generator, GBGCloudPhysics.Propagator, GBGCloudPhysics.ParcelModels,
+                 GBGCloudPhysics.StochasticModels, GBGCloudPhysics.SimulationRun]
 
 # No dead references on the user-facing surface: a docstring is read at the REPL, where "§9" and
 # "decision 22" point at nothing. Pointers into ARCHITECTURE.md belong in `#` comments. The build
@@ -232,20 +229,13 @@ makedocs(
       "Thermodynamics"   => "api/Thermodynamics.md",
       "Processes"        => "api/Processes.md",
       "Systems"          => "api/Systems.md",
-      "State"            => "api/State.md",
+      "SimulationDomain" => "api/SimulationDomain.md",
       "Observables"      => "api/Observables.md",
+      "State"            => "api/State.md",
       "Cache"            => "api/Cache.md",
+      "Forcing"          => "api/Forcing.md",
       "Generator"        => "api/Generator.md",
       "Propagator"       => "api/Propagator.md",
-      "FieldDomain"      => "api/FieldDomain.md",
-      "FieldObservables" => "api/FieldObservables.md",
-      "FieldState"       => "api/FieldState.md",
-      "FieldCache"       => "api/FieldCache.md",
-      "FieldForcing"     => "api/FieldForcing.md",
-      "FieldGenerator"   => "api/FieldGenerator.md",
-      "FieldPropagator"  => "api/FieldPropagator.md",
-      "Particles"        => "api/Particles.md",
-      "CloudDNS"         => "api/CloudDNS.md",
       "ParcelModels"      => "api/ParcelModels.md",
       "StochasticModels" => "api/StochasticModels.md",
       "SimulationRun"    => "api/SimulationRun.md",

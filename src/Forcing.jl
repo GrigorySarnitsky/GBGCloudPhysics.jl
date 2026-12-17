@@ -30,7 +30,7 @@
 # step and lives in the run's state, not in the strategy (decision 23(c)).
 
 """
-    FieldForcing
+    Forcing
 
 The interchangeable energy-injection strategies — one implementation each serving both the velocity
 and the scalar through tensor-order-generic field operators.
@@ -65,24 +65,24 @@ Two functions predict the stationary state of a forced run, from provisional val
 - [`kinetic_energy_in_box_units`](@ref), [`band_energy_fraction`](@ref) — the kinetic energy
   ``\\tilde{k}`` in units set by the box side and the dissipation rate, and the band's share of it.
 
-Three objects serve construction and persistence:
+One object serves construction:
 
 - [`DeferredForcing`](@ref) — the keyword form of a strategy, built into the concrete strategy once the
   [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) has built the domain; a
   construction-time object that no step calls.
 
 The velocity and the scalar are forced independently:
-[`FlowConditions`](@ref GBGCloudPhysics.FieldGenerator.FlowConditions) — the parameter record
-bundling the viscosity, the Schmidt number, and the two forcings — takes a
+[`FlowConditions`](@ref GBGCloudPhysics.Generator.FlowConditions) — the parameter record
+bundling the viscosity, the scalar diffusivity, and the two forcings — takes a
 separate `velocity_forcing` and `scalar_forcing`, so a run can force one, both, or neither.
 
 """
-module FieldForcing
+module Forcing
 
 using GBGPeriodicFields
 using ..Systems: PeriodicBox
 using Random
-using ..FieldDomain: Domain, TwoThirds, max_retained_wavenumber, new_scalar_field_spectral, new_vector_field_spectral, new_scalar_field_physical, new_vector_field_physical, _real_type
+using ..SimulationDomain: Domain, TwoThirds, max_retained_wavenumber, new_scalar_field_spectral, new_vector_field_spectral, new_scalar_field_physical, new_vector_field_physical, _real_type
 
 export AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController,
        Linear, ConstantPower, StochasticOU, StochasticOUState,
@@ -117,7 +117,7 @@ This is the supertype of the energy-injection strategies — the interchangeable
 velocity or its scalar.
 
 A strategy enters the time step through four functions and defines whichever it needs; each does
-nothing by default. The [`ResolvedGenerator`](@ref GBGCloudPhysics.FieldGenerator.ResolvedGenerator),
+nothing by default. The [`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator),
 which assembles the right-hand side and the integrating factor, calls the first once, when it is
 built, and a step calls the other three in a fixed order:
 
@@ -126,7 +126,7 @@ built, and a step calls the other three in a fixed order:
 - [`prepare_forcing!`](@ref) — once, before the Runge–Kutta stages, the intermediate evaluations a
   scheme makes within one step: advance the strategy's own evolving state, such as a stochastic
   forcing's random process. [`initial_forcing_state`](@ref) creates that state and the run's
-  [`ResolvedFields`](@ref GBGCloudPhysics.FieldState.ResolvedFields) holds it.
+  [`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields) holds it.
 - [`add_forcing_source!`](@ref) — at every stage: add a source term to the right-hand side.
 - [`project_forcing!`](@ref) — once, after the completed step: project or rescale the advanced field.
 
@@ -153,7 +153,7 @@ arguments they are given.
 !!! warning "One instance per forced field, for a strategy with mutable bookkeeping"
     A strategy that mutates its own fields as it runs must not drive both fields from one instance,
     or their bookkeeping is conflated;
-    [`FlowConditions`](@ref GBGCloudPhysics.FieldGenerator.FlowConditions) throws an
+    [`FlowConditions`](@ref GBGCloudPhysics.Generator.FlowConditions) throws an
     `ArgumentError` rather than let that happen. Every strategy here may be shared: none carries
     anything from one call to the next, since what a strategy evolves lives in the run's state, one
     entry per field, and its working storage is overwritten before each use.
@@ -165,7 +165,7 @@ abstract type AbstractForcing end
     DeferredForcing
 
 A `DeferredForcing` is a forcing named before its domain exists. It is built into the concrete
-`AbstractForcing` once the [`Domain`](@ref GBGCloudPhysics.FieldDomain.Domain)
+`AbstractForcing` once the [`Domain`](@ref GBGCloudPhysics.SimulationDomain.Domain)
 exists, which [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) does for you. A
 forcing argument therefore accepts either a ready-built `AbstractForcing` (from the `domain`-taking
 constructor) or a `DeferredForcing`.
@@ -192,8 +192,7 @@ run is set up for:
 
 - `ConstantPower` its `injection_rate`, from the dissipation rate ``\\varepsilon``;
 - `VarianceController` and `VarianceRescaling(over = :total)` their `target`, from the kinetic
-  energy ``k`` — or, bound to the scalar, from the `variance` of its
-  [`PassiveScalar`](@ref GBGCloudPhysics.SimulationRun.PassiveScalar) — and a controller
+  energy ``k`` — or, bound to the scalar, from the scalar's `variance` — and a controller
   its `turnover_time`, from the flow's ``2k/(3\\varepsilon)`` whichever field it drives;
 - `VarianceRescaling(over = :band)` its `target`, from the predicted energy in the band
   ``k_{\\mathrm{band}}``;
@@ -255,7 +254,7 @@ _fill(parameters, keyword, value) = merge(parameters, NamedTuple{(keyword,)}((va
 The function returns the per-mode rate ``A(\\boldsymbol{\\kappa})`` of a strategy `forcing` whose forcing
 is linear in the field and constant in time, ``f = A \\cdot \\texttt{field}``, on the
 [`Domain`](@ref) `domain`, and `nothing`, the default, for every other strategy. The scheme folds the rate into the diffusive integrating factor
-``\\mathcal{E}(\\boldsymbol{\\kappa})`` (see [`velocity_integrating_factor`](@ref GBGCloudPhysics.FieldGenerator.velocity_integrating_factor)),
+``\\mathcal{E}(\\boldsymbol{\\kappa})`` (see [`velocity_integrating_factor`](@ref GBGCloudPhysics.Generator.velocity_integrating_factor)),
 so the forced modes advance at the net linear rate
 ``A(\\boldsymbol{\\kappa}) - D\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``, with ``D`` the field's diffusivity.
 
@@ -307,7 +306,7 @@ strategy but [`StochasticOU`](@ref), which returns a
 [`StochasticOUState`](@ref) holding its random process.
 
 A run calls this once per forced field and keeps the result as a forcing state of its
-[`ResolvedFields`](@ref GBGCloudPhysics.FieldState.ResolvedFields), which
+[`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields), which
 [`prepare_forcing!`](@ref) advances in place every step. The strategy holds only parameters and
 working storage, so a checkpoint of the state resumes a forced run exactly.
 """
@@ -475,9 +474,9 @@ what is wanted.
 
 Which observable is held follows from the field, chosen to agree with the diagnostics: the kinetic
 energy ``\\tfrac{1}{2}\\langle\\lvert\\boldsymbol{u}\\rvert^{2}\\rangle`` for the velocity
-([`kinetic_energy`](@ref GBGCloudPhysics.FieldObservables.kinetic_energy)), the scalar variance
+([`kinetic_energy`](@ref GBGCloudPhysics.Observables.kinetic_energy)), the scalar variance
 ``\\langle\\varphi^{2}\\rangle`` for the scalar
-([`scalar_variance`](@ref GBGCloudPhysics.FieldObservables.scalar_variance)) — each the field's
+([`scalar_variance`](@ref GBGCloudPhysics.Observables.scalar_variance)) — each the field's
 ``L^{2}`` observable, the ``\\tfrac{1}{2}`` belonging to the kinetic energy's definition rather than
 to the field being a vector.
 
@@ -516,7 +515,7 @@ transfer: the band and whole-field observables are read in a single pass, in eit
     the rescale is applied *after* the step, which is Lie–Trotter operator splitting — the step's
     map and the rescale's map composed one after the other, a composition whose error is
     ``O(\\Delta t)`` regardless of how accurate either map is alone — so it
-    is first-order however good the scheme is. Measured on the third-order [`IFLowStorageRK3`](@ref GBGCloudPhysics.FieldPropagator.IFLowStorageRK3): 1.02
+    is first-order however good the scheme is. Measured on the third-order [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3): 1.02
     here, against 3.01 for `Linear`, `ConstantPower`, `VarianceController` and an unforced run.
     (A stochastic forcing is outside that comparison — it has no classical order to lose.)
     Molecular dynamics reached the same
@@ -665,9 +664,9 @@ A = \\frac{\\texttt{injection\\_rate}}{2 k_{\\mathrm{band}}}.
 In stationarity the injection balances dissipation, so `injection_rate` is the value ``\\varepsilon``
 relaxes to in the stationary mean — chosen to agree with the diagnostics —
 the rate ``\\varepsilon`` for the velocity (measured by
-[`dissipation`](@ref GBGCloudPhysics.FieldObservables.dissipation)) and
+[`dissipation`](@ref GBGCloudPhysics.Observables.dissipation)) and
 ``\\varepsilon_\\varphi`` for the scalar (by
-[`scalar_dissipation`](@ref GBGCloudPhysics.FieldObservables.scalar_dissipation)). The keyword
+[`scalar_dissipation`](@ref GBGCloudPhysics.Observables.scalar_dissipation)). The keyword
 names the kind of quantity it is — a *rate*, where `VarianceRescaling`'s `target` is an
 *amplitude*.
 
@@ -769,7 +768,7 @@ in the band if the run depends on the controller taking hold.
   sets ``\\nu`` against a very different regime should pass its own value. The
   derivation reads `target` as a kinetic energy, so it is valid only for the velocity: a
   controller left at the default and handed to
-  [`FlowConditions`](@ref GBGCloudPhysics.FieldGenerator.FlowConditions) as a `scalar_forcing` with a
+  [`FlowConditions`](@ref GBGCloudPhysics.Generator.FlowConditions) as a `scalar_forcing` with a
   positive gain is refused there — a scalar variance is not an energy, and the derived settling
   time would depend on the scalar's amplitude unit, breaking the scalar equation's exact
   linearity in ``\\varphi`` (at `gain = 0` the settling time never enters the dynamics and the
@@ -971,9 +970,9 @@ energy is ``k = \\tilde{k} (\\varepsilon L)^{2/3}``. Its companion [`band_energy
 - `forcing` — the velocity forcing, built or in its deferred keyword form. The value depends on its
   strategy, its band and, for [`VarianceRescaling`](@ref), on `over`, but not on its strength.
 - `reynolds_box`, `reynolds_taylor` — the Reynolds number the value is wanted at: exactly one of the box
-  Reynolds number ``\\varepsilon^{1/3}L^{4/3}/\\nu`` ([`reynolds_box`](@ref GBGCloudPhysics.FieldObservables.reynolds_box))
+  Reynolds number ``\\varepsilon^{1/3}L^{4/3}/\\nu`` ([`reynolds_box`](@ref GBGCloudPhysics.Observables.reynolds_box))
   and the Taylor-microscale ``\\mathrm{Re}_\\lambda``
-  ([`reynolds_taylor`](@ref GBGCloudPhysics.FieldObservables.reynolds_taylor)).
+  ([`reynolds_taylor`](@ref GBGCloudPhysics.Observables.reynolds_taylor)).
 
 Returns a `Float64`. An unforced flow, a forcing without a band, a band that does not start at shell
 1 and a band ending at shell 1 have no value and throw an `ArgumentError`, as do both or neither
@@ -1189,7 +1188,7 @@ order, but the forcing itself is resolved in time only step by step, so ``T_{\\m
 
 The process lives in the run's state, not in this strategy. A run keeps it as a
 [`StochasticOUState`](@ref) — a forcing state of its
-[`ResolvedFields`](@ref GBGCloudPhysics.FieldState.ResolvedFields) — held on a small grid of its own
+[`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields) — held on a small grid of its own
 over the same box, large enough to carry the band and no larger, so the whole forcing costs a few
 kilobytes and runs no transform at the resolution of the run. A checkpoint of the state therefore
 resumes the same realization. This strategy holds its parameters and the working storage of one
@@ -1241,7 +1240,7 @@ A [`StochasticOU`](@ref) forcing's evolving state holds two things: the force it
 spectral representation on the forcing's companion grid, and the number of increments drawn so far.
 It is created by [`initial_forcing_state`](@ref), advanced in place every step by
 [`prepare_forcing!`](@ref), and kept by a run as the forced field's forcing state in
-[`ResolvedFields`](@ref GBGCloudPhysics.FieldState.ResolvedFields). There is no
+[`ResolvedFields`](@ref GBGCloudPhysics.State.ResolvedFields). There is no
 reason to build one by hand.
 
 Holding the force as an ordinary field is what keeps the rest simple. The draw is made real-valued and
@@ -1605,4 +1604,4 @@ end
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 
-end # module FieldForcing
+end # module Forcing

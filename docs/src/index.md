@@ -175,50 +175,54 @@ way round, from the scenario to the model to the run, so the names it used appea
   particle — the `Condensation` and `Deposition` processes that move water between them, the air
   carrying its turbulence as `SupersaturationFluctuations` or as `ForcedTurbulence`, and the
   `PeriodicBox` a simulation that resolves space needs; and `simulate`.
-- [`State`](api/State.md): the variables a model integrates — the parcel's two mean radii
-  (`ParcelState`), or a sampled ensemble (`StochasticModelState`) of `PhaseSamples`, each particle's
-  radius and the supersaturation fluctuation it sees, and `TracerSamples` for particles carrying no
-  condensed phase.
+- [`SimulationDomain`](api/SimulationDomain.md): the periodic `Domain` a direct numerical
+  simulation lives on, built on the scenario's `PeriodicBox` — the grid, the transforms, the
+  dealiasing strategies (`TwoThirds`, `HouLi`, `PhaseShift`) and the field allocators.
 - [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —
   `mean_s_w` and `mean_s_i`, the parcel-mean supersaturations over water and over ice, reconstructed
   from a conserved combination of supersaturation and condensed water, `mean_cubed_radius`, and the
   water the cloud holds in each phase: `liquid_water_content`, `ice_water_content` and the
-  `ice_fraction` they give.
-- [`Cache`](api/Cache.md): `ParcelCache` and `StochasticModelCache` — the observables computed at
-  the latest iteration, kept for the next one and for your callback to read: the mean supersaturations,
-  the growth rates and, on the nonstationary model, the closure estimate and the variance of the
-  fluctuations. `growth_rates`, `conditional_rates` and `tracer_variance` read them.
+  `ice_fraction` they give; and, on the resolved fields, the kinetic energy, the dissipation, the
+  scalar variance, the energy spectrum and the scales of the turbulence.
+- [`State`](api/State.md): the variables a model integrates — the parcel's two mean radii
+  (`ParcelState`), or a sampled ensemble (`StochasticModelState`) of `PhaseSamples`, each particle's
+  radius and the supersaturation fluctuation it sees, and `TracerSamples` for particles carrying no
+  condensed phase; or, for the direct numerical simulation, the `DNSState` — the velocity and
+  supersaturation fields (`ResolvedFields`) with their random seeding, and the droplets, ice
+  particles and empty tracers carried through them (`CloudParticles`, `Tracers`), with the
+  `ParticleTrail` of a quantity sampled along their paths.
+- [`Cache`](api/Cache.md): `ParcelCache`, `StochasticModelCache` and the direct numerical
+  simulation's `ObservablesCache` — the observables computed at the latest iteration, kept for the
+  next one and for your callback to read: the mean supersaturations, the growth rates and, on the
+  nonstationary model, the closure estimate and the variance of the fluctuations, or the fields in
+  physical representation and the velocity along the particle paths. `growth_rates`,
+  `conditional_rates`, `tracer_variance`, `velocity_physical` and `velocity_at_particles_trail` read them.
+- [`Forcing`](api/Forcing.md): the forcing strategies that hold a resolved flow's kinetic energy or
+  a field's variance — `VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`,
+  `StochasticOU` and `NoForcing`.
 - [`Generator`](api/Generator.md): the right-hand side of a model's equations — a `ParcelGenerator`
   or a `LangevinGenerator`, each holding the thermodynamic coefficients, the number concentrations,
   the growth laws and their scaling factors in one `Conditions` struct, beside the conserved
   supersaturation invariant and, for a Langevin model, the turbulence — together with the
-  turbulent closures `StationaryFluctuations`, `ConditionalRatesKDE` and `ConditionalRatesLinear`.
+  turbulent closures `StationaryFluctuations`, `ConditionalRatesKDE` and `ConditionalRatesLinear`;
+  and `DNS`, the direct numerical simulation, whose `DNSGenerator` joins the pseudospectral
+  right-hand side of the resolved flow (`ResolvedGenerator`, `FlowConditions`) to the coupling: every
+  droplet and ice particle grows on the supersaturation interpolated to its position and returns
+  its condensation to the field.
 - [`Propagator`](api/Propagator.md): the interchangeable time-stepping schemes and their step-size
   control — `ExponentialHeun` and `ExponentialEuler` for the Langevin models, exact in the
   fluctuations' linear relaxation; `RosenbrockW34` for the parcel, linearly implicit, under the
-  embedded-error `StepController`; and `land_on_crossing`, which locates complete evaporation.
-- [`FieldDomain`](api/FieldDomain.md), [`FieldObservables`](api/FieldObservables.md),
-  [`FieldState`](api/FieldState.md), [`FieldCache`](api/FieldCache.md),
-  [`FieldForcing`](api/FieldForcing.md), [`FieldGenerator`](api/FieldGenerator.md),
-  [`FieldPropagator`](api/FieldPropagator.md), [`Particles`](api/Particles.md): the resolved
-  turbulent flow of the direct numerical simulation, lifted from GBGHomogeneousTurbulence — the
-  periodic `Domain` on the scenario's `PeriodicBox`, the velocity and scalar fields
-  (`ResolvedFields`) with their seeding, energies and spectra, the observables cache, the forcing
-  strategies (`VarianceController`, `ConstantPower`, …), the pseudospectral right-hand side
-  (`ResolvedGenerator`) and integrating-factor schemes (`IFLowStorageRK3`, …), and Lagrangian
-  `Tracers`.
+  embedded-error `StepController`; `land_on_crossing`, which locates complete evaporation; and, for
+  the direct numerical simulation, the integrating-factor schemes of the fields (`IFLowStorageRK3`,
+  …), on whose stages the radii ride, and the Adams schemes of the particle paths (`TrajectoryHeun`,
+  `AB`, `ABM`).
 - [`ParcelModels`](api/ParcelModels.md): `ParcelModel`, the well-mixed parcel — one droplet radius
   and one ice radius growing in the parcel-mean supersaturations, every particle seeing the same air.
 - [`StochasticModels`](api/StochasticModels.md): the Langevin models, which add turbulent
   supersaturation fluctuations to that picture by following an ensemble of Lagrangian particles, each
   carrying the fluctuation it sees along its own trajectory — `StationaryLangevin`, with the
   variance of those fluctuations held fixed, and `NonstationaryLangevin`, with the variance evolving
-  with the phase change.
-- [`CloudDNS`](api/CloudDNS.md): `DNS`, the direct numerical simulation — the resolved velocity
-  and supersaturation fields with every droplet and ice particle followed through them
-  (`CloudParticles`, `DNSState`), growing on the supersaturation interpolated to its position and
-  returning its condensation to the field (`DNSGenerator`); the radii ride the field scheme's
-  stages. Large-eddy simulation is to come.
+  with the phase change. Large-eddy simulation is to come.
 - [`SimulationRun`](api/SimulationRun.md): running a model — `initial_state`, each model's starting
   state built from a `CloudSystem`; `Simulation`, which assembles a run and takes its numerical
   settings — the precision, tolerances, the step, the numbers of sampled particles; `advance!` and
@@ -245,20 +249,13 @@ Pages = [
   "api/Thermodynamics.md",
   "api/Processes.md",
   "api/Systems.md",
-  "api/State.md",
+  "api/SimulationDomain.md",
   "api/Observables.md",
+  "api/State.md",
   "api/Cache.md",
+  "api/Forcing.md",
   "api/Generator.md",
   "api/Propagator.md",
-  "api/FieldDomain.md",
-  "api/FieldObservables.md",
-  "api/FieldState.md",
-  "api/FieldCache.md",
-  "api/FieldForcing.md",
-  "api/FieldGenerator.md",
-  "api/FieldPropagator.md",
-  "api/Particles.md",
-  "api/CloudDNS.md",
   "api/ParcelModels.md",
   "api/StochasticModels.md",
   "api/SimulationRun.md"]

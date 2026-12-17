@@ -49,3 +49,24 @@ GBGCloudPhysics.Generator.noise_amplitude
 GBGCloudPhysics.Generator.deposit!
 GBGCloudPhysics.Generator.empty_closure
 ```
+
+## The direct numerical simulation
+
+```@docs
+GBGCloudPhysics.Generator.DNS
+GBGCloudPhysics.Generator.DNSGenerator
+GBGCloudPhysics.Generator.supersaturation_at_particles
+```
+
+## The resolved flow: its conditions and right-hand side
+
+```@docs
+GBGCloudPhysics.Generator.FlowConditions
+GBGCloudPhysics.Generator.ResolvedGenerator
+GBGCloudPhysics.Generator.prepare!
+GBGCloudPhysics.Generator.velocity_rhs!
+GBGCloudPhysics.Generator.scalar_rhs!
+GBGCloudPhysics.Generator.velocity_integrating_factor
+GBGCloudPhysics.Generator.scalar_integrating_factor
+GBGCloudPhysics.Generator.finalize!
+```

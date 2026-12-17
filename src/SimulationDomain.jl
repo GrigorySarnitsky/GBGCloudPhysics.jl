@@ -1,4 +1,4 @@
-# FieldDomain — the discretized, periodic box a DNS lives on: the grid, the real–Fourier
+# SimulationDomain — the discretized, periodic box a DNS lives on: the grid, the real–Fourier
 # layout, the transform plans, the spectral multipliers, and the lazy per-mode kernels (|k|² and the
 # dealias mask — compressed symbols, never materialized as arrays; decision 38).
 # Reusable and read-only; precision and backend enter here (element_type / array_family) and flow
@@ -7,10 +7,10 @@
 # scratch fields sized to the domain.
 
 """
-    FieldDomain
+    SimulationDomain
 
-The discretized periodic box a DNS lives on — the reusable, read-only frame (lifted from
-the sibling turbulence package's `SimulationDomain`, with the box a cuboid of cubic cells):
+The discretized periodic box a direct numerical simulation lives on — the reusable, read-only
+frame, a cuboid box of cubic cells:
 - [`Domain`](@ref) — the fixed, unsheared box (grid, transform plans, spectral multipliers,
   and the lazy ``\\lvert\\boldsymbol{\\kappa}\\rvert^2`` and dealias kernels).
 - [`DealiasingStrategy`](@ref) — the aliasing-control strategy, [`TwoThirds`](@ref), [`HouLi`](@ref), or
@@ -24,7 +24,7 @@ the sibling turbulence package's `SimulationDomain`, with the box a cuboid of cu
 
 Precision and backend enter here and flow everywhere from here.
 """
-module FieldDomain
+module SimulationDomain
 
 using GBGPeriodicFields
 using ..Systems: PeriodicBox
@@ -46,7 +46,7 @@ export Domain,
 
 How the aliasing of the quadratic nonlinearity is controlled. A [`Domain`](@ref) is built
 with one; it fixes the `domain.dealias` kernel and, through
-[`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl), the advective-CFL
+[`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl), the advective-CFL
 ceiling. They come in two families: a *mask* strategy
 acts on the assembled product alone, while a *shift* strategy also changes how that product is
 evaluated. The concrete strategies are [`TwoThirds`](@ref) (the sharp ``2/3`` rule, a mask),
@@ -86,7 +86,7 @@ stabilization.
 
 Because the filter retains energy out to the Nyquist wavenumber it takes a proportionally smaller
 CFL step than the ``2/3`` rule — handled automatically by
-[`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl).
+[`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl).
 
 # Arguments
 - `order = 36` — the sharpness of the spectral roll-off; higher is closer to a sharp cutoff.
@@ -161,7 +161,7 @@ per stage (``2\\times`` the transforms) and the second evaluation's buffers (a f
 spectral-representation array per phase-shifted term). Because it retains energy out to
 ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` it takes a proportionally smaller advective-CFL step
 than the ``2/3`` rule — handled automatically by
-[`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl).
+[`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl).
 
 !!! note "A half-cell shift attenuates the Nyquist mode"
     A half-cell displacement cannot translate the Nyquist mode of a real field — a displacement
@@ -217,7 +217,7 @@ The box is positional; the rest keyword:
   [`PhaseShift`](@ref) averages a half-cell-displaced evaluation (exact, keeping a fuller band at
   ``2\\times`` the transforms). It controls the aliasing of the quadratic nonlinearity and sets the
   advective-CFL ceiling through
-  [`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl).
+  [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl).
 - `precision` — the real element type of every field, `Float64` (the default) or `Float32`
   (GPU-friendly); the run's precision.
 - `array_family` — the storage backend: `Array` (CPU, the default) or `CuArray` / `ROCArray`
@@ -416,9 +416,9 @@ the whole representable band.
 Retained is not resolved: a mode can carry energy while its dynamics is dominated by the filter
 rather than by Navier–Stokes — [`max_resolved_wavenumber`](@ref) bounds the trusted band. The
 retained cutoff is the one for everything that must see every energetic mode: the advective-CFL
-step ([`recommended_cfl`](@ref GBGCloudPhysics.FieldPropagator.recommended_cfl)), the
+step ([`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl)), the
 random seed's warning on its spectrum's peak
-([`random_solenoidal_velocity_spectral!`](@ref GBGCloudPhysics.FieldState.random_solenoidal_velocity_spectral!)),
+([`random_solenoidal_velocity_spectral!`](@ref GBGCloudPhysics.State.random_solenoidal_velocity_spectral!)),
 and each forcing's check of its band against it.
 """
 function max_retained_wavenumber(domain::Domain)
@@ -541,7 +541,7 @@ scalar field in spectral representation. Returns `field`.
     For `TwoThirds` this call is the whole of it; for `HouLi` the taper damps the aliases rather than
     removing them. Under `PhaseShift` it is only the second half — a product assembled without the
     displaced-evaluation average stays aliased, so a hand-built assembly must pair the two as the
-    [`ResolvedGenerator`](@ref GBGCloudPhysics.FieldGenerator.ResolvedGenerator) does.
+    [`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator) does.
 """
 truncate_to_band!(field, domain::Domain) = convolve!(field, field, domain.dealias)
 
@@ -589,4 +589,4 @@ end
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 
-end # module FieldDomain
+end # module SimulationDomain

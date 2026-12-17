@@ -123,12 +123,12 @@ sustained by a forcing at the largest scales of the box, holding the turbulent k
 ``k = \\tfrac{1}{2}\\langle \\lvert \\boldsymbol{u}' \\rvert^2 \\rangle`` [m²/s²] at
 `kinetic_energy`, and — when `σ_s_w` is positive — a forcing of the supersaturation field holding
 the standard deviation of its fluctuations at ``\\sigma_{s_\\text{w}}``. Both forcings are the
-feedback controllers of the resolved flow ([`VarianceController`](@ref GBGCloudPhysics.FieldForcing.VarianceController)),
+feedback controllers of the resolved flow ([`VarianceController`](@ref GBGCloudPhysics.Forcing.VarianceController)),
 with the dimensionless `gain` setting how fast each restores its target. Everything else about
 the fluctuations — their autocorrelation time, the dissipation of their variance — is an outcome
 of the simulation, measured from its record rather than stated.
 
-This is the representation a [`DNS`](@ref GBGCloudPhysics.CloudDNS.DNS) consumes. The Langevin
+This is the representation a [`DNS`](@ref GBGCloudPhysics.Generator.DNS) consumes. The Langevin
 models consume the other, [`SupersaturationFluctuations`](@ref), and each refuses the other's
 with the remedy named; the bridge from one to the other is measurement — a DNS record yields the
 fluctuation statistics a Langevin model starts from.

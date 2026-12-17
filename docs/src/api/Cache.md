@@ -31,3 +31,13 @@ GBGCloudPhysics.Cache.tracer_variance
 GBGCloudPhysics.Cache.growth_jacobian
 GBGCloudPhysics.Cache.growth_jacobian(::GBGCloudPhysics.Cache.ParcelCache)
 ```
+
+## The direct numerical simulation's cache
+
+```@docs
+GBGCloudPhysics.Cache.ObservablesCache
+GBGCloudPhysics.Cache.velocity_physical
+GBGCloudPhysics.Cache.vorticity_physical
+GBGCloudPhysics.Cache.scalar_physical
+GBGCloudPhysics.Cache.velocity_at_particles_trail
+```

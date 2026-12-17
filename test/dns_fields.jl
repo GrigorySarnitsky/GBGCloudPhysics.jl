@@ -32,7 +32,7 @@ end
 
 # A velocity written by formula, put into the cache the way the field step and its deposit put
 # theirs (HT's test helper `test/prescribed_flow.jl`): to the particle step it is a field step.
-using GBGCloudPhysics.FieldCache: take_velocity!, deposit_velocity!, advance_fields_epoch!
+using GBGCloudPhysics.Cache: take_velocity!, deposit_velocity!, advance_fields_epoch!
 function deposit_prescribed_velocity!(write!, cache; step::Bool = true)
   step && advance_fields_epoch!(cache)
   write!(take_velocity!(cache))
@@ -283,7 +283,7 @@ const domain = Domain(box; grid_points_per_axis = N)      # Float64, Array, TwoT
   end
 
   @testset "the Adams weights reduce to the classical coefficients" begin
-    weights = GBGCloudPhysics.ParticlePropagator._adams_weights
+    weights = GBGCloudPhysics.Propagator._adams_weights
     nodes(k) = ntuple(i -> -(i - 1.0), k)
     @test collect(weights(nodes(2), 1.0)) ≈ [3, -1] ./ 2
     @test collect(weights(nodes(3), 1.0)) ≈ [23, -16, 5] ./ 12
