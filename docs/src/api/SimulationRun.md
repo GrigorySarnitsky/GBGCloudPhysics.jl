@@ -11,6 +11,8 @@ GBGCloudPhysics.SimulationRun.Simulation
 GBGCloudPhysics.SimulationRun.advance!
 GBGCloudPhysics.SimulationRun.run!
 GBGCloudPhysics.SimulationRun.GlaciationCriterion
+GBGCloudPhysics.SimulationRun.every_steps
+GBGCloudPhysics.SimulationRun.every_time
 GBGCloudPhysics.SimulationRun.current_time
 GBGCloudPhysics.SimulationRun.current_step
 ```

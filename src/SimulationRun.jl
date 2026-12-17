@@ -54,7 +54,7 @@ using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator
 using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles, _steps, _order_of_accuracy, AB
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
 
-export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step,
+export Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step,
        ParcelRecord, LangevinRecord, DNSRecord, simulate, predicted_stationary_state
 
 
@@ -505,6 +505,78 @@ run!(::GlaciationCriterion, ::Simulation; kwargs...) =
   throw(ArgumentError("`GlaciationCriterion` returns `true` when the cloud is glaciated, and a callback of `run!` " *
                       "returns `true` to continue: write `glaciated = GlaciationCriterion(; ice_fraction = 1)` and " *
                       "`run!(sim) do sim; !glaciated(sim) end`"))
+
+"""
+    every_steps(n)
+
+A test on a run that is `true` on every `n`-th step: the cadence a [`run!`](@ref) callback uses to
+do something periodically, such as storing a snapshot or rebuilding the particles' traversal order
+under `traversal_mode = :manual`. The argument `n` is the period in steps, a positive integer; the
+returned function `fires(sim)` is `true` when [`current_step(sim)`](@ref current_step) is a
+multiple of `n`, including at step `0`, the starting state. For a cadence in simulated time use
+[`every_time`](@ref).
+
+# Examples
+```julia
+sample = every_steps(50)
+radii = Vector{Float64}[]
+run!(sim) do s
+  sample(s) && push!(radii, copy(s.state.droplets.r))
+  current_time(s) < 100.0
+end
+```
+"""
+function every_steps(n::Integer)
+  n >= 1 || throw(ArgumentError("`every_steps` needs a positive period in steps, got $n"))
+  period = Int(n)
+  return sim -> current_step(sim) % period == 0
+end
+
+
+"""
+    every_time(period)
+
+A test on a run that is `true` once each time the run passes a multiple of `period` [s] in
+simulated time: the cadence a [`run!`](@ref) callback uses to do something at roughly fixed
+intervals of time under an adaptive step. The returned function `fires(sim)` is `true` at the first
+instant at or past each multiple ``0, \\Delta T, 2\\Delta T, \\ldots`` of the period ``\\Delta T``, at the
+starting state first, so the instants it fires at lie within one step past the multiples, never
+before them. A step that passes two multiples fires once, and the next firing is at the next
+multiple ahead. The test keeps its own record of the next multiple, so it serves one run: make a
+fresh one per run. For a cadence in steps use [`every_steps`](@ref).
+
+# Examples
+```julia
+sample = every_time(1.0)
+t, s_w = Float64[], Float64[]
+run!(sim) do s
+  sample(s) && (push!(t, current_time(s)); push!(s_w, s.state.s_w))
+  current_time(s) < 100.0
+end
+```
+"""
+function every_time(period::Real)
+  isfinite(period) && period > 0 ||
+    throw(ArgumentError("`every_time` needs a positive, finite period in simulated time, got $period"))
+  return EveryTime(Float64(period), 0.0)
+end
+
+# Stateful on purpose (HT's): the clock knows only the current time, so "has the run passed a
+# multiple since the last firing?" needs a record the test keeps itself. `next` is the smallest
+# multiple not yet fired on; after firing it jumps past the current time, so a step over several
+# multiples fires once.
+mutable struct EveryTime
+  period::Float64
+  next::Float64
+end
+
+function (fires::EveryTime)(sim::Simulation)
+  t = current_time(sim)
+  t >= fires.next || return false
+  fires.next = (floor(t / fires.period) + 1) * fires.period
+  return true
+end
+
 
 # The mixing ratios of liquid water and of ice on each model's own state; a run without droplets has
 # no glaciation to reach.

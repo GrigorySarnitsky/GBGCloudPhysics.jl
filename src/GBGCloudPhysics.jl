@@ -53,7 +53,7 @@ export thermodynamic_parameters,
        StationaryLangevin, NonstationaryLangevin,
        DNS, DNSRecord,
        IFHeun, IFEuler, RosenbrockW34,
-       Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, LangevinRecord,
+       Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step, ParcelRecord, LangevinRecord,
        # the hand-run protocol: the state structs, the observables, the generators and their verbs,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as HT exports it
@@ -146,7 +146,7 @@ using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinB
                    AbstractParticleIntegrator, AB, advect!, DNSBuffers, PhaseBuffers
 
 include("SimulationRun.jl")
-using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, LangevinRecord,
+using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step, ParcelRecord, LangevinRecord,
                       DNSRecord, simulate, predicted_stationary_state
 
 

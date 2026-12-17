@@ -39,6 +39,22 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
     @test_throws ArgumentError run!(s -> 1, sim)                   # a callback must return a Bool
   end
 
+  @testset "every_steps and every_time fire at the start and then at their cadence" begin
+    sim = Simulation(slm(); conditions, air, cloud(100)..., rng = Xoshiro(1))
+    by_steps, by_time = every_steps(3), every_time(0.12)
+    steps, times = Int[], Float64[]
+    run!(sim) do s
+      by_steps(s) && push!(steps, current_step(s))
+      by_time(s) && push!(times, current_time(s))
+      current_step(s) < 10
+    end
+    @test steps == [0, 3, 6, 9]
+    @test times ≈ [0.0, 0.15, 0.25, 0.4, 0.5]        # the first instants at or past 0, 0.12, 0.24, 0.36, 0.48
+    @test_throws ArgumentError every_steps(0)
+    @test_throws ArgumentError every_time(0.0)
+    @test_throws ArgumentError every_time(Inf)
+  end
+
   @testset "advance! lands on t_stop and honours a hand-fixed step" begin
     sim = Simulation(ParcelModel(); parcel_cloud...)
     advance!(sim; dt = 0.01)
