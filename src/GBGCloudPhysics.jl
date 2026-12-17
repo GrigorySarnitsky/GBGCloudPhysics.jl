@@ -99,12 +99,12 @@ include("Systems.jl")
 using .Systems: ReferenceThermodynamicState, Phase, GasPhase, CondensedPhase, initial_radii,
                 SupersaturationFluctuations, ForcedTurbulence, PeriodicBox, Process, Condensation, Deposition, CloudSystem, simulate
 
-include("State.jl")
-using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
-
 include("Observables.jl")
 using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_s_w_from_cubed_radii,
                     liquid_water_content, ice_water_content, ice_fraction
+
+include("State.jl")
+using .State: ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 
 include("Cache.jl")
 using .Cache: StochasticModelCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,

@@ -16,7 +16,6 @@ thermodynamic conditions.
 """
 module Observables
 
-using ..State: ParcelState, StochasticModelState
 using ..Systems: CondensedPhase
 
 export mean_cubed_radius, mean_s_w, mean_s_i, mean_s_w_from_cubed_radii,
@@ -59,10 +58,7 @@ The arguments are:
 - `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): thermodynamic coefficients, densities and number concentrations.
 - `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}`` fixed by the run's initial state.
 """
-mean_s_w(state::ParcelState, t, p, s_w_inv) =
-  mean_s_w_from_cubed_radii(mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i), t, p, s_w_inv)
-mean_s_w(state::StochasticModelState, t, p, s_w_inv) =
-  mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r), t, p, s_w_inv)
+function mean_s_w end   # its methods on the state types are in `State`, which comes after this module (HT's order)
 
 """
     mean_s_w_from_cubed_radii(r_w_cubed, r_i_cubed, t, conditions, s_w_inv)

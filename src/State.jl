@@ -16,6 +16,9 @@ combination of supersaturation and condensed water (`mean_s_w`).
 """
 module State
 
+import ..Observables: mean_s_w
+using ..Observables: mean_s_w_from_cubed_radii, mean_cubed_radius
+
 export ParcelState, PhaseSamples, TracerSamples, StochasticModelState
 
 # The state stores the radius; an integration scheme is free to advance whatever function of it its
@@ -67,5 +70,12 @@ struct StochasticModelState{W, I, T}
   ice      :: I
   tracers  :: T
 end
+
+# The state-typed methods of the observables, here where the structs are visible (HT's order:
+# `Observables` before `State`).
+mean_s_w(state::ParcelState, t, p, s_w_inv) =
+  mean_s_w_from_cubed_radii(mean_cubed_radius(state.r_w), mean_cubed_radius(state.r_i), t, p, s_w_inv)
+mean_s_w(state::StochasticModelState, t, p, s_w_inv) =
+  mean_s_w_from_cubed_radii(mean_cubed_radius(state.droplets.r), mean_cubed_radius(state.ice.r), t, p, s_w_inv)
 
 end # module State

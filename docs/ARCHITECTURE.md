@@ -2061,3 +2061,13 @@ The works this package implements or pins to (cited short in the text above; ful
   [github.com/GrigorySarnitsky/GBGHomogeneousTurbulence.jl](https://github.com/GrigorySarnitsky/GBGHomogeneousTurbulence.jl)
   — the sibling DNS package whose carving (state, generator, observables, cache, propagator, the
   observation-first run layer) this package adopted (decisions 15–19).
+
+46. **The target architecture lands in stages; this entry grows with them.** *(2026-12)* The owner settled a
+    new architecture (HT-shaped, one physics package with HT's code merged into its role modules, a run
+    started from descriptions of the air and the phases, the numerical settings on the model values) and
+    approved its staged migration (2026-12-17: "Yes, I approve the order. Implement"). The design is kept
+    outside the repository; each stage lands here with its check.
+    - *Stage 1: `Observables` before `State`*, HT's order (HT's seeders rescale by the observables). The
+      state-typed methods of `mean_s_w` move into `State`, which imports the generic from `Observables`;
+      the generic and its docstring stay. Check: the suite 584/584 and every series of a fixed set of
+      parcel, Langevin and DNS runs bitwise against the previous commit.
