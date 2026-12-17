@@ -64,6 +64,7 @@ using ..State: ParcelState, PhaseSample, LangevinState,
                PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
 import ..State: trail_capacity
 using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition, noise_correction,
+                   fluctuation_sink!,
                    prepare!, finalize!, velocity_rhs!, supersaturation_rhs!,
                    velocity_integrating_factor, supersaturation_integrating_factor,
                    DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
@@ -73,8 +74,10 @@ import ..Generator: deposit!
 # The model values' keyword constructors are defined here, where their default schemes are.
 import ..Generator: ParcelModel, StationaryLangevin, NonstationaryLangevin, DNS
 using ..SimulationDomain: TwoThirds
-using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
-               tracer_variance, take_closure!, take_drift!, advance_epoch!,
+using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, conditional_condensation_rate_at_droplets,
+               conditional_condensation_rate_at_ice, conditional_condensation_rate_at_tracers,
+               conditional_deposition_rate_at_droplets, conditional_deposition_rate_at_ice,
+               conditional_deposition_rate_at_tracers, advance_epoch!,
                ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, advance_fields_epoch!,
                take_velocity!, take_vorticity!, take_fluct_s_w!,
                deposit_velocity!, deposit_vorticity!, deposit_fluct_s_w!, deposit_max_speed!,
@@ -191,14 +194,16 @@ overwrites it, so the workspace holds nothing you should read between steps.
   drawn into (`tracers` is `nothing` in the stationary model); [`IFHeun`](@ref) keeps them for its
   corrector.
 - `rhs` — the named tuple `(; droplets, ice)` of arrays the corrector's growth rates are written
-  into (the sink part of the corrector's right-hand side is written into the cache's drift entries,
-  which the scheme overwrites part-way through the step); [`IFHeun`](@ref) only, else
-  `nothing`.
+  into; [`IFHeun`](@ref) only, else `nothing`.
+- `sink` — on the nonstationary model, the named tuple `(; droplets, ice, tracers)` of arrays the
+  sink on the fluctuations is written into: at the step's start, from the conditional rates the
+  cache holds, and under [`IFHeun`](@ref) again at the predictor; `nothing` on the stationary model.
 """
-struct LangevinBuffers{P, N, R}
+struct LangevinBuffers{P, N, R, G}
   predictor :: P
   noise     :: N
   rhs       :: R
+  sink      :: G
 end
 
 """
@@ -223,13 +228,15 @@ _similar_fluctuations(x::PhaseSample) = similar(x.fluct_s_w)
 
 _noise_arrays(state) = (droplets = _similar_fluctuations(state.droplets), ice = _similar_fluctuations(state.ice),
                         tracers = _similar_fluctuations(state.tracers))
+_sink_arrays(state) = state.tracers === nothing ? nothing : _noise_arrays(state)
 
 allocate_buffers(::IFHeun, state::LangevinState) =
   LangevinBuffers(LangevinState(_similar_samples(state.droplets), _similar_samples(state.ice),
                                          _similar_samples(state.tracers), state.mean_s_w, state.h, state.u_vert),
-                    _noise_arrays(state), (droplets = _similar_radii(state.droplets), ice = _similar_radii(state.ice)))
+                    _noise_arrays(state), (droplets = _similar_radii(state.droplets), ice = _similar_radii(state.ice)),
+                    _sink_arrays(state))
 
-allocate_buffers(::IFEuler, state::LangevinState) = LangevinBuffers(nothing, _noise_arrays(state), nothing)
+allocate_buffers(::IFEuler, state::LangevinState) = LangevinBuffers(nothing, _noise_arrays(state), nothing, _sink_arrays(state))
 
 
 # One step of the growth channel. The schemes advance r² — the variable diffusional growth is
@@ -303,8 +310,9 @@ The arguments are:
 - `t`, `dt` — the current time and the timestep.
 - `rng` — the random stream the Gaussian increments are drawn from, required: the run's own.
 
-The first stage reads the growth rates and the sink `cache` holds at the start of the step and
-recomputes neither; the fluctuations' transition over the step is
+The first stage reads the growth rates and the conditional rates `cache` holds at the start of the
+step, forms the sink from the latter with
+[`fluctuation_sink!`](@ref GBGCloudPhysics.Generator.fluctuation_sink!), and recomputes neither; the fluctuations' transition over the step is
 [`fluctuation_transition`](@ref GBGCloudPhysics.Generator.fluctuation_transition) at the step's
 start, and later stages are evaluated afresh from `generator`. The step lifts the height by
 ``u_\\text{vert} \\Delta t`` and completes the mean supersaturation of the predictor and of the
@@ -326,7 +334,7 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
   nonstationary = x.tracers !== nothing
   α, c = fluctuation_transition(generator, x, t, Δt)
   F = growth_rates(cache)                                         # d(r²)/dt at t_n, the deposited first stage
-  G = nonstationary ? fluctuation_drift(cache) : nothing          # G_n, the deposited sink
+  G = _start_sink!(buffers.sink, generator, cache, x)               # G_n, from the deposited rates
 
   # ---- stage 1: the predictor. ξ is drawn, in the order droplets, ice, tracers, into the arrays
   # the corrector reads it from again.
@@ -344,18 +352,13 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
   _complete!(x★, generator, x.h, Δt)
 
   # ---- stage 2: the whole right-hand side at the predictor, from the generator, at t + Δt. Its
-  # growth part lands in the scheme's rhs arrays, its sink part in the cache's drift arrays taken
-  # as working storage (G_n is consumed into the state first, freeing them); the closure is taken
-  # too, the generator re-estimating the closure at the predictor inside `rhs!`.
+  # growth part lands in the scheme's rhs arrays, its sink part in the sink arrays (G_n is consumed
+  # into the state first, freeing them); the generator re-estimates the closure at the predictor
+  # inside `rhs!`.
   _corrector_start!(_fluctuations(x.droplets), s★_w, half * α, _field(G, :droplets), δ, ξ.droplets)
   _corrector_start!(_fluctuations(x.ice),      s★_i, half * α, _field(G, :ice),      δ, ξ.ice)
   _corrector_start!(_fluctuations(x.tracers),  s★_t, half * α, _field(G, :tracers),  δ, ξ.tracers)
-  if nonstationary
-    take_closure!(cache)
-    G★ = take_drift!(cache)
-  else
-    G★ = nothing
-  end
+  G★ = buffers.sink
   R = buffers.rhs
   # A rate carries no concentration: the concentrations are constant.
   d★ = (droplets = _rates(R.droplets, _field(G★, :droplets)),
@@ -380,6 +383,25 @@ end
 _rates(::Nothing, drift) = nothing
 _rates(growth::AbstractVector, drift) = PhaseSample(growth, drift, nothing)
 
+# G_n: the sink at the step's start, formed by the generator from the conditional rates the cache
+# holds at every particle (read through its accessors, so what the step reads is visible here), into
+# the scheme's sink arrays; `nothing` on the stationary model.
+_start_sink!(::Nothing, generator, cache, x) = nothing
+function _start_sink!(sink, generator, cache, x)
+  at(read, set) = set === nothing ? nothing : read(cache)
+  condensation = (droplets = at(conditional_condensation_rate_at_droplets, x.droplets),
+                  ice = at(conditional_condensation_rate_at_ice, x.ice),
+                  tracers = conditional_condensation_rate_at_tracers(cache))
+  deposition = (droplets = at(conditional_deposition_rate_at_droplets, x.droplets),
+                ice = at(conditional_deposition_rate_at_ice, x.ice),
+                tracers = conditional_deposition_rate_at_tracers(cache))
+  into(::Nothing) = nothing
+  into(array) = PhaseSample(nothing, array, nothing)
+  fluctuation_sink!((droplets = into(sink.droplets), ice = into(sink.ice), tracers = into(sink.tracers)),
+                    generator, condensation, deposition)
+  return sink
+end
+
 function step!(::IFEuler, state::LangevinState, generator::LangevinGenerator,
                buffers::LangevinBuffers, cache::LangevinCache, t, dt; rng::AbstractRNG)
   (buffers.noise === nothing || buffers.predictor !== nothing) && throw(ArgumentError("these `LangevinBuffers` were not built for `IFEuler` (use `allocate_buffers(IFEuler(), state)`)"))
@@ -391,7 +413,7 @@ function step!(::IFEuler, state::LangevinState, generator::LangevinGenerator,
   _advance_radii!(x.droplets, x.droplets, Δt, F.droplets)
   _advance_radii!(x.ice,      x.ice,      Δt, F.ice)
   _draw!(rng, ξ.droplets); _draw!(rng, ξ.ice)
-  G = x.tracers === nothing ? nothing : fluctuation_drift(cache)
+  G = _start_sink!(buffers.sink, generator, cache, x)
   _draw_centred!(rng, ξ.tracers)
   s_w, s_i, s_t = _fluctuations(x.droplets), _fluctuations(x.ice), _fluctuations(x.tracers)
   _transition!(s_w, s_w, α, c, Δt, _field(G, :droplets), ξ.droplets)

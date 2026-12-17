@@ -215,7 +215,7 @@ The package is one dependency chain; each module depends only on those above it 
 | **`SimulationDomain`** | The discretized periodic box of the DNS (`FixedDomain`: a cube of side $L$, with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturation `mean_s_w`, *reconstructed* from the conserved invariant rather than integrated (§9) — `mean_water_supersaturation(s_w_inv, q_w, q_i, h, conditions)` from the mixing ratios and the height $h$ risen, `supersaturation_invariant` its inverse — and `mean_ice_supersaturation(s_w, A_4)`; the water the phases hold, `liquid_water_mixing_ratio(n_w, r_w, conditions)`, `ice_water_mixing_ratio`, `water_content(q, ρ_0)`, `ice_fraction(q_w, q_i)` (decision 46, stage 2(b)). On the DNS, the measured functions of the resolved fields: kinetic energy, dissipation, scalar variance, the spectrum, the scales (HT's `Observables`, decision 46). Before `State`, whose seeders rescale by them. |
 | **`State`** | The evolving state a rung advances, as a bare struct with every operation external: the mutable `ParcelState(s_w, r_w, r_i, h, n_w, n_i, u_vert)` (the mean supersaturation, the parcel-mean radii, the height risen, the concentrations, the updraft; decision 46, stage 3) and the mutable `LangevinState(droplets, ice, tracers, mean_s_w, h, u_vert)` (the SoA particle ensemble of the Langevin rungs, one `PhaseSample(r, fluct_s_w, n)` per condensed phase plus the air's optional `PhaseSample` of empty tracers (`r = n = nothing`), with the mean, the height and the updraft as on the parcel). What is integrated and the concentrations of the phases, nothing derived (§8, §9). On the DNS, the mutable `DNSState`, flat: the velocity and the supersaturation's fluctuation in spectral representation (its mean mode zero), the forcings' states, three `PhaseParticles(positions, r, n)` — the droplets, the ice and the empty tracers (`r = n = nothing`), each `nothing` when absent — and the mean, the height and the updraft as on the parcel (decision 46, stage 3), with `ParticleTrail` and `ParticleTraversal`, and the seeders of the fields (decision 46; `ResolvedFields` went with decision 62). |
-| **`Cache`** | The observables cache of a run (`LangevinCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation, one trail of the velocity at each set of particles and one of the supersaturation over water at the droplets and the ice, under a fields counter and one particles counter (decisions 46, 57). |
+| **`Cache`** | The observables cache of a run (`LangevinCache`, `ParcelCache`): the dated slots an iteration deposits into at its end what the next step's first stage reads, and nothing the state holds (decision 65) — on the parcel the growth rates and their Jacobian; on the Langevin models the per-particle growth rates and, under a nonstationary closure, the conditional condensation and deposition rates at every particle. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation, one trail of the velocity at each set of particles and one of the supersaturation over water at the droplets and the ice, under a fields counter and one particles counter (decisions 46, 57). |
 | **`Forcing`** | The forcing strategies of the resolved flow (`VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`, `StochasticOU`, `NoForcing`) and the four points of the step they act through; HT's module of the same name, before `Generator`, whose `FlowConditions` holds them (decision 46). |
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and returns the whole right-hand side there — the growth of the radii at the state's mean supersaturation and the sink on the fluctuations, the closure estimated inside — plus the closed-form mean at a state (`mean_water_supersaturation(generator, x)`, with which the schemes complete every stage and new state) and the fluctuations' exact transition over a step, read off the state's tracers (decision 46, stage 3). A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`, into which HT's `FlowConditions` and `ResolvedGenerator` are merged (decision 62), behind HT's six-verb protocol, the cloud's `Conditions`, the multiplicities deduced from the particles' concentrations, the invariant `s_w_inv` (computed by `Simulation`), and the coupling's verbs — the growth rates at a stage, the water taken between two stages scattered into the step's supersaturation depletion, and the depletion's linear term (decisions 46, 57). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `IFHeun` (default) and `IFEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by `step!` on the mutable state, its start kept in `ParcelBuffers` so a rejected step is undone by `copyto!`: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9; decision 46, stage 3). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams–Bashforth scheme of the particle paths (`AB(k)`, default `AB(3)`, its first steps shortened while the trails fill; `advect!`; decision 56), and the DNS `step!` with its `DNSBuffers` and `PhaseBuffers`: the particles extrapolated along their trails, the radii riding the field scheme's stages, the step's supersaturation depletion (decisions 46, 57). |
@@ -523,8 +523,9 @@ proceeds in three stages, and the three are three modules' business, not one fun
      radii and the conditional-rate sink are explicit, by a Heun predictor–corrector
      (`IFHeun`, second order in that part) or an Euler step (`IFEuler`, first
      order). Each iteration is `step!` then the closing `deposit!` into the `Cache`, from which the
-     next step's first stage reads the mean supersaturations, the growth rates, the sink and the
-     tracer variance; the step is fixed (`dt`).
+     next step's first stage reads the growth rates and, on the nonstationary rung, the conditional
+     rates it forms the sink from (the means and the tracers' variance are read off the state); the
+     step is fixed (`dt`).
    - **The parcel** advances with the linearly-implicit `RosenbrockW34` (decision 18): each of the
      four stages solves a $2\times2$ system with the generator's Jacobian
      (`growth_jacobian` — exact in the supersaturation coupling, which is where the stiffness lives),
@@ -557,8 +558,8 @@ proceeds in three stages, and the three are three modules' business, not one fun
    the deposit into the cache; `run!(callback, sim)` calls the caller's callback after every
    iteration and once at the initial instant — ``n`` iterations, ``n + 1`` observations — and the
    callback's `Bool` return decides whether the run continues. An observation reads the state
-   through `sim.state` and the deposited observables through `sim.cache` (the mean supersaturations,
-   the growth rates, the closure estimate, …) and records what it wants; **stopping is the caller's
+   through `sim.state` (the means among it) and the deposited observables through `sim.cache` (the
+   growth rates, the conditional rates, …) and records what it wants; **stopping is the caller's
    decision on observables, never a run option** — a time budget compares `current_time` against
    a target (the run stops at the first instant at or past it, at most one step beyond), a step budget compares `current_step`,
    glaciation is tested by the packaged `GlaciationCriterion(; ice_fraction)`, the *same* test on
@@ -2665,6 +2666,34 @@ the fixed phases become first-class (§5).
     `test/regressions/2026-12-17-composed-law-keeps-the-element-type.jl`, failing on the commit
     before (five failures and the throw) and passing now; the suite; `bench/parcel.jl` unchanged
     (296 steps, 0.048 ms/run).
+
+65. **The 0-D caches hold what the next step reads.** *(2026-12-17; the target's cache)* The
+    `LangevinCache` held, beside the growth rates, the mean supersaturations, the mean cubed radii,
+    the tracers' variance, the closure estimate and the per-particle sink; the `ParcelCache` the
+    mean supersaturations beside the rates and their Jacobian. The means are the state's (decision
+    46, stage 3) and the rest is a function of the state, so the caches now hold only what the next
+    step's first stage reads: the parcel its growth rates and their Jacobian; the Langevin models the
+    growth rates and, on the nonstationary model, the conditional condensation and deposition rates
+    $\langle C_\text{w}' \mid s_\text{w}' \rangle$, $\langle C_\text{i}' \mid s_\text{w}' \rangle$
+    at every droplet, ice particle and tracer, unweighted, from one closure estimate at the deposited
+    state (`conditional_condensation_rate_at_droplets(cache)` and its five siblings; an absent phase's
+    rate is zero, the estimate's). The step forms the sink
+    $-\lambda_{2,\text{w}} A_{2,\text{w}} \langle C_\text{w}' \mid s_\text{w}' \rangle - \lambda_{2,\text{i}} A_{2,\text{i}} \langle C_\text{i}' \mid s_\text{w}' \rangle$
+    from them with `fluctuation_sink!(d, generator, condensation_rates, deposition_rates)` into a new
+    `sink` array of `LangevinBuffers`, and `rhs!` (now returning `nothing`) forms the predictor's sink
+    by the same expression. The estimates carry no coefficients: `KDEConditionalRates` and
+    `LinearConditionalRates` lose `A_2_w`, `A_2_i` (the conditions' $\lambda_2 A_2$), `conditional_sink`
+    gives way to the two rates `conditional_condensation_rate(closure, s)` and
+    `conditional_deposition_rate(closure, s)`, and `empty_closure` goes with the cache's closure
+    entry. Removed from the API: `mean_s_w(cache)`, `mean_s_i(cache)`, `mean_cubed_radius(cache, set)`,
+    `tracer_variance`, `fluctuation_drift`, `conditional_rates`, `conditional_sink`, `empty_closure`.
+    What moved: no parcel run, no stationary run, no run under the kernel closure (bitwise, `Float64`
+    and `Float32`, with and without ice); under the linear closure the sink is now the sum of
+    $\lambda_2 A_2 \cdot (\text{slope} \cdot s)$ where it was $(\sum \lambda_2 A_2\,\text{slope}) \cdot s$, the
+    same number in another order: after 400 steps the states differ by at most 1.7e-15 relative in
+    `Float64`, 9.4e-7 in `Float32`. Check: the 0-D fingerprint against decision 64's tree; the suite;
+    `bench/parcel.jl` (296 steps, t_glaciation bitwise, 0.5 KiB/run against 0.6: the parcel's deposit
+    no longer stores the means); the docs build.
 
 ## 14. References
 

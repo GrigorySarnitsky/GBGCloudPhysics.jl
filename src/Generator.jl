@@ -17,11 +17,12 @@ The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
   [`growth_jacobian`](@ref), [`growth_rhs!`](@ref).
 - The Langevin right-hand side and the dynamics of the fluctuations: [`rhs!`](@ref),
   [`fluctuation_transition`](@ref), [`relaxation_rate`](@ref), [`noise_amplitude`](@ref),
-  [`fluctuation_sink!`](@ref), [`conditional_sink`](@ref).
+  [`fluctuation_sink!`](@ref), [`conditional_condensation_rate`](@ref),
+  [`conditional_deposition_rate`](@ref).
 - The models: [`ParcelModel`](@ref), [`StationaryLangevin`](@ref), [`NonstationaryLangevin`](@ref).
 - The turbulent closures and the estimates they produce: [`ConditionalRatesKDE`](@ref), [`ConditionalRatesLinear`](@ref), [`estimate_closure`](@ref),
   [`KDEConditionalRates`](@ref), [`LinearConditionalRates`](@ref).
-- Storing the observables of a step: [`deposit!`](@ref), [`empty_closure`](@ref).
+- Storing the observables of a step: [`deposit!`](@ref).
 
 A direct numerical simulation is the [`DNS`](@ref) model, with a [`DNSGenerator`](@ref): the
 resolved flow's right-hand side, the cloud's [`Conditions`](@ref), and the coupling between the
@@ -46,12 +47,11 @@ using ..Processes: DiffusionalGrowth, growth_rate
 using ..SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..State: ParcelState, PhaseSample, LangevinState, PhaseParticles, DNSState
-using ..Observables: mean_s_w, mean_cubed_radius, vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
+using ..Observables: mean_cubed_radius, vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
                      mean_ice_supersaturation, supersaturation_invariant
 import ..Observables: mean_water_supersaturation
 import ..Cache: growth_rates, growth_jacobian
-using ..Cache: LangevinCache, ParcelCache, take_growth!, take_drift!, deposit_growth!, deposit_closure!, deposit_drift!,
-               deposit_numbers!, deposit_jacobian!
+using ..Cache: LangevinCache, ParcelCache, take_growth!, take_rates!, deposit_growth!, deposit_rates!, deposit_jacobian!
 using ..Forcing: AbstractForcing, DeferredForcing, NoForcing, VarianceController, steady_linear_rate, project_forcing!,
                  prepare_forcing!, add_forcing_source!, _stated_state, _stated_variance
 
@@ -60,8 +60,8 @@ export Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
        ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition, noise_correction,
-       growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
-       deposit!, empty_closure,
+       growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_condensation_rate,
+       conditional_deposition_rate, deposit!,
        prepare!, velocity_rhs!, supersaturation_rhs!, velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
        DNS, DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
 
@@ -870,8 +870,6 @@ _liquid_water(::Nothing, p, none) = none
 _liquid_water(phase::PhaseSample, p, none) = liquid_water_mixing_ratio(phase.n, phase.r, p)
 _ice_water(::Nothing, p, none) = none
 _ice_water(phase::PhaseSample, p, none) = ice_water_mixing_ratio(phase.n, phase.r, p)
-_mean_cubed(::Nothing, none) = none / none
-_mean_cubed(phase::PhaseSample, none) = mean_cubed_radius(phase.r)
 
 """
     growth_rhs!(dstate, generator, state, s_w, s_i)
@@ -959,20 +957,37 @@ The arguments are:
 - `generator` — the [`LangevinGenerator`](@ref).
 - `state` — the state the right-hand side is evaluated at.
 
-Returns the named tuple `(; mean_s_w, mean_s_i, mean_r_w_cubed, mean_r_i_cubed, closure)`: the two
-mean supersaturations, the mean cubed radii ``\\langle r^3 \\rangle`` [m³] of the droplets and of
-the ice (`NaN` for a phase the state does not have), and the closure estimate (`nothing` for the
-stationary model). `dstate` must not alias `state`.
+The sink on a particle's fluctuation is
+``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle - \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``,
+the rates evaluated at its own fluctuation, the same expression [`fluctuation_sink!`](@ref) applies
+to stored rates; on the tracers it enters with its sample mean over the tracers removed. Returns
+`nothing`; `dstate` must not alias `state`.
 """
 function rhs!(d, generator::LangevinGenerator, x::LangevinState)
-  p = generator.conditions
-  r_w_cubed, r_i_cubed = _mean_cubed(x.droplets, zero(x.mean_s_w)), _mean_cubed(x.ice, zero(x.mean_s_w))
   s_w = x.mean_s_w
-  s_i = mean_ice_supersaturation(s_w, p.A_4)
+  s_i = mean_ice_supersaturation(s_w, generator.conditions.A_4)
   growth_rhs!(d, generator, x, s_w, s_i)
-  closure = estimate_closure(generator, x, s_w, s_i)
-  d.tracers === nothing || fluctuation_sink!(d, generator, x, closure)
-  return (mean_s_w = s_w, mean_s_i = s_i, mean_r_w_cubed = r_w_cubed, mean_r_i_cubed = r_i_cubed, closure = closure)
+  if d.tracers !== nothing
+    closure = estimate_closure(generator, x, s_w, s_i)
+    a_w, a_i = _sink_coefficients(generator, eltype(x.tracers.fluct_s_w))
+    x.droplets === nothing || (d.droplets.fluct_s_w .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), x.droplets.fluct_s_w),
+                                                             conditional_deposition_rate.(Ref(closure), x.droplets.fluct_s_w)))
+    x.ice === nothing      || (d.ice.fluct_s_w      .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), x.ice.fluct_s_w),
+                                                             conditional_deposition_rate.(Ref(closure), x.ice.fluct_s_w)))
+    d.tracers.fluct_s_w .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), x.tracers.fluct_s_w),
+                                  conditional_deposition_rate.(Ref(closure), x.tracers.fluct_s_w))
+    d.tracers.fluct_s_w .-= mean(d.tracers.fluct_s_w)              # the sink moves no mean: ⟨s'⟩ = 0
+  end
+  return nothing
+end
+
+# The sink on one fluctuation from the two conditional rates there, and the coefficients λ_2 A_2 of
+# the conditions in the ensemble's type: the one expression of the sink, at a stage and at a step's
+# start alike.
+_sink(a_w, a_i, condensation, deposition) = -(a_w * condensation + a_i * deposition)
+function _sink_coefficients(generator::LangevinGenerator, ::Type{T}) where {T}
+  p = _typed(generator.conditions, T)
+  return T(p.λ_2_w * p.A_2_w), T(p.λ_2_i * p.A_2_i)
 end
 
 """
@@ -1082,11 +1097,10 @@ end
 """
     deposit!(cache, state, generator)
 
-Store in `cache` the observables of the `state` a step has just produced. On a Langevin model:
-the mean cubed radii and the mean supersaturations, the per-particle growth rates, and — under a
-nonstationary closure — the variance of the tracer fluctuations, the closure estimate and the
-per-particle drift. On the parcel model: the mean supersaturations, the growth rates and their
-Jacobian. The values are recorded as belonging to the current iteration, so that they can
+Store in `cache` the observables of the `state` a step has just produced, what the next step's
+first stage reads. On a Langevin model: the per-particle growth rates and, on the nonstationary
+model, the conditional condensation and deposition rates at every droplet, ice particle and tracer,
+from the closure estimated at `state`. On the parcel model: the growth rates and their Jacobian. The values are recorded as belonging to the current iteration, so that they can
 afterwards be read through the accessors of the cache.
 
 The arguments are:
@@ -1100,78 +1114,43 @@ every step. In a loop you write yourself, call it after each `step!`.
 Returns `cache`.
 """
 function deposit!(cache::LangevinCache, state::LangevinState, generator::LangevinGenerator)
-  # A tracer-carrying state deposited into a cache built without drift slots would advance its
-  # sink and never observe it; the mispairing is a construction mistake, named here.
-  (state.tracers === nothing) == (cache.fluctuation_drift === nothing) ||
-    throw(ArgumentError("this state and this cache disagree about the tracer particles: the state " *
-                        (state.tracers === nothing ? "carries none" : "carries them") *
-                        " and the cache was built " * (cache.fluctuation_drift === nothing ? "without them" : "with them") *
-                        "; build both from the same ensemble"))
+  # A tracer-carrying state deposited into a cache built without the rates would advance its sink
+  # and never observe it; the mispairing is a construction mistake, named here.
   nonstationary = state.tracers !== nothing
+  nonstationary == (cache.conditional_condensation_rate_at_tracers !== nothing) ||
+    throw(ArgumentError("this state and this cache disagree about the tracer particles: the state " *
+                        (nonstationary ? "carries them" : "carries none") * " and the cache was built " *
+                        (nonstationary ? "without them" : "with them") * "; build both from the same ensemble"))
+  s_w = state.mean_s_w
+  s_i = mean_ice_supersaturation(s_w, generator.conditions.A_4)
   g = take_growth!(cache)
-  d = nonstationary ? take_drift!(cache) : nothing
-  derivatives = (droplets = _derivative(g.droplets, nonstationary ? d.droplets : nothing),
-                 ice      = _derivative(g.ice,      nonstationary ? d.ice      : nothing),
-                 tracers  = nonstationary ? PhaseSample(nothing, d.tracers, nothing) : nothing)
-  r = rhs!(derivatives, generator, state)
-  deposit_numbers!(cache, r.mean_s_w, r.mean_s_i, r.mean_r_w_cubed, r.mean_r_i_cubed,
-                   nonstationary ? var(state.tracers.fluct_s_w) : NaN)
+  growth_rhs!((droplets = _growth_into(g.droplets), ice = _growth_into(g.ice), tracers = nothing), generator, state, s_w, s_i)
   deposit_growth!(cache)
-  deposit_closure!(cache, r.closure)
-  nonstationary && deposit_drift!(cache)
+  if nonstationary
+    closure = estimate_closure(generator, state, s_w, s_i)
+    rates = take_rates!(cache)
+    for set in (:droplets, :ice, :tracers)
+      particles = getproperty(state, set)
+      particles === nothing && continue
+      getproperty(rates.condensation, set) .= conditional_condensation_rate.(Ref(closure), particles.fluct_s_w)
+      getproperty(rates.deposition, set)   .= conditional_deposition_rate.(Ref(closure), particles.fluct_s_w)
+    end
+    deposit_rates!(cache)
+  end
   return cache
 end
 
-# The derivative of one phase: its growth rates and, on the nonstationary model, its drift; an
-# absent phase has none. A rate carries no concentration.
-_derivative(::Nothing, drift) = nothing
-_derivative(growth::AbstractVector, drift) = PhaseSample(growth, drift, nothing)
+# The derivative a phase's growth rates are written into; an absent phase has none. A rate carries
+# no concentration.
+_growth_into(::Nothing) = nothing
+_growth_into(growth::AbstractVector) = PhaseSample(growth, nothing, nothing)
 
 function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGenerator)
-  deposit_numbers!(cache, _parcel_means(generator, state)...)
   deposit_growth!(cache, growth_rates(generator, state))
   deposit_jacobian!(cache, growth_jacobian(generator, state))
   return cache
 end
 
-"""
-    empty_closure(generator, state)
-
-An empty closure estimate of the type this model's closure produces: exactly what
-[`estimate_closure`](@ref) returns for the [`LangevinGenerator`](@ref) `generator` and an ensemble
-shaped like `state`, but with unit-width intervals and zero tables. A cache is built with it,
-
-    LangevinCache(state; closure = empty_closure(generator, state))
-
-and the first [`deposit!`](@ref) replaces it with the estimate at that state; nothing reads it in
-between. Returns `nothing` on the [`StationaryLangevin`](@ref) model, which has no closure.
-"""
-function empty_closure end
-
-empty_closure(::StationaryGenerator, ::LangevinState) = nothing
-
-function empty_closure(generator::KDEGenerator, x::LangevinState)
-  c = _closure(generator)
-  T = eltype(x.tracers.fluct_s_w)
-  p = _typed(generator.conditions, T)
-  lo, hi = -one(T), one(T)
-  fluctuations() = Histogram1D(lo, hi, c.bins)
-  joint() = Histogram2D(lo, hi, c.bins, zero(T), one(T), 8)
-  # An absent phase has no summaries and no bandwidth, as in an estimate.
-  fluctuations(::Nothing) = nothing; fluctuations(::PhaseSample) = fluctuations()
-  joint(::Nothing) = nothing;        joint(::PhaseSample) = joint()
-  width(::Nothing) = nothing;        width(::PhaseSample) = one(T)
-  grid = range(lo, hi, length = c.query_points)
-  return KDEConditionalRates(fluctuations(), fluctuations(x.droplets), fluctuations(x.ice), joint(x.droplets), joint(x.ice),
-                             one(T), width(x.droplets), width(x.ice), grid, zeros(T, c.query_points), zeros(T, c.query_points),
-                             p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)
-end
-
-function empty_closure(generator::LinearGenerator, x::LangevinState)
-  p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
-  return LinearConditionalRates(promote(zero(x.mean_s_w), zero(eltype(x.tracers.fluct_s_w)),
-                                        p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)...)
-end
 
 
 
@@ -1185,8 +1164,9 @@ end
 The kernel estimate of the conditional condensation and deposition rates at one state of the
 ensemble — what [`estimate_closure`](@ref) returns under [`ConditionalRatesKDE`](@ref). The rates
 ``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle``, ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle`` are
-tabulated on the query `grid` in `C_w`, `C_i`; [`conditional_sink`](@ref) interpolates them linearly
-to a particle's fluctuation, and gives zero outside the grid, where the ensemble has no data. The
+tabulated on the query `grid` in `C_w`, `C_i`; [`conditional_condensation_rate`](@ref) and
+[`conditional_deposition_rate`](@ref) interpolate them linearly to a particle's fluctuation, and give
+zero outside the grid, where the ensemble has no data. The
 histograms the tabulation was computed from are kept as well, with their bandwidths, so that
 further quantities can still be evaluated from them with the readout functions of the
 `GBGStreamingStatistics` package, which is where the histogram types come from. For instance
@@ -1201,7 +1181,6 @@ error.
   (fluctuation, condensation rate) pairs of each phase's particles.
 - `h_tracers`, `h_w`, `h_i` — the normal-reference bandwidths of the three fluctuation histograms.
 - `grid` — the query grid; `C_w`, `C_i` — the rates tabulated on it.
-- `A_2_w`, `A_2_i` — the coefficients with which the two rates enter the supersaturation sink.
 
 A phase the ensemble does not have has no histograms and no bandwidth (`nothing`), and its rate is
 zero on the whole grid.
@@ -1218,8 +1197,6 @@ struct KDEConditionalRates{H1, HW, HI, JW, JI, T, BW, BI, G}
   grid           :: G
   C_w            :: Vector{T}
   C_i            :: Vector{T}
-  A_2_w          :: T
-  A_2_i          :: T
 end
 
 """
@@ -1234,13 +1211,10 @@ variance in the denominator, so that
 
 # Fields
 - `slope_w`, `slope_i` — the regression slopes of the condensation and deposition rates.
-- `A_2_w`, `A_2_i` — the coefficients with which the two rates enter the supersaturation sink.
 """
 struct LinearConditionalRates{T}
   slope_w :: T
   slope_i :: T
-  A_2_w   :: T
-  A_2_i   :: T
 end
 
 """
@@ -1270,19 +1244,27 @@ end
 function estimate_closure(generator::LinearGenerator, x::LangevinState, s_w, s_i)
   p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
   slope_w, slope_i = linear_conditional_condensation_rate_factors(x.droplets, x.ice, x.tracers.fluct_s_w, s_w, s_i, p)
-  return LinearConditionalRates(promote(slope_w, slope_i, p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)...)
+  return LinearConditionalRates(promote(slope_w, slope_i)...)
 end
 
 """
-    conditional_sink(closure, s)
+    conditional_condensation_rate(closure, s)
+    conditional_deposition_rate(closure, s)
 
-The sink that the `closure` for the conditional rates (a [`KDEConditionalRates`](@ref) or a
-[`LinearConditionalRates`](@ref)) puts on the fluctuation of one particle seeing ``s_\\text{w}' = s``:
-``A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s \\rangle + A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s \\rangle``.
-The fluctuation's drift is minus this, plus its linear relaxation.
+The conditional condensation rate ``\\langle C_\\text{w}' \\mid s_\\text{w}' = s \\rangle`` of the
+droplets, or the conditional deposition rate ``\\langle C_\\text{i}' \\mid s_\\text{w}' = s \\rangle``
+of the ice [s⁻¹], that the estimate `closure` (a [`KDEConditionalRates`](@ref) or a
+[`LinearConditionalRates`](@ref)) gives at the fluctuation `s`: the kernel estimate interpolated
+linearly on its query grid (zero outside it), or the regression slope times `s`. The sink on a
+particle's fluctuation is
+``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s \\rangle - \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s \\rangle``
+([`fluctuation_sink!`](@ref)); its drift is that sink plus its linear relaxation.
 """
-conditional_sink(c::KDEConditionalRates, s) = c.A_2_w * _interpolate(c.grid, c.C_w, s) + c.A_2_i * _interpolate(c.grid, c.C_i, s)
-conditional_sink(c::LinearConditionalRates, s) = (c.A_2_w * c.slope_w + c.A_2_i * c.slope_i) * s
+conditional_condensation_rate(c::KDEConditionalRates, s) = _interpolate(c.grid, c.C_w, s)
+conditional_condensation_rate(c::LinearConditionalRates, s) = c.slope_w * s
+@doc (@doc conditional_condensation_rate)
+conditional_deposition_rate(c::KDEConditionalRates, s) = _interpolate(c.grid, c.C_i, s)
+conditional_deposition_rate(c::LinearConditionalRates, s) = c.slope_i * s
 
 # Linear interpolation of a table on the uniform query grid; zero outside the grid, where the
 # ensemble had no data to estimate from (the current code's f ≤ 1e-2 guard, reached geometrically).
@@ -1296,33 +1278,36 @@ function _interpolate(grid::AbstractRange, table::AbstractVector, s)
 end
 
 """
-    fluctuation_sink!(dstate, generator, state, closure)
+    fluctuation_sink!(dstate, generator, condensation_rates, deposition_rates)
 
-Write into the fluctuation arrays of `dstate` the drift
-``-\\texttt{conditional\\_sink}(\\texttt{closure}, s_\\text{w}')`` that the conditional rates exert on
-every droplet, ice particle and tracer of `state` (an
-[`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)), for the
-[`LangevinGenerator`](@ref) `generator` and the `closure` estimated at that state by
-[`estimate_closure`](@ref). The linear relaxation is **not** included — a scheme advances it exactly
-with [`relaxation_rate`](@ref). On the tracers the sink enters with its sample mean over the
-tracers removed: the tracers sample the air's fluctuation about the mean supersaturation, whose
-mean is zero, and the sink must not move it. On the [`StationaryLangevin`](@ref) model there is no
-such sink and this does nothing. Returns `dstate`.
+Write into the fluctuation arrays of `dstate` the sink the conditional rates exert on every
+droplet, ice particle and tracer, for the [`LangevinGenerator`](@ref) `generator`,
+``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle - \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``,
+from the rates given at each particle — the rates a step reads off its cache at its start. The
+linear relaxation is **not** included: a scheme advances it exactly with [`relaxation_rate`](@ref).
+On the tracers the sink enters with its sample mean over the tracers removed: the tracers sample
+the air's fluctuation about the mean supersaturation, whose mean is zero, and the sink must not
+move it. On the [`StationaryLangevin`](@ref) model there is no such sink and this does nothing.
+Returns `dstate`.
 
 The arguments are:
-- `dstate` — the arrays written into (the fluctuation arrays).
+- `dstate` — the arrays written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s (their fluctuation arrays).
 - `generator` — the [`LangevinGenerator`](@ref).
-- `state` — the ensemble whose fluctuations the sink is evaluated at.
-- `closure` — the estimate [`estimate_closure`](@ref) returned for that state."""
+- `condensation_rates`, `deposition_rates` — the conditional condensation and deposition rates at
+  every particle, each the named tuple `(; droplets, ice, tracers)` of arrays laid out as `dstate`
+  (`nothing` for a set the run does not have), as
+  [`conditional_condensation_rate_at_droplets`](@ref GBGCloudPhysics.Cache.conditional_condensation_rate_at_droplets)
+  and its siblings return them."""
 function fluctuation_sink! end
 
-fluctuation_sink!(d, ::StationaryGenerator, x::LangevinState, closure) = d
+fluctuation_sink!(d, ::StationaryGenerator, condensation_rates, deposition_rates) = d
 
-function fluctuation_sink!(d, ::LangevinGenerator, x::LangevinState, closure)
-  x.droplets === nothing || (d.droplets.fluct_s_w .= .-conditional_sink.(Ref(closure), x.droplets.fluct_s_w))
-  x.ice === nothing      || (d.ice.fluct_s_w      .= .-conditional_sink.(Ref(closure), x.ice.fluct_s_w))
-  d.tracers.fluct_s_w  .= .-conditional_sink.(Ref(closure), x.tracers.fluct_s_w)
-  d.tracers.fluct_s_w  .-= mean(d.tracers.fluct_s_w)              # the sink moves no mean: ⟨s'⟩ = 0
+function fluctuation_sink!(d, generator::LangevinGenerator, condensation_rates, deposition_rates)
+  a_w, a_i = _sink_coefficients(generator, eltype(d.tracers.fluct_s_w))
+  d.droplets === nothing || (d.droplets.fluct_s_w .= _sink.(a_w, a_i, condensation_rates.droplets, deposition_rates.droplets))
+  d.ice === nothing      || (d.ice.fluct_s_w      .= _sink.(a_w, a_i, condensation_rates.ice, deposition_rates.ice))
+  d.tracers.fluct_s_w .= _sink.(a_w, a_i, condensation_rates.tracers, deposition_rates.tracers)
+  d.tracers.fluct_s_w .-= mean(d.tracers.fluct_s_w)              # the sink moves no mean: ⟨s'⟩ = 0
   return d
 end
 
@@ -1391,8 +1376,7 @@ function conditional_condensation_rates(closure::ConditionalRatesKDE, droplets, 
   f = density(tracers, grid; h = h_t)
   w = _phase_rates(droplets, lo, hi, nbins, grid, f, mean_s_w, one(T), p.ρ_w, p.A_3_w, p.droplet_growth, p.λ_3_w, p, T)
   i = _phase_rates(ice,      lo, hi, nbins, grid, f, mean_s_i, T(p.A_4), p.ρ_i, p.A_3_i, p.ice_growth, p.λ_3_i, p, T)
-  return KDEConditionalRates(tracers, w.fluctuations, i.fluctuations, w.joint, i.joint, h_t, w.h, i.h, grid, w.C, i.C,
-                             T(p.λ_2_w * p.A_2_w), T(p.λ_2_i * p.A_2_i))
+  return KDEConditionalRates(tracers, w.fluctuations, i.fluctuations, w.joint, i.joint, h_t, w.h, i.h, grid, w.C, i.C)
 end
 
 

@@ -2,11 +2,11 @@
 module TestSimulationRun
 
 using GBGCloudPhysics
-using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_cubed_radius
+using GBGCloudPhysics.Cache: growth_rates, conditional_condensation_rate_at_droplets
 using GBGCloudPhysics.Propagator: order, allocate_buffers, step!, IFEuler
-using GBGCloudPhysics.Generator: LangevinGenerator, ConditionalRatesLinear, empty_closure
+using GBGCloudPhysics.Generator: LangevinGenerator, ConditionalRatesLinear
 using GBGCloudPhysics.State: LangevinState, PhaseSample
-using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
+using GBGCloudPhysics.Observables: mean_cubed_radius
 using Random
 using Statistics
 using Test
@@ -114,12 +114,12 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
     sim = Simulation(nslm; conditions, air = sampled(200), cloud(100)...)
     s_w, r_w3 = Float64[], Float64[]
     run!(sim) do s
-      push!(s_w, mean_s_w(s.cache)); push!(r_w3, mean_cubed_radius(s.cache, :droplets))
-      conditional_rates(s.cache)                                   # readable at every observation
+      push!(s_w, s.state.mean_s_w); push!(r_w3, mean_cubed_radius(s.state.droplets.r))
+      conditional_condensation_rate_at_droplets(s.cache)           # readable at every observation
       current_step(s) < 10
     end
     @test length(s_w) == 11 && all(isfinite, r_w3)               # 10 iterations, 11 observations
-    @test s_w[end] == mean_s_w(sim.cache)                          # the last observation is the current deposit
+    @test s_w[end] == sim.state.mean_s_w                           # the last observation is the current state
     @test abs(s_w[1]) < 1e-6                                       # the parcel starts saturated over water
   end
 
@@ -205,7 +205,7 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
       residuals = Float64[]                                    # the budget at every instant, on the phases present
       run!(sim) do s
         x = s.state
-        push!(residuals, mean_s_w(s.cache) + p.A_2_w * q(liquid_water_mixing_ratio, x.droplets) + p.A_2_i * q(ice_water_mixing_ratio, x.ice) -
+        push!(residuals, x.mean_s_w + p.A_2_w * q(liquid_water_mixing_ratio, x.droplets) + p.A_2_i * q(ice_water_mixing_ratio, x.ice) -
                          sim.generator.s_w_inv - p.A_1 * p.g * x.h)
         return current_step(s) < 40
       end
@@ -213,7 +213,6 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
       @test (droplets === nothing) == (sim.state.droplets === nothing) && (ice === nothing) == (sim.state.ice === nothing)
       droplets === nothing && @test growth_rates(sim.cache).droplets === nothing
       ice === nothing && @test growth_rates(sim.cache).ice === nothing
-      ice === nothing && @test_throws ArgumentError mean_cubed_radius(sim.cache, :ice)
       @test length(residuals) == 41 && all(r -> abs(r) ≤ 1e-15, residuals)
     end
     # With no droplets there is no glaciation to reach: the test would hold from the start, and is refused.
@@ -225,7 +224,7 @@ sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
     langevin = run!(s -> current_step(s) < 400, Simulation(slm(; σ_s_w = 1e-15); conditions, air = a, droplets))
     @test current_time(langevin) == 20.0
     @test langevin.state.droplets.r[1] ≈ parcel.state.r_w rtol = 1e-6
-    @test mean_s_w(langevin.cache) ≈ mean_s_w(parcel.cache) rtol = 1e-5
+    @test langevin.state.mean_s_w ≈ parcel.state.s_w rtol = 1e-5
   end
 end
 

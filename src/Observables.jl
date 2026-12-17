@@ -50,7 +50,7 @@ using Statistics: mean                    # the mapped mean — PF extends it, S
 
 using ..SimulationDomain: FixedDomain, new_tensor_field_physical
 
-export mean_cubed_radius, mean_s_w, mean_s_i, mean_water_supersaturation, mean_ice_supersaturation,
+export mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
        supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
        kinetic_energy, dissipation, kinetic_energy_and_dissipation,
        kinetic_energy_and_dissipation_below_scale, max_speed, vorticity_physical!,
@@ -67,12 +67,6 @@ single mean radius ``r^3``, for a sampled population the ensemble average
 """
 mean_cubed_radius(r::Real) = r^3
 mean_cubed_radius(r::AbstractVector) = mapreduce(x -> x^3, +, r) / length(r)
-
-# The cached reads of the mean supersaturations over water and over ice; their methods and
-# docstrings are the caches'. A state holds its own mean, `state.s_w` on the parcel and
-# `state.mean_s_w` on a Langevin model, which every step completes by `mean_water_supersaturation`.
-function mean_s_w end
-function mean_s_i end
 
 """
     mean_water_supersaturation(s_w_inv, q_w, q_i, h, conditions)

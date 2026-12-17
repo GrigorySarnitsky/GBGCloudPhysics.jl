@@ -165,7 +165,7 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   numerical simulation lives on — the grid, the transforms, the dealiasing strategies
   (`TwoThirds`, `HouLi`, `PhaseShift`) and the field allocators.
 - [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —
-  `mean_s_w` and `mean_water_supersaturation`, the parcel-mean supersaturation over water,
+  `mean_water_supersaturation`, the parcel-mean supersaturation over water,
   reconstructed from a conserved combination (`supersaturation_invariant`) of supersaturation and
   condensed water, and `mean_ice_supersaturation`, the one over ice; `mean_cubed_radius`; and the
   water the cloud holds in each phase: `liquid_water_mixing_ratio`, `ice_water_mixing_ratio`, the
@@ -182,10 +182,11 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   sampled along their paths.
 - [`Cache`](api/Cache.md): `ParcelCache`, `LangevinCache` and the direct numerical
   simulation's `ObservablesCache` — the observables computed at the latest iteration, kept for the
-  next one and for your callback to read: the mean supersaturations, the growth rates and, on the
-  nonstationary model, the closure estimate and the variance of the fluctuations, or the fields in
-  physical representation and the velocity along the particle paths. `growth_rates`,
-  `conditional_rates`, `tracer_variance`, `velocity_physical` and `velocity_at_tracers_trail` read them.
+  next one and for your callback to read: the growth rates and, on the nonstationary model, the
+  conditional condensation and deposition rates at every particle, or the fields in physical
+  representation and the velocity along the particle paths. `growth_rates`,
+  `conditional_condensation_rate_at_droplets`, `velocity_physical` and `velocity_at_tracers_trail`
+  read them; the mean supersaturation is the state's.
 - [`Forcing`](api/Forcing.md): the forcing strategies that hold a resolved flow's kinetic energy or
   a field's variance — `VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`,
   `StochasticOU` and `NoForcing`.

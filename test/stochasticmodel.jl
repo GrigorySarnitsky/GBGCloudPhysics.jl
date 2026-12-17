@@ -2,7 +2,6 @@
 module TestStochasticmodel
 
 using GBGCloudPhysics
-using GBGCloudPhysics.Cache: mean_s_w
 using Test
 
 using Random
@@ -26,7 +25,7 @@ function snapshots(sim; t_stop, dt_save)
   run!(sim) do s
     if save(s)
       x = s.state
-      push!(t, current_time(s)); push!(s_w, mean_s_w(s.cache))
+      push!(t, current_time(s)); push!(s_w, x.mean_s_w)
       push!(r_w, copy(x.droplets.r)); push!(r_i, copy(x.ice.r)); push!(fluct_s_w_w, copy(x.droplets.fluct_s_w))
       x.tracers === nothing || push!(fluct_s_w, copy(x.tracers.fluct_s_w))
     end
@@ -124,7 +123,7 @@ end
       advance_to!(ps, t)                                              # the parcel taken onto each snapshot's instant
       @test mean(b.r_w[:, k]) ≈ ps.state.r_w rtol = 1e-3
       @test mean(b.r_i[:, k]) ≈ ps.state.r_i rtol = 1e-3
-      @test b.mean_s_w[k] ≈ mean_s_w(ps.cache) atol = 1e-5
+      @test b.mean_s_w[k] ≈ ps.state.s_w atol = 1e-5
     end
   end
 

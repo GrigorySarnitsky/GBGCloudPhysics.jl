@@ -18,16 +18,14 @@ GBGCloudPhysics.Cache.ParcelCache
 ## Reading the stored values
 
 ```@docs
-GBGCloudPhysics.Cache.mean_s_w(::GBGCloudPhysics.Cache.LangevinCache)
-GBGCloudPhysics.Cache.mean_s_i(::GBGCloudPhysics.Cache.LangevinCache)
-GBGCloudPhysics.Cache.mean_cubed_radius(::GBGCloudPhysics.Cache.LangevinCache, ::Symbol)
-GBGCloudPhysics.Cache.mean_s_w(::GBGCloudPhysics.Cache.ParcelCache)
-GBGCloudPhysics.Cache.mean_s_i(::GBGCloudPhysics.Cache.ParcelCache)
 GBGCloudPhysics.Cache.growth_rates
 GBGCloudPhysics.Cache.growth_rates(::GBGCloudPhysics.Cache.LangevinCache)
-GBGCloudPhysics.Cache.fluctuation_drift
-GBGCloudPhysics.Cache.conditional_rates
-GBGCloudPhysics.Cache.tracer_variance
+GBGCloudPhysics.Cache.conditional_condensation_rate_at_droplets
+GBGCloudPhysics.Cache.conditional_condensation_rate_at_ice
+GBGCloudPhysics.Cache.conditional_condensation_rate_at_tracers
+GBGCloudPhysics.Cache.conditional_deposition_rate_at_droplets
+GBGCloudPhysics.Cache.conditional_deposition_rate_at_ice
+GBGCloudPhysics.Cache.conditional_deposition_rate_at_tracers
 GBGCloudPhysics.Cache.growth_jacobian
 GBGCloudPhysics.Cache.growth_jacobian(::GBGCloudPhysics.Cache.ParcelCache)
 ```

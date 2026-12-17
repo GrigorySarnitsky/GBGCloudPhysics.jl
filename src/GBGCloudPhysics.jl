@@ -57,14 +57,16 @@ export thermodynamic_parameters,
        # the caches and their checked reads, the schemes' step, buffers and event location, the
        # step control — everything a hand-written loop needs, as HT exports it
        ParcelState, PhaseSample, LangevinState,
-       mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
+       mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
        supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
        ParcelGenerator, LangevinGenerator, ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition, noise_correction,
-       growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
-       deposit!, empty_closure,
-       LangevinCache, ParcelCache, fluctuation_drift, conditional_rates, tracer_variance,
+       growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_condensation_rate,
+       conditional_deposition_rate, deposit!,
+       LangevinCache, ParcelCache, conditional_condensation_rate_at_droplets, conditional_condensation_rate_at_ice,
+       conditional_condensation_rate_at_tracers, conditional_deposition_rate_at_droplets,
+       conditional_deposition_rate_at_ice, conditional_deposition_rate_at_tracers,
        AbstractIntegrator, LangevinBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
        StepController, FixedStep, CFLStep, error_norm, initial_step,
        # the resolved flow of the DNS: the domain, the fields, their forcing, schemes and tracers
@@ -106,7 +108,7 @@ using .SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, Phas
                          new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!, write_domain, read_domain
 
 include("Observables.jl")
-using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
+using .Observables: mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
                     supersaturation_invariant, liquid_water_mixing_ratio, ice_water_mixing_ratio, water_content, ice_fraction,
                     kinetic_energy, dissipation, kinetic_energy_and_dissipation, max_speed, vorticity_physical!,
                     scalar_variance, scalar_dissipation, scalar_variance_and_dissipation, derivative_skewness, energy_spectrum,
@@ -121,8 +123,10 @@ using .State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase,
               ParticleTrail, time_derivative!, time_derivative, DNSState, write_state, read_state
 
 include("Cache.jl")
-using .Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
-              tracer_variance, ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
+using .Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, conditional_condensation_rate_at_droplets,
+              conditional_condensation_rate_at_ice, conditional_condensation_rate_at_tracers,
+              conditional_deposition_rate_at_droplets, conditional_deposition_rate_at_ice,
+              conditional_deposition_rate_at_tracers, ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
                  water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail
 
 include("Forcing.jl")
@@ -135,7 +139,7 @@ using .Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLang
                   ParcelGenerator, LangevinGenerator, ConditionalRatesKDE, ConditionalRatesLinear,
                   KDEConditionalRates, LinearConditionalRates,
                   stage_growth_rates, rhs!, fluctuation_transition, noise_correction, growth_rhs!, relaxation_rate, noise_amplitude,
-                  estimate_closure, fluctuation_sink!, conditional_sink, deposit!, empty_closure,
+                  estimate_closure, fluctuation_sink!, conditional_condensation_rate, conditional_deposition_rate, deposit!,
                   prepare!, velocity_rhs!, supersaturation_rhs!,
                   velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
                   DNS, DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!

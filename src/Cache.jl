@@ -5,29 +5,26 @@ The quantities a step computes on the way, kept until the next step, for any cal
 between steps.
 
 The state of a simulation holds only what is integrated; everything else a step produces is stored
-here at the end of that step. A [`ParcelCache`](@ref) holds the mean supersaturations over water and
-over ice, the parcel-mean growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the two phases, and
-the Jacobian of the growth. An [`LangevinCache`](@ref) holds the mean supersaturations, the mean
-cubed radii, the growth rate of every particle, and — for the nonstationary Langevin model — the
-variance of the supersaturation fluctuations over the tracers, the closure estimate, and the
-supersaturation sink at every particle.
+here at the end of that step: what the next step's first stage reads. A [`ParcelCache`](@ref) holds
+the parcel-mean growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the two phases and the
+Jacobian of the growth. A [`LangevinCache`](@ref) holds the growth rate of every particle and — for
+the nonstationary Langevin model — the conditional condensation and deposition rates evaluated at
+every droplet, ice particle and tracer. The mean supersaturation is the state's, never stored here.
 
 Nothing is ever recomputed on a read: reading a value that was never stored, that belongs to an
 earlier iteration, or that the scheme is part-way through overwriting **throws an error** instead of
-quietly returning a wrong number. A stationary Langevin run has no closure, no supersaturation sink
-and no tracers: those entries are stored as `nothing` and its tracer variance is `NaN`, and asking
-for any of the three throws an `ArgumentError`.
+quietly returning a wrong number. A stationary Langevin run has no closure and no tracers: asking
+for a conditional rate throws an `ArgumentError`.
 
-- [`ParcelCache`](@ref) — the parcel model's stored observables: the mean supersaturations, the
-  parcel-mean growth rates, and the Jacobian the linearly implicit scheme needs at its first stage.
-- [`LangevinCache`](@ref) — the Langevin models' stored observables, at every particle as well as in
-  the mean.
-- [`mean_s_w`](@ref GBGCloudPhysics.Observables.mean_s_w), [`mean_s_i`](@ref GBGCloudPhysics.Observables.mean_s_i),
-  [`mean_cubed_radius`](@ref GBGCloudPhysics.Observables.mean_cubed_radius) — the mean
-  supersaturations of either cache, and the mean cubed radii an [`LangevinCache`](@ref) stores.
-- [`growth_rates`](@ref), [`fluctuation_drift`](@ref), [`conditional_rates`](@ref),
-  [`tracer_variance`](@ref), [`growth_jacobian`](@ref) — the growth rates, the supersaturation sink
-  at every particle, the closure estimate, the tracer variance, and the parcel model's Jacobian.
+- [`ParcelCache`](@ref) — the parcel model's stored observables: the parcel-mean growth rates, and
+  the Jacobian the linearly implicit scheme needs at its first stage.
+- [`LangevinCache`](@ref) — the Langevin models' stored observables, at every particle.
+- [`growth_rates`](@ref), [`growth_jacobian`](@ref) — the growth rates, and the parcel model's
+  Jacobian.
+- [`conditional_condensation_rate_at_droplets`](@ref), [`conditional_condensation_rate_at_ice`](@ref),
+  [`conditional_condensation_rate_at_tracers`](@ref), [`conditional_deposition_rate_at_droplets`](@ref),
+  [`conditional_deposition_rate_at_ice`](@ref), [`conditional_deposition_rate_at_tracers`](@ref) — the
+  conditional rates at every particle of each set.
 
 A direct numerical simulation stores the fields in physical representation and the velocity along
 the particle paths in an [`ObservablesCache`](@ref). There the version of the state is counted twice:
@@ -59,11 +56,12 @@ using ..SimulationDomain: FixedDomain, new_vector_field_physical, new_scalar_fie
 using ..State: ParcelState, PhaseSample, LangevinState,
                PhaseParticles, ParticleTrail, new_vector_point_values, new_scalar_point_values, trail_capacity,
                _new_trail, _next_slot!, _check_time, _push!, _capacity
-import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius,
-                      max_speed           # one generic: the field reduction there, the cached read here
+import ..Observables: max_speed           # one generic: the field reduction there, the cached read here
 
-export LangevinCache, ParcelCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
-       growth_jacobian,
+export LangevinCache, ParcelCache, growth_rates, growth_jacobian,
+       conditional_condensation_rate_at_droplets, conditional_condensation_rate_at_ice,
+       conditional_condensation_rate_at_tracers, conditional_deposition_rate_at_droplets,
+       conditional_deposition_rate_at_ice, conditional_deposition_rate_at_tracers,
        ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical,
        velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
        water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail
@@ -106,88 +104,71 @@ const SCRATCH = -1
 # deposited value or throws — nothing is ever recomputed on a read, so a throw reports a scheduling
 # error whose only repair is to fix the schedule.
 """
-    LangevinCache(state; closure = nothing)
+    LangevinCache(state)
 
-The observables of a Langevin model, stored between steps: every entry is sized from `state` (an
+The observables of a Langevin model, stored between steps: every entry is sized from `state` (a
 [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)) and marked as never stored, so a read
 before the first `deposit!` throws. The observables at the initial state are stored when the run is
 built.
 
-The arguments are:
-- `state` — the [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) the arrays are sized from.
-- `closure` — an empty value of the type the closure estimate will have, which fixes the type of the
-  closure entry and is never read — the run builds one from the generator — or `nothing` for the
-  stationary model, which has no closure.
+Stored at the end of each step, at the new state, which is what the next step's first stage reads:
 
-Stored at the end of each step:
+- the growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of every droplet and every ice particle;
+- on the nonstationary Langevin model, the conditional condensation rate
+  ``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle`` and the conditional deposition rate
+  ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle`` [s⁻¹], each evaluated at the own fluctuation
+  ``s_\\text{w}'`` of every droplet, ice particle and tracer, from the closure estimated at that
+  state. The rates are stored as estimated, without the coefficients ``\\lambda_2 A_2`` with which
+  they enter the supersaturation sink; the rate of a phase the run does not have is zero.
 
-- the mean supersaturations ``\\langle s_\\text{w} \\rangle``, ``\\langle s_\\text{i} \\rangle``
-  and the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle``, ``\\langle r_\\text{i}^3 \\rangle``,
-  reconstructed at the new state and read by the next step's first stage and by any callback;
-- the per-particle growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the droplets and of the ice,
-  which are also the scheme's first stage for the next step;
-- for the nonstationary Langevin model only: the variance ``\\langle s_\\text{w}'^2 \\rangle`` of the
-  supersaturation fluctuations over the tracers (which sets the noise amplitude), the closure
-  estimate itself, and the per-particle supersaturation sink
-  ``-A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle - A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``
-  at every droplet, ice particle and tracer. The stationary model has none of these three: they are
-  `nothing`, and the variance is `NaN`.
+Read through the accessors — [`growth_rates`](@ref),
+[`conditional_condensation_rate_at_droplets`](@ref) and its five siblings — each of which returns
+the stored arrays or throws an `ErrorException` naming the quantity and saying whether it is stale
+(it belongs to an earlier iteration), is part-way through being overwritten by the scheme, or was
+never stored. Nothing is recomputed on a read. The mean supersaturation is the state's
+(`state.mean_s_w`), and the means of the radii are the state's radii's.
 
-Read through the accessors — `mean_s_w`, `mean_s_i`, `mean_cubed_radius`, [`growth_rates`](@ref),
-[`fluctuation_drift`](@ref), [`conditional_rates`](@ref), [`tracer_variance`](@ref) — each of which
-returns the stored value or throws an `ErrorException` naming the quantity and saying whether it is
-stale (it belongs to an earlier iteration), is part-way through being overwritten by the scheme, or
-was never stored. Nothing is recomputed on a read.
-
-!!! note "The stored arrays are the scheme's own working arrays"
-    The per-particle entries are the arrays the scheme computes its first stage into, and the
-    closure estimate is rebuilt part-way through a step at the predictor state; the stored values
+!!! note "The stored arrays are the scheme's own first stage"
+    The growth rates are what the scheme advances the radii by at the start of the next step, and
+    the conditional rates are what it forms the sink of that step's start from; the stored values
     are meaningful only between steps. Treat every returned array as read-only.
 
 # Fields
-`epoch` counts the iterations; it is advanced by every completed step. Every other `*_epoch` field records the iteration at which its value was
-stored, and a value is readable exactly while the two agree.
-- `mean_s_w`, `mean_s_i`, `mean_r_w_cubed`, `mean_r_i_cubed`, `tracer_variance` — the stored numbers
-  (`tracer_variance` is `NaN` for the stationary model); `numbers_epoch` is the iteration they were
-  stored at.
-- `growth_rate_w`, `growth_rate_i` — the per-particle growth rates; `growth_epoch` is their iteration.
-- `closure` — the closure estimate (see
-  [`estimate_closure`](@ref GBGCloudPhysics.Generator.estimate_closure)) or `nothing`;
-  `closure_epoch` is its iteration.
-- `fluctuation_drift` — the named tuple `(; droplets, ice, tracers)` of per-particle sink arrays,
-  or `nothing`; `drift_epoch` is their iteration.
+`epoch` counts the iterations; it is advanced by every completed step. Every other `*_epoch` field
+records the iteration at which its value was stored, and a value is readable exactly while the two
+agree.
+- `droplet_growth_rate`, `ice_growth_rate` — the growth rate of every droplet and every ice
+  particle, or `nothing` for a phase the run does not have; `growth_epoch` is their iteration.
+- `conditional_condensation_rate_at_droplets`, `…_at_ice`, `…_at_tracers`,
+  `conditional_deposition_rate_at_droplets`, `…_at_ice`, `…_at_tracers` — the conditional rates at
+  every particle of each set, or `nothing` for a set the run does not have and on the stationary
+  model; `rates_epoch` is their iteration.
 """
-mutable struct LangevinCache{T, W, I, C, D}
-  mean_s_w         :: T
-  mean_s_i         :: T
-  mean_r_w_cubed   :: T
-  mean_r_i_cubed   :: T
-  tracer_variance  :: T
-  const growth_rate_w     :: W
-  const growth_rate_i     :: I
-  closure                 :: C
-  const fluctuation_drift :: D
-  numbers_epoch :: Int
-  growth_epoch  :: Int
-  closure_epoch :: Int
-  drift_epoch   :: Int
-  epoch         :: Int
+mutable struct LangevinCache{W, I, RW, RI, RT}
+  const droplet_growth_rate                       :: W
+  const ice_growth_rate                           :: I
+  const conditional_condensation_rate_at_droplets :: RW
+  const conditional_condensation_rate_at_ice      :: RI
+  const conditional_condensation_rate_at_tracers  :: RT
+  const conditional_deposition_rate_at_droplets   :: RW
+  const conditional_deposition_rate_at_ice        :: RI
+  const conditional_deposition_rate_at_tracers    :: RT
+  growth_epoch :: Int
+  rates_epoch  :: Int
+  epoch        :: Int
 end
 
-# A phase's arrays, `nothing` for an absent phase.
+# A phase's arrays, `nothing` for an absent phase; the rates at a set only on the nonstationary model.
 _similar_radii(::Nothing) = nothing
 _similar_radii(phase::PhaseSample) = similar(phase.r)
-_similar_fluctuations(::Nothing) = nothing
-_similar_fluctuations(phase::PhaseSample) = similar(phase.fluct_s_w)
+_rates_at(::Nothing, ::Any) = nothing
+_rates_at(set::PhaseSample, nonstationary::Bool) = nonstationary ? similar(set.fluct_s_w) : nothing
 
-function LangevinCache(state::LangevinState; closure = nothing)
-  T = typeof(state.mean_s_w)
-  growth_w, growth_i = _similar_radii(state.droplets), _similar_radii(state.ice)
-  drift = state.tracers === nothing ? nothing :
-    (droplets = _similar_fluctuations(state.droplets), ice = _similar_fluctuations(state.ice),
-     tracers = similar(state.tracers.fluct_s_w))
-  return LangevinCache(T(NaN), T(NaN), T(NaN), T(NaN), T(NaN), growth_w, growth_i, closure, drift,
-                       NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
+function LangevinCache(state::LangevinState)
+  nonstationary = state.tracers !== nothing
+  rates() = (_rates_at(state.droplets, nonstationary), _rates_at(state.ice, nonstationary), _rates_at(state.tracers, nonstationary))
+  return LangevinCache(_similar_radii(state.droplets), _similar_radii(state.ice), rates()..., rates()...,
+                       NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
 end
 
 
@@ -205,136 +186,91 @@ function _checked(cache, epoch::Int, what::String)
   end
 end
 
-# The cached reads of the numbers — one generic each with the reduction in `Observables`.
-"""
-    mean_s_w(cache)
-
-The mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` (dimensionless) of a Langevin
-run — the mean field each particle's fluctuation is measured from — as stored in the
-[`LangevinCache`](@ref) `cache` at the end of the latest step, where it was read off the
-state, whose mean every step completes in closed form from the mean cubed radii of the two
-condensed phases and the height. Throws an `ErrorException` if the value is out of date
-(the state has advanced past it) or was never stored; nothing is recomputed on a read.
-"""
-mean_s_w(cache::LangevinCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_w)
-
-"""
-    mean_s_i(cache)
-
-The mean supersaturation over ice
-``\\langle s_\\text{i} \\rangle = A_4 (\\langle s_\\text{w} \\rangle + 1) - 1`` (dimensionless) of a
-Langevin run, as stored in the [`LangevinCache`](@ref) `cache` at the end of the latest step. Throws
-an `ErrorException` if the value is out of date (the state has advanced past it) or was never
-stored; nothing is recomputed on a read.
-"""
-mean_s_i(cache::LangevinCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_i)
-
-"""
-    mean_cubed_radius(cache, phase)
-
-The mean cubed radius ``\\langle r^3 \\rangle`` [m³] of one condensed phase of a Langevin run,
-averaged over its population and stored in the [`LangevinCache`](@ref) `cache` at the end of the
-latest step; it is what the mean supersaturations are reconstructed from. `phase` is
-`:droplets` or `:ice` — any other symbol, or a phase the run does not have, throws an
-`ArgumentError`. Throws an `ErrorException` if the value is out of date (the state has advanced
-past it) or was never stored; nothing is recomputed on a read.
-"""
-function mean_cubed_radius(cache::LangevinCache, phase::Symbol)
-  phase in (:droplets, :ice) || throw(ArgumentError("`phase` must be `:droplets` or `:ice`, got `$phase`"))
-  (phase === :droplets ? cache.growth_rate_w : cache.growth_rate_i) === nothing &&
-    throw(ArgumentError("this run has no $phase, so no mean cubed radius of them is computed"))
-  _checked(cache, cache.numbers_epoch, "mean cubed radius")
-  return phase === :droplets ? cache.mean_r_w_cubed : cache.mean_r_i_cubed
-end
-
-"""
-    tracer_variance(cache)
-
-The variance ``\\langle s_\\text{w}'^2 \\rangle`` of the supersaturation fluctuations over the tracers
-that carry no particle, as stored in the [`LangevinCache`](@ref) `cache` at the end of the latest
-step; it sets the noise amplitude of the next step. Throws an `ArgumentError` for the stationary
-model, which carries no tracers, and an `ErrorException` if the value is stale or was never stored.
-"""
-function tracer_variance(cache::LangevinCache)
-  cache.fluctuation_drift === nothing &&
-    throw(ArgumentError("this run has no tracer particles, so no tracer variance is computed"))
-  _checked(cache, cache.numbers_epoch, "tracer variance")
-  return cache.tracer_variance
-end
-
 """
     growth_rates(cache)
 
 The growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the droplets and of the ice, as stored in
-`cache` at the end of the latest step, returned as the named tuple `(; droplets, ice)`. From an
+`cache` at the end of the latest step, returned as the named tuple `(; droplets, ice)`. From a
 [`LangevinCache`](@ref) the two entries are arrays, the rate of every droplet and of every ice
-particle, or `nothing` for a phase the run does not have; from a [`ParcelCache`](@ref) they are the two numbers ``\\mathrm{d}r_\\text{w}^2/\\mathrm{d}t``
-and ``\\mathrm{d}r_\\text{i}^2/\\mathrm{d}t`` [m²/s] of the parcel-mean radii. Throws if the value is
-out of date, is part-way through being overwritten by the scheme, or was never stored. The arrays of
-an [`LangevinCache`](@ref) are read-only: the next step computes into those same arrays.
+particle, or `nothing` for a phase the run does not have; from a [`ParcelCache`](@ref) they are the
+two numbers ``\\mathrm{d}r_\\text{w}^2/\\mathrm{d}t`` and ``\\mathrm{d}r_\\text{i}^2/\\mathrm{d}t``
+[m²/s] of the parcel-mean radii. Throws if the value is out of date, is part-way through being
+overwritten by the scheme, or was never stored. The arrays of a [`LangevinCache`](@ref) are
+read-only: the next step computes into those same arrays.
 """
 function growth_rates(cache::LangevinCache)
   _checked(cache, cache.growth_epoch, "growth rates")
-  return (droplets = cache.growth_rate_w, ice = cache.growth_rate_i)
+  return (droplets = cache.droplet_growth_rate, ice = cache.ice_growth_rate)
 end
 
-"""
-    fluctuation_drift(cache)
-
-The per-particle sink of the supersaturation fluctuations,
-``-A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle - A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``
-evaluated at every droplet, ice particle and tracer, as stored in the [`LangevinCache`](@ref)
-`cache` at the end of the latest step and returned as the named tuple `(; droplets, ice, tracers)`
-of arrays. Throws an `ArgumentError` for the stationary model, whose fluctuations have no such sink,
-and an `ErrorException` if the value is out of date, is part-way through being overwritten by the
-scheme, or was never stored.
-"""
-function fluctuation_drift(cache::LangevinCache)
-  cache.fluctuation_drift === nothing &&
-    throw(ArgumentError("the fluctuations of this run have no conditional-rate sink, so no per-particle drift is computed"))
-  _checked(cache, cache.drift_epoch, "fluctuation drift")
-  return cache.fluctuation_drift
-end
-
-"""
-    conditional_rates(cache)
-
-The closure estimate — the conditional condensation rates given the supersaturation fluctuation,
-either as a kernel-density estimate or as the linear Gaussian slopes — built by
-[`estimate_closure`](@ref GBGCloudPhysics.Generator.estimate_closure) from the state at the end of
-the latest step and stored in the [`LangevinCache`](@ref) `cache`. Part-way through a step the
-estimate is rebuilt at the scheme's predictor state, and reads throw until the step closes. Throws
-an `ArgumentError` for the stationary model, which has no closure.
-"""
-function conditional_rates(cache::LangevinCache)
-  cache.closure === nothing &&
+# The checked read of one set's conditional rate: the stationary model has none, and a set the run
+# does not have has none either.
+function _conditional_rate(cache::LangevinCache, rates, what::String, set::String)
+  cache.conditional_condensation_rate_at_tracers === nothing &&
     throw(ArgumentError("the fluctuations of this run have no closure, so no conditional rates are computed"))
-  _checked(cache, cache.closure_epoch, "closure estimate")
-  return cache.closure
+  rates === nothing && throw(ArgumentError("this run has no $set, so no conditional rate is evaluated at them"))
+  _checked(cache, cache.rates_epoch, what)
+  return rates
 end
+
+"""
+    conditional_condensation_rate_at_droplets(cache)
+    conditional_condensation_rate_at_ice(cache)
+    conditional_condensation_rate_at_tracers(cache)
+    conditional_deposition_rate_at_droplets(cache)
+    conditional_deposition_rate_at_ice(cache)
+    conditional_deposition_rate_at_tracers(cache)
+
+The conditional condensation rate ``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle`` of the
+droplets, or the conditional deposition rate ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``
+of the ice [s⁻¹], evaluated at the own fluctuation ``s_\\text{w}'`` of every droplet, every ice
+particle or every tracer: an array, one entry per particle of that set, stored in the
+[`LangevinCache`](@ref) `cache` at the end of the latest step from the closure estimated at the
+state then (see [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin)).
+The name says where the rate is evaluated, not whose rate it is. The supersaturation sink on a
+particle's fluctuation is
+``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle - \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``.
+
+Throws an `ArgumentError` on the stationary model, which has no closure, or for a set the run does
+not have, and an `ErrorException` if the value is out of date, is part-way through being
+overwritten, or was never stored. The returned array is read-only.
+"""
+conditional_condensation_rate_at_droplets(cache::LangevinCache) =
+  _conditional_rate(cache, cache.conditional_condensation_rate_at_droplets, "conditional condensation rate", "droplets")
+@doc (@doc conditional_condensation_rate_at_droplets)
+conditional_condensation_rate_at_ice(cache::LangevinCache) =
+  _conditional_rate(cache, cache.conditional_condensation_rate_at_ice, "conditional condensation rate", "ice particles")
+@doc (@doc conditional_condensation_rate_at_droplets)
+conditional_condensation_rate_at_tracers(cache::LangevinCache) =
+  _conditional_rate(cache, cache.conditional_condensation_rate_at_tracers, "conditional condensation rate", "tracers")
+@doc (@doc conditional_condensation_rate_at_droplets)
+conditional_deposition_rate_at_droplets(cache::LangevinCache) =
+  _conditional_rate(cache, cache.conditional_deposition_rate_at_droplets, "conditional deposition rate", "droplets")
+@doc (@doc conditional_condensation_rate_at_droplets)
+conditional_deposition_rate_at_ice(cache::LangevinCache) =
+  _conditional_rate(cache, cache.conditional_deposition_rate_at_ice, "conditional deposition rate", "ice particles")
+@doc (@doc conditional_condensation_rate_at_droplets)
+conditional_deposition_rate_at_tracers(cache::LangevinCache) =
+  _conditional_rate(cache, cache.conditional_deposition_rate_at_tracers, "conditional deposition rate", "tracers")
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————
 # The producers' side.
 
-# A producer takes a slot's registers to write into (its epoch goes to SCRATCH: reads throw until
-# the matching stamper dates it), then stamps it at the current epoch. The cache does none of the
-# computing; `deposit!` in `Generator` is the one orchestration of these, at an iteration's close,
-# and the scheme takes the closure and drift slots as its mid-iteration scratch.
-take_growth!(cache::LangevinCache)  = (cache.growth_epoch = SCRATCH; (droplets = cache.growth_rate_w, ice = cache.growth_rate_i))
-take_closure!(cache::LangevinCache) = (cache.closure_epoch = SCRATCH; cache.closure)
-take_drift!(cache::LangevinCache)   = (cache.drift_epoch = SCRATCH; cache.fluctuation_drift)
+# A producer takes a slot's arrays to write into (its epoch goes to SCRATCH: reads throw until the
+# matching stamper dates it), then stamps it at the current epoch. The cache does none of the
+# computing; `deposit!` in `Generator` is the one orchestration of these, at an iteration's close.
+take_growth!(cache::LangevinCache) = (cache.growth_epoch = SCRATCH; (droplets = cache.droplet_growth_rate, ice = cache.ice_growth_rate))
+function take_rates!(cache::LangevinCache)
+  cache.rates_epoch = SCRATCH
+  return (condensation = (droplets = cache.conditional_condensation_rate_at_droplets, ice = cache.conditional_condensation_rate_at_ice,
+                          tracers = cache.conditional_condensation_rate_at_tracers),
+          deposition = (droplets = cache.conditional_deposition_rate_at_droplets, ice = cache.conditional_deposition_rate_at_ice,
+                        tracers = cache.conditional_deposition_rate_at_tracers))
+end
 
 deposit_growth!(cache::LangevinCache) = (cache.growth_epoch = cache.epoch; cache)
-deposit_closure!(cache::LangevinCache, closure) = (cache.closure = closure; cache.closure_epoch = cache.epoch; cache)
-deposit_drift!(cache::LangevinCache) = (cache.drift_epoch = cache.epoch; cache)
-function deposit_numbers!(cache::LangevinCache{T}, mean_s_w, mean_s_i, mean_r_w_cubed, mean_r_i_cubed, tracer_variance) where {T}
-  cache.mean_s_w, cache.mean_s_i = T(mean_s_w), T(mean_s_i)
-  cache.mean_r_w_cubed, cache.mean_r_i_cubed = T(mean_r_w_cubed), T(mean_r_i_cubed)
-  cache.tracer_variance = T(tracer_variance)
-  cache.numbers_epoch = cache.epoch
-  return cache
-end
+deposit_rates!(cache::LangevinCache) = (cache.rates_epoch = cache.epoch; cache)
 
 # The run's own advance: the step completed, so every slot is stale until the closing deposit.
 advance_epoch!(cache::LangevinCache) = (cache.epoch += 1; cache)
@@ -343,14 +279,10 @@ advance_epoch!(cache::LangevinCache) = (cache.epoch += 1; cache)
 # The deposit-completeness check: every slot the configuration carries must sit at the current
 # epoch when an iteration closes — a throw here names a scheduling bug at its source.
 function check_deposits(cache::LangevinCache)
-  cache.numbers_epoch == cache.epoch ||
-    error("the step finished without storing the mean supersaturations")
   cache.growth_epoch == cache.epoch ||
     error("the step finished without storing the growth rates")
-  cache.closure === nothing || cache.closure_epoch == cache.epoch ||
-    error("the step finished without storing the closure estimate")
-  cache.fluctuation_drift === nothing || cache.drift_epoch == cache.epoch ||
-    error("the step finished without storing the fluctuation drift")
+  cache.conditional_condensation_rate_at_tracers === nothing || cache.rates_epoch == cache.epoch ||
+    error("the step finished without storing the conditional rates")
   return cache
 end
 
@@ -365,29 +297,25 @@ The observables of the parcel model, stored between steps: allocated for the `st
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) with every entry marked as never stored,
 and filled with the observables at the initial state when the run is built.
 
-Stored at the end of each step: the mean supersaturations ``\\langle s_\\text{w} \\rangle``,
-``\\langle s_\\text{i} \\rangle``; the parcel-mean growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s]
-of the two phases — the right-hand side at the stored instant, reused as the first stage of the next
-step and as the derivative the solution interpolates with; and the Jacobian with respect to the
-squared radii and the height, which the linearly implicit scheme forms at its first stage. Read through
-`mean_s_w`, `mean_s_i`, [`growth_rates`](@ref) and [`growth_jacobian`](@ref); each returns the
-stored value or throws if it is out of date or was never stored, and nothing is recomputed on a read.
+Stored at the end of each step, at the new state: the parcel-mean growth rates
+``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the two phases — the right-hand side at the stored instant,
+reused as the first stage of the next step — and the Jacobian with respect to the squared radii and
+the height, which the linearly implicit scheme forms at its first stage. Read through
+[`growth_rates`](@ref) and [`growth_jacobian`](@ref); each returns the stored value or throws if it
+is out of date or was never stored, and nothing is recomputed on a read. The mean supersaturation is
+the state's (`state.s_w`).
 
 # Fields
-- `mean_s_w`, `mean_s_i` — the stored mean supersaturations; `numbers_epoch` is their iteration.
-- `growth_rate_w`, `growth_rate_i` — the stored parcel-mean growth rates; `growth_epoch` is their iteration.
+- `droplet_growth_rate`, `ice_growth_rate` — the stored parcel-mean growth rates; `growth_epoch` is their iteration.
 - `jacobian` — the named tuple `growth_jacobian` returns (zeros until the first values are stored); `jacobian_epoch` is its iteration.
 - `epoch` — the current iteration, advanced by every completed step.
   Every `*_epoch` field above records the iteration at which its value was stored, and a value is
   readable exactly while the two agree.
 """
 mutable struct ParcelCache{T, J}
-  mean_s_w      :: T
-  mean_s_i      :: T
-  growth_rate_w :: T
-  growth_rate_i :: T
-  jacobian      :: J
-  numbers_epoch  :: Int
+  droplet_growth_rate :: T
+  ice_growth_rate     :: T
+  jacobian            :: J
   growth_epoch   :: Int
   jacobian_epoch :: Int
   epoch          :: Int
@@ -396,35 +324,13 @@ end
 function ParcelCache(state::ParcelState{T}) where {T}
   z = zero(T)
   jacobian = (ww = z, wi = z, iw = z, ii = z, h_w = z, h_i = z)
-  return ParcelCache(T(NaN), T(NaN), z, z, jacobian, NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
+  return ParcelCache(z, z, jacobian, NEVER_DEPOSITED, NEVER_DEPOSITED, 1)
 end
-
-"""
-    mean_s_w(cache)
-
-The parcel-mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` (dimensionless), as
-stored in the [`ParcelCache`](@ref) `cache` at the end of the latest step, where it was read off the
-state, whose mean supersaturation every step completes in closed form from the mean radii of the
-droplets and the ice and the height. Throws an `ErrorException` if the value is out of
-date (the state has advanced past it) or was never stored; nothing is recomputed on a read.
-"""
-mean_s_w(cache::ParcelCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_w)
-
-"""
-    mean_s_i(cache)
-
-The parcel-mean supersaturation over ice
-``\\langle s_\\text{i} \\rangle = A_4 (\\langle s_\\text{w} \\rangle + 1) - 1`` (dimensionless), as
-stored in the [`ParcelCache`](@ref) `cache` at the end of the latest step. Throws an
-`ErrorException` if the value is out of date (the state has advanced past it) or was never stored;
-nothing is recomputed on a read.
-"""
-mean_s_i(cache::ParcelCache) = (_checked(cache, cache.numbers_epoch, "mean supersaturation"); cache.mean_s_i)
 
 # `growth_rates(cache)` — the parcel form of the checked read documented with the ensemble form.
 function growth_rates(cache::ParcelCache)
   _checked(cache, cache.growth_epoch, "growth rates")
-  return (droplets = cache.growth_rate_w, ice = cache.growth_rate_i)
+  return (droplets = cache.droplet_growth_rate, ice = cache.ice_growth_rate)
 end
 
 """
@@ -442,21 +348,14 @@ end
 advance_epoch!(cache::ParcelCache) = (cache.epoch += 1; cache)
 
 # The parcel cache's stampers: value slots, each dated as it is written.
-function deposit_numbers!(cache::ParcelCache{T}, mean_s_w, mean_s_i) where {T}
-  cache.mean_s_w, cache.mean_s_i = T(mean_s_w), T(mean_s_i)
-  cache.numbers_epoch = cache.epoch
-  return cache
-end
 function deposit_growth!(cache::ParcelCache{T}, rates) where {T}
-  cache.growth_rate_w, cache.growth_rate_i = T(rates.droplets), T(rates.ice)
+  cache.droplet_growth_rate, cache.ice_growth_rate = T(rates.droplets), T(rates.ice)
   cache.growth_epoch = cache.epoch
   return cache
 end
 deposit_jacobian!(cache::ParcelCache, jacobian) = (cache.jacobian = jacobian; cache.jacobian_epoch = cache.epoch; cache)
 
 function check_deposits(cache::ParcelCache)
-  cache.numbers_epoch == cache.epoch ||
-    error("the step finished without storing the mean supersaturations")
   cache.growth_epoch == cache.epoch ||
     error("the step finished without storing the growth rates")
   cache.jacobian_epoch == cache.epoch ||

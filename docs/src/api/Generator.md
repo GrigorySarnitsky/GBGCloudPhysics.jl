@@ -53,7 +53,8 @@ GBGCloudPhysics.Generator.growth_rhs!
 GBGCloudPhysics.Generator.relaxation_rate
 GBGCloudPhysics.Generator.estimate_closure
 GBGCloudPhysics.Generator.fluctuation_sink!
-GBGCloudPhysics.Generator.conditional_sink
+GBGCloudPhysics.Generator.conditional_condensation_rate
+GBGCloudPhysics.Generator.conditional_deposition_rate
 GBGCloudPhysics.Generator.noise_amplitude
 ```
 
@@ -61,7 +62,6 @@ GBGCloudPhysics.Generator.noise_amplitude
 
 ```@docs
 GBGCloudPhysics.Generator.deposit!
-GBGCloudPhysics.Generator.empty_closure
 ```
 
 ## The direct numerical simulation

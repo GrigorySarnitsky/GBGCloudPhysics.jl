@@ -13,7 +13,7 @@
 module Regression_2026_12_17_ClosuresOwnLaw
 
 using GBGCloudPhysics
-using GBGCloudPhysics.Generator: estimate_closure, conditional_sink
+using GBGCloudPhysics.Generator: estimate_closure, conditional_condensation_rate
 using GBGCloudPhysics.Cache: growth_rates
 using Random, Statistics
 using Test
@@ -38,7 +38,7 @@ using Test
         @test estimate.slope_w ≈ own rtol = 1e-12                    # was own/λ_3 under the bare law
       else
         for s in (-0.02, -0.01, 0.01, 0.02)                          # the bulk, against the regression line
-          @test conditional_sink(estimate, s) / (conditions.λ_2_w * conditions.A_2_w) ≈ own * s rtol = 0.02
+          @test conditional_condensation_rate(estimate, s) ≈ own * s rtol = 0.02
         end
       end
     end

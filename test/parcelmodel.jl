@@ -2,7 +2,6 @@
 module TestParcelmodel
 
 using GBGCloudPhysics
-using GBGCloudPhysics.Cache: mean_s_w
 using Test
 
 # The series a parcel run passes through, collected at every accepted instant by the callback of
@@ -10,7 +9,7 @@ using Test
 function series(sim; continues)
   t, s_w, r_w, r_i = Float64[], Float64[], Float64[], Float64[]
   run!(sim) do s
-    push!(t, current_time(s)); push!(s_w, mean_s_w(s.cache)); push!(r_w, s.state.r_w); push!(r_i, s.state.r_i)
+    push!(t, current_time(s)); push!(s_w, s.state.s_w); push!(r_w, s.state.r_w); push!(r_i, s.state.r_i)
     return continues(s)
   end
   return (; t, mean_s_w = s_w, r_w, r_i, generator = sim.generator)

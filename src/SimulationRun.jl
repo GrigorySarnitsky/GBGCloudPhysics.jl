@@ -25,10 +25,10 @@ using Random: AbstractRNG, Xoshiro, default_rng, randn
 using Statistics: mean
 
 using ..State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase, Tracers
-using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
+using ..Observables: mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
                      ice_water_mixing_ratio, water_content, ice_fraction, mean_water_supersaturation, supersaturation_invariant
 using ..Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, LangevinModel,
-                   ParcelGenerator, LangevinGenerator, empty_closure, _liquid_water, _ice_water
+                   ParcelGenerator, LangevinGenerator, _liquid_water, _ice_water
 using ..Cache: ParcelCache, LangevinCache, check_deposits, advance_epoch!, growth_rates
 import ..Generator: deposit!
 using ..Propagator: allocate_buffers, step!, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
@@ -273,8 +273,6 @@ _matching_tracers(::StationaryLangevin, state) = state.tracers === nothing ||
 _matching_tracers(::NonstationaryLangevin, state) = state.tracers !== nothing ||
   throw(ArgumentError("the nonstationary model samples the air with tracers: the given state carries none, it is a stationary model's"))
 
-_langevin_cache(::StationaryLangevin, state, generator) = LangevinCache(state)
-_langevin_cache(::NonstationaryLangevin, state, generator) = LangevinCache(state; closure = empty_closure(generator, state))
 
 function Simulation(model::LangevinModel; conditions::Conditions, state = nothing, air = nothing, droplets = nothing,
                     ice = nothing, rng = nothing)
@@ -299,7 +297,7 @@ end
 function _assemble(model::LangevinModel, conditions::Conditions, state::LangevinState, s_w_inv, rng::Xoshiro, clock::Clock)
   generator = LangevinGenerator(conditions, model, s_w_inv)
   state.mean_s_w = mean_water_supersaturation(generator, state)
-  cache = deposit!(_langevin_cache(model, state, generator), state, generator)   # the seeding deposit
+  cache = deposit!(LangevinCache(state), state, generator)   # the seeding deposit
   return Simulation(generator, state, cache, allocate_buffers(model.integration_scheme, state), clock,
                     FixedStep(model.dt), rng, nothing, nothing)
 end
@@ -449,7 +447,7 @@ sim = Simulation(model; conditions, cloud...)
 radii = Float64[]
 
 run!(sim) do sim
-  push!(radii, mean_cubed_radius(sim.cache, :droplets)^(1/3))
+  push!(radii, mean_cubed_radius(sim.state.droplets.r)^(1/3))
   return current_step(sim) < 1000                 # its value: a 1000-step budget
 end
 ```

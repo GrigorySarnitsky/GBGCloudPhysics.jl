@@ -4,10 +4,13 @@ module TestPropagator
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSample, LangevinState
 using GBGCloudPhysics.Generator: noise_correction, fluctuation_transition, ParcelGenerator, LangevinGenerator, ConditionalRatesLinear, ConditionalRatesKDE,
-                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
-using GBGCloudPhysics.Cache: LangevinCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
-                             conditional_rates, tracer_variance
-using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, supersaturation_invariant,
+                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, estimate_closure,
+                                 conditional_condensation_rate, conditional_deposition_rate
+using GBGCloudPhysics.Cache: LangevinCache, ParcelCache, check_deposits, advance_epoch!, growth_rates,
+                             conditional_condensation_rate_at_droplets, conditional_condensation_rate_at_ice,
+                             conditional_condensation_rate_at_tracers, conditional_deposition_rate_at_droplets,
+                             conditional_deposition_rate_at_ice, conditional_deposition_rate_at_tracers
+using GBGCloudPhysics.Observables: mean_cubed_radius, mean_water_supersaturation, supersaturation_invariant,
                                    liquid_water_mixing_ratio, ice_water_mixing_ratio
 using GBGCloudPhysics.Propagator: AbstractIntegrator, LangevinBuffers, ParcelBuffers, allocate_buffers, step!,
                                   StepController, error_norm, initial_step, crosses, land_on_crossing
@@ -90,17 +93,16 @@ struct NoSuchScheme <: AbstractIntegrator end
   # the fluctuations' transition — the generator hands it (state, t) → everything.
   @testset "the scheme assembles no physics" begin
     P = GBGCloudPhysics.Propagator
-    @test !isdefined(P, :mean_s_w) && !isdefined(P, :mean_s_i)
-    @test !isdefined(P, :estimate_closure) && !isdefined(P, :growth_rhs!) && !isdefined(P, :fluctuation_sink!)
+    @test !isdefined(P, :mean_ice_supersaturation) && !isdefined(P, :supersaturation_invariant)
+    @test !isdefined(P, :estimate_closure) && !isdefined(P, :growth_rhs!)
+    @test isdefined(P, :fluctuation_sink!)      # G_n from the cached rates, a whole-right-hand-side verb
     @test !isdefined(P, :relaxation_rate) && !isdefined(P, :noise_amplitude)
     @test isdefined(P, :rhs!) && isdefined(P, :fluctuation_transition) && isdefined(P, :stage_growth_rates)
-    # rhs! returns the reconstruction the observables would make, and fills the registers the
-    # part-verbs would fill.
+    # rhs! returns nothing and fills the arrays the part-verbs would fill.
     state, generator, cache, _ = assemble(IFHeun(); N = 50)
     d = (droplets = PhaseSample(similar(state.droplets.r), nothing, nothing), ice = PhaseSample(similar(state.ice.r), nothing, nothing),
          tracers = nothing)
-    r = GBGCloudPhysics.Generator.rhs!(d, generator, state)
-    @test r.mean_s_w == state.mean_s_w == mean_water_supersaturation(generator, state) && r.closure === nothing
+    @test GBGCloudPhysics.Generator.rhs!(d, generator, state) === nothing
     @test d.droplets.r == growth_rates(cache).droplets && d.ice.r == growth_rates(cache).ice
     τ = GBGCloudPhysics.Generator.fluctuation_transition(generator, state, 0.0, 0.5)
     @test τ.decay ≈ exp(-0.5 / 60.0) && τ.noise ≈ 0.02 * sqrt(1 - τ.decay^2)   # the exact OU transition, σ = 0.02, τ = 60
@@ -195,7 +197,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     for dt in (0.01, 0.1, 1.0, 5.0)
       finite = true
       a = run_for!(Simulation(slm(; dt); conditions, air, droplets = cloud(200).droplets, ice = cloud(20).ice, rng = Xoshiro(4)),
-                   350.0; seen = s -> (finite &= isfinite(mean_s_w(s.cache))))
+                   350.0; seen = s -> (finite &= isfinite(s.state.mean_s_w)))
       r_w = a.state.droplets.r
       @test all(isfinite, r_w)
       @test minimum(r_w) ≥ 0                                  # never negative
@@ -305,24 +307,21 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "the cache refuses stale, taken, and never-deposited reads" begin
     state, generator, cache, buffers = assemble(IFHeun(); N = 50)
-    @test mean_s_w(cache) == state.mean_s_w == mean_water_supersaturation(generator, state)
-    @test mean_cubed_radius(cache, :droplets) ≈ mean_cubed_radius(state.droplets.r)
     @test growth_rates(cache).droplets isa AbstractVector
-    @test_throws ArgumentError tracer_variance(cache)          # the stationary rung has none
-    @test_throws ArgumentError fluctuation_drift(cache)
-    @test_throws ArgumentError conditional_rates(cache)
+    @test !hasproperty(cache, :mean_s_w) && !hasproperty(cache, :mean_r_w_cubed)   # the state's, never duplicated
+    @test_throws ArgumentError conditional_condensation_rate_at_tracers(cache)     # the stationary model has none
+    @test_throws ArgumentError conditional_deposition_rate_at_droplets(cache)
     @test_throws UndefKeywordError step!(IFHeun(), state, generator, buffers, cache, 0.0, 0.05)   # the stream is required
     step!(IFHeun(), state, generator, buffers, cache, 0.0, 0.05; rng = MersenneTwister(1))
-    @test_throws ErrorException mean_s_w(cache)                # stale until the closing deposit
-    @test_throws ErrorException growth_rates(cache)
+    @test_throws ErrorException growth_rates(cache)            # stale until the closing deposit
     @test_throws ErrorException check_deposits(cache)
     deposit!(cache, state, generator)
     @test check_deposits(cache) === cache
-    @test mean_s_w(cache) == state.mean_s_w == mean_water_supersaturation(generator, state)
+    @test state.mean_s_w == mean_water_supersaturation(generator, state)
     @test state.h == 0.05 * state.u_vert
   end
 
-  @testset "the nonstationary cache carries the closure and the sink" begin
+  @testset "the nonstationary cache carries the conditional rates at every particle" begin
     N = 200
     rng = MersenneTwister(2)
     r_w = fill(5e-6, N); r_i = fill(1e-6, N)
@@ -331,19 +330,35 @@ struct NoSuchScheme <: AbstractIntegrator end
                                  0.0, 0.0, 0.0)
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
       generator = langevin_generator(nslm(closure), state)
-      cache = LangevinCache(state; closure = empty_closure(generator, state))
-      @test_throws ErrorException conditional_rates(cache)     # a fresh cache is unseeded: never deposited
-      @test_throws ErrorException mean_s_w(cache)
+      cache = LangevinCache(state)
+      @test_throws ErrorException conditional_condensation_rate_at_tracers(cache)   # a fresh cache is unseeded: never deposited
       deposit!(cache, state, generator)                         # the run's seeding deposit
-      @test conditional_rates(cache) isa estimate
-      @test tracer_variance(cache) ≈ var(tracers)
-      drift = fluctuation_drift(cache)
-      @test length(drift.tracers) == 2N && all(isfinite, drift.droplets)
+      # The rates stored are the estimate's at every particle's own fluctuation, unweighted.
+      closure = estimate_closure(generator, state, state.mean_s_w, mean_ice_supersaturation(state.mean_s_w, conditions.A_4))
+      @test closure isa estimate
+      for (set, condensation, deposition) in ((state.droplets, conditional_condensation_rate_at_droplets, conditional_deposition_rate_at_droplets),
+                                              (state.ice, conditional_condensation_rate_at_ice, conditional_deposition_rate_at_ice),
+                                              (state.tracers, conditional_condensation_rate_at_tracers, conditional_deposition_rate_at_tracers))
+        @test condensation(cache) == conditional_condensation_rate.(Ref(closure), set.fluct_s_w)
+        @test deposition(cache) == conditional_deposition_rate.(Ref(closure), set.fluct_s_w)
+        @test length(condensation(cache)) == length(set.fluct_s_w)
+      end
+      # G_n, the sink the step forms from them: −λ_2 A_2 weighted, the tracers' mean removed.
+      a_w, a_i = conditions.λ_2_w * conditions.A_2_w, conditions.λ_2_i * conditions.A_2_i
+      d = (droplets = PhaseSample(nothing, similar(tracers, N), nothing), ice = PhaseSample(nothing, similar(tracers, N), nothing),
+           tracers = PhaseSample(nothing, similar(tracers), nothing))
+      condensation = (droplets = conditional_condensation_rate_at_droplets(cache), ice = conditional_condensation_rate_at_ice(cache),
+                      tracers = conditional_condensation_rate_at_tracers(cache))
+      deposition = (droplets = conditional_deposition_rate_at_droplets(cache), ice = conditional_deposition_rate_at_ice(cache),
+                    tracers = conditional_deposition_rate_at_tracers(cache))
+      fluctuation_sink!(d, generator, condensation, deposition)
+      @test d.droplets.fluct_s_w == .-(a_w .* condensation.droplets .+ a_i .* deposition.droplets)
+      @test abs(mean(d.tracers.fluct_s_w)) < 1e-12 * maximum(abs, d.tracers.fluct_s_w)
       buffers = allocate_buffers(IFHeun(), state)
       step!(IFHeun(), state, generator, buffers, cache, 0.0, 0.05; rng)
-      @test_throws ErrorException conditional_rates(cache)     # rebuilt at the predictor, then stale
+      @test_throws ErrorException conditional_condensation_rate_at_droplets(cache)  # stale until the closing deposit
       deposit!(cache, state, generator)
-      @test conditional_rates(cache) isa estimate
+      @test length(conditional_deposition_rate_at_tracers(cache)) == 2N
     end
   end
 

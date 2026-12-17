@@ -15,7 +15,6 @@
 module Regression_2026_09_04_EnsembleInterpolant
 
 using GBGCloudPhysics
-using GBGCloudPhysics.Cache: mean_s_w
 using GBGCloudPhysics.Observables: mean_water_supersaturation, liquid_water_mixing_ratio, ice_water_mixing_ratio
 using Test
 using Random
@@ -29,11 +28,11 @@ using Random
   run!(s -> current_time(s) < 25.0, sim)
   x, p = sim.state, conditions
   @test length(x.droplets.r) == 1000 && all(x.droplets.r .≥ 0)
-  @test abs(mean_s_w(sim.cache)) < 1                                   # a supersaturation, not (ln r)³
+  @test abs(x.mean_s_w) < 1                                            # a supersaturation, not (ln r)³
   s_w_expected = mean_water_supersaturation(sim.generator.s_w_inv, liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p),
                                             ice_water_mixing_ratio(x.ice.n, x.ice.r, p), x.h, p)
-  @test mean_s_w(sim.cache) ≈ s_w_expected rtol = 1e-12
-  @test x.mean_s_w == mean_s_w(sim.cache)
+  @test x.mean_s_w ≈ s_w_expected rtol = 1e-12
+  @test x.mean_s_w == mean_water_supersaturation(sim.generator, x)
 end
 
 end # module

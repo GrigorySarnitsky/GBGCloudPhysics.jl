@@ -2,7 +2,8 @@
 module TestPrecision
 
 using GBGCloudPhysics
-using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_s_w, mean_s_i
+using GBGCloudPhysics.Cache: growth_rates, conditional_condensation_rate_at_tracers, conditional_deposition_rate_at_droplets
+using GBGCloudPhysics.Generator: estimate_closure
 using GBGCloudPhysics.Generator: fluctuation_transition
 using Random
 using Statistics
@@ -33,13 +34,13 @@ nslm_air(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
       @test typeof(p.A_3_w) === Float64 && typeof(p.λ_3_w) === Float64 && typeof(p.g) === Float64
       @test typeof(sim.generator.s_w_inv) === T && typeof(sim.state.n_w) === T
       @test sim.state isa GBGCloudPhysics.State.ParcelState{T}
-      @test typeof(growth_rates(sim.cache).droplets) === T && typeof(mean_s_w(sim.cache)) === T
+      @test typeof(growth_rates(sim.cache).droplets) === T && typeof(sim.state.s_w) === T
       @test typeof(sim.cache.jacobian.ww) === T
       @test typeof(current_time(sim)) === Float64                           # the clock is Float64 on every model
       glaciated = GlaciationCriterion(; ice_fraction = 1)
       typed = true                                                          # at every step of the run
       run!(sim) do s
-        typed &= typeof(s.state.r_w) === T && typeof(mean_s_w(s.cache)) === T && typeof(growth_rates(s.cache).droplets) === T
+        typed &= typeof(s.state.r_w) === T && typeof(s.state.s_w) === T && typeof(growth_rates(s.cache).droplets) === T
         return !glaciated(s)
       end
       @test typed && sim.state.r_w == 0 && typeof(current_time(sim)) === Float64
@@ -49,7 +50,7 @@ nslm_air(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
     @testset "$T: the Langevin models" begin
       a = Simulation(slm(T); conditions, air, droplets = droplets(300), ice = ice(30), rng = Xoshiro(1))
       run!(s -> current_time(s) < 20.0, a)
-      @test eltype(a.state.droplets.r) === T && eltype(a.state.droplets.fluct_s_w) === T && typeof(mean_s_w(a.cache)) === T
+      @test eltype(a.state.droplets.r) === T && eltype(a.state.droplets.fluct_s_w) === T && typeof(a.state.mean_s_w) === T
       @test typeof(current_time(a)) === Float64
       sim = Simulation(slm(T); conditions, air, droplets = droplets(10), ice = ice(10))
       τ = fluctuation_transition(sim.generator, sim.state, 0.0, T(0.05))
@@ -59,11 +60,13 @@ nslm_air(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
         closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()
         b = Simulation(nslm(T, closure); conditions, air = nslm_air(200), droplets = droplets(100), ice = ice(100), rng = Xoshiro(2))
         run!(s -> current_time(s) < 5.0, b)
-        @test eltype(b.state.droplets.r) === T && eltype(b.state.tracers.fluct_s_w) === T && typeof(mean_s_w(b.cache)) === T
+        @test eltype(b.state.droplets.r) === T && eltype(b.state.tracers.fluct_s_w) === T && typeof(b.state.mean_s_w) === T
         nsim = Simulation(nslm(T, closure); conditions, air = nslm_air(40), droplets = droplets(20), ice = ice(20))
-        closure = conditional_rates(nsim.cache)
-        @test typeof(closure.A_2_w) === T                                    # the closure estimate's numbers
-        fast || @test eltype(closure.C_w) === T                              # and the KDE tables
+        @test eltype(conditional_condensation_rate_at_tracers(nsim.cache)) === T   # the conditional rates stored
+        @test eltype(conditional_deposition_rate_at_droplets(nsim.cache)) === T
+        x = nsim.state
+        estimate = estimate_closure(nsim.generator, x, x.mean_s_w, mean_ice_supersaturation(x.mean_s_w, conditions.A_4))
+        fast ? @test(typeof(estimate.slope_w) === T) : @test(eltype(estimate.C_w) === T)   # the estimate's numbers
       end
     end
   end
