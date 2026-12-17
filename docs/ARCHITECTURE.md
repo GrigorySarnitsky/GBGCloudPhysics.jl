@@ -2547,6 +2547,17 @@ the fixed phases become first-class (§5).
     stable to $0.8$; the grid, not the particles per cell, moves the threshold, which points at the
     explicit linear term of the depletion at $\varkappa \kappa_\mathrm{max}^2 \Delta t \gg 1$.
 
+59. **The traversals are the run's.** *(2026-12-17; the target architecture, §1 SimulationRun,
+    a stage 4 choice of mine undone)* The `ParticleTraversal` of each set of particles moves from
+    `DNSBuffers` to the `Simulation`, as HT's `particle_traversal` is its run's: `sim.traversals`,
+    `(; droplets, ice, tracers)`, `nothing` on the 0-D models. The DNS `step!` and the
+    five-argument `deposit!` take the orders as keywords, as `advect!` and the particle deposit
+    already did; `allocate_buffers` takes none. The field name `traversals` is mine (HT names its
+    one traversal `particle_traversal`; here there is one per point set). What moved: nothing
+    numerical. Check: two DNS runs (forced; still air with an updraft, polydisperse droplets,
+    tracers), 40 steps, every field, radius, position, the mean, `h` and the clock bitwise against
+    the commit before; the DNS tests; the suite; the docs build.
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).

@@ -1607,22 +1607,19 @@ end
 
 
 """
-    DNSBuffers(field, traversals, droplets, ice, supersaturation_depletion_spectral,
+    DNSBuffers(field, droplets, ice, supersaturation_depletion_spectral,
                stage_fluct_s_w_spectral)
 
 The per-step storage of a DNS: the field scheme's
 [`FieldIntegratorBuffers`](@ref GBGCloudPhysics.Propagator.FieldIntegratorBuffers) (`field`), the
-[`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) the gathers and scatters visit
-each set of particles in (`traversals`, a named tuple `(; droplets, ice, tracers)`, each entry
-`nothing` for a set without one), the [`PhaseBuffers`](@ref) of the droplets and of the ice
+[`PhaseBuffers`](@ref) of the droplets and of the ice
 (`droplets`, `ice`, `nothing` for an absent phase), and two fields in spectral representation:
 the step's depletion of the supersaturation by the water the particles take
 (`supersaturation_depletion_spectral`) and the supersaturation fluctuation at the current stage
 (`stage_fluct_s_w_spectral`), each `nothing` when the run carries no cloud.
 """
-struct DNSBuffers{FB, TV, BW, BI, DS}
+struct DNSBuffers{FB, BW, BI, DS}
   field                              :: FB
-  traversals                         :: TV
   droplets                           :: BW
   ice                                :: BI
   supersaturation_depletion_spectral :: DS
@@ -1634,14 +1631,16 @@ _traversal_order(traversal::ParticleTraversal) = traversal.order
 
 
 """
-    step!(scheme, state, generator, buffers, cache, dt)
+    step!(scheme, state, generator, buffers, cache, dt;
+          droplet_traversal = nothing, ice_traversal = nothing)
 
 The DNS form of the package's `step!`: advance the fields, the particle radii and the height of
 `state` (a [`DNSState`](@ref)) by one step `dt` [s] under `scheme` —
 [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) or
 [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4) — with the right-hand sides
 of `generator` (a [`DNSGenerator`](@ref)), the per-step storage `buffers` (a [`DNSBuffers`](@ref))
-and the run's cache. Returns `state`.
+and the run's cache; the droplets and the ice are scattered in the orders of their
+[`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal)s, if given. Returns `state`.
 
 Through the step every droplet and ice particle is taken along the path its trail extrapolates:
 its velocity and the supersaturation over water it sees are the polynomials through the samples
@@ -1659,7 +1658,7 @@ supersaturation the closed form at the new radii. The positions do not move here
 [`advect!`](@ref), along the same extrapolation.
 """
 function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, generator::DNSGenerator,
-               buffers::DNSBuffers, cache::ObservablesCache, dt)
+               buffers::DNSBuffers, cache::ObservablesCache, dt; droplet_traversal = nothing, ice_traversal = nothing)
   domain, resolved = generator.domain, generator.resolved
   û, φ̂ = state.velocity_spectral, state.scalar_spectral
   T = real(eltype(field_data(û)))
@@ -1686,8 +1685,8 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     _start_radii!(bw, state.droplets)
     _start_radii!(bi, state.ice)
     k = _steps(generator.model.particle_integration_scheme)
-    droplet_order = _traversal_order(buffers.traversals.droplets)
-    ice_order = _traversal_order(buffers.traversals.ice)
+    droplet_order = _traversal_order(droplet_traversal)
+    ice_order = _traversal_order(ice_traversal)
   end
   c = zero(T)                                     # the stage's fraction of the step: c_{i+1} = c_i + d_i
 
@@ -1870,41 +1869,37 @@ end
 
 
 """
-    allocate_buffers(scheme, state, cache, domain;
-                     droplet_traversal = nothing, ice_traversal = nothing,
-                     tracer_traversal = nothing)
+    allocate_buffers(scheme, state, cache, domain)
 
 The DNS form of the package's `allocate_buffers`: the [`DNSBuffers`](@ref) of a run — the field
-scheme's per-step storage (a particle scheme has none of its own), the traversal order of each set
-of particles, the [`PhaseBuffers`](@ref) of the droplets and the ice, and the two fields of the
+scheme's per-step storage (a particle scheme has none of its own), the
+[`PhaseBuffers`](@ref) of the droplets and the ice, and the two fields of the
 coupling — sized to `state` (a [`DNSState`](@ref)) on `domain`.
 """
-function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::FixedDomain;
-                          droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
+function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::FixedDomain)
   field = allocate_buffers(scheme, domain; scalar = state.scalar_spectral !== nothing)
   phase(::Nothing) = nothing
   phase(particles::PhaseParticles) = state.scalar_spectral === nothing ? nothing : PhaseBuffers(particles)
   couples = state.scalar_spectral !== nothing && !(state.droplets === nothing && state.ice === nothing)
-  return DNSBuffers(field, (droplets = droplet_traversal, ice = ice_traversal, tracers = tracer_traversal),
-                    phase(state.droplets), phase(state.ice),
+  return DNSBuffers(field, phase(state.droplets), phase(state.ice),
                     couples ? new_scalar_field_spectral(domain) : nothing, couples ? new_scalar_field_spectral(domain) : nothing)
 end
 
 
 """
-    deposit!(cache, state, generator, buffers, t)
+    deposit!(cache, state, generator, buffers, t; droplet_traversal = nothing,
+             ice_traversal = nothing, tracer_traversal = nothing)
 
 The DNS form of the package's `deposit!`: close a step by recovering the velocity, vorticity and
 supersaturation of `state` (a [`DNSState`](@ref)) into `cache` in physical representation, with
 the fastest flow speed, and then the velocity at every particle as the newest sample of its set's
 trail, labelled with the time `t` — the field deposit of the resolved flow followed by the particle
-deposit. Returns `cache`.
+deposit, each set gathered in the order of its traversal, if given. Returns `cache`.
 """
-function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real)
+function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real;
+                  droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   deposit!(cache, state, generator.domain, buffers.field)
-  _carries_particles(state) &&
-    deposit!(cache, state, generator, t; droplet_traversal = buffers.traversals.droplets,
-             ice_traversal = buffers.traversals.ice, tracer_traversal = buffers.traversals.tracers)
+  _carries_particles(state) && deposit!(cache, state, generator, t; droplet_traversal, ice_traversal, tracer_traversal)
   return cache
 end
 

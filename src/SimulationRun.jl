@@ -111,6 +111,10 @@ its accessor, and the clock through [`current_time`](@ref) / [`current_step`](@r
   [`CFLStep`](@ref GBGCloudPhysics.Propagator.CFLStep) on a direct numerical simulation.
 - `rng` — the run's random stream; `nothing` on the parcel.
 - `domain` — the box and grid of a direct numerical simulation, the model's; `nothing` otherwise.
+- `traversals` — on a direct numerical simulation, the
+  [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) of each set of particles,
+  `(; droplets, ice, tracers)`, an entry `nothing` for a set without one (`traversal_mode = :none`,
+  or the set absent); `nothing` otherwise.
 
 # Examples
 A mixed-phase cloud at 700 hPa and −15 °C, saturated over water:
@@ -132,7 +136,7 @@ langevin = Simulation(model; conditions, cloud...)
 The parcel model reads one radius and the concentration of each phase; `number_of_particles` is
 a Langevin model's sample size, which the parcel model, holding no sample, does not read.
 """
-struct Simulation{G, S, C, B, P, R, D}
+struct Simulation{G, S, C, B, P, R, D, X}
   generator   :: G
   state       :: S
   cache       :: C
@@ -141,6 +145,7 @@ struct Simulation{G, S, C, B, P, R, D}
   step_policy :: P
   rng         :: R
   domain      :: D
+  traversals  :: X
 end
 
 # The run's own random stream: a given `Xoshiro`, used and advanced as the run's; by default a fresh
@@ -207,7 +212,7 @@ function Simulation(model::ParcelModel{<:Any, T}; conditions::Conditions, state 
   scheme = model.integration_scheme
   controller = StepController(model.reltol, model.abstol)
   controller.dt = initial_step(generator, state, cache; model.abstol, model.reltol, order = order(scheme))
-  return Simulation(generator, state, cache, allocate_buffers(scheme, state), Clock(0.0, 0), controller, nothing, nothing)
+  return Simulation(generator, state, cache, allocate_buffers(scheme, state), Clock(0.0, 0), controller, nothing, nothing, nothing)
 end
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
@@ -284,7 +289,7 @@ function Simulation(model::LangevinModel; conditions::Conditions, state = nothin
   state.mean_s_w = mean_water_supersaturation(generator, state)
   cache = deposit!(_langevin_cache(model, state, generator), state, generator)   # the seeding deposit
   return Simulation(generator, state, cache, allocate_buffers(model.integration_scheme, state), Clock(0.0, 0),
-                    FixedStep(model.dt), rng, nothing)
+                    FixedStep(model.dt), rng, nothing, nothing)
 end
 
 
@@ -880,10 +885,11 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
   traversal(::Nothing) = nothing
   traversal(particles::PhaseParticles) = model.traversal_mode === :none ? nothing :
     ParticleTraversal(domain, particles; automatic = model.traversal_mode === :automatic)
-  buffers = allocate_buffers(model.field_integration_scheme, state, cache, domain; droplet_traversal = traversal(w),
-                             ice_traversal = traversal(i), tracer_traversal = traversal(tr))
-  deposit!(cache, state, generator, buffers, 0.0)                      # the seeding deposit
-  return Simulation(generator, state, cache, buffers, Clock(0.0, 0), CFLStep(model.cfl, model.max_dt), rng, domain)
+  buffers = allocate_buffers(model.field_integration_scheme, state, cache, domain)
+  traversals = (droplets = traversal(w), ice = traversal(i), tracers = traversal(tr))
+  deposit!(cache, state, generator, buffers, 0.0; droplet_traversal = traversals.droplets, ice_traversal = traversals.ice,
+           tracer_traversal = traversals.tracers)                      # the seeding deposit
+  return Simulation(generator, state, cache, buffers, Clock(0.0, 0), CFLStep(model.cfl, model.max_dt), rng, domain, traversals)
 end
 
 # The advective-CFL step Δt = C·Δ/max|u|, bounded by the longest mode's diffusive-decay time and the
@@ -989,9 +995,10 @@ function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing)
                                                 (dt === nothing ? " (the adaptive step degenerated)" : "")))
   state, domain, model = sim.state, sim.domain, sim.generator.model
   _current_samples(sim.cache, state)                                # the checked reads: the newest samples are current
-  step!(model.field_integration_scheme, state, sim.generator, sim.buffers, sim.cache, Δt)
+  traversals = sim.traversals
+  step!(model.field_integration_scheme, state, sim.generator, sim.buffers, sim.cache, Δt;
+        droplet_traversal = traversals.droplets, ice_traversal = traversals.ice)
   deposit!(sim.cache, state, domain, sim.buffers.field)             # the fields' closing deposit
-  traversals = sim.buffers.traversals
   traversal_keywords = (droplet_traversal = traversals.droplets, ice_traversal = traversals.ice,
                         tracer_traversal = traversals.tracers)
   if _carries_particles(state)

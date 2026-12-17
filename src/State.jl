@@ -467,7 +467,7 @@ the particles' positions at the start and rebuilds it each time they move, so th
 that of the current positions, and a run continued from a state visits its particles in the same
 order as the run that reached it.
 A caller's own gather takes it through the `traversal` keyword of
-[`interpolate_at_particles!`](@ref); on a run, those are `sim.buffers.traversals.droplets`,
+[`interpolate_at_particles!`](@ref); on a run, those are `sim.traversals.droplets`,
 `.ice` and `.tracers`.
 
 # Arguments

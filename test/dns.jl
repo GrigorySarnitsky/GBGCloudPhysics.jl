@@ -183,9 +183,9 @@ end
                        tracers = Tracers(; number_of_particles = 50), rng = Xoshiro(5))
       for k in 1:12
         if k == rebuild_at
-          for (traversal, particles) in ((sim.buffers.traversals.droplets, sim.state.droplets),
-                                         (sim.buffers.traversals.ice, sim.state.ice),
-                                         (sim.buffers.traversals.tracers, sim.state.tracers))
+          for (traversal, particles) in ((sim.traversals.droplets, sim.state.droplets),
+                                         (sim.traversals.ice, sim.state.ice),
+                                         (sim.traversals.tracers, sim.state.tracers))
             rebuild_traversal!(traversal, sim.domain, particles)
           end
         end
