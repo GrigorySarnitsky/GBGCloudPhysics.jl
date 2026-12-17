@@ -606,7 +606,10 @@ The arguments are:
 
 The root of ``r^2(\\tau)`` in the step length ``\\tau`` is found by the Illinois iteration — a
 bracketed secant, the bracket being ``(0, r_n^2)`` and ``(\\Delta t, r^2(\\Delta t) \\le 0)`` — to a
-bracket width of ``10^{-12}\\,\\Delta t``. Its first chord is the closed-form crossing of the
+bracket width of ``10^{-12}\\,\\Delta t``, or until its two ends are adjacent numbers of the
+state's element type (in `Float32` the narrower width is not resolved), or a trial lands on
+``r^2 = 0`` exactly. An iteration that has not converged in 64 trials throws an `ErrorException`
+naming its bracket. Its first chord is the closed-form crossing of the
 uncorrected law at constant supersaturation,
 
 ```math
@@ -627,9 +630,14 @@ function land_on_crossing(scheme, x::ParcelState, generator, buffers::ParcelBuff
   pick(y) = droplets ? y.droplets : y.ice
   lo, f_lo = zero(dt), pick(y0)                        # r² > 0 at τ = 0
   hi, f_hi = dt, pick(squared_radii)                   # r² ≤ 0 at τ = dt
+  T = typeof(x.r_w)
+  # The bracket is closed when it is narrower than 1e-12 dt, or when its ends are adjacent in the
+  # state's type: the step converts its length to that type, so no trial between them is new.
+  closed(lo, hi) = hi - lo ≤ 1e-12 * dt || nextfloat(T(lo)) ≥ T(hi)
   side = 0
+  converged = false
   for _ in 1:64
-    hi - lo ≤ 1e-12 * dt && break
+    closed(lo, hi) && (converged = true; break)
     τ = (f_hi * lo - f_lo * hi) / (f_hi - f_lo)         # the chord's zero (regula falsi)
     copyto!(x, start)
     _, y = step!(scheme, x, generator, buffers, cache, τ)
@@ -638,12 +646,14 @@ function land_on_crossing(scheme, x::ParcelState, generator, buffers::ParcelBuff
       hi, f_hi = τ, f
       copyto!(landed, x)
       side == -1 && (f_lo /= 2); side = -1               # Illinois: the same side twice halves the other
-      f == 0 && break
+      f == 0 && (converged = true; break)
     else
       lo, f_lo = τ, f
       side == 1 && (f_hi /= 2); side = 1
     end
   end
+  converged || closed(lo, hi) ||
+    error("the complete evaporation was not located in 64 trials: the crossing lies in the step lengths [$lo, $hi] s")
   copyto!(x, landed)
   return hi
 end

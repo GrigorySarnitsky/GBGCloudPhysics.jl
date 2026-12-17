@@ -536,7 +536,9 @@ proceeds in three stages, and the three are three modules' business, not one fun
      $\tau^{*} = -r_n^2/(\mathrm{d}r^2/\mathrm{d}t)_n$ — exact for the bare law at frozen
      supersaturation, six evaluations on the coupled glaciation crossing (decision 26); the trial
      stages take the law continued through zero, so the step has no kink. Glaciation is located,
-     not step-resolved; the vanished phase stays at zero.
+     not step-resolved; the vanished phase stays at zero. The iteration stops when its bracket is
+     below $10^{-12}\,\Delta t$ or its ends are adjacent numbers of the state's type, and throws if
+     neither happens in 64 trials (decision 47).
      Every accepted step is recorded; the solution interpolates by the cubic Hermite polynomial
      through the recorded squared radii and their rates — the scheme's own variable, so for the bare
      law at constant supersaturation the interpolant is exact rather than merely fourth-order.
@@ -2278,6 +2280,26 @@ the fixed phases become first-class (§5).
       absent, the supersaturation budget closed to $10^{-15}$; at a negligible variance the stationary
       model with the ice absent against the parcel with the droplets alone, to $10^{-7}$ relative
       at 20 s; the suite; the docs build.
+    - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing). The parcel's
+      guard against endless rejection, which once raised a `MethodError` because a local named
+      `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
+      (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
+      continued past glaciation with no stop reaches $5.4 \times 10^{307}$ s and ends with the
+      guard's own message).
+
+47. **The parcel's landing stops on its own type, and throws when it cannot close.** *(2026-12-17;
+    decision 46, stage 5)* The Illinois iteration of `land_on_crossing` stopped on a bracket of
+    $10^{-12}\,\Delta t$ in the `Float64` step length. A `Float32` state does not resolve that: the
+    step converts its length to the state's type, so the last trials repeated one step, and a
+    landing took up to 29 of them. After 64 trials the iteration stopped silently wherever it stood.
+    It now stops also when the bracket's ends are adjacent numbers of the state's type, and an
+    iteration that has done neither in 64 trials throws an `ErrorException` naming the bracket.
+    Check: on 72 parcel runs (initial supersaturation 0 to −0.3, updraft −0.5 to 0.5 m/s, two droplet
+    and two ice radii, 84 landings) the `Float32` trials fell from at most 29 (median 5) to at most 8
+    (median 4), the `Float64` trials unchanged (at most 6, median 5); the 0-D fingerprints and the
+    `Float32` runs bitwise; the witness
+    `test/regressions/2026-12-17-parcel-landing-stops-on-its-own-type.jl`, failing before the change
+    on both counts.
 
 ## 14. References
 
