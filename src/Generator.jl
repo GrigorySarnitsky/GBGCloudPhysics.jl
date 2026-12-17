@@ -1235,8 +1235,10 @@ every droplet, ice particle and tracer of `state` (an
 [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)), for the
 [`LangevinGenerator`](@ref) `generator` and the `closure` estimated at that state by
 [`estimate_closure`](@ref). The linear relaxation is **not** included — a scheme advances it exactly
-with [`relaxation_rate`](@ref). On the [`StationaryLangevin`](@ref) model there is no such sink
-and this does nothing. Returns `dstate`.
+with [`relaxation_rate`](@ref). On the tracers the sink enters with its sample mean over the
+tracers removed: the tracers sample the air's fluctuation about the mean supersaturation, whose
+mean is zero, and the sink must not move it. On the [`StationaryLangevin`](@ref) model there is no
+such sink and this does nothing. Returns `dstate`.
 
 The arguments are:
 - `dstate` — the arrays written into (the fluctuation arrays).
@@ -1251,6 +1253,7 @@ function fluctuation_sink!(d, ::LangevinGenerator, x::LangevinState, closure)
   x.droplets === nothing || (d.droplets.fluct_s_w .= .-conditional_sink.(Ref(closure), x.droplets.fluct_s_w))
   x.ice === nothing      || (d.ice.fluct_s_w      .= .-conditional_sink.(Ref(closure), x.ice.fluct_s_w))
   d.tracers.fluct_s_w  .= .-conditional_sink.(Ref(closure), x.tracers.fluct_s_w)
+  d.tracers.fluct_s_w  .-= mean(d.tracers.fluct_s_w)              # the sink moves no mean: ⟨s'⟩ = 0
   return d
 end
 

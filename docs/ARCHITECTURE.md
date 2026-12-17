@@ -2280,7 +2280,8 @@ the fixed phases become first-class (§5).
       absent, the supersaturation budget closed to $10^{-15}$; at a negligible variance the stationary
       model with the ice absent against the parcel with the droplets alone, to $10^{-7}$ relative
       at 20 s; the suite; the docs build.
-    - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing). The parcel's
+    - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing), 48 (the
+      tracers' mean fluctuation held at zero). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
@@ -2300,6 +2301,35 @@ the fixed phases become first-class (§5).
     `Float32` runs bitwise; the witness
     `test/regressions/2026-12-17-parcel-landing-stops-on-its-own-type.jl`, failing before the change
     on both counts.
+
+48. **The nonstationary model's tracers keep a mean fluctuation of zero.** *(2026-12-17; decision 46,
+    stage 5)* The tracers sample the air's fluctuation $s'$ about the mean supersaturation the
+    state holds, so their mean $\langle s' \rangle$ is zero by definition (owner, 2026-11-07: a
+    nonzero mean is "a hard error", for the tracers of the stochastic models and the field of the
+    DNS; a droplet's or an ice particle's own $s'$ is not constrained). The conditional sink was
+    applied to them as sampled and the noise drawn uncentred, so $\langle s' \rangle$ wandered: at
+    64 tracers it reached $1.4 \times 10^{-3}$ under the linear closure and
+    $1.7 \times 10^{-3}$ under the kernel closure within 100 s, 7–9 % of the initial spread of 0.02;
+    at 256 tracers over 200 s, 0.18 and 0.48 of the tracers' own spread. Now, at every stage, the
+    tracers' sink (`fluctuation_sink!`) and their Gaussian increments (drawn by the schemes) enter
+    with their sample means over the tracers removed (owner, 2026-12-11: "Yes, per-stage removal.",
+    over an end-of-step projection, which would leave the predictor's tracers off-centre where the
+    closure is estimated). Centring the increments leaves their sample variance, with $N - 1$ in
+    the denominator, unbiased, so the transition still carries the sink-free variance exactly. The
+    stationary model has no tracers and is unchanged. Check: $|\langle s' \rangle| \le 2.5 \times
+    10^{-18}$ after every step of 4 000 (both closures, both schemes, 256 tracers); the witness
+    `test/regressions/2026-12-17-nslm-tracers-mean-fluctuation-held-at-zero.jl`, failing before the
+    change; the parcel and stationary fingerprints and their `Float32` runs bitwise; under the linear
+    closure the droplets and the ice move at round-off (relative $4 \times 10^{-15}$), its sink being
+    linear in $s'$, and the tracers by the centring (1.4 %). Under the kernel closure the result
+    moves beyond the sampling noise: on 8 seeds (256 particles per set, rising at 1 m/s), the mean
+    supersaturation at 200 s went from $0.00898 \pm 0.00035$ to $0.00787 \pm 0.00134$ (mean ±
+    seed-to-seed standard deviation). The wider spread comes from two seeds. In one of them the
+    tracers' spread fell to $10^{-4}$, below the droplets' $2.3 \times 10^{-4}$, at 80 s, and by
+    100 s both had grown back, the droplets' to 0.031, above where they started. In the
+    previous code the same seed's tracers did not fall below $1.2 \times 10^{-3}$. That the
+    kernel closure's ratio of particle to tracer density, large in the tracers' tails once the
+    particles are spread wider, drives the growth is a hypothesis, not checked.
 
 ## 14. References
 

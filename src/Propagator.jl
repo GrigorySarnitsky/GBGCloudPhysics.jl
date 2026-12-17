@@ -54,6 +54,7 @@ with an Adams scheme on the velocity sampled along their paths:
 module Propagator
 
 using Random: randn!, AbstractRNG, default_rng
+using Statistics: mean
 using GBGPeriodicFields
 
 using ..SimulationDomain: FixedDomain, _retained_nyquist_fraction, DealiasingStrategy,
@@ -123,7 +124,9 @@ s_{n+1} &= s^{*} + \\tfrac{\\Delta t}{2}\\bigl(G^{*} - \\alpha G_n\\bigr),
 with ``F_n``, ``G_n`` evaluated at the start of the step (already computed and stored in the cache by
 the previous step), ``F^{*}``, ``G^{*}`` the whole right-hand side at the predictor, evaluated afresh
 at the predictor's radii and its height ``h + u_\\text{vert} \\Delta t``, and one Gaussian increment ``\\eta = c\\, \\xi``,
-``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector.
+``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector. On the tracers of the
+nonstationary model the increments are drawn with their sample mean over the tracers removed, as
+the sink is, so that the tracers' mean fluctuation stays exactly zero.
 
 Both ``\\alpha`` and the increment's scale ``c`` come from
 [`fluctuation_transition`](@ref GBGCloudPhysics.Generator.fluctuation_transition): in the stationary
@@ -234,9 +237,13 @@ _advance_radii!(::Nothing, x, Δt, F) = nothing
 _advance_radii!(dest::PhaseSample, x::PhaseSample, Δt, F) = (dest.r .= _advance_radius.(x.r, Δt .* F); nothing)
 _advance_radii!(::Nothing, x, half, F, R) = nothing
 _advance_radii!(dest::PhaseSample, x::PhaseSample, half, F, R) = (dest.r .= _advance_radius.(x.r, half .* (F .+ R)); nothing)
-# The Gaussian increments drawn into a phase's fluctuation array.
+# The Gaussian increments drawn into a phase's fluctuation array; the tracers' are centred, their
+# sample mean removed, so that the noise moves no mean: the tracers' ⟨s'⟩ stays zero. Centring
+# leaves the sample variance (N − 1 in the denominator) an unbiased estimate of the increment's.
 _draw!(rng, ::Nothing) = nothing
 _draw!(rng, ξ::AbstractArray) = (randn!(rng, ξ); nothing)
+_draw_centred!(rng, ::Nothing) = nothing
+_draw_centred!(rng, ξ::AbstractArray) = (randn!(rng, ξ); ξ .-= mean(ξ); nothing)
 # The exact transition of the fluctuations: decay α of the start `s` (with its sink G over Δt on the
 # nonstationary model) plus the increment `c ξ`, ξ already in `dest`'s array or given.
 _transition!(::Nothing, s, α, c, Δt, G, ξ) = nothing
@@ -309,7 +316,7 @@ function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
   # the order droplets, ice, tracers.
   _advance_radii!(x★.droplets, x.droplets, Δt, F.droplets)
   _advance_radii!(x★.ice,      x.ice,      Δt, F.ice)
-  _draw!(rng, _fluctuations(x★.droplets)); _draw!(rng, _fluctuations(x★.ice)); _draw!(rng, _fluctuations(x★.tracers))
+  _draw!(rng, _fluctuations(x★.droplets)); _draw!(rng, _fluctuations(x★.ice)); _draw_centred!(rng, _fluctuations(x★.tracers))
   ξ_w, ξ_i, ξ_t = _fluctuations(x★.droplets), _fluctuations(x★.ice), _fluctuations(x★.tracers)
   _transition!(ξ_w, _fluctuations(x.droplets), α, c, Δt, _field(G, :droplets), ξ_w)
   _transition!(ξ_i, _fluctuations(x.ice),      α, c, Δt, _field(G, :ice),      ξ_i)
@@ -366,7 +373,7 @@ function step!(::IFEuler, state::LangevinState, generator::LangevinGenerator,
   _advance_radii!(x.ice,      x.ice,      Δt, F.ice)
   _draw!(rng, ξ.droplets); _draw!(rng, ξ.ice)
   G = x.tracers === nothing ? nothing : fluctuation_drift(cache)
-  _draw!(rng, ξ.tracers)
+  _draw_centred!(rng, ξ.tracers)
   s_w, s_i, s_t = _fluctuations(x.droplets), _fluctuations(x.ice), _fluctuations(x.tracers)
   _transition!(s_w, s_w, α, c, Δt, _field(G, :droplets), ξ.droplets)
   _transition!(s_i, s_i, α, c, Δt, _field(G, :ice),      ξ.ice)
