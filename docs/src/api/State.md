@@ -4,6 +4,14 @@
 GBGCloudPhysics.State
 ```
 
+## The descriptions that start a run
+
+```@docs
+GBGCloudPhysics.State.GasPhase
+GBGCloudPhysics.State.CondensedPhase
+GBGCloudPhysics.State.Tracers
+```
+
 ## The states
 
 ```@docs

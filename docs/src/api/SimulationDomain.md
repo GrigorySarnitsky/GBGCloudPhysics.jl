@@ -7,6 +7,7 @@ GBGCloudPhysics.SimulationDomain
 ## The domain
 
 ```@docs
+GBGCloudPhysics.SimulationDomain.PeriodicBox
 GBGCloudPhysics.SimulationDomain.FixedDomain
 GBGCloudPhysics.SimulationDomain.max_retained_wavenumber
 GBGCloudPhysics.SimulationDomain.max_resolved_wavenumber

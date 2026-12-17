@@ -4,29 +4,29 @@ module TestSimulationRun
 using GBGCloudPhysics
 using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_cubed_radius
 using GBGCloudPhysics.Propagator: order, allocate_buffers, step!, IFEuler
-using GBGCloudPhysics.Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, empty_closure
+using GBGCloudPhysics.Generator: LangevinGenerator, ConditionalRatesLinear, empty_closure
 using GBGCloudPhysics.State: LangevinState, PhaseSample
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
 using Random
 using Statistics
 using Test
 
-# The run layer: a Simulation per rung, advance! as one iteration, run! as the observation-first
+# The run layer: a Simulation per model, advance! as one iteration, run! as the observation-first
 # loop (n iterations, n + 1 observations, stopping the callback's decision), GlaciationCriterion on
-# every rung, and simulate as sugar that reproduces a hand-run loop.
+# every model, and simulate as the shorthand that reproduces a hand-run loop.
 
-scenario(; σ_s_w = 0.02, turbulent = true) = CloudSystem(
-  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(s_w = 0.0, turbulence = turbulent ? SupersaturationFluctuations(; σ_s_w, τ_s_w = 60.0, τ_ε_s_w = 60.0) : nothing),
-  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
-const system = scenario()
-const still  = scenario(σ_s_w = 0.0)           # the fluctuations switched off
-const quiet  = scenario(turbulent = false)     # no turbulence stated at all
+const conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+const air = GasPhase(; s_w = 0.0)
+cloud(N_w = nothing, N_i = N_w) = (droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = N_w),
+                                   ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = N_i))
+const parcel_cloud = (; conditions, air, cloud()...)
+slm(; σ_s_w = 0.02, dt = 0.05) = StationaryLangevin(; var_s_w = σ_s_w^2, τ_s_w = 60.0, dt)
+const nslm = NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = ConditionalRatesLinear(), dt = 0.05)
+sampled(N) = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = N)
 
 @testset "SimulationRun" begin
   @testset "the loop is observation-first and stopping is the callback's" begin
-    sim = Simulation(ParcelModel(), system)
+    sim = Simulation(ParcelModel(); parcel_cloud...)
     @test current_time(sim) == 0.0 && current_step(sim) == 0
     @test growth_rates(sim.cache).ice > 0                          # the seeding deposit is readable
     observed = Int[]
@@ -40,7 +40,7 @@ const quiet  = scenario(turbulent = false)     # no turbulence stated at all
   end
 
   @testset "advance! lands on t_stop and honours a hand-fixed step" begin
-    sim = Simulation(ParcelModel(), system)
+    sim = Simulation(ParcelModel(); parcel_cloud...)
     advance!(sim; dt = 0.01)
     @test current_time(sim) ≈ 0.01                                 # a hand-fixed step is taken as given
     run!(sim; t_stop = 0.015) do s; current_time(s) < 0.015; end
@@ -50,24 +50,23 @@ const quiet  = scenario(turbulent = false)     # no turbulence stated at all
     @test current_time(sim) == 1.0
   end
 
-  @testset "GlaciationCriterion stops every rung on its own state" begin
-    parcel = run!(GlaciationCriterion(), Simulation(ParcelModel(), system))
+  @testset "GlaciationCriterion stops every model on its own state" begin
+    parcel = run!(GlaciationCriterion(), Simulation(ParcelModel(); parcel_cloud...))
     @test parcel.state.r_w == 0                                    # evaporated completely, exactly
     @test 100 < current_time(parcel) < 200
     # A deterministic ensemble (σ = 0) glaciates together, at the parcel's time; a stochastic one
     # keeps droplets that see positive fluctuations alive far longer, which is the physics.
-    ensemble = Simulation(StationaryLangevin(), still; N_w = 50, N_i = 50, dt = 0.05)
+    ensemble = Simulation(slm(σ_s_w = 0.0); conditions, air, cloud(50)...)
     run!(GlaciationCriterion(; t_max = 400.0), ensemble)
     @test all(==(0), ensemble.state.droplets.r)
     @test current_time(ensemble) ≈ current_time(parcel) atol = 0.1
-    budget = @test_logs (:warn, r"gave up at t_max") run!(GlaciationCriterion(; t_max = 1.0), Simulation(ParcelModel(), system))
+    budget = @test_logs (:warn, r"gave up at t_max") run!(GlaciationCriterion(; t_max = 1.0), Simulation(ParcelModel(); parcel_cloud...))
     @test current_time(budget) ≥ 1.0                               # gave up at t_max, and said so
   end
 
   @testset "a callback reads the cache between iterations" begin
     Random.seed!(1)
-    sim = Simulation(NonstationaryLangevin(closure = ConditionalRatesLinear()), system;
-                     N_w = 100, N_i = 100, N_tracers = 200, dt = 0.05)
+    sim = Simulation(nslm; conditions, air = sampled(200), cloud(100)...)
     s_w, r_w3 = Float64[], Float64[]
     run!(sim) do s
       push!(s_w, mean_s_w(s.cache)); push!(r_w3, mean_cubed_radius(s.cache, :droplets))
@@ -80,75 +79,84 @@ const quiet  = scenario(turbulent = false)     # no turbulence stated at all
   end
 
   @testset "simulate reproduces a hand-run loop" begin
-    ps = simulate(ParcelModel(), system)
-    sim = run!(GlaciationCriterion(), Simulation(ParcelModel(), system))
+    ps = simulate(ParcelModel(); parcel_cloud...)
+    sim = run!(GlaciationCriterion(), Simulation(ParcelModel(); parcel_cloud...))
     @test current_time(sim) == ps.t[end] && current_step(sim) + 1 == length(ps.t)
     @test sim.state.r_i == ps.r_i[end]
     Random.seed!(42)
-    a = simulate(StationaryLangevin(), system; N_w = 100, N_i = 100, t_stop = 1.0, dt_save = 0.5, dt = 0.05)
+    a = simulate(slm(); conditions, air, cloud(100)..., t_stop = 1.0, dt_save = 0.5)
     Random.seed!(42)
-    hand = Simulation(StationaryLangevin(), system; N_w = 100, N_i = 100, dt = 0.05)
+    hand = Simulation(slm(); conditions, air, cloud(100)...)
     run!(hand) do s; current_step(s) < 20; end
     @test hand.state.droplets.r == a.r_w[:, end]                 # bitwise: the same draws, the same steps
     @test a.t ≈ [0.0, 0.5, 1.0]                                     # the clock as it ran, not a nominal j·dt_save
   end
 
   @testset "a time budget composes with a criterion: lands on it and stops" begin
-    sim = run!(GlaciationCriterion(), Simulation(ParcelModel(), system); t_stop = 50.0)
+    sim = run!(GlaciationCriterion(), Simulation(ParcelModel(); parcel_cloud...); t_stop = 50.0)
     @test current_time(sim) == 50.0                                # not glaciated, not an error: the budget ended the run
     @test sim.state.r_w > 0
   end
 
   @testset "a non-finite state is an error, raised after the closing deposit" begin
-    ens = Simulation(StationaryLangevin(), system; N_w = 20, N_i = 20, dt = 0.05)
+    ens = Simulation(slm(); conditions, air, cloud(20)...)
     ens.state.droplets.fluct_s_w[1] = NaN
     @test_throws ErrorException advance!(ens)
     @test isnan(ens.state.droplets.fluct_s_w[1])                    # the state stands where it blew up
-    @test_throws ArgumentError Simulation(StationaryLangevin(), system; N_w = 2, N_i = 2, dt = Inf)
+    @test_throws ArgumentError slm(dt = Inf)
     @test_throws ArgumentError advance!(ens; dt = NaN)
   end
 
-  @testset "the front door validates; nothing below it guesses" begin
-    @test_throws ArgumentError ReferenceThermodynamicState(p_0 = -1.0, T_0 = 258.15)
-    @test_throws ArgumentError ReferenceThermodynamicState(p_0 = 700e2, T_0 = 0.0)
-    @test_throws ArgumentError CondensedPhase(n = -1.0, r = 1e-6)
-    @test_throws ArgumentError CondensedPhase(n = 1e6, r = -1e-6)
-    @test_throws ArgumentError GasPhase(s_w = NaN)
-    @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = -0.02, τ_s_w = 60.0)
-    @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 0.0)
-    @test_throws ArgumentError GasPhase(s_w = 0.0, turbulence = 0.02)
-    @test_throws ArgumentError Simulation(StationaryLangevin(), system; N_w = 0, N_i = 1, dt = 0.05)
-    @test_throws ArgumentError Simulation(StationaryLangevin(), system; N_w = 1.5, N_i = 1, dt = 0.05)
-    @test_throws ArgumentError Simulation(NonstationaryLangevin(), system; N_w = 1, N_i = 1, N_tracers = 1, dt = 0.05)
-    @test_throws ArgumentError Simulation(NonstationaryLangevin(), system; N_w = 1, N_i = 1, dt = 0.05)   # no tracers given
-    @test_throws ArgumentError Simulation(StationaryLangevin(), quiet; N_w = 1, N_i = 1, dt = 0.05)      # no turbulence stated
-    @test_throws ArgumentError NonstationaryLangevin(closure = StationaryFluctuations())
-    @test_throws ArgumentError Simulation(ParcelModel(), system; reltol = 0.0)
-    @test_throws ArgumentError Simulation(ParcelModel(), system; abstol = -1e-12)
-    @test_throws MethodError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_sw = 60.0)   # an unknown keyword is refused by the language
-    @test_throws UndefKeywordError SupersaturationFluctuations(σ_s_w = 0.02)          # and a missing one
-    @test_throws MethodError Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, N = 8, dt = 0.05)   # the old name of `N_tracers`
+  @testset "every constructor validates; nothing below it guesses" begin
+    @test_throws ArgumentError Conditions(; p_0 = -1.0, T_0 = 258.15, s_w_0 = 0.0)
+    @test_throws ArgumentError Conditions(; p_0 = 700e2, T_0 = 0.0, s_w_0 = 0.0)
+    @test_throws ArgumentError CondensedPhase(; n = -1.0, r = 1e-6)
+    @test_throws ArgumentError CondensedPhase(; n = 1e6, r = -1e-6)
+    @test_throws ArgumentError GasPhase(; s_w = NaN)
+    @test_throws ArgumentError StationaryLangevin(; var_s_w = -1e-4, τ_s_w = 60.0, dt = 0.05)
+    @test_throws ArgumentError NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 0.0, closure = ConditionalRatesLinear(), dt = 0.05)
+    @test_throws ArgumentError NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = 1, dt = 0.05)
+    @test_throws ArgumentError CondensedPhase(; n = 1e6, r = 1e-6, number_of_particles = 1.5)
+    @test_throws ArgumentError GasPhase(; s_w = 0.0, var_s_w = 1e-4, number_of_tracers = 1)
+    @test_throws ArgumentError Simulation(nslm; conditions, air = GasPhase(; s_w = 0.0, var_s_w = 1e-4), cloud(1)...)   # no tracers given
+    @test_throws ArgumentError StationaryLangevin(; var_s_w = 1e-4, τ_s_w = 60.0, dt = 0.05, integration_scheme = RosenbrockW34())
+    @test_throws ArgumentError ParcelModel(; reltol = 0.0)
+    @test_throws ArgumentError ParcelModel(; abstol = -1e-12)
+    @test_throws MethodError GasPhase(; s_w = 0.0, var_sw = 1e-4)  # an unknown keyword is refused by the language
+    @test_throws UndefKeywordError StationaryLangevin(; var_s_w = 1e-4, τ_s_w = 60.0)   # and a missing one
+    @test_throws MethodError Simulation(slm(); conditions, air, cloud(4)..., N_w = 8)   # the sample size is the phase's now
     @test order(RosenbrockW34()) == 3                                # the scheme declares its order
-    ens = Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05)
+    ens = Simulation(slm(); conditions, air, cloud(4)...)
     @test_throws ArgumentError step!(IFHeun(), ens.state, ens.generator, allocate_buffers(IFEuler(), ens.state), ens.cache, 0.0, 0.05;
                                      rng = ens.rng)                  # Euler's registers under Heun
-    nst = Simulation(NonstationaryLangevin(closure = ConditionalRatesLinear()), system; N_w = 4, N_i = 4, N_tracers = 8, dt = 0.05)
+    nst = Simulation(nslm; conditions, air = sampled(8), cloud(4)...)
     @test_throws ArgumentError deposit!(ens.cache, nst.state, nst.generator)   # a tracer state into a cache with no drift slots
     # The run owns its random stream: a `Xoshiro`, given or seeded from one draw of the default stream.
     @test ens.rng isa Xoshiro
     given = Xoshiro(5)
-    @test Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05, rng = given).rng === given
-    @test_throws ArgumentError Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05, rng = MersenneTwister(5))
+    @test Simulation(slm(); conditions, air, cloud(4)..., rng = given).rng === given
+    @test_throws ArgumentError Simulation(slm(); conditions, air, cloud(4)..., rng = MersenneTwister(5))
+    @test Simulation(ParcelModel(); parcel_cloud...).rng === nothing              # the parcel draws nothing
   end
 
-  @testset "simulate reproduces a hand-run loop on the nonstationary rung too" begin
+  @testset "simulate reproduces a hand-run loop on the nonstationary model too" begin
     Random.seed!(43)
-    model = NonstationaryLangevin(closure = ConditionalRatesLinear())
-    a = simulate(model, system; N_w = 40, N_i = 40, N_tracers = 80, t_stop = 1.0, dt_save = 0.5, dt = 0.05)
+    a = simulate(nslm; conditions, air = sampled(80), cloud(40)..., t_stop = 1.0, dt_save = 0.5)
     Random.seed!(43)
-    hand = Simulation(model, system; N_w = 40, N_i = 40, N_tracers = 80, dt = 0.05)
+    hand = Simulation(nslm; conditions, air = sampled(80), cloud(40)...)
     run!(hand) do s; current_step(s) < 20; end
     @test hand.state.droplets.r == a.r_w[:, end] && hand.state.tracers.fluct_s_w == a.fluct_s_w[:, end]   # bitwise
+  end
+
+  @testset "a continued Langevin run adopts the state, and its tracers must match the model" begin
+    a = Simulation(nslm; conditions, air = sampled(16), cloud(8)..., rng = Xoshiro(1))
+    run!(s -> current_step(s) < 3, a)
+    b = Simulation(nslm; conditions, state = a.state, rng = Xoshiro(2))
+    @test b.state === a.state && current_time(b) == 0.0
+    @test_throws ArgumentError Simulation(slm(); conditions, state = a.state)            # tracers on the stationary model
+    s = Simulation(slm(); conditions, air, cloud(8)...)
+    @test_throws ArgumentError Simulation(nslm; conditions, state = s.state)              # none on the nonstationary one
+    @test_throws ArgumentError Simulation(slm(); conditions, state = s.state, air)        # the state alone
   end
 end
 

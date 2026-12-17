@@ -7,26 +7,31 @@ using Test
 using Random
 using Statistics
 
-# The SDE rungs are seed-reproducible (the ensemble sampling and the noise draw from the global
-# RNG by default), so a Random.seed! before each run gives deterministic output. What pins the
+# The SDE models are seed-reproducible (the ensemble sampling and the noise draw from the run's own
+# stream, seeded by default from one draw of the global RNG), so a Random.seed! before each run gives
+# deterministic output. What pins the
 # values is the oracles further down — the OU statistics, the σ → 0 reduction to the parcel, the
 # retired solvers' ensemble statistics, the tracer-variance decay — and the regression witnesses in
 # test/regressions/; shapes, positivity and seed reproducibility are checked here.
 
 @testset "StochasticModel" begin
-  # One scenario, with the turbulence stated as the cloud's own; the variants below switch the
-  # fluctuations off, empty the cloud of particles, or leave the variance undissipated.
-  scenario(; σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0, n_w = 20e6, n_i = 0.1e6) = CloudSystem(
-    reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air                           = GasPhase(s_w = 0.0, turbulence = SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w)),
-    droplets                      = CondensedPhase(n = n_w, r = 5e-6),
-    ice                           = CondensedPhase(n = n_i, r = 1e-6))
-  system = scenario()
+  # One cloud; the turbulence is the models' (the stationary model's variance and time, the
+  # nonstationary model's times) and the air's initial spread on the nonstationary model. The
+  # variants below switch the fluctuations off, dilute the cloud until its particles drain nothing,
+  # or leave the variance undissipated. A phase of n = 1e-300 sinks ~10⁻³¹¹, below the last bit.
+  conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+  air = GasPhase(; s_w = 0.0)
+  cloud(N_w, N_i; n_w = 20e6, n_i = 0.1e6) = (droplets = CondensedPhase(; n = n_w, r = 5e-6, number_of_particles = N_w),
+                                             ice = CondensedPhase(; n = n_i, r = 1e-6, number_of_particles = N_i))
+  slm(; σ_s_w = 0.02, τ_s_w = 60.0) = StationaryLangevin(; var_s_w = σ_s_w^2, τ_s_w, dt = 0.05)
+  nslm(; fast = false, τ_ε_s_w = 60.0, dt = 0.05) =
+    NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w, closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE(), dt)
+  sampled(N; σ_s_w = 0.02) = GasPhase(; s_w = 0.0, var_s_w = σ_s_w^2, number_of_tracers = N)
 
   @testset "Stationary Langevin (SLM)" begin
     function run_slm(seed)
       Random.seed!(seed)
-      simulate(StationaryLangevin(), system; N_w = 1000, N_i = 1000, t_stop = 50.0, dt_save = 10.0, dt = 0.05)
+      simulate(slm(); conditions, air, cloud(1000, 1000)..., t_stop = 50.0, dt_save = 10.0)
     end
 
     a = run_slm(42)
@@ -39,8 +44,7 @@ using Statistics
   @testset "Nonstationary Langevin (nSLM)" begin
     function run_nslm(seed; fast = false)
       Random.seed!(seed)
-      simulate(NonstationaryLangevin(closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()), system;
-        N_w = 500, N_i = 500, N_tracers = 1000, t_stop = 20.0, dt_save = 10.0, dt = 0.05)
+      simulate(nslm(; fast); conditions, air = sampled(1000), cloud(500, 500)..., t_stop = 20.0, dt_save = 10.0)
     end
 
     a = run_nslm(7)
@@ -57,7 +61,7 @@ using Statistics
 
   # ---------------------------------------------------------------------------------------------
   # Environment-robust oracles for the fluctuation channel. These pin the *physics* of the
-  # Langevin rungs independently of the solver and the RNG stream, so they survive a change of
+  # Langevin models independently of the solver and the RNG stream, so they survive a change of
   # time-stepping scheme where a value pin could not; the tolerances are set by the sampling
   # noise of the ensemble (√(2/N) for a variance, 1/√N for a correlation), not by the solver.
 
@@ -66,8 +70,7 @@ using Statistics
   @testset "SLM fluctuations are a stationary OU process (analytic oracle)" begin
     σ, τ, N = 0.02, 60.0, 2000
     Random.seed!(11)
-    a = simulate(StationaryLangevin(), scenario(σ_s_w = σ, τ_s_w = τ); N_w = N, N_i = 10,
-                 t_stop = 240.0, dt_save = 10.0, dt = 0.05)
+    a = simulate(slm(σ_s_w = σ, τ_s_w = τ); conditions, air, cloud(N, 10)..., t_stop = 240.0, dt_save = 10.0)
     v = [var(a.fluct_s_w_w[:, k]) for k in eachindex(a.t)]
     @test all(0.85 .< v ./ σ^2 .< 1.15)                     # every save: ⟨s'²⟩ = σ² to sampling noise
     @test mean(v[a.t .>= τ]) ≈ σ^2 rtol = 0.05               # pooled stationary variance
@@ -84,9 +87,10 @@ using Statistics
   # dt = 0.05 (measured ~1e-5 for r_w, ~2e-4 for the fast-growing ice at early times).
   @testset "σ → 0: the SLM reduces to the parcel model (cross-model oracle)" begin
     Random.seed!(12)
-    b = simulate(StationaryLangevin(), scenario(σ_s_w = 0.0); N_w = 4, N_i = 4,
-                 t_stop = 60.0, dt_save = 10.0, dt = 0.05)
-    ps = simulate(ParcelModel(), system; stop = nothing, t_stop = 60.0)
+    b = simulate(slm(σ_s_w = 0.0); conditions, air, cloud(4, 4)..., t_stop = 60.0, dt_save = 10.0)
+    @test all(iszero, b.fluct_s_w_w)
+    parcel = (droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6))
+    ps = simulate(ParcelModel(); conditions, air, parcel..., stop = nothing, t_stop = 60.0)
     for (k, t) in enumerate(b.t)
       @test mean(b.r_w[:, k]) ≈ ps(t).r_w rtol = 1e-3
       @test mean(b.r_i[:, k]) ≈ ps(t).r_i rtol = 1e-3
@@ -103,8 +107,7 @@ using Statistics
     se(x) = std(x) / sqrt(length(x))
     z(x, ref, se_ref) = abs(mean(x) - ref) / sqrt(se(x)^2 + se_ref^2)
     Random.seed!(201)
-    a = simulate(StationaryLangevin(), system; N_w = 20000, N_i = 20000,
-                 t_stop = 50.0, dt_save = 10.0, dt = 0.05)
+    a = simulate(slm(); conditions, air, cloud(20000, 20000)..., t_stop = 50.0, dt_save = 10.0)
     reference = ((10.0, 4.7481625020e-06, 1.06e-08, 9.7992256230e-06, 4.87e-09),
                  (30.0, 4.0425308239e-06, 2.25e-08, 1.6785570617e-05, 8.12e-09),
                  (50.0, 3.6127582599e-06, 2.68e-08, 2.1462496266e-05, 1.01e-08))
@@ -116,14 +119,13 @@ using Statistics
     for (fast, r_w, se_w, r_i, se_i) in ((false, 4.5700318360e-06, 4.17e-08, 1.3815861559e-05, 1.33e-08),
                                          (true,  4.5944898934e-06, 4.19e-08, 1.3829449585e-05, 1.35e-08))
       Random.seed!(202)
-      b = simulate(NonstationaryLangevin(closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),
-                   system; N_w = 2000, N_i = 2000, N_tracers = 4000, t_stop = 20.0, dt_save = 10.0, dt = 0.05)
+      b = simulate(nslm(; fast); conditions, air = sampled(4000), cloud(2000, 2000)..., t_stop = 20.0, dt_save = 10.0)
       @test z(b.r_w[:, end], r_w, se_w) < 4
       @test z(b.r_i[:, end], r_i, se_i) < 4
     end
   end
 
-  # Without condensed particles (n_w = n_i = 0) the nSLM's conditional-rate sink vanishes and the
+  # Without condensed water (n_w = n_i = 1e-300) the nSLM's conditional-rate sink vanishes and the
   # tracer variance obeys d⟨s'²⟩/dt = −2⟨s'²⟩/τ_ε exactly (the variance equation in the
   # `NonstationaryLangevin` docstring): ⟨s'²⟩(t) = σ² exp(−2t/τ_ε). The noise amplitude is read off
   # the finite ensemble, so the variance is itself a stochastic process with relative fluctuation
@@ -131,10 +133,9 @@ using Statistics
   # the full and the fast run coincide bitwise on the same seed.
   @testset "nSLM tracer variance decays as σ² e^{-2t/τ_ε} without particles (analytic oracle)" begin
     σ, τ_ε = 0.02, 60.0
-    empty = scenario(σ_s_w = σ, τ_ε_s_w = τ_ε, n_w = 0.0, n_i = 0.0)
     run_empty(fast; dt = 0.05) = (Random.seed!(13);
-      simulate(NonstationaryLangevin(closure = fast ? ConditionalRatesLinear() : ConditionalRatesKDE()),
-               empty; N_w = 10, N_i = 10, N_tracers = 4000, t_stop = 60.0, dt_save = 30.0, dt))
+      simulate(nslm(; fast, τ_ε_s_w = τ_ε, dt); conditions, air = sampled(4000; σ_s_w = σ),
+               cloud(10, 10; n_w = 1e-300, n_i = 1e-300)..., t_stop = 60.0, dt_save = 30.0))
     c = run_empty(true)
     for (k, t) in enumerate(c.t)
       @test var(c.fluct_s_w[:, k]) / σ^2 ≈ exp(-2t / τ_ε) rtol = 0.1
@@ -153,17 +154,17 @@ using Statistics
   # simply has nothing moving it.
   @testset "nSLM at τ_ε_s_w = Inf: a forced field conserves the tracer variance (analytic oracle)" begin
     σ = 0.02
-    forced = scenario(σ_s_w = σ, τ_ε_s_w = Inf, n_w = 0.0, n_i = 0.0)   # τ_ε_s_w = Inf is also the default
-    @test forced.phases.air.turbulence.τ_ε_s_w == Inf                          # the constructor accepts it
-    model = NonstationaryLangevin(closure = ConditionalRatesLinear())
+    model = nslm(; fast = true, τ_ε_s_w = Inf)
+    @test model.τ_ε_s_w == Inf                                               # the constructor accepts it
+    forced = (air = sampled(4000; σ_s_w = σ), cloud(10, 10; n_w = 1e-300, n_i = 1e-300)...)
     Random.seed!(13)
-    c = simulate(model, forced; N_w = 10, N_i = 10, N_tracers = 4000, t_stop = 60.0, dt_save = 30.0, dt = 0.05)
+    c = simulate(model; conditions, forced..., t_stop = 60.0, dt_save = 30.0)
     for k in eachindex(c.t)
       @test var(c.fluct_s_w[:, k]) / σ^2 ≈ 1 rtol = 0.1             # conserved, not decaying
     end
     @test all(isfinite, c.fluct_s_w)
     # The fluctuations still decorrelate along trajectories at τ_s_w: only the *variance* is undrained.
-    sim = Simulation(model, forced; N_w = 10, N_i = 10, N_tracers = 4000, dt = 0.05)
+    sim = Simulation(model; conditions, forced...)
     @test relaxation_rate(sim.generator) ≈ -1 / 60.0                # 1/τ_s_w + 1/∞
     @test all(isfinite, values(fluctuation_transition(sim.generator, sim.state, 0.0, 0.05)))
   end

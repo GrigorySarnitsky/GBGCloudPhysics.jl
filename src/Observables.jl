@@ -48,7 +48,6 @@ module Observables
 using GBGPeriodicFields
 using Statistics: mean                    # the mapped mean — PF extends it, Statistics owns the name
 
-using ..Systems: CondensedPhase
 using ..SimulationDomain: FixedDomain, new_tensor_field_physical
 
 export mean_cubed_radius, mean_s_w, mean_s_i, mean_water_supersaturation, mean_ice_supersaturation,
@@ -68,7 +67,6 @@ single mean radius ``r^3``, for a sampled population the ensemble average
 """
 mean_cubed_radius(r::Real) = r^3
 mean_cubed_radius(r::AbstractVector) = mapreduce(x -> x^3, +, r) / length(r)
-mean_cubed_radius(phase::CondensedPhase) = mean_cubed_radius(phase.r)
 
 # The cached reads of the mean supersaturations over water and over ice; their methods and
 # docstrings are the caches'. A state holds its own mean, `state.s_w` on the parcel and

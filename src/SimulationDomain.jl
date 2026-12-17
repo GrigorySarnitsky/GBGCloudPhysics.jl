@@ -11,6 +11,7 @@
 
 The discretized periodic box a direct numerical simulation lives on — the reusable, read-only
 frame, a cuboid box of cubic cells:
+- [`PeriodicBox`](@ref) — the extent of the box, its three side lengths.
 - [`FixedDomain`](@ref) — the fixed, unsheared box (grid, transform plans, spectral multipliers,
   and the lazy ``\\lvert\\boldsymbol{\\kappa}\\rvert^2`` and dealias kernels).
 - [`DealiasingStrategy`](@ref) — the aliasing-control strategy, [`TwoThirds`](@ref), [`HouLi`](@ref), or
@@ -27,13 +28,37 @@ Precision and backend enter here and flow everywhere from here.
 module SimulationDomain
 
 using GBGPeriodicFields
-using ..Systems: PeriodicBox
 
-export FixedDomain,
+export PeriodicBox, FixedDomain,
        new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
        new_tensor_field_spectral, new_tensor_field_physical,
        truncate_to_band!, DealiasingStrategy, TwoThirds, HouLi, PhaseShift,
        max_retained_wavenumber, max_resolved_wavenumber
+
+"""
+    PeriodicBox(L)
+    PeriodicBox(L_1, L_2, L_3)
+
+The extent of the cloud parcel a direct numerical simulation resolves: a periodic box with side
+lengths `L_1`, `L_2`, `L_3` [m] — a cube of side `L` in the one-argument form. It is a property
+of the cloud, not of a grid: two runs in boxes of different size are two different clouds, with a
+different largest eddy and a different volume for the number concentrations to fill, whereas two
+grids on one box are the same cloud at two resolutions.
+
+The arguments are the side lengths [m], each positive and finite.
+
+# Fields
+- `sides`: the triple of side lengths [m].
+"""
+struct PeriodicBox{T}
+  sides :: NTuple{3, T}
+end
+function PeriodicBox(L_1::Real, L_2::Real, L_3::Real)
+  all(L -> isfinite(L) && L > 0, (L_1, L_2, L_3)) ||
+    throw(ArgumentError("the sides of a `PeriodicBox` must be positive, finite lengths [m], got $((L_1, L_2, L_3))"))
+  return PeriodicBox(promote(L_1, L_2, L_3))
+end
+PeriodicBox(L::Real) = PeriodicBox(L, L, L)
 
 
 # ── Dealiasing strategies ────────────────────────────────────────────────────────────────────────
@@ -200,8 +225,8 @@ _resolved_nyquist_fraction(::PhaseShift) = 2 * sqrt(2) / 3
                 element_type = Float64, array_family = Array, fft_flags = nothing,
                 fft_timelimit = Inf)
 
-The discretized periodic box a DNS lives on — the reusable, read-only frame: the scenario's
-[`PeriodicBox`](@ref GBGCloudPhysics.Systems.PeriodicBox) `box` sampled with
+The discretized periodic box a DNS lives on — the reusable, read-only frame: a
+[`PeriodicBox`](@ref) `box` sampled with
 `grid_points_per_axis` points along each axis, holding everything the pseudospectral method needs
 on that box. The cell is cubic: the side lengths ``L_i`` and the grid points ``N_i`` must give one
 spacing ``\\Delta = L_i / N_i`` on every axis, so that the Nyquist wavenumber ``\\pi/\\Delta`` —
@@ -210,7 +235,7 @@ box whose sides do not divide into equal cells is refused.
 
 # Arguments
 The box is positional; the rest keyword:
-- `box` — the `PeriodicBox` of the scenario, the side lengths ``L_i`` [m].
+- `box` — the `PeriodicBox`, the side lengths ``L_i`` [m].
 - `grid_points_per_axis` — grid points ``N_i`` along each axis, one integer for a cube or a
   triple `(N_1, N_2, N_3)` for a cuboid; required.
 - `dealiasing` — the dealiasing strategy: [`TwoThirds`](@ref) (the sharp ``2/3`` rule, the default) and [`HouLi`](@ref)
@@ -220,7 +245,7 @@ The box is positional; the rest keyword:
   advective-CFL ceiling through
   [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl).
 - `element_type` — the real element type of every field, `Float64` (the default) or `Float32`
-  (GPU-friendly); the run's precision.
+  (GPU-friendly); the run's element type.
 - `array_family` — the storage backend: `Array` (CPU, the default) or `CuArray` / `ROCArray`
   (GPU).
 - `fft_flags = nothing`, `fft_timelimit = Inf` — the FFT planner request, forwarded to

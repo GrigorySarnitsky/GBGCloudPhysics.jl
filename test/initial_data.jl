@@ -2,68 +2,138 @@
 module TestInitialData
 
 using GBGCloudPhysics
+using GBGPeriodicFields: point_positions, PointSet
 using Test
 using Random
 using Statistics
 
-# The initial data live in the system, at whatever detail the user has; each model lowers them to
-# its own state through `initial_state` (decision 39). A population's radii may be one radius for
-# every particle, as before, or the radii themselves; the two are the same population at two levels
-# of detail, and a uniform vector must reproduce the single radius.
+# A run is started from descriptions of the cloud — the air, the droplets, the ice, on the DNS the
+# tracers — at whatever detail the user has, and each model builds its own state from them or
+# refuses what it cannot hold (decision 46, stage 4). A population's radii may be one radius for
+# every particle or the radii themselves; the two are the same population at two levels of detail,
+# and a uniform vector must reproduce the single radius.
 
 @testset "InitialData" begin
-  reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
-  turbulence = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0)
-  air = GasPhase(s_w = 0.0, turbulence = turbulence)
-  mono = CloudSystem(reference_thermodynamic_state = reference, air = air,
-                     droplets = CondensedPhase(n = 20e6, r = 5e-6), ice = CondensedPhase(n = 0.1e6, r = 1e-6))
+  conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+  air = GasPhase(; s_w = 0.0)
+  slm = StationaryLangevin(; var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
+  nslm = NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = ConditionalRatesLinear(), dt = 0.05)
+  ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 20)
 
-  @testset "the monodisperse specification is unchanged" begin
-    @test mono.phases.droplets.r === 5e-6
-    x = initial_state(ParcelModel(), mono)
-    @test (x.s_w, x.r_w, x.r_i, x.h, x.n_w, x.n_i, x.u_vert) === (0.0, 5e-6, 1e-6, 0.0, 20e6, 0.1e6, 0.0)
-    a = Simulation(StationaryLangevin(), mono; N_w = 50, N_i = 20, dt = 0.05, rng = Xoshiro(7))
-    b = initial_state(StationaryLangevin(), mono; N_w = 50, N_i = 20, rng = Xoshiro(7))
-    @test a.state.droplets.r == b.droplets.r && a.state.droplets.fluct_s_w == b.droplets.fluct_s_w   # Simulation starts from initial_state, bitwise
+  @testset "the parcel's state is the descriptions' numbers" begin
+    x = Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = 0.0, u_vert = 1.0, h = 5.0),
+                   droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6)).state
+    @test (x.r_w, x.r_i, x.h, x.n_w, x.n_i, x.u_vert) === (5e-6, 1e-6, 5.0, 20e6, 0.1e6, 1.0)
+    # The sample size is a Langevin model's: the parcel, holding no sample, does not read it.
+    y = Simulation(ParcelModel(); conditions, air, droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 7)).state
+    @test y.r_w === 5e-6 && y.r_i === 0.0 && y.n_i === 0.0                  # an absent phase holds no water
+  end
+
+  @testset "a Langevin model's sample is drawn from the run's stream" begin
+    droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 50)
+    a = Simulation(slm; conditions, air, droplets, ice, rng = Xoshiro(7)).state
+    rng = Xoshiro(7)
+    w = PhaseSample(droplets; var_s_w = 0.02^2, rng)
+    i = PhaseSample(ice; var_s_w = 0.02^2, rng)
+    @test a.droplets.r == w.r && a.droplets.fluct_s_w == w.fluct_s_w && a.ice.fluct_s_w == i.fluct_s_w   # the droplets, then the ice
+    @test a.tracers === nothing && length(a.droplets.r) == 50 && a.droplets.n === 20e6
   end
 
   @testset "the radii given one per particle" begin
     radii = [4e-6, 5e-6, 6e-6, 5e-6]
-    poly = CloudSystem(reference_thermodynamic_state = reference, air = air,
-                       droplets = CondensedPhase(n = 20e6, r = radii), ice = CondensedPhase(n = 0.1e6, r = 1e-6))
-    @test poly.phases.droplets.r == radii && eltype(poly.phases.droplets.r) === Float64
-    Random.seed!(1)
-    state = initial_state(StationaryLangevin(), poly; N_i = 3)
-    @test state.droplets.r == radii && length(state.droplets.fluct_s_w) == 4 && length(state.ice.r) == 3
-    @test_throws ArgumentError initial_state(StationaryLangevin(), poly; N_w = 3, N_i = 3)   # 3 ≠ 4
-    @test_throws ArgumentError initial_state(StationaryLangevin(), mono; N_i = 3)           # no count for a single radius
-    parcel = initial_state(ParcelModel(), poly)
-    @test parcel.r_w ≈ cbrt(mean(radii .^ 3)) && parcel.r_i == 1e-6
-    g = Simulation(ParcelModel(), poly).generator
-    same_water = CloudSystem(reference_thermodynamic_state = reference, air = GasPhase(s_w = 0.0),
-                             droplets = CondensedPhase(n = 20e6, r = cbrt(mean(radii .^ 3))), ice = CondensedPhase(n = 0.1e6, r = 1e-6))
-    @test g.s_w_inv ≈ Simulation(ParcelModel(), same_water).generator.s_w_inv
-    nst = initial_state(NonstationaryLangevin(closure = ConditionalRatesLinear()), poly; N_i = 2, N_tracers = 10)
-    @test length(nst.droplets.r) == 4 && length(nst.tracers.fluct_s_w) == 10
+    poly = CondensedPhase(; n = 20e6, r = radii)
+    @test poly.r == radii && poly.number_of_particles == 4
+    state = Simulation(slm; conditions, air, droplets = poly, ice, rng = Xoshiro(1)).state
+    @test state.droplets.r == radii && length(state.droplets.fluct_s_w) == 4 && length(state.ice.r) == 20
+    @test_throws ArgumentError CondensedPhase(; n = 20e6, r = radii, number_of_particles = 3)          # 3 ≠ 4
+    @test_throws ArgumentError Simulation(slm; conditions, air, droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice)   # no count for one radius
+    # The parcel follows the mean radius, and the radii one by one would change its sink: refused.
+    @test_throws ArgumentError Simulation(ParcelModel(); conditions, air, droplets = poly)
   end
 
   @testset "a uniform vector is the single radius, to the last bit of the run" begin
-    uniform = CloudSystem(reference_thermodynamic_state = reference, air = air,
-                          droplets = CondensedPhase(n = 20e6, r = fill(5e-6, 40)), ice = CondensedPhase(n = 0.1e6, r = fill(1e-6, 10)))
-    Random.seed!(3); a = simulate(StationaryLangevin(), mono;    N_w = 40, N_i = 10, t_stop = 1.0, dt = 0.05, dt_save = 0.5)
-    Random.seed!(3); b = simulate(StationaryLangevin(), uniform; t_stop = 1.0, dt = 0.05, dt_save = 0.5)
+    single = (droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 40),
+              ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 10))
+    uniform = (droplets = CondensedPhase(; n = 20e6, r = fill(5e-6, 40)), ice = CondensedPhase(; n = 0.1e6, r = fill(1e-6, 10)))
+    a = simulate(slm; conditions, air, single..., t_stop = 1.0, dt_save = 0.5, rng = Xoshiro(3))
+    b = simulate(slm; conditions, air, uniform..., t_stop = 1.0, dt_save = 0.5, rng = Xoshiro(3))
     @test a.r_w == b.r_w && a.fluct_s_w_w == b.fluct_s_w_w && a.mean_s_w == b.mean_s_w
-    @test initial_state(ParcelModel(), uniform).r_w ≈ 5e-6 rtol = 1e-15
   end
 
-  @testset "validation and precision" begin
-    @test_throws ArgumentError CondensedPhase(n = 1e6, r = Float64[])
-    @test_throws ArgumentError CondensedPhase(n = 1e6, r = [1e-6, -1e-6])
-    @test_throws ArgumentError CondensedPhase(n = 1e6, r = [1e-6, NaN])
-    @test_throws ArgumentError initial_state(StationaryLangevin(), mono; N_w = 0, N_i = 1)
-    s = initial_state(StationaryLangevin(), mono; N_w = 4, N_i = 2, precision = Float32)   # Float64 data, converted in
+  @testset "the fluctuations a particle starts in" begin
+    # Stated with the phase, particle by particle: taken as given, nothing drawn for them.
+    f = [0.01, -0.02, 0.0]
+    stated = CondensedPhase(; n = 20e6, r = [4e-6, 5e-6, 6e-6], fluct_s_w = f)
+    @test Simulation(slm; conditions, air, droplets = stated, ice, rng = Xoshiro(1)).state.droplets.fluct_s_w == f
+    @test_throws ArgumentError CondensedPhase(; n = 20e6, r = [4e-6, 5e-6], fluct_s_w = f)               # 2 radii, 3 fluctuations
+    # The nonstationary model's air: drawn at its variance with the sample mean removed, or given.
+    x = Simulation(nslm; conditions, air = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = 64),
+                   droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 30), ice, rng = Xoshiro(2)).state
+    @test length(x.tracers.fluct_s_w) == 64 && abs(mean(x.tracers.fluct_s_w)) < 1e-17
+    sample = [-0.03, -0.01, 0.01, 0.03]
+    y = Simulation(nslm; conditions, air = GasPhase(; s_w = 0.0, fluct_s_w = sample),
+                   droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 200), ice, rng = Xoshiro(2)).state
+    @test y.tracers.fluct_s_w == sample
+    @test all(in(sample), y.droplets.fluct_s_w) && all(in(sample), y.ice.fluct_s_w)       # each particle picks one entry
+    @test length(unique(y.droplets.fluct_s_w)) == 4                                        # with replacement, every entry met
+    @test_throws ArgumentError GasPhase(; s_w = 0.0, fluct_s_w = sample .+ 0.01)           # the mean is the air's s_w
+    @test_throws ArgumentError GasPhase(; s_w = 0.0, fluct_s_w = sample, number_of_tracers = 5)
+  end
+
+  @testset "a model refuses what it cannot hold" begin
+    droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 10)
+    @test_throws ArgumentError Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = 0.0, var_s_w = 1e-4), droplets)
+    @test_throws ArgumentError Simulation(ParcelModel(); conditions, droplets)                              # no air, no state
+    @test_throws ArgumentError Simulation(slm; conditions, air = GasPhase(; s_w = 0.0, var_s_w = 1e-4), droplets, ice)   # not the model's
+    @test Simulation(slm; conditions, air = GasPhase(; s_w = 0.0, var_s_w = 0.02^2), droplets, ice) isa Simulation  # the model's own
+    @test_throws ArgumentError Simulation(slm; conditions, air = GasPhase(; s_w = 0.0, fluct_s_w = [-0.01, 0.01]), droplets, ice)
+    @test_throws ArgumentError Simulation(nslm; conditions, air, droplets, ice)                             # neither var_s_w nor fluct_s_w
+    @test_throws ArgumentError Simulation(nslm; conditions, air = GasPhase(; s_w = 0.0, var_s_w = 1e-4), droplets, ice)   # no tracers
+    domain = FixedDomain(PeriodicBox(0.02); grid_points_per_axis = 8)
+    placed = CondensedPhase(; n = 20e6, r = 5e-6, positions = PointSet(zeros(10, 3)))
+    @test_throws ArgumentError Simulation(slm; conditions, air, droplets = placed, ice)                      # no positions on a Langevin model
+    @test_throws ArgumentError Simulation(ParcelModel(); conditions, air, droplets = placed)
+    @test_throws ArgumentError Simulation(slm; conditions, air, droplets = nothing, ice)                    # both phases, for now
+  end
+
+  @testset "a direct numerical simulation's particles" begin
+    domain = FixedDomain(PeriodicBox(0.02); grid_points_per_axis = 8)
+    droplets = CondensedPhase(; n = 20e6, r = 5e-6)
+    p = PhaseParticles(domain, droplets; rng = Xoshiro(1))
+    @test length(p.r) == round(Int, 20e6 * 0.02^3) && all(==(5e-6), p.r) && p.n === 20e6   # n V, rounded
+    x = point_positions(p.positions)
+    @test all(0 .≤ x .< 0.02)
+    @test_throws ArgumentError PhaseParticles(domain, CondensedPhase(; n = 1e3, r = 1e-6); rng = Xoshiro(1))   # fewer than one in the box
+    given = PointSet(fill(0.01, 3, 3))
+    q = PhaseParticles(domain, CondensedPhase(; n = 1e3, r = 1e-6, positions = given); rng = Xoshiro(1))
+    @test point_positions(q.positions) == fill(0.01, 3, 3) && length(q.r) == 3
+    t = PhaseParticles(domain, Tracers(; number_of_particles = 5); rng = Xoshiro(1))
+    @test t.r === nothing && t.n === nothing && size(point_positions(t.positions)) == (5, 3)
+    @test_throws ArgumentError Tracers()
+    @test_throws ArgumentError Tracers(; positions = given, number_of_particles = 3)
+    # Each set is drawn on its own, in the order droplets, ice, tracers: adding tracers leaves the
+    # droplets' positions bitwise.
+    dns = DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing())
+    a = Simulation(dns; conditions, air, droplets, rng = Xoshiro(5))
+    b = Simulation(dns; conditions, air, droplets, tracers = Tracers(; number_of_particles = 8), rng = Xoshiro(5))
+    @test point_positions(a.state.droplets.positions) == point_positions(b.state.droplets.positions)
+    @test_throws ArgumentError Simulation(dns; conditions, air, droplets = CondensedPhase(; n = 20e6, r = 5e-6, fluct_s_w = [0.0]))
+  end
+
+  @testset "validation and element type" begin
+    @test_throws ArgumentError CondensedPhase(; n = 1e6, r = Float64[])
+    @test_throws ArgumentError CondensedPhase(; n = 1e6, r = [1e-6, -1e-6])
+    @test_throws ArgumentError CondensedPhase(; n = 1e6, r = [1e-6, NaN])
+    @test_throws ArgumentError CondensedPhase(; n = 0, r = 1e-6)
+    @test_throws ArgumentError CondensedPhase(; n = 1e6, r = 1e-6, number_of_particles = 0)
+    @test_throws ArgumentError GasPhase(; s_w = NaN)
+    @test_throws ArgumentError GasPhase(; s_w = 0.0, var_s_w = 1e-4, fluct_s_w = [-0.01, 0.01])
+    @test_throws ArgumentError GasPhase(; s_w = 0.0, number_of_tracers = 1)
+    droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 4)
+    s = Simulation(StationaryLangevin(; var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05, element_type = Float32); conditions, air,
+                   droplets, ice).state                                     # Float64 data, converted in
     @test eltype(s.droplets.r) === Float32 && eltype(s.droplets.fluct_s_w) === Float32
-    @test typeof(initial_state(ParcelModel(), mono; precision = Float32).r_w) === Float32
+    @test typeof(Simulation(ParcelModel(; element_type = Float32); conditions, air, droplets).state.r_w) === Float32
   end
 end
 

@@ -31,7 +31,9 @@ activation once a curvature correction is composed in.
   scheme declares for its step control.
 - [`crosses`](@ref), [`land_on_crossing`](@ref) — did a parcel step carry a phase through complete
   evaporation, and the step length that lands exactly on it.
-- [`StepController`](@ref), [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
+- [`StepController`](@ref), [`FixedStep`](@ref), [`CFLStep`](@ref) — the step policies of the
+  parcel, the Langevin models and the DNS.
+- [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
   control of the parcel: the tolerance-weighted error norm, the PI controller, and the first step.
 - [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — store the observables at the new state,
   which a step leaves for you to do.
@@ -54,7 +56,7 @@ module Propagator
 using Random: randn!, AbstractRNG, default_rng
 using GBGPeriodicFields
 
-using ..SimulationDomain: FixedDomain, _retained_nyquist_fraction,
+using ..SimulationDomain: FixedDomain, _retained_nyquist_fraction, DealiasingStrategy,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..Observables: max_speed, vorticity_physical!, mean_water_supersaturation
 using ..State: ParcelState, PhaseSample, LangevinState,
@@ -67,6 +69,9 @@ using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!,
 # One generic closes an advance on every model and on both sides of a DNS run — the field step's and
 # the particle step's — because it is one concept: deposit what the advance has just made measurable.
 import ..Generator: deposit!
+# The model values' keyword constructors are defined here, where their default schemes are.
+import ..Generator: ParcelModel, StationaryLangevin, NonstationaryLangevin, DNS
+using ..SimulationDomain: PeriodicBox, TwoThirds
 using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
                tracer_variance, take_closure!, take_drift!, advance_epoch!,
                ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, advance_fields_epoch!,
@@ -77,7 +82,7 @@ using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctu
 
 export AbstractIntegrator, IFHeun, IFEuler, RosenbrockW34,
        LangevinBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
-       StepController, error_norm, initial_step,
+       StepController, FixedStep, CFLStep, error_norm, initial_step,
        IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl, deposit!,
        AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!,
        DNSBuffers
@@ -656,35 +661,34 @@ function error_norm(error, x::ParcelState, y::ParcelState, abstol, reltol)
 end
 
 """
-    StepController(; reltol = 1e-6, abstol = 1e-12, order = 3)
+    StepController(reltol, abstol)
 
-The proportional–integral step controller of the parcel run: from a step's error estimate
-``\\mathrm{err}`` ([`error_norm`](@ref)) it proposes the next step by
+The proportional–integral step controller of the parcel run, its step policy: from a step's error
+estimate ``\\mathrm{err}`` ([`error_norm`](@ref)) it proposes the next step by
 ``\\Delta t_{n+1} = \\Delta t_n / q``, ``q = \\max\\bigl(1/q_{\\max}, \\min(1/q_{\\min}, \\mathrm{err}^{\\beta_1} \\mathrm{err}_{\\text{old}}^{-\\beta_2} / \\gamma)\\bigr)``
-with ``\\beta_1 = 7/(10\\,p)``, ``\\beta_2 = 2/(5\\,p)`` for a scheme of order ``p``, the safety factor
+with ``\\beta_1 = 7/(10\\,p)``, ``\\beta_2 = 2/(5\\,p)`` for a scheme of order ``p`` ([`order`](@ref)), the safety factor
 ``\\gamma = 0.9``, and the growth bounds ``q_{\\min} = 0.2``, ``q_{\\max} = 10``; a proposed factor
 within ``[1, 1.2]`` keeps the step. A rejected step is shortened by ``\\min(1/q_{\\min}, \\mathrm{err}^{\\beta_1}/\\gamma)``.
 These are the conventions of OrdinaryDiffEq.jl, so a run under the defaults reproduces its step
 sequence to within the differences of the two implementations.
 
-The arguments are:
-- `reltol`, `abstol` — the tolerances [`error_norm`](@ref) weighs by.
-- `order` — the scheme's order, which sets the controller's exponents.
+The arguments are the tolerances [`error_norm`](@ref) weighs by, the relative `reltol` and the
+absolute `abstol` [m].
 
-The controller carries the previous accepted error (its integral memory, seeded at ``10^{-4}``), so
-build a fresh one per run. `reltol` and `abstol` are stored here for [`error_norm`](@ref).
+The controller carries the previous accepted error (its integral memory, seeded at ``10^{-4}``)
+and the step it proposes next, so a run builds a fresh one; a
+[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds it from its model's
+tolerances.
 
 # Fields
 - `reltol`, `abstol` — the tolerances.
-- `beta1`, `beta2`, `gamma`, `qmin`, `qmax`, `qsteady_min`, `qsteady_max`, `qoldinit` — the
-  constants above.
-- `qold`, `q11` — the memory: the previous accepted error and the last proportional factor.
+- `gamma`, `qmin`, `qmax`, `qsteady_min`, `qsteady_max`, `qoldinit` — the constants above.
+- `qold`, `q11`, `dt` — the memory: the previous accepted error, the last proportional factor and
+  the proposed next step [s].
 """
 mutable struct StepController{T}
   const reltol :: T
   const abstol :: T
-  const beta1  :: T
-  const beta2  :: T
   const gamma  :: T
   const qmin   :: T
   const qmax   :: T
@@ -693,20 +697,22 @@ mutable struct StepController{T}
   const qoldinit    :: T
   qold :: T
   q11  :: T
+  dt   :: Float64
 end
 
-function StepController(; reltol = 1e-6, abstol = 1e-12, order::Integer = 3)
+function StepController(reltol::Real, abstol::Real)
   T = float(promote_type(typeof(reltol), typeof(abstol)))
   qoldinit = T(1 // 10^4)
-  return StepController(T(reltol), T(abstol), T(7 // (10order)), T(2 // (5order)), T(9 // 10), T(1 // 5), T(10),
-                        T(1), T(6 // 5), qoldinit, qoldinit, one(T))
+  return StepController(T(reltol), T(abstol), T(9 // 10), T(1 // 5), T(10),
+                        T(1), T(6 // 5), qoldinit, qoldinit, one(T), NaN)
 end
 
-# The proposed factor q for a step with error `err` (the step is accepted when err ≤ 1).
-function step_factor!(c::StepController, err)
+# The proposed factor q for a step with error `err` (the step is accepted when err ≤ 1), for a
+# scheme of order p: the exponents are the order's.
+@inline function step_factor!(c::StepController{T}, err, p::Integer) where {T}
   iszero(err) && return inv(c.qmax)
-  c.q11 = err^c.beta1
-  q = c.q11 / c.qold^c.beta2
+  c.q11 = err^T(7 // (10p))
+  q = c.q11 / c.qold^T(2 // (5p))
   return max(inv(c.qmax), min(inv(c.qmin), q / c.gamma))
 end
 
@@ -717,12 +723,29 @@ function accept_step!(c::StepController, err, dt, q)
   return dt / q
 end
 
-# Forget the memory (an out-of-band change of state makes the last error meaningless): back to the
-# seeded state a fresh controller has.
-restart!(c::StepController) = (c.qold = c.qoldinit; c.q11 = one(c.q11); c)
-
 # Reject: shorten the step from the last proportional factor.
 reject_step!(c::StepController, dt) = dt / min(inv(c.qmin), c.q11 / c.gamma)
+
+"""
+    FixedStep(dt)
+
+The step policy of the Langevin models: every step is `dt` [s], the model's.
+"""
+struct FixedStep
+  dt :: Float64
+end
+
+"""
+    CFLStep(cfl, max_dt)
+
+The step policy of a direct numerical simulation: the advective step ``C \\Delta x / \\max\\lvert\\boldsymbol{u}\\rvert``
+at the Courant number `cfl`, bounded by the longest mode's diffusive time, by the growth of the
+particles, and by the ceiling `max_dt` [s].
+"""
+struct CFLStep
+  cfl    :: Float64
+  max_dt :: Float64
+end
 
 """
     initial_step(generator, state, cache; abstol, reltol, order = 3, dt_max = Inf)
@@ -1583,6 +1606,9 @@ end
 
 _pick(x, ::Val{set}) where {set} = getfield(x, set)
 
+# Whether a DNS state carries a set of particles at all: a run of the fields alone has no trail.
+_carries_particles(state::DNSState) = !(state.droplets === nothing && state.ice === nothing && state.tracers === nothing)
+
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 # Display (the convention is stated once, at `SimulationDomain`'s display section): a scheme prints
@@ -1644,8 +1670,12 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   S = length(a)
   dt_T = T(dt)
   fb = buffers.field
+  # Without the supersaturation (a run of the velocity alone, `φ̂ === nothing`, its type known when
+  # this compiles) every supersaturation line below is skipped: the step is the flow's.
+  carries = φ̂ !== nothing
   sb = fb.scalar
-  hu, hφ = fb.stage1, sb.stage1
+  hu = fb.stage1
+  hφ = carries ? sb.stage1 : nothing
   droplet_order = _traversal_order(buffers.traversals.droplets)
   ice_order = _traversal_order(buffers.traversals.ice)
   h, u_vert = state.h, state.u_vert
@@ -1655,57 +1685,69 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
 
   for i in 1:S
     # The stage's height and its mean supersaturation, the closed form at the stage's radii.
-    state.h = h + c * u_vert * dt_T
-    state.mean_s_w = mean_water_supersaturation(generator, state)
+    if carries
+      state.h = h + c * u_vert * dt_T
+      state.mean_s_w = mean_water_supersaturation(generator, state)
+    end
     if i == 1
       u = velocity_physical(cache)
       ω = vorticity_physical(cache)
-      φ = scalar_physical(cache)
-      take_vorticity!(cache); take_velocity!(cache); take_scalar!(cache)
+      φ = carries ? scalar_physical(cache) : nothing
+      take_vorticity!(cache); take_velocity!(cache); carries && take_scalar!(cache)
     else
       u, ω = take_velocity!(cache), take_vorticity!(cache)
       to_physical!(u, û, domain.transform_plans, fb.nonlinear)
       vorticity_physical!(ω, û, domain, fb.nonlinear)
-      φ = take_scalar!(cache)
-      to_physical!(φ, φ̂, domain.transform_plans, sb.nonlinear)
+      if carries
+        φ = take_scalar!(cache)
+        to_physical!(φ, φ̂, domain.transform_plans, sb.nonlinear)
+      end
     end
-    # The particles see the stage's supersaturation: gathered here, before the flux assembly consumes
-    # the velocity's array and before the scalar's right-hand side is formed.
-    _gather_supersaturation!(generator.s_at_particles.droplets, φ, state.droplets, state.mean_s_w, generator.interpolation_scheme, droplet_order)
-    _gather_supersaturation!(generator.s_at_particles.ice, φ, state.ice, state.mean_s_w, generator.interpolation_scheme, ice_order)
-    _growth_and_condensation!(generator, state)
+    if carries
+      # The particles see the stage's supersaturation: gathered here, before the flux assembly consumes
+      # the velocity's array and before the scalar's right-hand side is formed.
+      _gather_supersaturation!(generator.s_at_particles.droplets, φ, state.droplets, state.mean_s_w, generator.interpolation_scheme, droplet_order)
+      _gather_supersaturation!(generator.s_at_particles.ice, φ, state.ice, state.mean_s_w, generator.interpolation_scheme, ice_order)
+      _growth_and_condensation!(generator, state)
+    end
 
     velocity_rhs!(fb.nonlinear, resolved, û, u, ω, domain)
-    scalar_rhs!(sb.nonlinear, resolved, û, φ̂, u, φ, domain; displaced_velocity_current = true)
-    _add_condensation_sink!(sb.nonlinear, generator, state, droplet_order, ice_order)
+    if carries
+      scalar_rhs!(sb.nonlinear, resolved, û, φ̂, u, φ, domain; displaced_velocity_current = true)
+      _add_condensation_sink!(sb.nonlinear, generator, state, droplet_order, ice_order)
+    end
 
     if i == 1
       multiply!(hu, dt_T, fb.nonlinear)
-      multiply!(hφ, dt_T, sb.nonlinear)
+      carries && multiply!(hφ, dt_T, sb.nonlinear)
     else
       combine!(hu, a[i], hu, dt_T, fb.nonlinear)
-      combine!(hφ, a[i], hφ, dt_T, sb.nonlinear)
+      carries && combine!(hφ, a[i], hφ, dt_T, sb.nonlinear)
     end
     _accumulate_radii!(buffers.radii_accumulators.droplets, generator.growth_rates.droplets, i == 1, a[i], dt_T)
     _accumulate_radii!(buffers.radii_accumulators.ice, generator.growth_rates.ice, i == 1, a[i], dt_T)
     ℰ = velocity_integrating_factor(resolved, d[i] * dt)
     _exponential_update!(û, one(T), û, b[i], hu, domain, ℰ)
     i < S && _exponential_rotate!(hu, domain, ℰ)
-    ℰφ = scalar_integrating_factor(resolved, d[i] * dt)
-    _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)
-    i < S && _exponential_rotate!(hφ, domain, ℰφ)
+    if carries
+      ℰφ = scalar_integrating_factor(resolved, d[i] * dt)
+      _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)
+      i < S && _exponential_rotate!(hφ, domain, ℰφ)
+    end
     # The radii advance in r², landing on zero rather than overshooting a complete evaporation.
     _advance_radii!(state.droplets, buffers.radii_accumulators.droplets, b[i])
     _advance_radii!(state.ice, buffers.radii_accumulators.ice, b[i])
     c += d[i]
   end
-  state.h = h + u_vert * dt_T
-  state.mean_s_w = mean_water_supersaturation(generator, state)
+  if carries
+    state.h = h + u_vert * dt_T
+    state.mean_s_w = mean_water_supersaturation(generator, state)
+  end
 
   finalize!(resolved, state, domain)
   helmholtz_projection!(û, û, domain.multipliers)
   reality_projection!(û)
-  reality_projection!(φ̂)
+  carries && reality_projection!(φ̂)
   advance_fields_epoch!(cache)
   return state
 end
@@ -1745,7 +1787,7 @@ of particles, and the radii's Runge–Kutta accumulators — sized to `state` (a
 """
 function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::FixedDomain;
                           droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
-  field = allocate_buffers(scheme, domain; scalar = true)
+  field = allocate_buffers(scheme, domain; scalar = state.scalar_spectral !== nothing)
   accumulator(::Nothing) = nothing
   accumulator(particles::PhaseParticles) = fill!(similar(particles.r), zero(eltype(particles.r)))
   return DNSBuffers(field, (droplets = droplet_traversal, ice = ice_traversal, tracers = tracer_traversal),
@@ -1764,9 +1806,49 @@ deposit. Returns `cache`.
 """
 function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real)
   deposit!(cache, state, generator.domain, buffers.field)
-  deposit!(cache, state, generator, t; droplet_traversal = buffers.traversals.droplets,
-           ice_traversal = buffers.traversals.ice, tracer_traversal = buffers.traversals.tracers)
+  _carries_particles(state) &&
+    deposit!(cache, state, generator, t; droplet_traversal = buffers.traversals.droplets,
+             ice_traversal = buffers.traversals.ice, tracer_traversal = buffers.traversals.tracers)
   return cache
 end
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+# The model values' keyword forms. The models are `Generator`'s; their keyword constructors live here
+# because their defaults are this module's schemes (and the DNS's Courant number its CFL ceiling).
+# A scheme the model cannot step with is refused by name.
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+ParcelModel(; integration_scheme::AbstractIntegrator = RosenbrockW34(), reltol::Real = 1e-6, abstol::Real = 1e-12,
+            element_type::Type = Float64) =
+  integration_scheme isa RosenbrockW34 ? ParcelModel(integration_scheme, reltol, abstol, element_type) :
+  throw(ArgumentError("the parcel model steps with `RosenbrockW34()`, got $(typeof(integration_scheme))"))
+
+_langevin_scheme(scheme) = scheme isa Union{IFHeun, IFEuler} ? scheme :
+  throw(ArgumentError("a Langevin model steps with `IFHeun()` (the default) or `IFEuler()`, got $(typeof(scheme))"))
+
+StationaryLangevin(; var_s_w::Real, τ_s_w::Real, dt::Real, integration_scheme::AbstractIntegrator = IFHeun(),
+                   element_type::Type = Float64) =
+  StationaryLangevin(var_s_w, τ_s_w, dt, _langevin_scheme(integration_scheme), element_type)
+
+NonstationaryLangevin(; τ_s_w::Real, τ_ε_s_w::Real, closure, dt::Real, integration_scheme::AbstractIntegrator = IFHeun(),
+                      element_type::Type = Float64) =
+  NonstationaryLangevin(τ_s_w, τ_ε_s_w, closure, dt, _langevin_scheme(integration_scheme), element_type)
+
+function DNS(domain::FixedDomain; velocity_forcing, supersaturation_forcing, k = nothing, ε = nothing, var_s_w = nothing,
+             field_integration_scheme::AbstractIntegrator = IFLowStorageRK3(), cfl = nothing, max_dt::Real = Inf,
+             particle_integration_scheme::AbstractParticleIntegrator = TrajectoryHeun(),
+             interpolation_scheme = CatmullRom, traversal_mode::Symbol = :automatic, unwrapped::Bool = false)
+  field_integration_scheme isa Union{IFLowStorageRK3, IFLowStorageRK4} ||
+    throw(ArgumentError("a DNS advances its fields with `IFLowStorageRK3()` (the default) or `IFLowStorageRK4()`, " *
+                        "got $(typeof(field_integration_scheme))"))
+  cfl = cfl === nothing ? recommended_cfl(field_integration_scheme, domain) : cfl
+  return DNS(domain, velocity_forcing, supersaturation_forcing, k, ε, var_s_w, field_integration_scheme, cfl, max_dt,
+             particle_integration_scheme, interpolation_scheme, traversal_mode, unwrapped)
+end
+
+DNS(; grid_points_per_axis, side_length::Real, dealiasing::DealiasingStrategy = TwoThirds(), element_type::Type = Float64,
+    array_family = Array, fft_flags = nothing, fft_timelimit::Real = Inf, kwargs...) =
+  DNS(FixedDomain(PeriodicBox(side_length); grid_points_per_axis, dealiasing, element_type, array_family, fft_flags,
+                  fft_timelimit); kwargs...)
 
 end # module Propagator

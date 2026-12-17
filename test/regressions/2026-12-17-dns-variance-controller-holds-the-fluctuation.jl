@@ -20,15 +20,11 @@ using Random
 using Test
 
 @testset "the DNS's variance controller holds the fluctuations at a nonzero mean" begin
-  box = PeriodicBox(0.02)
-  domain = FixedDomain(box; grid_points_per_axis = 16)
-  system = CloudSystem(
-    reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air      = GasPhase(s_w = 0.05, turbulence = ForcedTurbulence(kinetic_energy = 4e-3, σ_s_w = 0.02)),
-    droplets = CondensedPhase(n = 20e6, r = 5e-6),
-    ice      = CondensedPhase(n = 0.1e6, r = 1e-6),
-    box      = box)
-  record = simulate(DNS(), system; domain, N_i = 4, N_tracers = 20, t_stop = 0.75, dt_save = 0.25, rng = Xoshiro(5))
+  dns = DNS(; grid_points_per_axis = 16, side_length = 0.02, velocity_forcing = VarianceController(), k = 4e-3,
+            supersaturation_forcing = VarianceController(), var_s_w = 0.02^2)
+  record = simulate(dns; conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0), air = GasPhase(; s_w = 0.05),
+                    droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 4),
+                    tracers = Tracers(; number_of_particles = 20), t_stop = 0.75, dt_save = 0.25, rng = Xoshiro(5))
   @test record.mean_s_w[end] > 0.04                                          # the mean is far from zero
   @test all(≈(0.02; rtol = 0.05), sqrt.(record.s_w_variance))                # was 0.0178 and 0.0273 at 0.25 and 0.5 s
 end

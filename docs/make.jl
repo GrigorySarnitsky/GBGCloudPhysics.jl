@@ -29,10 +29,10 @@ using GBGCloudPhysics
 # modules of its role, its docstrings swept word by word into this package's voice (a "slot" is a
 # cached value, "scratch" is working storage, a "register" a stage array), so the lints cover it
 # like everything else.
-const MODULES = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysics.Processes, GBGCloudPhysics.Systems,
-                 GBGCloudPhysics.SimulationDomain, GBGCloudPhysics.Observables, GBGCloudPhysics.State, GBGCloudPhysics.Cache,
-                 GBGCloudPhysics.Forcing, GBGCloudPhysics.Generator, GBGCloudPhysics.Propagator, GBGCloudPhysics.ParcelModels,
-                 GBGCloudPhysics.StochasticModels, GBGCloudPhysics.SimulationRun]
+const MODULES = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysics.Processes,
+                 GBGCloudPhysics.SimulationDomain, GBGCloudPhysics.Observables, GBGCloudPhysics.State,
+                 GBGCloudPhysics.Cache, GBGCloudPhysics.Forcing, GBGCloudPhysics.Generator,
+                 GBGCloudPhysics.Propagator, GBGCloudPhysics.SimulationRun]
 
 # No dead references on the user-facing surface: a docstring is read at the REPL, where "§9" and
 # "decision 22" point at nothing. Pointers into ARCHITECTURE.md belong in `#` comments. The build
@@ -114,10 +114,10 @@ lint_example_width(MODULES, [joinpath(@__DIR__, "src", "index.md"), joinpath(@__
 # maintained by hand drift (they already had, one carrying `u_vert = 0.0` where the others relied
 # on the default). Every copy is compared byte for byte, and a surface that has lost its copy is an
 # offender rather than an absence — a check that passes when the thing it checks is gone is a wish.
-# The call is delimited by balancing parentheses, so reordering the phases cannot truncate it.
+# The stanza is delimited by balancing parentheses, so reordering the phases cannot truncate it.
 function scenario_stanzas(text)
   stanzas = String[]
-  for m in eachmatch(r"system = CloudSystem\(", text)
+  for m in eachmatch(r"cloud = \(", text)
     depth, stop = 0, nothing
     for i in eachindex(text)
       i < m.offset && continue
@@ -148,7 +148,7 @@ end
 const SCENARIO_SOURCES = vcat([joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md")],
                               filter(f -> endswith(f, ".jl"), readdir(joinpath(@__DIR__, "..", "src"); join = true)))
 lint_one_scenario(SCENARIO_SOURCES, [joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md"),
-                                     joinpath(@__DIR__, "..", "src", "Systems.jl")])
+                                     joinpath(@__DIR__, "..", "src", "SimulationRun.jl")])
 
 # The install instructions are the one surface no local run takes: a suite, a docs build and CI all
 # resolve inside the package's folder, with its Manifest, where `[sources]` is honoured; the reader
@@ -228,7 +228,6 @@ makedocs(
       "GBGCloudPhysics"  => "api/GBGCloudPhysics.md",
       "Thermodynamics"   => "api/Thermodynamics.md",
       "Processes"        => "api/Processes.md",
-      "Systems"          => "api/Systems.md",
       "SimulationDomain" => "api/SimulationDomain.md",
       "Observables"      => "api/Observables.md",
       "State"            => "api/State.md",
@@ -236,8 +235,6 @@ makedocs(
       "Forcing"          => "api/Forcing.md",
       "Generator"        => "api/Generator.md",
       "Propagator"       => "api/Propagator.md",
-      "ParcelModels"      => "api/ParcelModels.md",
-      "StochasticModels" => "api/StochasticModels.md",
       "SimulationRun"    => "api/SimulationRun.md",
     ],
     "Architecture" => "architecture.md",

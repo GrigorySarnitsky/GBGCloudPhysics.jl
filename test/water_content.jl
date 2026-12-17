@@ -21,14 +21,13 @@ using Test
 # over the density of air. A wrong prefactor, a missing 4/3π, or a radius read as a diameter breaks
 # it at once.
 
-const reference = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+const conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
-scenario(; n_w = 20e6, n_i = 0.1e6, r_w = 5e-6, u_vert = 0.0, turbulence = nothing, box = nothing) = CloudSystem(
-  reference_thermodynamic_state = reference,
-  air      = GasPhase(; s_w = 0.0, u_vert, turbulence),
-  droplets = CondensedPhase(n = n_w, r = r_w),
-  ice      = CondensedPhase(n = n_i, r = 1e-6),
-  box      = box)
+# The cloud's descriptions; `N` the sample sizes of a Langevin model, `nothing` for the parcel and the
+# DNS (which counts n V in its box).
+scenario(; u_vert = 0.0, N_w = nothing, N_i = nothing) =
+  (air = GasPhase(; s_w = 0.0, u_vert), droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = N_w),
+   ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = N_i))
 
 # The conserved combination, reconstructed from the recorded water contents alone.
 residual(record, k, t) = (p = record.generator.conditions;
@@ -37,7 +36,7 @@ residual(record, k, t) = (p = record.generator.conditions;
 
 @testset "WaterContent" begin
   @testset "the formulas, at the instant they are written down for" begin
-    record = simulate(ParcelModel(), scenario())
+    record = simulate(ParcelModel(); conditions, scenario()...)
     @test record.LWC[1] ≈ 4 / 3 * π * 1000 * 20e6 * (5e-6)^3      # ρ_w = 1000 kg/m³
     @test record.IWC[1] ≈ 4 / 3 * π * 917 * 0.1e6 * (1e-6)^3      # ρ_i = 917 kg/m³
     @test record.ice_fraction[1] ≈ record.IWC[1] / (record.LWC[1] + record.IWC[1])
@@ -53,7 +52,7 @@ residual(record, k, t) = (p = record.generator.conditions;
   end
 
   @testset "the parcel: the conserved combination, and glaciation" begin
-    record = simulate(ParcelModel(), scenario())
+    record = simulate(ParcelModel(); conditions, scenario()...)
     @test all(k -> abs(residual(record, k, record.t[k])) < 1e-12, eachindex(record.t))
     @test record.r_w[end] == 0 && record.LWC[end] == 0             # the droplets are gone, exactly
     @test record.ice_fraction[end] == 1
@@ -70,15 +69,15 @@ residual(record, k, t) = (p = record.generator.conditions;
     midway = (record.t[k] + record.t[k + 1]) / 2
     @test record.LWC[k + 1] ≤ record(midway).LWC ≤ record.LWC[k]
     # An updraft drives the mean supersaturation, and the combination still closes.
-    rising = simulate(ParcelModel(), scenario(; u_vert = 1.0); stop = nothing, t_stop = 5.0)
+    rising = simulate(ParcelModel(); conditions, scenario(; u_vert = 1.0)..., stop = nothing, t_stop = 5.0)
     @test all(k -> abs(residual(rising, k, rising.t[k])) < 1e-12, eachindex(rising.t))
     @test rising.LWC[end] > rising.LWC[1]                          # rising air grows its droplets
   end
 
   @testset "the Langevin models: the sampled populations' water" begin
     Random.seed!(1)
-    turbulent = scenario(; turbulence = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = 60.0))
-    record = simulate(StationaryLangevin(), turbulent; N_w = 200, N_i = 50, t_stop = 20.0, dt = 0.05, dt_save = 5.0)
+    slm = StationaryLangevin(; var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
+    record = simulate(slm; conditions, scenario(; N_w = 200, N_i = 50)..., t_stop = 20.0, dt_save = 5.0)
     p = record.generator.conditions
     for j in eachindex(record.t)
       # Recomputed from the stored radii, not from the mean the iteration deposited.
@@ -89,17 +88,16 @@ residual(record, k, t) = (p = record.generator.conditions;
     @test record.ice_fraction[end] > record.ice_fraction[1]
     @test record(record.t[2]).LWC ≈ record.LWC[2]
     Random.seed!(2)
-    nonstationary = simulate(NonstationaryLangevin(closure = ConditionalRatesLinear()), turbulent;
-                             N_w = 50, N_i = 50, N_tracers = 100, t_stop = 1.0, dt = 0.05, dt_save = 0.5)
+    nslm = NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = 60.0, closure = ConditionalRatesLinear(), dt = 0.05)
+    nonstationary = simulate(nslm; conditions, scenario(; N_w = 50, N_i = 50)...,
+                             air = GasPhase(; s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = 100), t_stop = 1.0, dt_save = 0.5)
     @test all(j -> abs(residual(nonstationary, j, nonstationary.t[j])) < 1e-12, eachindex(nonstationary.t))
   end
 
   @testset "the direct numerical simulation: the same water in a resolved box" begin
-    box = PeriodicBox(0.02)
-    resolved = scenario(; box)
-    domain = FixedDomain(box; grid_points_per_axis = 16)
+    dns = DNS(; grid_points_per_axis = 16, side_length = 0.02, velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing())
     Random.seed!(3)
-    record = simulate(DNS(), resolved; domain, N_i = 4, t_stop = 0.5, dt_save = 0.25)
+    record = simulate(dns; conditions, scenario(; N_i = 4)..., t_stop = 0.5, dt_save = 0.25)
     p = record.generator.conditions
     for k in eachindex(record.t)
       @test record.LWC[k] ≈ 4 / 3 * π * p.ρ_w * 20e6 * record.mean_r_w_cubed[k]
@@ -113,15 +111,14 @@ residual(record, k, t) = (p = record.generator.conditions;
   end
 
   @testset "air with nothing condensed in it has no ice fraction" begin
-    empty = scenario(; n_w = 0.0, n_i = 0.0)
-    record = simulate(ParcelModel(), empty; stop = nothing, t_stop = 1.0)
+    record = simulate(ParcelModel(); conditions, air = GasPhase(; s_w = 0.0), stop = nothing, t_stop = 1.0)
     @test all(==(0), record.LWC) && all(==(0), record.IWC)
     @test all(isnan, record.ice_fraction)
     @test isnan(record(0.5).ice_fraction)
   end
 
-  @testset "the series are in the run's precision" begin
-    record = simulate(ParcelModel(), scenario(); precision = Float32, t_stop = 1.0, stop = nothing)
+  @testset "the series are in the run's element type" begin
+    record = simulate(ParcelModel(; element_type = Float32); conditions, scenario()..., t_stop = 1.0, stop = nothing)
     @test eltype(record.LWC) === Float32 && eltype(record.IWC) === Float32 && eltype(record.ice_fraction) === Float32
     @test typeof(record(0.5).LWC) === Float32
     @test all(k -> abs(residual(record, k, record.t[k])) < 1e-6, eachindex(record.t))

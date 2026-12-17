@@ -8,20 +8,19 @@
 # glaciation time; then a tolerance sweep, to see whether the defaults sit where they should.
 using GBGCloudPhysics
 
-system = CloudSystem(
-  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(s_w = 0.0),
-  droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
+conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+cloud = (air      = GasPhase(; s_w = 0.0),
+         droplets = CondensedPhase(; n = 20e6,  r = 5e-6),
+         ice      = CondensedPhase(; n = 0.1e6, r = 1e-6))
 
-simulate(ParcelModel(), system)                                          # warm up
-ms = 1e3 * minimum(@elapsed(simulate(ParcelModel(), system)) for _ in 1:20)
-kib = @allocated(simulate(ParcelModel(), system)) / 1024
-sol = simulate(ParcelModel(), system)
+simulate(ParcelModel(); conditions, cloud...)                            # warm up
+ms = 1e3 * minimum(@elapsed(simulate(ParcelModel(); conditions, cloud...)) for _ in 1:20)
+kib = @allocated(simulate(ParcelModel(); conditions, cloud...)) / 1024
+sol = simulate(ParcelModel(); conditions, cloud...)
 println("parcel glaciation run:  ", length(sol.t), " accepted steps   ", round(ms, digits = 3), " ms/run   ",
         round(kib, digits = 1), " KiB/run   t_glaciation = ", sol.t[end], " s")
 println("tolerance sweep (reltol, abstol → steps, t_glaciation):")
 for (reltol, abstol) in ((1e-6, 1e-12), (1e-8, 1e-14), (1e-10, 1e-16))
-  s = simulate(ParcelModel(), system; reltol, abstol)
+  s = simulate(ParcelModel(; reltol, abstol); conditions, cloud...)
   println("  ", lpad(reltol, 7), "  ", lpad(abstol, 7), " → ", lpad(length(s.t), 5), "   ", s.t[end])
 end

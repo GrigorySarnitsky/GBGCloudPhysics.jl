@@ -5,8 +5,8 @@ coexisting water droplets and ice particles — developed in Gothenburg.
 
 **Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
 number concentrations in m⁻³, velocities in m/s, times in seconds, mixing ratios in kg/kg; the
-supersaturations and the scaling factors are dimensionless fractions, so `s_w = 0` is saturation
-and `σ_s_w = 0.02` is 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is −15 °C,
+supersaturations and the scaling factors are dimensionless fractions, so `s_w = 0` is saturation,
+`s_w = 0.01` is 1 % and `var_s_w = 0.02^2` a spread of 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is −15 °C,
 `n = 20e6` is 20 cm⁻³ and `r = 5e-6` is a droplet of 5 μm radius.
 
 The package grew from our code used in
@@ -46,49 +46,50 @@ using GBGCloudPhysics
 
 ## Running a simulation
 
-A `CloudSystem` is one physical scenario: the water phases present — vapor, liquid droplets and ice
-particles, the air stating the spread and the timescales of its turbulent supersaturation
-fluctuations — the condensation and deposition processes that move water between them, and the
-reference pressure, temperature and supersaturation at which the thermodynamic coefficients are
-evaluated. The same scenario can then be simulated at any level of description: as a well-mixed
-parcel, in which every particle sees the same air and the turbulence goes unused, with the
-turbulent supersaturation fluctuations followed along particle paths, or with the turbulence
-itself resolved in a periodic box. In the one below the air
-starts saturated over water, so the ice grows at the droplets' expense, and
-`simulate(ParcelModel(), system)` runs it to glaciation — the instant the mean droplet radius
-reaches zero, which the run locates and stops on.
+A cloud is set up in two parts, and run by a third. The `Conditions` are the reference pressure,
+temperature and supersaturation at which the thermodynamic coefficients are evaluated, with the
+growth laws of the droplets and the ice. The descriptions are the cloud at the start: the air
+(`GasPhase`) with its mean supersaturation and updraft velocity, and the droplet and ice populations
+(`CondensedPhase`) with their number concentrations and radii. The model is the level of
+description and how it is computed: a well-mixed parcel, in which every particle sees the same
+air; turbulent supersaturation fluctuations followed along particle paths; or the turbulence itself
+resolved in a periodic box. The same conditions and descriptions run under every model.
+
+In the cloud below the air starts saturated over water, so the ice grows at the droplets' expense,
+and the parcel model runs it to glaciation — the instant the mean droplet radius reaches zero,
+which the run locates and stops on. The parcel follows one mean droplet and one mean ice particle,
+so it reads no `number_of_particles`; the models that follow particles take that many of each.
 
 ```julia
 using GBGCloudPhysics
 
-# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water, in turbulent air
-reference    = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
-fluctuations = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0)
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
+conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
-system = CloudSystem(
-  reference_thermodynamic_state = reference,      # the base state
-  air      = GasPhase(s_w = 0.0,                  # initial value; no updraft
-                      turbulence = fluctuations), # 2 % fluctuations, 60 s
-  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice      = CondensedPhase(n = 0.1e6, r = 1e-6)) # 0.1 cm⁻³ of 1 μm
+cloud = (air      = GasPhase(s_w = 0.0),                  # initial value; no updraft
+         droplets = CondensedPhase(n = 20e6,  r = 5e-6,   # 20 cm⁻³ of 5 μm
+                                   number_of_particles = 1000),
+         ice      = CondensedPhase(n = 0.1e6, r = 1e-6,   # 0.1 cm⁻³ of 1 μm
+                                   number_of_particles = 1000))
 
-parcel_record = simulate(ParcelModel(), system)
-parcel_record.t[end]                                     # the glaciation time [s]
-parcel_record.r_i[end]                                   # the ice radius there [m]
+parcel_record = simulate(ParcelModel(); conditions, cloud...)
+parcel_record.t[end]                              # the glaciation time [s]
+parcel_record.r_i[end]                            # the ice radius there [m]
 ```
 
-The same `system` also drives a stochastic model, which follows an ensemble of droplets and ice
-particles through the supersaturation fluctuations the scenario states. There the numbers `N_w` and
-`N_i` of droplets and ice particles to sample, the time budget `t_stop`, the step `dt` and the
-interval `dt_save` between recorded instants are given explicitly, and the cadence has to divide
-the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a whole multiple of
-`dt_save`. Either model returns a record — a `ParcelRecord` above, a `LangevinRecord` here —
-which holds the run's time series and is callable at any time within the run.
+The same `conditions` and `cloud` also drive a stochastic model, which follows the sampled droplets
+and ice particles through turbulent supersaturation fluctuations. The model states what it assumes
+of them — their variance `var_s_w` and Lagrangian autocorrelation time `τ_s_w` — and the step `dt`
+it is integrated with; `simulate` takes the time budget `t_stop` and the interval `dt_save` between
+recorded instants, and the cadence has to divide the run exactly: `dt_save` must be a whole
+multiple of `dt`, and `t_stop` a whole multiple of `dt_save`. Either model returns a record — a
+`ParcelRecord` above, a `LangevinRecord` here — which holds the run's time series and is callable
+at any time within the run.
 
 ```julia
-model = StationaryLangevin()
-langevin_record = simulate(model, system; N_w = 1000, N_i = 1000,
-                           t_stop = 100.0, dt = 0.05, dt_save = 10.0)
+model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
+langevin_record = simulate(model; conditions, cloud...,
+                           t_stop = 100.0, dt_save = 10.0)
 langevin_record(45.0).mean_s_w  # the mean supersaturation there
 langevin_record.r_w[:, end]     # every droplet's radius [m]
 ```
@@ -107,7 +108,7 @@ A `do` block is that function written inline: the name after `do` is its argumen
 stop. The loop below keeps, at every iteration, the fraction of the droplets that are growing.
 
 ```julia
-sim = Simulation(model, system; N_w = 1000, N_i = 1000, dt = 0.05)
+sim = Simulation(model; conditions, cloud...)
 growing = Float64[]                               # one fraction per iteration
 
 run!(sim; t_stop = 100.0) do sim                  # the block is that function
@@ -126,39 +127,35 @@ them in locally supersaturated air. The parcel model, in which every droplet see
 no such fraction — it is what the stochastic model adds. Passing `GlaciationCriterion()` in place of
 a `do` block is that same first argument, ready made; `?run!` covers the rest.
 
-A direct numerical simulation resolves the turbulence itself. The cloud is then a periodic box, and
-its turbulence is stated as what the simulation sustains — the turbulent kinetic energy `k`, held
-by a forcing at the largest scales of the box — while the spread and the timescales of the
-supersaturation fluctuations, which the stochastic models assume, are outcomes: measured along
-empty tracers with `SupersaturationFluctuations(dns_record)`, and ready to feed a stochastic model
-of the same cloud. The grid is the run's: a `FixedDomain` discretizes the scenario's box, and the
-particle numbers default to the physical ones, the concentrations times the box's volume. The run
-below is the reference case of the first paper, and on a laptop it is a long one — a 16³ grid on a
-2 cm box runs in seconds.
+A direct numerical simulation resolves the turbulence itself, on a grid in a periodic box. The
+model `DNS` takes the grid and the box, the forcing that sustains the flow and the level it holds —
+here the turbulent kinetic energy `k` — while the spread and the timescale of the supersaturation
+fluctuations, which the stochastic models assume, are outcomes: measured along empty tracers with
+`SupersaturationFluctuations(dns_record)`, which returns the `var_s_w` and `τ_s_w` a
+`StationaryLangevin` of the same cloud takes. A population given a `number_of_particles` is
+represented by that many particles; given none, by every particle in the box, the concentration
+times the volume, as below. The run is long on a laptop — a 16³ grid on a 2 cm box runs in seconds.
 
 ```julia
-box  = PeriodicBox(0.512)                         # a 51.2 cm cube of turbulent air
-flow = ForcedTurbulence(kinetic_energy = 6.3e-3)  # k [m²/s²]; σ_s_w, τ_s_w are outcomes
+dns = DNS(grid_points_per_axis = 192, side_length = 0.512,   # 2.7 mm cells
+          velocity_forcing = VarianceController(), k = 6.3e-3,  # k [m²/s²]
+          supersaturation_forcing = NoForcing())
 
-resolved = CloudSystem(
-  reference_thermodynamic_state = reference,      # the base state
-  air      = GasPhase(s_w = 0.0, turbulence = flow),
-  droplets = CondensedPhase(n = 20e6,  r = 5e-6), # 20 cm⁻³ of 5 μm
-  ice      = CondensedPhase(n = 0.1e6, r = 1e-6), # 0.1 cm⁻³ of 1 μm
-  box      = box)
-
-domain = FixedDomain(box; grid_points_per_axis = 192)  # 2.7 mm cells
-dns_record = simulate(DNS(), resolved; domain, N_tracers = 1000,
+every = (droplets = CondensedPhase(n = 20e6,  r = 5e-6),   # every particle
+         ice      = CondensedPhase(n = 0.1e6, r = 1e-6))   # in the box
+dns_record = simulate(dns; conditions, cloud..., every...,
+                      tracers = Tracers(number_of_particles = 1000),
                       t_stop = 100.0, dt_save = 1.0)
 dns_record.mean_s_w[end]                          # the mean supersaturation at 100 s
-SupersaturationFluctuations(dns_record)           # σ_s_w, τ_s_w along the tracers
+SupersaturationFluctuations(dns_record)           # var_s_w, τ_s_w along the tracers
 ```
 
 ## Main components
 
 Listed in order of dependence — each module uses the ones before it. The example above ran the other
-way round, from the scenario to the model to the run, so the names it used appear here in reverse:
-`CloudSystem` a third of the way down, `simulate` and `run!` at the end.
+way round, from the conditions and the descriptions to the model and the run, so the names it used
+appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions` and the models in
+`Generator`, `simulate` and `run!` at the end.
 
 - [`Thermodynamics`](api/Thermodynamics.md): the moist-air thermodynamics the models are written in —
   the physical constants, the saturation vapor pressures and latent heats over liquid water and over
@@ -169,15 +166,9 @@ way round, from the scenario to the model to the run, so the names it used appea
   `DiffusionalGrowth`, with an optional curvature-and-solute term (`KöhlerKelvin`) and an optional
   accommodation factor (`AccommodationCorrection`), and the per-particle `growth_rate`; collection kernels are
   to follow once collisions are described.
-- [`Systems`](api/Systems.md): the scenario, independent of how it is afterwards simulated — the
-  `CloudSystem`, built from a `ReferenceThermodynamicState`, the vapor-carrying `GasPhase`, the
-  droplet and ice `CondensedPhase` populations — each with a single radius or its radii one per
-  particle — the `Condensation` and `Deposition` processes that move water between them, the air
-  carrying its turbulence as `SupersaturationFluctuations` or as `ForcedTurbulence`, and the
-  `PeriodicBox` a simulation that resolves space needs.
 - [`SimulationDomain`](api/SimulationDomain.md): the periodic `FixedDomain` a direct numerical
-  simulation lives on, built on the scenario's `PeriodicBox` — the grid, the transforms, the
-  dealiasing strategies (`TwoThirds`, `HouLi`, `PhaseShift`) and the field allocators.
+  simulation lives on, built on a `PeriodicBox` — the grid, the transforms, the dealiasing
+  strategies (`TwoThirds`, `HouLi`, `PhaseShift`) and the field allocators.
 - [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —
   `mean_s_w` and `mean_water_supersaturation`, the parcel-mean supersaturation over water,
   reconstructed from a conserved combination (`supersaturation_invariant`) of supersaturation and
@@ -185,8 +176,10 @@ way round, from the scenario to the model to the run, so the names it used appea
   water the cloud holds in each phase: `liquid_water_mixing_ratio`, `ice_water_mixing_ratio`, the
   `water_content` per volume of air and the `ice_fraction` they give; and, on the resolved fields, the kinetic energy, the dissipation, the
   scalar variance, the energy spectrum and the scales of the turbulence.
-- [`State`](api/State.md): the variables a model integrates, with the number concentrations of the
-  phases — the parcel's two mean radii (`ParcelState`), or a sampled ensemble
+- [`State`](api/State.md): the descriptions a run starts from — the air (`GasPhase`), a droplet or
+  ice population (`CondensedPhase`) given by one radius or the radii one per particle, and the
+  empty `Tracers` of a direct numerical simulation — and the variables a model integrates, with
+  the number concentrations of the phases — the parcel's two mean radii (`ParcelState`), or a sampled ensemble
   (`LangevinState`) of `PhaseSample`s, each particle's radius and the supersaturation
   fluctuation it sees, the air's sample of particles carrying no condensed phase having no radius; or, for the direct numerical simulation, the `DNSState` — the velocity and
   supersaturation fields with their random seeding, and the droplets, ice particles and empty
@@ -201,37 +194,36 @@ way round, from the scenario to the model to the run, so the names it used appea
 - [`Forcing`](api/Forcing.md): the forcing strategies that hold a resolved flow's kinetic energy or
   a field's variance — `VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`,
   `StochasticOU` and `NoForcing`.
-- [`Generator`](api/Generator.md): the right-hand side of a model's equations — a `ParcelGenerator`
-  or a `LangevinGenerator`, each holding the reference state, the thermodynamic coefficients
-  evaluated there, the growth laws and their multipliers in one `Conditions` struct, beside the conserved
-  supersaturation invariant and, for a Langevin model, the turbulence — together with the
-  turbulent closures `StationaryFluctuations`, `ConditionalRatesKDE` and `ConditionalRatesLinear`;
-  and `DNS`, the direct numerical simulation, whose `DNSGenerator` joins the pseudospectral
+- [`Generator`](api/Generator.md): the `Conditions` — the reference state, the thermodynamic
+  coefficients evaluated there, the growth laws and their multipliers; the models, each a level of
+  description with how it is computed — `ParcelModel`, the well-mixed parcel, one droplet radius
+  and one ice radius growing in the parcel-mean supersaturations; `StationaryLangevin` and
+  `NonstationaryLangevin`, which add turbulent supersaturation fluctuations by following an
+  ensemble of Lagrangian particles, the variance of those fluctuations held fixed or evolving
+  with the phase change, the latter closed by `ConditionalRatesKDE` or `ConditionalRatesLinear`;
+  and `DNS`, the direct numerical simulation (large-eddy simulation is to come); and the
+  right-hand side of a model's equations — a `ParcelGenerator` or a `LangevinGenerator`, holding
+  the conditions, the model and the conserved supersaturation invariant, or the `DNSGenerator`,
+  which joins the pseudospectral
   right-hand side of the resolved flow (`ResolvedGenerator`, `FlowConditions`) to the coupling: every
   droplet and ice particle grows on the supersaturation interpolated to its position and returns
   its condensation to the field.
 - [`Propagator`](api/Propagator.md): the interchangeable time-stepping schemes and their step-size
-  control — `IFHeun` and `IFEuler` for the Langevin models, exact in the
+  control (`FixedStep`, `StepController`, `CFLStep`) — `IFHeun` and `IFEuler` for the Langevin models, exact in the
   fluctuations' linear relaxation; `RosenbrockW34` for the parcel, linearly implicit, under the
   embedded-error `StepController`; `land_on_crossing`, which locates complete evaporation; and, for
   the direct numerical simulation, the integrating-factor schemes of the fields (`IFLowStorageRK3`,
   …), on whose stages the radii ride, and the Adams schemes of the particle paths (`TrajectoryHeun`,
   `AB`, `ABM`).
-- [`ParcelModels`](api/ParcelModels.md): `ParcelModel`, the well-mixed parcel — one droplet radius
-  and one ice radius growing in the parcel-mean supersaturations, every particle seeing the same air.
-- [`StochasticModels`](api/StochasticModels.md): the Langevin models, which add turbulent
-  supersaturation fluctuations to that picture by following an ensemble of Lagrangian particles, each
-  carrying the fluctuation it sees along its own trajectory — `StationaryLangevin`, with the
-  variance of those fluctuations held fixed, and `NonstationaryLangevin`, with the variance evolving
-  with the phase change. Large-eddy simulation is to come.
-- [`SimulationRun`](api/SimulationRun.md): running a model — `initial_state`, each model's starting
-  state built from a `CloudSystem`; `Simulation`, which assembles a run and takes its numerical
-  settings — the precision, tolerances, the step, the numbers of sampled particles; `advance!` and
+- [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run
+  from a model, the conditions and the descriptions, or continues one from a state; `advance!` and
   `run!`, the time loop and its callback;
   `GlaciationCriterion`, the ready-made stopping rule; `current_time` and `current_step`; the records
   `ParcelRecord`, `LangevinRecord` and `DNSRecord`, a run's time series — the radii, the mean
-  supersaturations, the water contents and the ice fraction — and its interpolant; and `simulate`,
-  the shorthand for all of it.
+  supersaturations, the water contents and the ice fraction — and its interpolant; `simulate`,
+  the shorthand for all of it; `predicted_stationary_state`, the stationary state a forcing of
+  the direct numerical simulation holds; and `SupersaturationFluctuations`, the statistics of the
+  fluctuations measured along its tracers.
 
 ## Documentation structure
 
@@ -249,7 +241,6 @@ Pages = [
   "api/GBGCloudPhysics.md",
   "api/Thermodynamics.md",
   "api/Processes.md",
-  "api/Systems.md",
   "api/SimulationDomain.md",
   "api/Observables.md",
   "api/State.md",
@@ -257,7 +248,5 @@ Pages = [
   "api/Forcing.md",
   "api/Generator.md",
   "api/Propagator.md",
-  "api/ParcelModels.md",
-  "api/StochasticModels.md",
   "api/SimulationRun.md"]
 ```

@@ -4,10 +4,24 @@
 GBGCloudPhysics.Generator
 ```
 
-## The conditions and the generators
+## The conditions
 
 ```@docs
 GBGCloudPhysics.Generator.Conditions
+```
+
+## The models
+
+```@docs
+GBGCloudPhysics.Generator.ParcelModel
+GBGCloudPhysics.Generator.StationaryLangevin
+GBGCloudPhysics.Generator.NonstationaryLangevin
+GBGCloudPhysics.Generator.DNS
+```
+
+## The generators
+
+```@docs
 GBGCloudPhysics.Generator.ParcelGenerator
 GBGCloudPhysics.Generator.LangevinGenerator
 ```
@@ -15,7 +29,6 @@ GBGCloudPhysics.Generator.LangevinGenerator
 ## The fluctuation closures
 
 ```@docs
-GBGCloudPhysics.Generator.StationaryFluctuations
 GBGCloudPhysics.Generator.ConditionalRatesKDE
 GBGCloudPhysics.Generator.ConditionalRatesLinear
 ```
@@ -53,7 +66,6 @@ GBGCloudPhysics.Generator.empty_closure
 ## The direct numerical simulation
 
 ```@docs
-GBGCloudPhysics.Generator.DNS
 GBGCloudPhysics.Generator.DNSGenerator
 GBGCloudPhysics.Generator.supersaturation_at_particles
 ```

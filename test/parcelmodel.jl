@@ -5,12 +5,12 @@ using GBGCloudPhysics
 using Test
 
 @testset "ParcelModel" begin
-  system = CloudSystem(
-    reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air                           = GasPhase(s_w = 0.0),
-    droplets                      = CondensedPhase(n = 20e6, r = 5e-6),
-    ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
-  ps = simulate(ParcelModel(), system)
+  conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+  cloud = (air = GasPhase(; s_w = 0.0), droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6))
+  # A phase dilute enough that its supersaturation sink, ~10⁻³¹¹, falls below the last bit of s_w: the
+  # particles of the exact oracles below grow at a supersaturation that is constant to the last bit.
+  dilute(r) = CondensedPhase(; n = 1e-300, r)
+  ps = simulate(ParcelModel(); conditions, cloud...)
   p = ps.generator.conditions
 
   @testset "physical sanity" begin
@@ -39,14 +39,14 @@ using Test
   # record's series; the step itself allocates nothing (decision 46, stage 3: the state advanced
   # in place, the record gaining the height column, 60.7 → 67.0 KiB).
   @testset "a glaciation run stays allocation-light" begin
-    simulate(ParcelModel(), system)                                        # warm up
-    bytes = @allocated simulate(ParcelModel(), system)
+    simulate(ParcelModel(); conditions, cloud...)                          # warm up
+    bytes = @allocated simulate(ParcelModel(); conditions, cloud...)
     @test bytes < 80 * 1024
     @test length(ps.t) < 400                                               # step count, not just bytes
   end
 
   @testset "a parcel step allocates nothing" begin
-    sim = Simulation(ParcelModel(), system)
+    sim = Simulation(ParcelModel(); conditions, cloud...)
     advance!(sim)                                                          # warm up
     bytes = 0
     for _ in 1:400                                                         # through the crossing and past it
@@ -70,12 +70,9 @@ using Test
   #     the derivation and the correction to our notes are in
   #     inspiration/warm_cloud_solution_corrected.tex.
   @testset "warm cloud: equilibrium + full-trajectory closed form (exact)" begin
-    warm = CloudSystem(
-      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air                           = GasPhase(s_w = 0.01),
-      droplets                      = CondensedPhase(n = 20e6, r = 5e-6),
-      ice                           = CondensedPhase(n = 0.0,  r = 1e-6))
-    wms = simulate(ParcelModel(), warm; stop = nothing, t_stop = 3000.0)
+    wms = simulate(ParcelModel(); conditions, air = GasPhase(; s_w = 0.01), droplets = CondensedPhase(; n = 20e6, r = 5e-6),
+                   stop = nothing, t_stop = 3000.0)                     # no ice
+    @test wms.r_i == zeros(length(wms.t))                                 # the absent phase stays absent
     q = wms.generator.conditions
     C = (4/3) * π * q.ρ_w / q.ρ_0 * 20e6
     R = (wms.generator.s_w_inv / (q.A_2_w * C))^(1/3)        # equilibrium radius
@@ -99,12 +96,8 @@ using Test
   # Hermite interpolant, which is built in the same variable. This is the sharpest regression net in
   # the suite: it is exact, environment-robust and unit-free.
   @testset "r² law: r² = r₀² + 2 A_3 s t at constant supersaturation (exact oracle)" begin
-    free = CloudSystem(
-      reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-      air                           = GasPhase(s_w = 0.01),
-      droplets                      = CondensedPhase(n = 0.0, r = 5e-6),
-      ice                           = CondensedPhase(n = 0.0, r = 1e-6))
-    fs = simulate(ParcelModel(), free; stop = nothing, t_stop = 100.0)
+    fs = simulate(ParcelModel(); conditions, air = GasPhase(; s_w = 0.01), droplets = dilute(5e-6), ice = dilute(1e-6),
+                  stop = nothing, t_stop = 100.0)
     q = fs.generator.conditions
     s_w = fs.generator.s_w_inv                                   # no sink, no forcing ⇒ ⟨s_w⟩ ≡ s_w_inv
     s_i = q.A_4 * (s_w + 1) - 1
@@ -123,41 +116,40 @@ using Test
   # Glaciation as an exact event: with no sink and no forcing a droplet vanishes at t* = r₀²/(2A_3|s|)
   # exactly, and the run must stop there — the crossing located, not step-resolved (decision 26).
   @testset "glaciation time is the closed-form evaporation time (exact oracle)" begin
-    free = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                       air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
-    gs = simulate(ParcelModel(), free)
+    gs = simulate(ParcelModel(); conditions, air = GasPhase(; s_w = -0.02), droplets = dilute(2e-6), ice = dilute(1e-6))
     q = gs.generator.conditions
     @test gs.t[end] ≈ (2e-6)^2 / (2 * q.A_3_w * abs(gs.generator.s_w_inv)) rtol = 1e-12
     @test gs.r_w[end] == 0 && gs.r_i[end] > gs.r_i[1]
     @test length(gs.t) < 12                                        # a straight line in r², and one located crossing
   end
 
-  # The Damköhler knobs live on the process edges and reach the conditions as the multipliers: a
-  # process's sink_scale is λ_2, which multiplies the supersaturation sink (the A_2 side) where it is
-  # used, never folded into A_2; rate_scale is λ_3, which scales the per-particle growth.
-  @testset "Damköhler knobs (rate_scale, sink_scale)" begin
-    base = simulate(ParcelModel(), system; stop = nothing, t_stop = 1.0).generator.conditions
-    scaled = simulate(ParcelModel(),
-      CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                  air      = GasPhase(),
-                  droplets = CondensedPhase(n = 20e6,  r = 5e-6),
-                  ice      = CondensedPhase(n = 0.1e6, r = 1e-6),
-                  processes = (Condensation(:air => :droplets, sink_scale = 2.0),
-                               Deposition(:air => :ice, sink_scale = 3.0)));
-      stop = nothing, t_stop = 1.0).generator.conditions
-    @test scaled.λ_2_w == 2.0 && scaled.λ_2_i == 3.0       # Condensation's and Deposition's sink_scale
+  # The multipliers of the conditions: λ_2 multiplies the supersaturation sink (the A_2 side) where
+  # it is used, never folded into A_2; λ_3 scales the per-particle growth.
+  @testset "the multipliers λ_2 and λ_3" begin
+    base = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+    scaled = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_2_w = 2.0, λ_2_i = 3.0)
+    @test scaled.λ_2_w == 2.0 && scaled.λ_2_i == 3.0
     @test scaled.A_2_w === base.A_2_w && scaled.A_2_i === base.A_2_i   # the coefficients stay the thermodynamic ones
+    @test simulate(ParcelModel(); conditions = scaled, cloud..., stop = nothing, t_stop = 1.0).generator.conditions === scaled
 
-    # rate_scale speeds the growth ODE: the rate_scale = 2 droplet outgrows the default at early time
-    grow(rate_scale) = simulate(ParcelModel(),
-      CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                  air      = GasPhase(s_w = 0.01),
-                  droplets = CondensedPhase(n = 20e6, r = 5e-6),
-                  ice      = CondensedPhase(n = 0.0,  r = 1e-6),
-                  processes = (Condensation(:air => :droplets; rate_scale),
-                               Deposition(:air => :ice)));
-      stop = nothing, t_stop = 0.5)
+    # λ_3 speeds the growth: the λ_3 = 2 droplet outgrows the default at early time
+    grow(λ_3_w) = simulate(ParcelModel(); conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_3_w),
+                           air = GasPhase(; s_w = 0.01), droplets = CondensedPhase(; n = 20e6, r = 5e-6), stop = nothing, t_stop = 0.5)
     @test grow(2.0)(0.05).r_w > grow(1.0)(0.05).r_w
+  end
+
+  @testset "a continued run takes the state as it is" begin
+    sim = Simulation(ParcelModel(); conditions, cloud...)
+    run!(s -> current_step(s) < 20, sim)
+    next = Simulation(ParcelModel(); conditions, state = sim.state)
+    @test current_time(next) == 0.0 && next.state === sim.state                       # adopted, the clock at zero
+    @test next.generator.s_w_inv ≈ sim.generator.s_w_inv rtol = 1e-14                # the invariant, to round-off
+    @test_throws ArgumentError Simulation(ParcelModel(); conditions, state = sim.state, air = cloud.air)
+    broken = GBGCloudPhysics.State.ParcelState(0.0, 5e-6, 0.0, 0.0, 0.0, 0.0, 0.0)    # a radius with no concentration
+    @test_throws ArgumentError Simulation(ParcelModel(); conditions, state = broken)
+    @test_throws ArgumentError Simulation(ParcelModel(; element_type = Float32); conditions, state = sim.state)
+    @test_throws ArgumentError ParcelModel(; reltol = 0)
+    @test_throws ArgumentError ParcelModel(; integration_scheme = IFHeun())
   end
 end
 

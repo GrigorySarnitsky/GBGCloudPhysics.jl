@@ -41,13 +41,12 @@ using Random
 using Random: AbstractRNG, default_rng
 using Statistics: mean
 
-using ..Systems: CloudSystem, periodic_box, initial_radii
 using ..SimulationDomain: FixedDomain, max_retained_wavenumber, new_vector_field_spectral, new_vector_field_physical,
                           new_scalar_field_spectral, new_scalar_field_physical, _real_type
 import ..Observables: mean_cubed_radius
 using ..Observables: kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
 
-export ParcelState, PhaseSample, LangevinState,
+export ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase, Tracers,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
        PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
@@ -420,8 +419,9 @@ the same type with `r = nothing` and `n = nothing`.
   step by the same displacement as `positions` and never reduced to the box; `nothing` when not
   kept. Read it through [`unwrapped_positions`](@ref).
 
-A run builds its particles itself, uniformly at random in the box, the radii those the scenario's
-phases give.
+A run builds its particles from a [`CondensedPhase`](@ref) or [`Tracers`](@ref) description
+through `PhaseParticles(domain, phase; unwrapped, rng)`: at the positions given, or uniformly at
+random in the box, with the radii and the concentration the description gives.
 """
 struct PhaseParticles{P, R, C, U}
   positions           :: P      # PointSet — the (always wrapped) dynamical state
@@ -1018,54 +1018,278 @@ mutable struct DNSState{UH, PH, VF, SF, W, I, TR, T}
 end
 
 
-# ————————————————————————————————————————————————————————————————————————————————————————————————
-# Building the particles from a scenario: the lowering of the initial data (positions uniform in the
-# box at the requested sample sizes, the radii the populations give).
+#####################################################
+#                  The descriptions                 #
+#####################################################
 
-# The number of computational particles of a population: the physical number n·V, or the sample
-# size asked for. The multiplicity is what makes the two the same population for the field.
-function _population_count(n, volume, N, name)
-  physical = n * volume
-  if N === nothing
-    physical ≥ 1 || return 0
-    return round(Int, physical)
+# A run is started from descriptions of what there is, one per constituent, each either the
+# statistics to draw from or the data itself; they hold plain numbers and arrays, and the state's
+# records built from them are the run's storage, in its element type. They live here because the
+# states' seeding constructors below take them.
+
+"""
+    GasPhase(; s_w, u_vert = 0, h = 0, var_s_w = nothing, fluct_s_w = nothing,
+             number_of_tracers = nothing)
+
+The air at the start of a run: its mean supersaturation over water `s_w`, its updraft velocity
+`u_vert` [m/s], the height `h` [m] it starts at, counted from the reference state at which the
+coefficients are evaluated, and — on the models that resolve them — its supersaturation
+fluctuations about the mean. `s_w` is an initial value that evolves, distinct from the reference
+`s_w_0` of [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) the equations are
+linearized about.
+
+The arguments are:
+- `s_w` — the initial mean supersaturation over water; finite.
+- `u_vert` — the updraft velocity [m/s]; finite, `0` for none.
+- `h` — the starting height [m]; finite.
+- `var_s_w` — the variance ``\\sigma_{s_\\text{w}}^2`` the fluctuations are drawn at: on the
+  nonstationary Langevin model the initial spread of the air's sample; positive. The stationary
+  model, whose variance is the model's, accepts it only equal to the model's.
+- `fluct_s_w` — the fluctuations themselves, instead of `var_s_w`: on the nonstationary Langevin
+  model a vector, the air's sample, which is how a start that is not Gaussian is given; on a
+  direct numerical simulation a `ScalarFieldPhysical` on the model's grid. Its mean must be zero
+  to round-off, the mean being `s_w`.
+- `number_of_tracers` — the size of the air's sample on the nonstationary Langevin model, at least
+  2: how many empty tracers sample the fluctuations. Left out when `fluct_s_w` gives the sample.
+
+At most one of `var_s_w` and `fluct_s_w` is given. A model refuses what it cannot hold: the parcel
+model refuses both and `number_of_tracers`, the stationary model `fluct_s_w` and
+`number_of_tracers`, a direct numerical simulation `var_s_w` and `number_of_tracers`.
+
+# Examples
+```julia
+GasPhase(s_w = 0.0)                               # saturated over water, still
+GasPhase(s_w = -0.01, u_vert = 1.0)               # 1 % subsaturated, rising at 1 m/s
+
+# the air's sample on the nonstationary Langevin model: 1000 tracers at a 2 % spread
+GasPhase(s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = 1000)
+```
+"""
+struct GasPhase{V, F, N}
+  s_w               :: Float64
+  u_vert            :: Float64
+  h                 :: Float64
+  var_s_w           :: V
+  fluct_s_w         :: F
+  number_of_tracers :: N
+end
+function GasPhase(; s_w, u_vert = 0, h = 0, var_s_w = nothing, fluct_s_w = nothing, number_of_tracers = nothing)
+  isfinite(s_w) || throw(ArgumentError("`s_w` must be finite, got $s_w"))
+  isfinite(u_vert) || throw(ArgumentError("`u_vert` must be a finite velocity [m/s], got $u_vert"))
+  isfinite(h) || throw(ArgumentError("`h` must be a finite height [m], got $h"))
+  var_s_w === nothing || (isfinite(var_s_w) && var_s_w > 0) ||
+    throw(ArgumentError("`var_s_w` must be a positive, finite variance, got $var_s_w"))
+  var_s_w === nothing || fluct_s_w === nothing ||
+    throw(ArgumentError("give the air's fluctuations once: `var_s_w` to draw them, or `fluct_s_w` itself"))
+  number_of_tracers === nothing || (number_of_tracers isa Integer && number_of_tracers ≥ 2) ||
+    throw(ArgumentError("`number_of_tracers` must be a whole number of at least 2 (a variance needs two), got $number_of_tracers"))
+  if fluct_s_w isa AbstractVector
+    length(fluct_s_w) ≥ 2 || throw(ArgumentError("the air's sample `fluct_s_w` must hold at least 2 values (a variance needs two)"))
+    all(isfinite, fluct_s_w) || throw(ArgumentError("the air's sample `fluct_s_w` must hold finite values"))
+    _zero_mean(fluct_s_w) ||
+      throw(ArgumentError("the air's sample `fluct_s_w` has the mean $(mean(fluct_s_w)), not zero: the mean is the air's `s_w`, " *
+                          "and `fluct_s_w` the fluctuation about it; give `s_w = s_w + mean(fluct_s_w)` and the sample less its mean"))
+    number_of_tracers === nothing || number_of_tracers == length(fluct_s_w) ||
+      throw(ArgumentError("`number_of_tracers` = $number_of_tracers disagrees with the $(length(fluct_s_w)) values of `fluct_s_w`; give one or the other"))
+    number_of_tracers = length(fluct_s_w)
   end
-  N isa Integer && N ≥ 1 || throw(ArgumentError("`$name` must be a whole number of at least 1, or omitted for the physical number n·V, got $N"))
-  return Int(N)
+  return GasPhase(Float64(s_w), Float64(u_vert), Float64(h), var_s_w === nothing ? nothing : Float64(var_s_w),
+                  fluct_s_w, number_of_tracers === nothing ? nothing : Int(number_of_tracers))
 end
 
-# The particles of a DNS of `system` on `domain`, seeded uniformly at random in the box: the droplets
-# and ice particles with the radii their `CondensedPhase` gives (one radius for every particle, or
-# the radii themselves), and `N_tracers` empty tracers. The numbers `N_w`, `N_i` default to the
-# physical ones, the concentration times the box's volume, rounded; a population that gives its
-# radii one by one fixes its own number. A set with no particle is `nothing`. The positions of all
-# three sets are one draw of N_w + N_i + N_tracers points, split by rows in that order.
-function dns_particles(system::CloudSystem, domain::FixedDomain; N_w = nothing, N_i = nothing, N_tracers::Integer = 0,
-                       unwrapped::Bool = false, rng::AbstractRNG = default_rng())
+# A sample's mean is zero to round-off: within a few ulps of its mean magnitude per halving of the
+# pairwise sum.
+_zero_mean(x::AbstractVector) = abs(mean(x)) ≤ 64 * eps(float(eltype(x))) * mean(abs, x)
+
+"""
+    CondensedPhase(; n, r, fluct_s_w = nothing, positions = nothing,
+                   number_of_particles = nothing)
+
+A population of droplets or of ice at the start of a run: its number concentration `n` [m⁻³] and
+its radii `r` [m], given as one radius every particle has or as the radii themselves, one per
+particle, equally weighted. The models that follow individual particles also take where in the
+air each particle sits: a direct numerical simulation its `positions`, a Langevin model the
+supersaturation fluctuation `fluct_s_w` it starts in; left out, a particle is placed at random.
+
+The arguments are:
+- `n` — the number concentration [m⁻³]; positive and finite.
+- `r` — one radius [m] for every particle, or a vector of radii; non-negative and finite, a
+  radius of `0` a particle that starts evaporated.
+- `fluct_s_w` — the supersaturation fluctuation each particle starts in, a vector, on the
+  Langevin models; paired with a vector of radii particle by particle.
+- `positions` — the particles' positions, a `PointSet` in the box, on a direct numerical
+  simulation; `nothing` for uniform in the box.
+- `number_of_particles` — how many particles the run represents the phase by; equal to the
+  number of the radii, fluctuations or positions given. Left out, it is the number of particles in
+  the box on a direct numerical simulation (``n V`` rounded), and refused on a Langevin model
+  given one radius, which has no volume to count in.
+
+A model refuses what it cannot hold: the parcel model a vector of radii (one radius in their
+place would keep the water and change the sink), `fluct_s_w` and `positions`; the Langevin models
+`positions`; a direct numerical simulation `fluct_s_w`.
+
+# Examples
+```julia
+CondensedPhase(n = 20e6, r = 5e-6)                # 20 cm⁻³ of 5 μm
+CondensedPhase(n = 20e6, r = 5e-6, number_of_particles = 1000)   # sampled 1000 times
+CondensedPhase(n = 20e6, r = 4e-6 .+ 2e-6 .* rand(1000))         # the radii themselves
+```
+"""
+struct CondensedPhase{R, F, P, N}
+  n                   :: Float64
+  r                   :: R
+  fluct_s_w           :: F
+  positions           :: P
+  number_of_particles :: N
+end
+function CondensedPhase(; n, r, fluct_s_w = nothing, positions = nothing, number_of_particles = nothing)
+  isfinite(n) && n > 0 || throw(ArgumentError("`n` must be a positive, finite concentration [m⁻³], got $n; an absent phase is `nothing`"))
+  if r isa AbstractVector
+    isempty(r) && throw(ArgumentError("`r` given as the radii themselves must hold at least one"))
+    all(x -> isfinite(x) && x ≥ 0, r) || throw(ArgumentError("`r` must hold non-negative, finite radii [m]"))
+  else
+    isfinite(r) && r ≥ 0 || throw(ArgumentError("`r` must be a non-negative, finite radius [m], got $r (a phase that starts at zero starts evaporated)"))
+  end
+  fluct_s_w === nothing || (fluct_s_w isa AbstractVector && !isempty(fluct_s_w) && all(isfinite, fluct_s_w)) ||
+    throw(ArgumentError("`fluct_s_w` must be a vector of finite fluctuations, one per particle"))
+  positions === nothing || positions isa PointSet ||
+    throw(ArgumentError("`positions` must be a `PointSet`, got a $(typeof(positions))"))
+  counts = Tuple{String, Int}[]
+  r isa AbstractVector && push!(counts, ("radii `r`", length(r)))
+  fluct_s_w === nothing || push!(counts, ("fluctuations `fluct_s_w`", length(fluct_s_w)))
+  positions === nothing || push!(counts, ("positions", npoints(positions)))
+  number_of_particles === nothing || (number_of_particles isa Integer && number_of_particles ≥ 1) ||
+    throw(ArgumentError("`number_of_particles` must be a whole number of at least 1, got $number_of_particles"))
+  number_of_particles === nothing || push!(counts, ("`number_of_particles`", Int(number_of_particles)))
+  all(c -> c[2] == counts[1][2], counts) ||
+    throw(ArgumentError("the phase states different numbers of particles: " *
+                        join(("$(c[2]) by the $(c[1])" for c in counts), ", ") * "; give them one per particle"))
+  count = isempty(counts) ? nothing : counts[1][2]
+  return CondensedPhase(Float64(n), r isa AbstractVector ? Vector{Float64}(r) : Float64(r),
+                        fluct_s_w === nothing ? nothing : Vector{Float64}(fluct_s_w), positions, count)
+end
+
+"""
+    Tracers(; positions = nothing, number_of_particles = nothing)
+
+The empty tracers of a direct numerical simulation, the air's instruments: Lagrangian particles
+without a condensed phase that the flow carries and that measure the velocity and the
+supersaturation along their paths without changing them. Exactly one of the two is given: their
+`positions`, a `PointSet` in the box, or their number, `number_of_particles`, to draw them
+uniformly in the box.
+
+# Examples
+```julia
+Tracers(number_of_particles = 1000)
+```
+"""
+struct Tracers{P}
+  positions           :: P
+  number_of_particles :: Int
+end
+function Tracers(; positions = nothing, number_of_particles = nothing)
+  (positions === nothing) == (number_of_particles === nothing) &&
+    throw(ArgumentError("give the tracers' `positions` or their `number_of_particles`, exactly one of the two"))
+  positions === nothing || positions isa PointSet ||
+    throw(ArgumentError("`positions` must be a `PointSet`, got a $(typeof(positions))"))
+  number_of_particles === nothing || (number_of_particles isa Integer && number_of_particles ≥ 1) ||
+    throw(ArgumentError("`number_of_particles` must be a whole number of at least 1, got $number_of_particles"))
+  return Tracers(positions, positions === nothing ? Int(number_of_particles) : npoints(positions))
+end
+
+# ————————————————————————————————————————————————————————————————————————————————————————————————
+# The seeding constructors: a description lowered to the state's record of it, in the run's type.
+
+# The radii of a phase's sample: the radii given, or the one radius copied `count` times.
+function _sample_radii(phase::CondensedPhase, count, ::Type{T}, who) where {T}
+  phase.r isa AbstractVector && return Vector{T}(phase.r)
+  count === nothing &&
+    throw(ArgumentError("the phase gives one radius for every particle, and $who has no volume to count them in: " *
+                        "give its `number_of_particles`"))
+  return fill(T(phase.r), count)
+end
+
+"""
+    PhaseSample(phase::CondensedPhase; var_s_w = nothing, fluct_s_w = nothing, rng,
+                element_type = Float64)
+    PhaseSample(air::GasPhase; rng, element_type = Float64)
+
+A Langevin model's sample of a phase, built from its description. For a
+[`CondensedPhase`](@ref): its radius copied `number_of_particles` times, or its radii themselves,
+and each particle's fluctuation — the phase's own `fluct_s_w` when it states them; else drawn
+Gaussian at the variance `var_s_w`; else picked from the air's sample `fluct_s_w`, each particle
+one entry, independently and with equal probability. Exactly one of the two keywords is given.
+For the [`GasPhase`](@ref): the air's sample of the nonstationary model, `r` and `n` `nothing`:
+`number_of_tracers` values drawn at the air's `var_s_w` with their sample mean removed, or the
+air's given `fluct_s_w` itself.
+"""
+function PhaseSample(phase::CondensedPhase; var_s_w = nothing, fluct_s_w = nothing, rng::AbstractRNG,
+                     element_type::Type{T} = Float64) where {T}
+  (var_s_w === nothing) == (fluct_s_w === nothing) &&
+    throw(ArgumentError("give the fluctuations the particles are drawn from: `var_s_w` or the air's sample `fluct_s_w`, exactly one"))
+  phase.positions === nothing ||
+    throw(ArgumentError("a Langevin model follows no positions: give the phase without `positions`"))
+  r = _sample_radii(phase, phase.number_of_particles, T, "a Langevin model")
+  N = length(r)
+  fluct = phase.fluct_s_w !== nothing ? Vector{T}(phase.fluct_s_w) :
+          var_s_w !== nothing ? T(sqrt(Float64(var_s_w))) * randn(rng, T, N) :
+          T.(fluct_s_w[rand(rng, 1:length(fluct_s_w), N)])
+  return PhaseSample(r, fluct, T(phase.n))
+end
+
+function PhaseSample(air::GasPhase; rng::AbstractRNG, element_type::Type{T} = Float64) where {T}
+  air.fluct_s_w !== nothing && return PhaseSample(nothing, Vector{T}(air.fluct_s_w), nothing)
+  (air.var_s_w === nothing || air.number_of_tracers === nothing) &&
+    throw(ArgumentError("the air's sample is drawn at its `var_s_w` with `number_of_tracers` values, or given as `fluct_s_w`: " *
+                        "give `var_s_w` and `number_of_tracers`, or `fluct_s_w`"))
+  fluct = T(sqrt(air.var_s_w)) * randn(rng, T, air.number_of_tracers)
+  return PhaseSample(nothing, fluct .- mean(fluct), nothing)
+end
+
+"""
+    PhaseParticles(domain, phase; unwrapped = false, rng)
+
+A direct numerical simulation's particles of one phase on `domain`, built from its description, a
+[`CondensedPhase`](@ref) or the [`Tracers`](@ref): their positions as given, or drawn uniformly in
+the box from `rng`; for a condensed phase its radius copied over the particles, or its radii
+themselves, and its concentration. The number of particles is the description's, or for a
+condensed phase that states none the number in the box, ``n V`` rounded. `unwrapped` keeps the
+unwrapped positions as well.
+"""
+function PhaseParticles(domain::FixedDomain, phase::Union{CondensedPhase, Tracers}; unwrapped::Bool = false,
+                        rng::AbstractRNG)
   T = _real_type(domain)
-  box = periodic_box(system)
-  volume = prod(T.(box.sides))
-  droplets, ice = system.phases.droplets, system.phases.ice
-  r_w = initial_radii(droplets, T; count = droplets.r isa AbstractVector ? N_w : _population_count(droplets.n, volume, N_w, "N_w"))
-  r_i = initial_radii(ice,      T; count = ice.r isa AbstractVector ? N_i : _population_count(ice.n, volume, N_i, "N_i"))
-  N_tracers ≥ 0 || throw(ArgumentError("`N_tracers` must be non-negative, got $N_tracers"))
-  M_w, M_i = length(r_w), length(r_i)
-  M = M_w + M_i + Int(N_tracers)
-  M ≥ 1 || throw(ArgumentError("the DNS carries no particles at all: the box holds fewer than one droplet and one ice particle, and no tracers were asked for"))
-  # Drawn on the host so one seed gives the same positions on every backend, and scaled in place,
-  # each coordinate by its own side: the box may be a cuboid.
-  host = Array{T}(undef, M, 3)
+  if phase isa CondensedPhase
+    phase.fluct_s_w === nothing ||
+      throw(ArgumentError("a direct numerical simulation resolves the supersaturation at the particles' positions: " *
+                          "give the phase without `fluct_s_w`"))
+    count = phase.number_of_particles
+    if count === nothing
+      physical = phase.n * prod(Float64.(domain.grid.domain_size))
+      count = round(Int, physical)
+      count ≥ 1 ||
+        throw(ArgumentError("the box holds n V = $physical particles of this phase, fewer than one: " *
+                            "give its `number_of_particles`, or a larger box"))
+    end
+    r = _sample_radii(phase, count, T, "")
+  else
+    count = phase.number_of_particles
+    r = nothing
+  end
+  positions = phase.positions === nothing ? _uniform_positions(domain, count, rng) :
+              PointSet(copyto!(domain.array_family{T}(undef, count, 3), point_positions(phase.positions)))
+  radii = r === nothing ? nothing : copyto!(domain.array_family{T}(undef, length(r)), r)
+  return PhaseParticles(positions, radii, phase isa CondensedPhase ? T(phase.n) : nothing; unwrapped)
+end
+
+# Positions uniform in the box, drawn on the host so one seed gives the same positions on every
+# backend, each coordinate scaled by its own side.
+function _uniform_positions(domain::FixedDomain, count::Integer, rng::AbstractRNG)
+  T = _real_type(domain)
+  host = Array{T}(undef, count, 3)
   rand!(rng, host)
   host .*= reshape(collect(T.(domain.grid.domain_size)), 1, 3)
-  function set(rows, radii, n)
-    isempty(rows) && return nothing
-    positions = domain.array_family{T}(undef, length(rows), 3)
-    copyto!(positions, host[rows, :])
-    r = radii === nothing ? nothing : copyto!(domain.array_family{T}(undef, length(radii)), radii)
-    return PhaseParticles(PointSet(positions), r, n === nothing ? nothing : T(n); unwrapped)
-  end
-  return (droplets = set(1:M_w, r_w, droplets.n), ice = set(M_w + 1:M_w + M_i, r_i, ice.n),
-          tracers = set(M_w + M_i + 1:M, nothing, nothing))
+  return PointSet(copyto!(domain.array_family{T}(undef, count, 3), host))
 end
 
 # The mean cubed radius of a set of droplets or ice particles, for the records and the oracles: a

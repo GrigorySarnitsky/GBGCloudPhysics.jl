@@ -2226,6 +2226,44 @@ the fixed phases become first-class (§5).
       sample having `r = n = nothing`; `LangevinState`'s type parameters put the tracers' first,
       so that `LangevinState{Nothing}` names the stationary model's state. The DNS's frame
       `Domain` takes HT's name `FixedDomain`, and its `precision` keyword HT's `element_type`.
+    - **Stage 4, the front.** A run is set up from three things the user writes, and the scenario
+      object goes. `Systems` is deleted — `CloudSystem`, `ReferenceThermodynamicState`, `Phase`,
+      `Process`, `Condensation`, `Deposition`, `ForcedTurbulence`, the `SupersaturationFluctuations`
+      type, `initial_radii` — and so are `ParcelModels`, `StochasticModels`, `initial_state` and
+      the closure type `StationaryFluctuations`. *The conditions*: `Conditions(; p_0, T_0, s_w_0,
+      droplet_growth, ice_growth, λ_3_w, λ_3_i, λ_2_w, λ_2_i)`, the keyword form of the positional
+      struct. *The descriptions*, in `State` beside the states they seed:
+      `GasPhase(; s_w, u_vert, h, var_s_w, fluct_s_w, number_of_tracers)`,
+      `CondensedPhase(; n, r, fluct_s_w, positions, number_of_particles)` and
+      `Tracers(; positions, number_of_particles)`, with the seeding constructors
+      `PhaseSample(phase; var_s_w, fluct_s_w, rng, element_type)` and
+      `PhaseParticles(domain, phase; unwrapped, rng)`; a present phase has $n > 0$, and the counts
+      live in the descriptions. *The model*, in `Generator`, holding its assumptions and its
+      numerical settings: `ParcelModel(; integration_scheme, reltol, abstol, element_type)`,
+      `StationaryLangevin(; var_s_w, τ_s_w, dt, integration_scheme, element_type)`,
+      `NonstationaryLangevin(; τ_s_w, τ_ε_s_w, closure, dt, integration_scheme, element_type)`, and
+      `DNS(domain; velocity_forcing, supersaturation_forcing, k, ε, var_s_w,
+      field_integration_scheme, cfl, max_dt, particle_integration_scheme, interpolation_scheme,
+      traversal_mode, unwrapped)` with the form `DNS(; grid_points_per_axis, side_length, …)` that
+      builds the domain; every generator holds its model. The run is
+      `Simulation(model; conditions, state, air, droplets, ice[, tracers], rng)`, immutable, its
+      step chosen by a `step_policy` — `StepController(reltol, abstol)` holding the proposed step,
+      `FixedStep(dt)`, `CFLStep(cfl, max_dt)` — so there is no `sim.dt`; a given state continues a
+      run and is checked (type, grid, tracers against the model, the $n$/$r$ rule), and on the DNS
+      descriptions beside a state replace or add its parts. The DNS's levels $k$, $\varepsilon$
+      and the variance are the model's; HT's `predicted_stationary_state` is taken (adapted to the
+      conditions' $\nu$) and completes a deferred forcing; a forced field is seeded at HT's peak
+      shell 2 at the level its forcing holds, an unforced one starts at rest; a run without the
+      supersaturation and without particles carries the velocity alone, the warm-up a cloud is
+      later added to. `PeriodicBox` moves to `SimulationDomain`; `SupersaturationFluctuations(record)`
+      returns `(; var_s_w, τ_s_w)` for `StationaryLangevin` until stage 5 removes it. Found on the
+      way: the previous change's keyword rename was missed in the stochastic forcing's companion
+      grid, so any `StochasticOU` threw a `MethodError`; no test reached it, and one does now.
+      Check: the 0-D fingerprints (four parcel runs, the stationary model, both nonstationary
+      closures, at $u_\mathrm{vert} = 0$ and 1 m/s) and the `Float32` runs bitwise against stage 3;
+      the DNS continued from stage 3's initial states under ready-built controllers bitwise in four
+      cases (still, rising, forced, forced and rising); the parcel benchmark 297 steps, the
+      glaciation time unchanged, 0.057 against 0.055–0.057 ms/run; the suite; the docs build.
 
 ## 14. References
 

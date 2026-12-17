@@ -19,14 +19,12 @@ using Test
 using Random
 
 @testset "the ensemble interpolant returns radii and reconstructs the mean from them" begin
-  system = CloudSystem(
-    reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-    air                           = GasPhase(s_w = 0.0, turbulence = SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0)),
-    droplets                      = CondensedPhase(n = 20e6,  r = 5e-6),
-    ice                           = CondensedPhase(n = 0.1e6, r = 1e-6))
-  Random.seed!(42)
-  a = simulate(StationaryLangevin(), system; N_w = 1000, N_i = 1000,
-               t_stop = 50.0, dt_save = 10.0, dt = 0.05)
+  conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+  model = StationaryLangevin(; var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
+  a = simulate(model; conditions, air = GasPhase(; s_w = 0.0),
+               droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = 1000),
+               ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 1000),
+               t_stop = 50.0, dt_save = 10.0, rng = Xoshiro(42))
   k = 3
   at = a(a.t[k])
   @test at.r_w == a.r_w[:, k] && at.r_i == a.r_i[:, k]

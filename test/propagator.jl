@@ -3,11 +3,12 @@ module TestPropagator
 
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSample, LangevinState
-using GBGCloudPhysics.Generator: ParcelGenerator, StationaryFluctuations, ConditionalRatesLinear, ConditionalRatesKDE,
+using GBGCloudPhysics.Generator: ParcelGenerator, LangevinGenerator, ConditionalRatesLinear, ConditionalRatesKDE,
                                  KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, empty_closure
 using GBGCloudPhysics.Cache: LangevinCache, ParcelCache, check_deposits, advance_epoch!, growth_rates, fluctuation_drift,
                              conditional_rates, tracer_variance
-using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation
+using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, supersaturation_invariant,
+                                   liquid_water_mixing_ratio, ice_water_mixing_ratio
 using GBGCloudPhysics.Propagator: AbstractIntegrator, LangevinBuffers, ParcelBuffers, allocate_buffers, step!,
                                   StepController, error_norm, initial_step, crosses, land_on_crossing
 using Random
@@ -20,36 +21,43 @@ using Test
 # under noise), the registers are per scheme, and the cache refuses stale and mid-iteration reads.
 
 const σ, τ = 0.02, 60.0
-# The scenario, its turbulence stated as the cloud's own (τ_ε_s_w for the nonstationary closures);
-# `still` is the same cloud with the fluctuations switched off, `quiet` one that states no turbulence.
-scenario(; σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τ, n_w = 20e6, n_i = 0.1e6, s_w = 0.0, turbulent = true) = CloudSystem(
-  reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-  air                           = GasPhase(; s_w, turbulence = turbulent ? SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w) : nothing),
-  droplets                      = CondensedPhase(n = n_w, r = 5e-6),
-  ice                           = CondensedPhase(n = n_i, r = 1e-6))
-const system = scenario()
+# The cloud and the models: the stationary model's variance and time, the nonstationary model's
+# times (τ_ε_s_w = τ) with the air's initial spread. A phase of n = 1e-300 is dilute enough that its
+# sink, ~10⁻³¹¹, falls below the last bit of s_w: its particles grow at a constant supersaturation.
+const conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+const air = GasPhase(; s_w = 0.0)
+cloud(N; n_w = 20e6, n_i = 0.1e6) = (droplets = CondensedPhase(; n = n_w, r = 5e-6, number_of_particles = N),
+                                    ice = CondensedPhase(; n = n_i, r = 1e-6, number_of_particles = N))
+slm(; σ_s_w = σ, dt = 0.05, integration_scheme = IFHeun()) = StationaryLangevin(; var_s_w = σ_s_w^2, τ_s_w = τ, dt, integration_scheme)
+nslm(closure; τ_ε_s_w = τ, dt = 0.05) = NonstationaryLangevin(; τ_s_w = τ, τ_ε_s_w, closure, dt)
+sampled(N; σ_s_w = σ) = GasPhase(; s_w = 0.0, var_s_w = σ_s_w^2, number_of_tracers = N)
 
 # The parcel's generator as a run builds it, and a parcel state at given radii and height, its mean
 # supersaturation completed by the closed form as every step completes it.
-parcel_generator(system) = Simulation(ParcelModel(), system).generator
+parcel_generator(; air = air, droplets = CondensedPhase(; n = 20e6, r = 5e-6), ice = CondensedPhase(; n = 0.1e6, r = 1e-6)) =
+  Simulation(ParcelModel(); conditions, air, droplets, ice).generator
 function parcel_state(generator, r_w, r_i; h = 0.0, n_w = 20e6, n_i = 0.1e6, u_vert = 0.0)
   x = ParcelState(0.0, r_w, r_i, h, n_w, n_i, u_vert)
   x.s_w = mean_water_supersaturation(generator, x)
   return x
 end
-const still  = scenario(σ_s_w = 0.0)
-const quiet  = scenario(turbulent = false)
 
-# The Langevin generator a run builds from a state — which completes the state's mean by the closed
-# form, as a run does.
-langevin_generator(system, closure, state) = GBGCloudPhysics.SimulationRun._langevin_generator(system, closure, state)
+# The Langevin generator a run builds from a state — the invariant fixed by the state, whose mean is
+# then completed by the closed form, as a run does.
+function langevin_generator(model, state)
+  s_w_inv = supersaturation_invariant(state.mean_s_w, liquid_water_mixing_ratio(state.droplets.n, state.droplets.r, conditions),
+                                      ice_water_mixing_ratio(state.ice.n, state.ice.r, conditions), state.h, conditions)
+  generator = LangevinGenerator(conditions, model, s_w_inv)
+  state.mean_s_w = mean_water_supersaturation(generator, state)
+  return generator
+end
 
 # A hand-assembled stationary run: the state, generator, cache and registers a `simulate` builds.
 function assemble(scheme; N = 1000, rng = MersenneTwister(1))
-  r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
+  r_w = fill(5e-6, N); r_i = fill(1e-6, N)
   state = LangevinState(PhaseSample(r_w, σ * randn(rng, N), 20e6), PhaseSample(r_i, σ * randn(rng, N), 0.1e6), nothing,
                                0.0, 0.0, 0.0)
-  generator = langevin_generator(system, StationaryFluctuations(), state)
+  generator = langevin_generator(slm(), state)
   cache = deposit!(LangevinCache(state), state, generator)               # the run's seeding deposit
   return state, generator, cache, allocate_buffers(scheme, state)
 end
@@ -89,22 +97,21 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test τ.decay ≈ exp(-0.5 / 60.0) && τ.noise ≈ 0.02 * sqrt(1 - τ.decay^2)   # the exact OU transition, σ = 0.02, τ = 60
   end
 
-  # The conditions are one typed, validated struct — the analogue of HT's FlowConditions — built
-  # from the scenario alone: the fact a run fixes from its initial state (the invariant) is the
-  # generator's own named field (decision 32), and the turbulence, which is the air's, is the
-  # Langevin generator's own field, read off the system (decision 40) — nothing NaN-padded.
-  @testset "the conditions are a typed struct of the scenario; the invariant and the turbulence are the generator's" begin
+  # The conditions are one typed, validated struct — the analogue of HT's FlowConditions — built by
+  # the user from the reference state, the laws and the multipliers: the fact a run fixes from its
+  # initial state (the invariant) is the generator's own named field (decision 32), and the
+  # turbulence's parameters are the model's, which the Langevin generator holds — nothing NaN-padded.
+  @testset "the conditions are a typed struct; the invariant is the generator's, the turbulence the model's" begin
     C = GBGCloudPhysics.Generator.Conditions
-    lower = GBGCloudPhysics.Generator._conditions
-    p = lower(system)
+    p = conditions
     @test p isa C && !hasproperty(p, :σ_s_w) && !hasproperty(p, :τ_s_w) && !hasproperty(p, :τ_ε_s_w)
-    @test lower(quiet) == p                                                      # the turbulence is no condition
     @test !hasproperty(p, :s_w_inv)                                              # nor is the invariant
     @test !hasproperty(p, :n_w) && !hasproperty(p, :n_i)                         # nor are the concentrations: the state's
     # The positional constructor: every number Float64, the multipliers stored, never folded in.
     q = C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 2, 3, 4, 5)
     @test (q.λ_3_w, q.λ_3_i, q.λ_2_w, q.λ_2_i) === (2.0, 3.0, 4.0, 5.0) && q.A_2_w === p.A_2_w
     @test !hasproperty(q, :u_vert)                                               # the updraft is the state's
+    @test C(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_3_w = 2, λ_3_i = 3, λ_2_w = 4, λ_2_i = 5) == q   # the keyword form
     # The user's function and the package's evaluation cannot drift apart: every coefficient the two
     # share is equal, at reference states in Float64, whatever the multipliers (none is folded in).
     for (p_0, T_0, s_w_0) in ((700e2, 258.15, 0.0), (900e2, 270.0, -0.05), (500e2, 240.0, 0.02))
@@ -117,17 +124,15 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test_throws ArgumentError C(700e2, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, -1, 1)
     @test_throws ArgumentError C(700e2, 258.15, NaN, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1)
     @test_throws ArgumentError C(-1.0, 258.15, 0.0, DiffusionalGrowth(), DiffusionalGrowth(), 1, 1, 1, 1)
-    g = parcel_generator(system)
-    @test g.conditions isa C && g.s_w_inv isa Float64 && !hasproperty(g, :turbulence) && !hasproperty(g, :r_w_initial)
-    @test parcel_generator(quiet).s_w_inv == g.s_w_inv                            # the parcel ignores the turbulence
-    lg = Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05).generator
-    @test lg.turbulence == system.phases.air.turbulence && lg.turbulence.τ_ε_s_w == τ
-    @test GBGCloudPhysics.Generator.relaxation_rate(lg) == -1 / τ               # the stationary closure reads no τ_ε
-    @test_throws ArgumentError Simulation(StationaryLangevin(), quiet; N_w = 4, N_i = 4, dt = 0.05)   # no turbulence stated
-    @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = -0.02, τ_s_w = 60.0)
-    @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 0.0)
-    @test_throws ArgumentError SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0, τ_ε_s_w = -1.0)
-    @test SupersaturationFluctuations(σ_s_w = 0.02, τ_s_w = 60.0).τ_ε_s_w == Inf   # undissipated by default
+    g = parcel_generator()
+    @test g.conditions === conditions && g.s_w_inv isa Float64 && g.model isa ParcelModel && !hasproperty(g, :turbulence)
+    lg = Simulation(slm(); conditions, air, cloud(4)...).generator
+    @test lg.model.var_s_w == σ^2 && lg.model.τ_s_w == τ
+    @test GBGCloudPhysics.Generator.relaxation_rate(lg) == -1 / τ               # the stationary model has no τ_ε
+    @test_throws ArgumentError StationaryLangevin(; var_s_w = -1e-4, τ_s_w = 60.0, dt = 0.05)
+    @test_throws ArgumentError StationaryLangevin(; var_s_w = 1e-4, τ_s_w = 0.0, dt = 0.05)
+    @test_throws ArgumentError NonstationaryLangevin(; τ_s_w = 60.0, τ_ε_s_w = -1.0, closure = ConditionalRatesLinear(), dt = 0.05)
+    @test nslm(ConditionalRatesLinear(); τ_ε_s_w = Inf).τ_ε_s_w == Inf             # undissipated, stated by the user
   end
 
   @testset "registers are per scheme, with no fallback" begin
@@ -156,13 +161,11 @@ struct NoSuchScheme <: AbstractIntegrator end
   # The growth channel's counterpart to the exact relaxation above: the schemes advance r², in which
   # the bare law's rate does not depend on the radius, so at constant supersaturation the growth is
   # exact for ANY step — the property the state's move out of log-space bought (decision 22). With
-  # n_w = n_i = 0 there is no supersaturation sink and no updraft, so ⟨s_w⟩ is exactly constant.
+  # dilute phases there is no supersaturation sink and no updraft, so ⟨s_w⟩ is exactly constant.
   @testset "the growth is exact at any step (r² law, σ = 0)" begin
-    free = scenario(s_w = 0.01, n_w = 0.0, n_i = 0.0, σ_s_w = 0.0)
     for scheme in (IFHeun(), IFEuler()), dt in (0.05, 5.0, 50.0)
-      Random.seed!(3)
-      a = simulate(StationaryLangevin(), free; N_w = 4, N_i = 4,
-                   t_stop = 100.0, dt_save = 100.0, dt, scheme)
+      a = simulate(slm(; σ_s_w = 0.0, dt, integration_scheme = scheme); conditions, air = GasPhase(; s_w = 0.01),
+                   cloud(4; n_w = 1e-300, n_i = 1e-300)..., t_stop = 100.0, dt_save = 100.0, rng = Xoshiro(3))
       q = a.generator.conditions
       s_w = a.generator.s_w_inv; s_i = q.A_4 * (s_w + 1) - 1
       @test all(≈(sqrt((5e-6)^2 + 2 * q.A_3_w * s_w * 100.0); rtol = 1e-13), a.r_w[:, end])
@@ -177,9 +180,8 @@ struct NoSuchScheme <: AbstractIntegrator end
   # gone with it (decision 23) — an evaporated droplet is at exactly zero, and stays there.
   @testset "an evaporating droplet lands on zero at any step" begin
     for dt in (0.01, 0.1, 1.0, 5.0)
-      Random.seed!(4)
-      a = simulate(StationaryLangevin(), system; N_w = 200, N_i = 20,
-                   t_stop = 350.0, dt_save = 350.0, dt)
+      a = simulate(slm(; dt); conditions, air, droplets = cloud(200).droplets, ice = cloud(20).ice,
+                   t_stop = 350.0, dt_save = 350.0, rng = Xoshiro(4))
       @test all(isfinite, a.r_w[:, end])
       @test minimum(a.r_w[:, end]) ≥ 0                        # never negative
       @test any(==(0), a.r_w[:, end])                         # and droplets do reach zero exactly
@@ -193,9 +195,8 @@ struct NoSuchScheme <: AbstractIntegrator end
   # first order, measured at ratio 2.0 per halving (decision 29).
   @testset "the fluctuation transition is exact in the mean-field variance at any step" begin
     σ, τ, τε, T = 0.02, 60.0, 60.0, 60.0
-    empty = scenario(n_w = 0.0, n_i = 0.0, σ_s_w = σ, τ_s_w = τ, τ_ε_s_w = τε)
-    sim = Simulation(NonstationaryLangevin(closure = ConditionalRatesLinear()), empty;
-                     N_w = 2, N_i = 2, N_tracers = 4, dt = 0.05)
+    sim = Simulation(nslm(ConditionalRatesLinear(); τ_ε_s_w = τε); conditions, air = sampled(4; σ_s_w = σ),
+                     cloud(2; n_w = 1e-300, n_i = 1e-300)...)
     gen, x = sim.generator, sim.state
     base = copy(x.tracers.fluct_s_w)
     for dt in (0.8, 0.05)
@@ -216,8 +217,8 @@ struct NoSuchScheme <: AbstractIntegrator end
 
   @testset "temporal order of the explicit part (σ = 0, Cauchy ratios)" begin
     function integrate(scheme, dt)
-      sol = simulate(StationaryLangevin(), still; N_w = 2, N_i = 2,
-                     t_stop = 40.0, dt_save = 40.0, dt, scheme)
+      sol = simulate(slm(; σ_s_w = 0.0, dt, integration_scheme = scheme); conditions, air, cloud(2)...,
+                     t_stop = 40.0, dt_save = 40.0)
       return vcat(sol.r_w[:, end], sol.r_i[:, end])
     end
     # dt = 0.02/0.01/0.005 is inside the asymptotic regime (the initial ice growth rate is ~7 s⁻¹,
@@ -254,12 +255,12 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "the nonstationary cache carries the closure and the sink" begin
     N = 200
     rng = MersenneTwister(2)
-    r_w = fill(system.phases.droplets.r, N); r_i = fill(system.phases.ice.r, N)
+    r_w = fill(5e-6, N); r_i = fill(1e-6, N)
     tracers = σ * randn(rng, 2N); tracers .-= mean(tracers)
     state = LangevinState(PhaseSample(r_w, σ * randn(rng, N), 20e6), PhaseSample(r_i, σ * randn(rng, N), 0.1e6), PhaseSample(nothing, tracers, nothing),
                                  0.0, 0.0, 0.0)
     for (closure, estimate) in ((ConditionalRatesLinear(), LinearConditionalRates), (ConditionalRatesKDE(), KDEConditionalRates))
-      generator = langevin_generator(system, closure, state)
+      generator = langevin_generator(nslm(closure), state)
       cache = LangevinCache(state; closure = empty_closure(generator, state))
       @test_throws ErrorException conditional_rates(cache)     # a fresh cache is unseeded: never deposited
       @test_throws ErrorException mean_s_w(cache)
@@ -280,7 +281,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   # order; the Jacobian must match a finite difference of the growth; the cache must throw between
   # a step and its deposit; the controller must shorten a rejected step and grow an easy one.
   @testset "RosenbrockW34 is third order and its Jacobian is exact" begin
-    generator = parcel_generator(system)
+    generator = parcel_generator()
     function integrate(dt, t_end = 40.0)
       x = parcel_state(generator, 5e-6, 1e-6)
       cache = deposit!(ParcelCache(x), x, generator)
@@ -326,9 +327,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   # must report the crossing through its raw r² (negative), and the landing must find t* — its
   # first chord IS the closed form here, so the iteration finishes at once (decision 26).
   @testset "the crossing is located on the closed form, to 1e-12" begin
-    free = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                       air = GasPhase(s_w = -0.02), droplets = CondensedPhase(n = 0.0, r = 2e-6), ice = CondensedPhase(n = 0.0, r = 1e-6))
-    generator = parcel_generator(free)
+    generator = parcel_generator(; air = GasPhase(; s_w = -0.02), droplets = nothing, ice = nothing)   # no water: s_w ≡ −0.02
     p = generator.conditions
     t_star = (2e-6)^2 / (2 * p.A_3_w * abs(generator.s_w_inv))
     x = parcel_state(generator, 2e-6, 1e-6; n_w = 0.0, n_i = 0.0)
@@ -345,7 +344,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   end
 
   @testset "the parcel cache and step control" begin
-    generator = parcel_generator(system)
+    generator = parcel_generator()
     x = parcel_state(generator, 5e-6, 1e-6)
     cache = ParcelCache(x)
     @test_throws ErrorException growth_rates(cache)                 # allocated, not seeded
@@ -358,7 +357,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test 0 < dt < 1
     # In r² the Hairer estimate is now good enough to be accepted on the first attempt — under the
     # retired log-radius formulation it landed at err ≈ 33 and had to be shrunk several times.
-    controller = StepController(; reltol = 1e-6, abstol = 1e-12, order = 3)
+    controller = StepController(1e-6, 1e-12)
     start = (x.s_w, x.r_w, x.r_i, x.h)
     e0, _ = step!(RosenbrockW34(), x, generator, buffers, cache, dt)
     @test error_norm(e0, buffers.start, x, 1e-12, 1e-6) ≤ 1
@@ -373,7 +372,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     while true
       estimate, _ = step!(RosenbrockW34(), x, generator, buffers, cache, dt)
       err = error_norm(estimate, buffers.start, x, 1e-12, 1e-6)
-      q = GBGCloudPhysics.Propagator.step_factor!(controller, err)
+      q = GBGCloudPhysics.Propagator.step_factor!(controller, err, 3)
       @test growth_rates(cache).ice > 0                            # a rejection leaves the cache readable
       attempts += 1
       if err ≤ 1
@@ -392,7 +391,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test_throws ErrorException growth_jacobian(cache)
     deposit!(cache, x, generator)
     @test check_deposits(cache) === cache
-    q_easy = GBGCloudPhysics.Propagator.step_factor!(controller, 1e-3)
+    q_easy = GBGCloudPhysics.Propagator.step_factor!(controller, 1e-3, 3)
     @test GBGCloudPhysics.Propagator.accept_step!(controller, 1e-3, 1.0, q_easy) > 1.0   # an easy step grows
   end
 

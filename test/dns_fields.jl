@@ -12,7 +12,7 @@ using Test
 # under the new names, on a hand-assembled run — the temporal order of every scheme (Cauchy
 # self-convergence), the forced-run invariants and the allocation bound, the scalar's exact diffusion,
 # coupled order and mean conservation, the tracers' exactness, order, wrapping and allocation — and
-# what the lift changed: the box is the scenario's `PeriodicBox`, a cuboid of cubic cells.
+# what the lift changed: the box is a `PeriodicBox`, a cuboid of cubic cells.
 
 # Integrate the velocity from a copy of `û0` with a fixed `dt` for `nsteps`, carrying the scalar `φ̂0`.
 function integrate(scheme, domain, û0, φ̂0, conditions, dt, nsteps)
@@ -59,8 +59,9 @@ function tracers_only(domain, conditions, positions::Matrix; interpolation_schem
                       û = new_vector_field_spectral(domain), φ̂ = new_scalar_field_spectral(domain))
   state = DNSState(û, φ̂, nothing, nothing, nothing, nothing, PhaseParticles(PointSet(positions), nothing, nothing),
                    0.0, 0.0, 0.0)
-  generator = DNSGenerator(domain, ResolvedGenerator(domain, conditions; scalar = true), tracer_conditions, 0.0,
-                           nothing, nothing; interpolation_scheme)
+  model = DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing(), interpolation_scheme)
+  generator = DNSGenerator(domain, ResolvedGenerator(domain, conditions; scalar = true), tracer_conditions, model, 0.0,
+                           nothing, nothing)
   return state, generator
 end
 
@@ -105,7 +106,7 @@ const domain = FixedDomain(box; grid_points_per_axis = N)      # Float64, Array,
     @test isfinite(kinetic_energy(ûT)) && isfinite(scalar_variance(φ̂T))
     κ, E = energy_spectrum(ûT, tall)
     @test length(κ) == length(E) && all(isfinite, E)
-    # Float32 through the domain's precision keyword.
+    # Float32 through the domain's element_type keyword.
     d32 = FixedDomain(box; grid_points_per_axis = N, element_type = Float32)
     @test eltype(d32.grid.domain_size) === Float32
     @test eltype(field_data(new_scalar_field_physical(d32))) === Float32
@@ -257,13 +258,9 @@ const domain = FixedDomain(box; grid_points_per_axis = N)      # Float64, Array,
     @test all(≈(2.5), point_values(samples))
 
     # In a cuboid the seeding fills the whole box, each coordinate up to its own side.
-    tall_box = PeriodicBox(1.0, 1.0, 2.0)
-    tall = FixedDomain(tall_box; grid_points_per_axis = (8, 8, 16))
-    tall_cloud = CloudSystem(reference_thermodynamic_state = ReferenceThermodynamicState(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0),
-                             air = GasPhase(s_w = 0.0), droplets = CondensedPhase(n = 1.0, r = 1e-6),
-                             ice = CondensedPhase(n = 1.0, r = 1e-6), box = tall_box)
-    seeded = GBGCloudPhysics.State.dns_particles(tall_cloud, tall; N_tracers = 2000, rng = MersenneTwister(3))
-    Xt = point_positions(seeded.tracers.positions)
+    tall = FixedDomain(PeriodicBox(1.0, 1.0, 2.0); grid_points_per_axis = (8, 8, 16))
+    seeded = PhaseParticles(tall, Tracers(; number_of_particles = 2000); rng = MersenneTwister(3))
+    Xt = point_positions(seeded.positions)
     @test maximum(Xt[:, 3]) > 1.5 && maximum(Xt[:, 1]) < 1.0 && all(0 .<= Xt)
 
     # A real flow: the particle step and its closing deposit allocate nothing at the tracer scale.

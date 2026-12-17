@@ -80,9 +80,8 @@ separate `velocity_forcing` and `scalar_forcing`, so a run can force one, both, 
 module Forcing
 
 using GBGPeriodicFields
-using ..Systems: PeriodicBox
 using Random
-using ..SimulationDomain: FixedDomain, TwoThirds, max_retained_wavenumber, new_scalar_field_spectral, new_vector_field_spectral, new_scalar_field_physical, new_vector_field_physical, _real_type
+using ..SimulationDomain: PeriodicBox, FixedDomain, TwoThirds, max_retained_wavenumber, new_scalar_field_spectral, new_vector_field_spectral, new_scalar_field_physical, new_vector_field_physical, _real_type
 
 export AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController,
        Linear, ConstantPower, StochasticOU, StochasticOUState,
@@ -1344,7 +1343,7 @@ function StochasticOU(domain::FixedDomain; forcing_variance::Real, correlation_t
     throw(ArgumentError("the stochastic forcing's companion grid needs $N_min cells along the shortest side " *
                         "and the box sides $(sides) do not divide into cells of that size on every axis"))
   companion = FixedDomain(PeriodicBox(Float64.(sides)...); grid_points_per_axis = N,
-                     dealiasing = TwoThirds(), precision = T, array_family = domain.array_family)
+                     dealiasing = TwoThirds(), element_type = T, array_family = domain.array_family)
   modes = _count_band_modes(companion, low, high)
   modes > 0 ||
     throw(ArgumentError("the band (shells $(lowest_shell)–$(highest_shell)) holds no lattice " *

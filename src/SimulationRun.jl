@@ -2,24 +2,24 @@
     SimulationRun
 
 Setting a run up and driving it in time. A [`Simulation`](@ref) holds everything the next step
-needs — the model, its state, the right-hand sides, the observables at the current state, the
-scheme with its workspace, the step-size control or the fixed step, the random stream, and the
-clock — and [`advance!`](@ref) takes one step of it.
+needs — the right-hand sides with the model they belong to, the state, the observables at the
+current state, the scheme's workspace, the step policy, the random stream, and the clock — and
+[`advance!`](@ref) takes one step of it.
 
 [`run!`](@ref) drives the loop: it calls the callback you give it once at the initial instant and
 again after every step, and continues for as long as that callback returns `true`, so when a run
 stops is decided from what it shows rather than by a preset option. [`GlaciationCriterion`](@ref) is
 a ready-made callback that stops a run when the liquid is gone, and works with every model.
 
-The records [`ParcelRecord`](@ref) and [`LangevinRecord`](@ref) are callbacks that write the
-run's time series as it proceeds and afterwards **are** the result — readable as series, and
-callable at a time for the interpolated state. [`simulate`](@ref) is the shorthand that assembles a
-run, records it and returns the record.
+The records [`ParcelRecord`](@ref), [`LangevinRecord`](@ref) and [`DNSRecord`](@ref) are callbacks
+that write the run's time series as it proceeds and afterwards **are** the result — readable as
+series, and callable at a time for the interpolated state. [`simulate`](@ref) is the shorthand that
+assembles a run, records it and returns the record.
 
-- [`Simulation`](@ref) — assemble a run from a model and a `CloudSystem`, with defaults.
+- [`Simulation`](@ref) — assemble a run from a model, the conditions and the descriptions of the cloud.
 - [`advance!`](@ref), [`run!`](@ref) — one step; and the loop that observes and advances until the callback stops it.
 - [`GlaciationCriterion`](@ref) — a ready-made callback that stops a run at glaciation.
-- [`ParcelRecord`](@ref), [`LangevinRecord`](@ref) — record a run; [`simulate`](@ref) — the shorthand.
+- [`ParcelRecord`](@ref), [`LangevinRecord`](@ref), [`DNSRecord`](@ref) — record a run; [`simulate`](@ref) — the shorthand.
 - [`current_time`](@ref), [`current_step`](@ref) — the clock.
 """
 module SimulationRun
@@ -27,39 +27,34 @@ module SimulationRun
 using Random: AbstractRNG, Xoshiro, default_rng, randn
 using Statistics: mean
 
-using ..Systems: CloudSystem, initial_radii, supersaturation_fluctuations, in_precision
-using ..State: ParcelState, PhaseSample, LangevinState
+using ..State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase, Tracers
 using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
                      ice_water_mixing_ratio, water_content, ice_fraction, mean_water_supersaturation, supersaturation_invariant
-using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius, _conditions
+using ..Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, LangevinModel,
+                   ParcelGenerator, LangevinGenerator, empty_closure
 using ..Cache: ParcelCache, LangevinCache, check_deposits, advance_epoch!, growth_rates
 import ..Generator: deposit!
-using ..Propagator: AbstractIntegrator, IFHeun, RosenbrockW34, allocate_buffers, step!, crosses, land_on_crossing,
-                    StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!, order, restart!
-using ..ParcelModels: ParcelModel
-using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
+using ..Propagator: allocate_buffers, step!, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
+                    error_norm, initial_step, step_factor!, accept_step!, reject_step!, order
 
 # The direct numerical simulation's run
-using GBGPeriodicFields: field_data, point_values, point_positions, npoints, PointSet, ScalarPointValues, CatmullRom,
-                         interpolate!, to_spectral!
+using GBGPeriodicFields: field_data, point_values, point_positions, npoints, PointSet, ScalarPointValues,
+                         ScalarFieldPhysical, interpolate!, to_spectral!, reality_residual, field_scalar_type
 using Statistics: var, cor
-using ..Systems: ForcedTurbulence, periodic_box, forced_turbulence
-import ..Systems: SupersaturationFluctuations
-using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, new_vector_field_spectral, new_scalar_field_spectral
+using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, new_vector_field_spectral,
+                          new_scalar_field_spectral, max_resolved_wavenumber
 using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
-               PhaseParticles, ParticleTraversal, rebuild_traversal!, DNSState, dns_particles
+               PhaseParticles, ParticleTraversal, rebuild_traversal!, DNSState
 using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_deposits as check_field_deposits,
                velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
-using ..Forcing: NoForcing, VarianceController
-using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator, _conditions
-using ..Propagator: IFLowStorageRK3, IFLowStorageRK4, recommended_cfl, TrajectoryHeun, AbstractParticleIntegrator, advect!,
-                    DNSBuffers, _traversal_order
-using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance
+using ..Forcing: AbstractForcing, NoForcing, DeferredForcing, StochasticOU, StochasticOUState, initial_forcing_state,
+                 kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _takes_design
+using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator
+using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles
+using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
 
-export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, initial_state,
-       ParcelRecord, LangevinRecord, DNSRecord, simulate
-
-const LangevinModel = Union{StationaryLangevin, NonstationaryLangevin}
+export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step,
+       ParcelRecord, LangevinRecord, DNSRecord, simulate, predicted_stationary_state, SupersaturationFluctuations
 
 
 mutable struct Clock
@@ -69,150 +64,65 @@ end
 
 
 """
-    Simulation(model, system; kwargs...)
+    Simulation(model; conditions, state = nothing, air = nothing, droplets = nothing,
+               ice = nothing, rng = nothing)
+    Simulation(model::DNS; conditions, state = nothing, air = nothing,
+               droplets = nothing, ice = nothing, tracers = nothing, rng = nothing)
 
-A run of `model` on `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)), ready
-to be advanced: it holds the state, the right-hand sides computed once from the scenario, the
-observables at the current state, the scheme with its workspace, the step-size control or the fixed
-step, the random stream, and the clock. The observables at the initial state are computed as the
-simulation is built, so a callback called before the first step already finds them. `model` is a
-`ParcelModel`, a `StationaryLangevin`, a `NonstationaryLangevin` or a `DNS`; advance the result with
-[`advance!`](@ref) or [`run!`](@ref).
-
-The keyword `precision = Float64` is every model's: the floating-point type the run is carried out
-in — every state, coefficient, observable and recorded series is in it (`Float32` for a single
-precision run); only the clock stays `Float64`. The others follow the model:
-
-- **Parcel** — `scheme = RosenbrockW34()`, `reltol = 1e-6`, `abstol = 1e-12` [m]: the integration
-  scheme, and the relative and absolute tolerances its embedded error estimate is judged against.
-  The initial state is the parcel means at the populations' initial radii.
-- **Langevin** — `dt` (required, the fixed timestep [s]); `N_w`, `N_i`, the numbers of droplets
-  and ice particles to sample when a population gives one radius for every particle (omitted when
-  it gives the radii themselves, which fix the number); on the nonstationary model `N_tracers`
-  (required, at least 2), the number of empty tracers sampling the air; `scheme = IFHeun()`;
-  `rng`, the run's own random stream, a `Random.Xoshiro`, which both the initial ensemble and the
-  noise are drawn from and which the run advances; by default a fresh one seeded from one draw of
-  `Random.default_rng()`, so `Random.seed!` before the run reproduces it. The initial state is the ensemble sampled from the
-  populations, with the supersaturation fluctuations drawn Gaussian with the
-  ``\\sigma_{s_\\text{w}}`` of the air's turbulence; an air that states no turbulence is
-  refused. The nonstationary model brings its own closure.
-- **DNS** — `domain` (required, built on the scenario's box), the field `scheme`, `cfl`, `max_dt`,
-  the sample sizes, the particle and interpolation schemes and `velocity`, as
-  [`simulate`](@ref) lists them for the DNS; `rng` as on a Langevin model, the
-  initial fields and positions drawn from it. The initial state holds the air's mean
-  supersaturation, and the field its fluctuations.
-
-Read the state through `sim.state` and the observables through `sim.cache`, each with its accessor
-— `mean_s_w(sim.cache)`, `growth_rates(sim.cache)`, `sim.state.droplets.r`, … — and the clock
-through [`current_time`](@ref) / [`current_step`](@ref).
-
-# Fields
-- `model` — the model being run.
-- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) or the
-  [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState), advanced in place.
-- `generator`, `cache`, `buffers`, `scheme` — the run's right-hand sides, the observables at the
-  current state, the scheme's workspace arrays, and the scheme itself.
-- `controller` — the [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) of a parcel
-  run, `nothing` on a Langevin run.
-- `rng` — the random stream of a Langevin or DNS run, its own `Random.Xoshiro`; `nothing` on the parcel.
-- `dt` — the next step [s]: the proposed step on the parcel, the fixed step on a Langevin run.
-- `clock` — the elapsed time and the step count.
-"""
-mutable struct Simulation{M, S, G, C, B, I, K, R}
-  const model      :: M
-  state            :: S
-  const generator  :: G
-  const cache      :: C
-  const buffers    :: B
-  const scheme     :: I
-  const controller :: K
-  const rng        :: R
-  dt               :: Float64
-  const clock      :: Clock
-end
-
-"""
-    initial_state(model, system; precision = Float64, N_w = nothing, N_i = nothing,
-                  N_tracers = nothing, rng = Random.default_rng())
-
-The state a run of `model` starts from, built from the initial data `system` gives: the populations'
-radii, stated either as one radius for every particle or as the radii themselves, and the initial
-supersaturation. The parcel model reduces each population to one radius — the radius given, or the
-radius of the same water content, ``\\langle r^3 \\rangle^{1/3}``, when the radii are given one by
-one. A Langevin model takes the radii as given, or samples `N_w` and `N_i` copies of the single
-radius, and draws each particle's supersaturation fluctuation from `rng` with the
-``\\sigma_{s_\\text{w}}`` of the air's turbulence
-([`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations)); the
-nonstationary model draws its `N_tracers` tracers' fluctuations as well, centred on zero.
-[`Simulation`](@ref) calls this; call it yourself for the starting state alone.
+A run of `model` — a [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelModel), a
+[`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin), a
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin) or a
+[`DNS`](@ref GBGCloudPhysics.Generator.DNS) — under `conditions` (a
+[`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)), ready to be advanced. A run is started
+from descriptions of the cloud, or continued from the state of an earlier run. The observables at
+the initial state are computed as the run is built, so a callback called before the first step
+already finds them; the clock starts at zero. Advance the result with [`advance!`](@ref) or
+[`run!`](@ref).
 
 The arguments are:
-- `model` — the model whose variables the state is written in.
-- `system` — the [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) giving the initial data.
-- `precision` — the floating-point type the state is written in, the run's.
-- `N_w`, `N_i` — how many droplets and ice particles a Langevin model samples from a population
-  that gives one radius for every particle; omitted, or equal to their number, when it gives the
-  radii themselves. Ignored by the parcel model.
-- `N_tracers` — how many empty tracers the nonstationary model samples the air with; at least 2,
-  since a variance needs two. Ignored by the other models.
-- `rng` — the random stream the fluctuations are drawn from (ignored by the parcel model).
+- `model` — the level of description, with its numerical settings.
+- `conditions` — the reference state, the coefficients evaluated there, and the growth laws.
+- `air`, `droplets`, `ice` — a [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase) and two
+  [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)s: the cloud at the start; an
+  absent phase is `nothing`. `air` is required unless `state` is given, except on a direct
+  numerical simulation, where a run without it carries the velocity alone.
+- `tracers` — on a direct numerical simulation, the empty tracers, a
+  [`Tracers`](@ref GBGCloudPhysics.State.Tracers), or `nothing`.
+- `state` — the state of an earlier run, to continue it. The parcel and the Langevin models take it
+  with no description beside it; a direct numerical simulation takes the descriptions beside it,
+  each replacing that part of the state or adding it.
+- `rng` — the run's own random stream, a `Random.Xoshiro`, which the initial particles and fields
+  and the Langevin noise are drawn from and which the run advances; by default a fresh one seeded
+  from one draw of `Random.default_rng()`, so `Random.seed!` before the run reproduces it. The
+  parcel model draws nothing and takes none.
+
+A model refuses what it cannot hold rather than drop it: the parcel model a phase given by its
+radii, positions, fluctuations or the air's `var_s_w`; the Langevin models positions; a direct
+numerical simulation fluctuations at the particles and the air's `var_s_w`, its level being the
+model's. Read the state through `sim.state` and the observables through `sim.cache`, each with
+its accessor, and the clock through [`current_time`](@ref) / [`current_step`](@ref).
+
+# Fields
+- `generator` — the right-hand sides, holding the model and the conditions.
+- `state` — the state, advanced in place.
+- `cache`, `buffers` — the observables at the current state, and the scheme's working storage.
+- `clock` — the elapsed time and the step count.
+- `step_policy` — how the next step is chosen: a
+  [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) on the parcel, a
+  [`FixedStep`](@ref GBGCloudPhysics.Propagator.FixedStep) on a Langevin model, a
+  [`CFLStep`](@ref GBGCloudPhysics.Propagator.CFLStep) on a direct numerical simulation.
+- `rng` — the run's random stream; `nothing` on the parcel.
+- `domain` — the box and grid of a direct numerical simulation, the model's; `nothing` otherwise.
 """
-function initial_state(model::ParcelModel, system::CloudSystem; precision::Type{T} = Float64,
-                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng = nothing) where {T <: AbstractFloat}
-  droplets, ice, air = system.phases.droplets, system.phases.ice, system.phases.air
-  return ParcelState(T(air.s_w), parcel_radius(droplets, T), parcel_radius(ice, T), zero(T), T(droplets.n), T(ice.n),
-                     T(air.u_vert))
-end
-
-function initial_state(model::StationaryLangevin, system::CloudSystem; precision::Type{T} = Float64,
-                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng::AbstractRNG = default_rng()) where {T <: AbstractFloat}
-  σ = T(supersaturation_fluctuations(system).σ_s_w)
-  r_w = initial_radii(system.phases.droplets, T; count = _sample_count(N_w, "N_w"))
-  r_i = initial_radii(system.phases.ice,      T; count = _sample_count(N_i, "N_i"))
-  air = system.phases.air
-  return LangevinState(PhaseSample(r_w, σ * randn(rng, T, length(r_w)), T(system.phases.droplets.n)),
-                              PhaseSample(r_i, σ * randn(rng, T, length(r_i)), T(system.phases.ice.n)), nothing,
-                              T(air.s_w), zero(T), T(air.u_vert))
-end
-
-function initial_state(model::NonstationaryLangevin, system::CloudSystem; precision::Type{T} = Float64,
-                       N_w = nothing, N_i = nothing, N_tracers = nothing, rng::AbstractRNG = default_rng()) where {T <: AbstractFloat}
-  σ = T(supersaturation_fluctuations(system).σ_s_w)
-  N_tracers isa Integer && N_tracers ≥ 2 ||
-    throw(ArgumentError("the nonstationary model samples the air with empty tracers: give `N_tracers`, at least 2 (a variance needs two), got $N_tracers"))
-  r_w = initial_radii(system.phases.droplets, T; count = _sample_count(N_w, "N_w"))
-  r_i = initial_radii(system.phases.ice,      T; count = _sample_count(N_i, "N_i"))
-  fluct_s_w_w = σ * randn(rng, T, length(r_w))
-  fluct_s_w_i = σ * randn(rng, T, length(r_i))
-  fluct_s_w   = σ * randn(rng, T, N_tracers)
-  fluct_s_w   = fluct_s_w .- mean(fluct_s_w)
-  air = system.phases.air
-  return LangevinState(PhaseSample(r_w, fluct_s_w_w, T(system.phases.droplets.n)),
-                              PhaseSample(r_i, fluct_s_w_i, T(system.phases.ice.n)), PhaseSample(nothing, fluct_s_w, nothing),
-                              T(air.s_w), zero(T), T(air.u_vert))
-end
-
-# A sample count is a positive integer, or `nothing` — then the phase must give the radii themselves.
-_sample_count(N, name) = (N === nothing || (N isa Integer && N ≥ 1)) ? N :
-  throw(ArgumentError("`$name` must be a whole number of at least 1, or omitted when the phase gives the radii one per particle, got $N"))
-
-function Simulation(model::ParcelModel, system::CloudSystem; precision::Type = Float64,
-                    scheme::AbstractIntegrator = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12)
-  isfinite(reltol) && reltol > 0 || throw(ArgumentError("`reltol` must be a positive, finite tolerance, got $reltol"))
-  isfinite(abstol) && abstol > 0 || throw(ArgumentError("`abstol` must be a positive, finite tolerance [m], got $abstol"))
-  state = initial_state(model, system; precision)
-  conditions = _conditions(system)
-  # The invariant from the initial state, and the state's mean supersaturation then completed by
-  # the closed form, as every step completes it: the two never disagree.
-  s_w_inv = supersaturation_invariant(state.s_w, liquid_water_mixing_ratio(state.n_w, state.r_w, conditions),
-                                      ice_water_mixing_ratio(state.n_i, state.r_i, conditions), state.h, conditions)
-  generator = ParcelGenerator(conditions, s_w_inv)
-  state.s_w = mean_water_supersaturation(generator, state)
-  cache = deposit!(ParcelCache(state), state, generator)          # the seeding deposit
-  controller = StepController(; reltol, abstol, order = order(scheme))   # the scheme declares its order
-  dt = initial_step(generator, state, cache; abstol, reltol, order = order(scheme))
-  return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, controller,
-                    nothing, Float64(dt), Clock(0.0, 0))
+struct Simulation{G, S, C, B, P, R, D}
+  generator   :: G
+  state       :: S
+  cache       :: C
+  buffers     :: B
+  clock       :: Clock
+  step_policy :: P
+  rng         :: R
+  domain      :: D
 end
 
 # The run's own random stream: a given `Xoshiro`, used and advanced as the run's; by default a fresh
@@ -222,41 +132,135 @@ _run_rng(::Nothing) = Xoshiro(rand(default_rng(), UInt64))
 _run_rng(rng::Xoshiro) = rng
 _run_rng(rng) = throw(ArgumentError("`rng` must be a `Random.Xoshiro`, the run's own random stream, or omitted for a fresh one seeded from `Random.default_rng()`; got a $(typeof(rng))"))
 
-# The Langevin generator, built from the initial state: the conditions and the turbulence the
-# system states, the closure, and the invariant fixed by the state at h = 0 — whose mean is then
-# completed by the closed form, as every step completes it, so the two never disagree.
-function _langevin_generator(system, closure, state)
-  conditions = _conditions(system)
-  T = eltype(state.droplets.r)
-  turbulence = in_precision(supersaturation_fluctuations(system), T)
-  s_w_inv = supersaturation_invariant(state.mean_s_w, liquid_water_mixing_ratio(state.droplets.n, state.droplets.r, conditions),
-                                      ice_water_mixing_ratio(state.ice.n, state.ice.r, conditions), state.h, conditions)
-  generator = LangevinGenerator(conditions, turbulence, closure, s_w_inv)
+# A continued run takes the state as it is: a description beside it would replace part of it, which
+# only a direct numerical simulation does.
+function _state_alone(state, air, droplets, ice)
+  state === nothing && air === nothing &&
+    throw(ArgumentError("give the cloud's start, `air` (with `droplets` and `ice`), or the `state` of an earlier run to continue"))
+  state === nothing || (air === nothing && droplets === nothing && ice === nothing) ||
+    throw(ArgumentError("a continued run takes the `state` as it is: give the state alone, or the descriptions alone"))
+  return nothing
+end
+
+# The water of a state, for the invariant: the mixing ratios of its two condensed phases.
+_invariant(s_w, n_w, r_w, n_i, r_i, h, conditions) =
+  supersaturation_invariant(s_w, liquid_water_mixing_ratio(n_w, r_w, conditions), ice_water_mixing_ratio(n_i, r_i, conditions),
+                            h, conditions)
+
+# ————————————————————————————————————————————————————————————————————————————————————————————————
+# The parcel.
+
+# The parcel's description of a phase: its one radius and its concentration; an absent phase holds
+# no water, a radius and a concentration of zero.
+_parcel_phase(::Nothing, ::Type{T}, name) where {T} = (zero(T), zero(T))
+function _parcel_phase(phase::CondensedPhase, ::Type{T}, name) where {T}
+  phase.r isa Real ||
+    throw(ArgumentError("the parcel model follows one mean radius per phase: give `$name` one radius `r`; its radii one by one " *
+                        "would be replaced by a radius that keeps the water and changes the sink, which goes with the mean radius"))
+  phase.fluct_s_w === nothing && phase.positions === nothing ||
+    throw(ArgumentError("the parcel model is well mixed, its particles neither placed nor in fluctuations: give `$name` without " *
+                        "`fluct_s_w` and `positions`"))
+  return (T(phase.r), T(phase.n))
+end
+
+function Simulation(model::ParcelModel{<:Any, T}; conditions::Conditions, state = nothing, air = nothing, droplets = nothing,
+                    ice = nothing) where {T}
+  _state_alone(state, air, droplets, ice)
+  if state === nothing
+    air.var_s_w === nothing && air.fluct_s_w === nothing && air.number_of_tracers === nothing ||
+      throw(ArgumentError("the parcel model is well mixed: give the air without `var_s_w`, `fluct_s_w` and `number_of_tracers`"))
+    r_w, n_w = _parcel_phase(droplets, T, "droplets")
+    r_i, n_i = _parcel_phase(ice, T, "ice")
+    state = ParcelState(T(air.s_w), r_w, r_i, T(air.h), n_w, n_i, T(air.u_vert))
+  else
+    state isa ParcelState{T} ||
+      throw(ArgumentError("the parcel model of element type $T continues a `ParcelState{$T}`, got a $(typeof(state))"))
+    # A phase is present with a positive concentration, or absent with no concentration and no radius.
+    (state.n_w > 0 || (state.n_w == 0 && state.r_w == 0)) && (state.n_i > 0 || (state.n_i == 0 && state.r_i == 0)) ||
+      throw(ArgumentError("the given state holds a phase with no concentration and a radius, or a negative concentration: " *
+                          "a present phase has a positive concentration, an absent one a concentration and a radius of zero"))
+  end
+  # The invariant from the initial state, and the state's mean supersaturation then completed by
+  # the closed form, as every step completes it: the two never disagree.
+  s_w_inv = _invariant(state.s_w, state.n_w, state.r_w, state.n_i, state.r_i, state.h, conditions)
+  generator = ParcelGenerator(conditions, model, s_w_inv)
+  state.s_w = mean_water_supersaturation(generator, state)
+  cache = deposit!(ParcelCache(state), state, generator)          # the seeding deposit
+  scheme = model.integration_scheme
+  controller = StepController(model.reltol, model.abstol)
+  controller.dt = initial_step(generator, state, cache; model.abstol, model.reltol, order = order(scheme))
+  return Simulation(generator, state, cache, allocate_buffers(scheme, state), Clock(0.0, 0), controller, nothing, nothing)
+end
+
+# ————————————————————————————————————————————————————————————————————————————————————————————————
+# The Langevin models.
+
+# A Langevin model holds both phases; an absent one is not yet represented on these models.
+_langevin_phase(phase::CondensedPhase, name) = phase
+_langevin_phase(::Nothing, name) =
+  throw(ArgumentError("the Langevin models are run with both phases: give `$name`"))
+
+function _langevin_air(model::StationaryLangevin, air::GasPhase)
+  air.fluct_s_w === nothing && air.number_of_tracers === nothing ||
+    throw(ArgumentError("the stationary model holds no sample of the air, its variance being the model's: give the air without " *
+                        "`fluct_s_w` and `number_of_tracers`"))
+  air.var_s_w === nothing || air.var_s_w == model.var_s_w ||
+    throw(ArgumentError("the air's `var_s_w` = $(air.var_s_w) is not the model's $(model.var_s_w): on the stationary model the " *
+                        "variance is the model's; leave it out of the air"))
+  return nothing
+end
+function _langevin_air(model::NonstationaryLangevin, air::GasPhase)
+  (air.var_s_w === nothing) == (air.fluct_s_w === nothing) &&
+    throw(ArgumentError("the nonstationary model starts the air's fluctuations from `var_s_w` or from the sample `fluct_s_w`: " *
+                        "give exactly one"))
+  air.fluct_s_w === nothing || air.fluct_s_w isa AbstractVector ||
+    throw(ArgumentError("the nonstationary model's air sample `fluct_s_w` is a vector, one value per tracer"))
+  air.number_of_tracers === nothing &&
+    throw(ArgumentError("the nonstationary model samples the air with empty tracers: give the air's `number_of_tracers`, at least 2"))
+  return nothing
+end
+
+# The sample the particles of a phase are drawn from: the stationary model's variance, or the air's
+# — its stated variance, or its given sample, which the particles pick from.
+_particle_fluctuations(model::StationaryLangevin, air) = (var_s_w = model.var_s_w, fluct_s_w = nothing)
+_particle_fluctuations(model::NonstationaryLangevin, air) =
+  air.fluct_s_w === nothing ? (var_s_w = air.var_s_w, fluct_s_w = nothing) : (var_s_w = nothing, fluct_s_w = air.fluct_s_w)
+
+_tracer_sample(::StationaryLangevin, air, rng, T) = nothing
+_tracer_sample(::NonstationaryLangevin, air, rng, T) = PhaseSample(air; rng, element_type = T)
+
+_matching_tracers(::StationaryLangevin, state) = state.tracers === nothing ||
+  throw(ArgumentError("the stationary model holds no tracers: the given state carries some, it is a nonstationary model's"))
+_matching_tracers(::NonstationaryLangevin, state) = state.tracers !== nothing ||
+  throw(ArgumentError("the nonstationary model samples the air with tracers: the given state carries none, it is a stationary model's"))
+
+_langevin_cache(::StationaryLangevin, state, generator) = LangevinCache(state)
+_langevin_cache(::NonstationaryLangevin, state, generator) = LangevinCache(state; closure = empty_closure(generator, state))
+
+function Simulation(model::LangevinModel; conditions::Conditions, state = nothing, air = nothing, droplets = nothing,
+                    ice = nothing, rng = nothing)
+  T = model.element_type
+  _state_alone(state, air, droplets, ice)
+  rng = _run_rng(rng)
+  if state === nothing
+    _langevin_air(model, air)
+    droplets, ice = _langevin_phase(droplets, "droplets"), _langevin_phase(ice, "ice")
+    from = _particle_fluctuations(model, air)
+    # Drawn in this order — the droplets, the ice, the air's sample — from the run's stream.
+    w = PhaseSample(droplets; from..., rng, element_type = T)
+    i = PhaseSample(ice; from..., rng, element_type = T)
+    state = LangevinState(w, i, _tracer_sample(model, air, rng, T), T(air.s_w), T(air.h), T(air.u_vert))
+  else
+    state isa LangevinState && eltype(state.droplets.r) === T ||
+      throw(ArgumentError("a Langevin model of element type $T continues a `LangevinState` in $T, got a $(typeof(state))"))
+    _matching_tracers(model, state)
+  end
+  s_w_inv = _invariant(state.mean_s_w, state.droplets.n, state.droplets.r, state.ice.n, state.ice.r, state.h, conditions)
+  generator = LangevinGenerator(conditions, model, s_w_inv)
   state.mean_s_w = mean_water_supersaturation(generator, state)
-  return generator
-end
-
-function Simulation(model::StationaryLangevin, system::CloudSystem; dt, precision::Type = Float64, N_w = nothing, N_i = nothing,
-                    scheme::AbstractIntegrator = IFHeun(), rng = nothing)
-  isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
-  rng = _run_rng(rng)
-  state = initial_state(model, system; precision, N_w, N_i, rng)
-  generator = _langevin_generator(system, StationaryFluctuations(), state)
-  cache = deposit!(LangevinCache(state), state, generator)   # the seeding deposit
-  return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
-                    rng, Float64(dt), Clock(0.0, 0))
-end
-
-function Simulation(model::NonstationaryLangevin, system::CloudSystem; dt, precision::Type = Float64,
-                    N_w = nothing, N_i = nothing, N_tracers = nothing,
-                    scheme::AbstractIntegrator = IFHeun(), rng = nothing)
-  isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
-  rng = _run_rng(rng)
-  state = initial_state(model, system; precision, N_w, N_i, N_tracers, rng)
-  generator = _langevin_generator(system, model.closure, state)
-  cache = deposit!(LangevinCache(state; closure = empty_closure(generator, state)), state, generator)   # the seeding deposit
-  return Simulation(model, state, generator, cache, allocate_buffers(scheme, state), scheme, nothing,
-                    rng, Float64(dt), Clock(0.0, 0))
+  cache = deposit!(_langevin_cache(model, state, generator), state, generator)   # the seeding deposit
+  return Simulation(generator, state, cache, allocate_buffers(model.integration_scheme, state), Clock(0.0, 0),
+                    FixedStep(model.dt), rng, nothing)
 end
 
 
@@ -289,7 +293,7 @@ thousand rejections in a row is an error: the tolerances are unreasonable).
 
 The arguments are:
 - `sim` — the [`Simulation`](@ref).
-- `dt` — a step [s] to take as given; `nothing` uses the run's own (the proposed step on the parcel, the fixed step on a Langevin run).
+- `dt` — a step [s] to take as given; `nothing` uses the run's own (the proposed step on the parcel, the fixed step on a Langevin run, the step the Courant number allows on a direct numerical simulation).
 - `t_stop` — a time [s] the step is clipped not to pass.
 
 A `dt` given here is taken as it stands — no error estimate, and the step-size control's history
@@ -302,25 +306,26 @@ The observables are readable when this returns; the callback of [`run!`](@ref) r
 """
 function advance! end
 
-function advance!(sim::Simulation{<:ParcelModel}; dt = nothing, t_stop = Inf)
-  x, generator, cache, controller = sim.state, sim.generator, sim.cache, sim.controller
+function advance!(sim::Simulation{<:ParcelGenerator}; dt = nothing, t_stop = Inf)
+  x, generator, cache, controller = sim.state, sim.generator, sim.cache, sim.step_policy
+  scheme = generator.model.integration_scheme
   t = sim.clock.time
-  Δt = dt === nothing ? sim.dt : Float64(dt)
+  Δt = dt === nothing ? controller.dt : Float64(dt)
   Δt = min(Δt, Float64(t_stop) - t)
   Δt > 0 || throw(ArgumentError("the timestep must be positive, got $Δt" *
                                 (dt === nothing ? " (the run stands at t_stop = $t_stop?)" : "")))
   if dt !== nothing                                                # a hand-fixed step: taken as given, no control touched
-    _, squared_radii = step!(sim.scheme, x, generator, sim.buffers, cache, Δt)
+    _, squared_radii = step!(scheme, x, generator, sim.buffers, cache, Δt)
     return _commit!(sim, squared_radii, t, Δt)
   end
   attempts = 0
   while true
-    estimate, squared_radii = step!(sim.scheme, x, generator, sim.buffers, cache, Δt)
+    estimate, squared_radii = step!(scheme, x, generator, sim.buffers, cache, Δt)
     err = error_norm(estimate, sim.buffers.start, x, controller.abstol, controller.reltol)
-    q = step_factor!(controller, err)
+    q = step_factor!(controller, err, order(scheme))
     if err ≤ 1
       _commit!(sim, squared_radii, t, Δt)
-      sim.dt = accept_step!(controller, err, Δt, q)                 # the controller judges the full step
+      controller.dt = accept_step!(controller, err, Δt, q)          # the controller judges the full step
       return sim
     end
     copyto!(x, sim.buffers.start)                                  # the rejected step undone
@@ -336,7 +341,7 @@ function _commit!(sim, squared_radii, t, Δt)
   x, generator, cache = sim.state, sim.generator, sim.cache
   taken = Δt
   if crosses(sim.buffers.start, squared_radii)
-    taken = land_on_crossing(sim.scheme, x, generator, sim.buffers, cache, Δt, squared_radii)
+    taken = land_on_crossing(generator.model.integration_scheme, x, generator, sim.buffers, cache, Δt, squared_radii)
   end
   sim.clock.time = t + taken
   sim.clock.step += 1
@@ -348,15 +353,16 @@ function _commit!(sim, squared_radii, t, Δt)
   return sim
 end
 
-function advance!(sim::Simulation{<:LangevinModel}; dt = nothing, t_stop = Inf)
-  Δt = dt === nothing ? sim.dt : Float64(dt)
+function advance!(sim::Simulation{<:LangevinGenerator}; dt = nothing, t_stop = Inf)
+  fixed = sim.step_policy.dt
+  Δt = dt === nothing ? fixed : Float64(dt)
   Δt = min(Δt, Float64(t_stop) - sim.clock.time)
   isfinite(Δt) && Δt > 0 || throw(ArgumentError("the timestep must be positive and finite, got $Δt"))
-  step!(sim.scheme, sim.state, sim.generator, sim.buffers, sim.cache, sim.clock.time, Δt; rng = sim.rng)
+  step!(sim.generator.model.integration_scheme, sim.state, sim.generator, sim.buffers, sim.cache, sim.clock.time, Δt; rng = sim.rng)
   sim.clock.step += 1
   # A fixed-step run's clock is `step · dt` — one rounding — rather than an accumulation of `dt`s,
   # so a stored instant reads as the multiple it is; a clipped or hand-given step accumulates.
-  sim.clock.time = (dt === nothing && Δt == sim.dt) ? sim.clock.step * sim.dt : sim.clock.time + Δt
+  sim.clock.time = (dt === nothing && Δt == fixed) ? sim.clock.step * fixed : sim.clock.time + Δt
   deposit!(sim.cache, sim.state, sim.generator)                      # the closing deposit
   check_deposits(sim.cache)
   x = sim.state
@@ -396,12 +402,13 @@ any other criterion; a step budget compares [`current_step`](@ref); glaciation i
 [`GlaciationCriterion`](@ref), passed as the first argument with no `do` block at all.
 
 # Examples
+With `conditions` and `cloud` as in [`simulate`](@ref):
 ```julia
-sim = Simulation(ParcelModel(), system)
+sim = Simulation(ParcelModel(); conditions, cloud...)
 run!(GlaciationCriterion(), sim)                  # to glaciation
 
-model = StationaryLangevin()
-sim = Simulation(model, system; N_w = 1000, N_i = 1000, dt = 0.05)
+model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
+sim = Simulation(model; conditions, cloud...)
 radii = Float64[]
 
 run!(sim) do sim
@@ -459,8 +466,8 @@ end
 
 # Glaciation on each rung's own state: the mean droplet, or every sampled droplet, evaporated
 # completely — at radius zero.
-glaciated(sim::Simulation{<:ParcelModel}) = sim.state.r_w ≤ 0
-glaciated(sim::Simulation{<:LangevinModel}) = all(≤(0), sim.state.droplets.r)
+glaciated(sim::Simulation{<:ParcelGenerator}) = sim.state.r_w ≤ 0
+glaciated(sim::Simulation{<:LangevinGenerator}) = all(≤(0), sim.state.droplets.r)
 
 
 #####################################################
@@ -498,15 +505,16 @@ The arguments are:
   it reconstructs the supersaturations.
 
 # Fields
-- `t` — the recorded instants [s] (`Float64`, the clock); every other series is in the run's precision.
+- `t` — the recorded instants [s] (`Float64`, the clock); every other series is in the model's element type.
 - `mean_s_w`, `mean_s_i`, `r_w`, `r_i`, `h`, `LWC`, `IWC`, `ice_fraction`, `dr²_w`, `dr²_i` — the
   series, one entry per recorded instant; `h` [m] is the height the parcel has risen.
 - `generator` — the run's [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator).
 - `n_w`, `n_i` — the number concentrations [m⁻³] of the droplets and of the ice, the run's.
 
 # Examples
+With `conditions` and `cloud` as in [`simulate`](@ref):
 ```julia
-sim = Simulation(ParcelModel(), system)
+sim = Simulation(ParcelModel(); conditions, cloud...)
 record = ParcelRecord(sim)
 
 run!(sim) do sim
@@ -535,7 +543,7 @@ struct ParcelRecord{T, G}
   dr²_i        :: Vector{T}
 end
 
-function ParcelRecord(sim::Simulation{<:ParcelModel})
+function ParcelRecord(sim::Simulation{<:ParcelGenerator})
   T = typeof(sim.state.r_w)
   return ParcelRecord(sim.generator, sim.state.n_w, sim.state.n_i, Float64[], T[], T[], T[], T[], T[], T[], T[], T[], T[], T[])
 end
@@ -546,7 +554,7 @@ _water(q_w, q_i, p) = (LWC = water_content(q_w, p.ρ_0), IWC = water_content(q_i
 
 # A plain callable, not a closure over loop locals — the loop is `run!`'s, and a boxed capture
 # once cost the parcel 12× (decision 18).
-function (record::ParcelRecord)(sim::Simulation{<:ParcelModel})
+function (record::ParcelRecord)(sim::Simulation{<:ParcelGenerator})
   rates = growth_rates(sim.cache)
   p, x = sim.generator.conditions, sim.state
   water = _water(liquid_water_mixing_ratio(x.n_w, x.r_w, p), ice_water_mixing_ratio(x.n_i, x.r_i, p), p)
@@ -600,10 +608,11 @@ function _cadence(t_stop, dt, dt_save)
 end
 
 """
-    LangevinRecord(sim; t_stop, dt_save = sim.dt)
+    LangevinRecord(sim; t_stop, dt_save = dt)
 
 Records a Langevin run, and is its result afterwards. As the callback of [`run!`](@ref) it stores a
-snapshot of the run every `dt_save` [s] — which must be a multiple of the run's `dt`, as `t_stop`
+snapshot of the run every `dt_save` [s] — which must be a multiple of the model's `dt`, by
+default equal to it, as `t_stop`
 [s] must be of `dt_save` — the initial instant included, and stops the run at `t_stop`. A snapshot
 holds the time `t` [s], the mean supersaturations `mean_s_w`, `mean_s_i`, the liquid and ice water
 contents `LWC`, `IWC` [kg/m³] of the sampled populations with the `ice_fraction` they give, and one
@@ -624,7 +633,7 @@ The arguments are:
 - `t_stop`, `dt_save` — the recording's length and cadence [s].
 
 # Fields
-- `t` — the snapshots' instants [s] (`Float64`, the clock); everything else is in the run's precision.
+- `t` — the snapshots' instants [s] (`Float64`, the clock); everything else is in the model's element type.
 - `mean_s_w`, `mean_s_i`, `h`, `LWC`, `IWC`, `ice_fraction` — one entry per snapshot; `h` [m] is
   the height the parcel has risen.
 - `r_w`, `r_i`, `fluct_s_w_w`, `fluct_s_w_i`, `fluct_s_w` — the ensemble, one column per snapshot:
@@ -635,9 +644,10 @@ The arguments are:
 - `n_w`, `n_i` — the number concentrations [m⁻³] of the droplets and of the ice, the run's.
 
 # Examples
+With `conditions` and `cloud` as in [`simulate`](@ref):
 ```julia
-model = StationaryLangevin()
-sim = Simulation(model, system; N_w = 1000, N_i = 1000, dt = 0.05)
+model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
+sim = Simulation(model; conditions, cloud...)
 record = LangevinRecord(sim; t_stop = 100.0, dt_save = 10.0)
 run!(record, sim)
 
@@ -665,8 +675,8 @@ struct LangevinRecord{T, G, S}
   fluct_s_w    :: S              # the tracers' columns, or `nothing` on the stationary rung
 end
 
-function LangevinRecord(sim::Simulation{<:LangevinModel}; t_stop, dt_save = sim.dt)
-  save_every, n_saves = _cadence(t_stop, sim.dt, dt_save)
+function LangevinRecord(sim::Simulation{<:LangevinGenerator}; t_stop, dt_save = sim.step_policy.dt)
+  save_every, n_saves = _cadence(t_stop, sim.step_policy.dt, dt_save)
   x = sim.state
   T = eltype(x.droplets.r)
   N_t = n_saves + 1
@@ -679,7 +689,7 @@ end
 
 # A snapshot at every `save_every`-th iteration into column k ÷ save_every + 1 (the initial
 # instant included), stopping after n_saves · save_every.
-function (record::LangevinRecord)(sim::Simulation{<:LangevinModel})
+function (record::LangevinRecord)(sim::Simulation{<:LangevinGenerator})
   k = current_step(sim)
   if k % record.save_every == 0
     j = k ÷ record.save_every + 1
@@ -724,59 +734,71 @@ end
 
 
 """
-    simulate(model, system::CloudSystem; kwargs...)
+    simulate(model; conditions, kwargs...)
 
-Simulate a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem) at the level of description given by `model` (for instance a
-`ParcelModel`) and return the run's recorded solution. Every model adds its own method; each is a
-convenience wrapper around building a `Simulation` for that model and driving it with `run!`,
-recording as it goes. Keyword arguments are the run's — tolerances for the parcel model; a time
-step, the numbers of sampled particles and the random stream for the Langevin models.
+Simulate the cloud the descriptions give, under `conditions`, at the level of description given by
+`model`, and return the run's recorded solution. Every model adds its own method; each is a
+shorthand for building a [`Simulation`](@ref) for that model and driving it with [`run!`](@ref),
+recording as it goes. The keyword arguments are the run's: the descriptions and the random stream,
+which go to [`Simulation`](@ref), and how long and how densely to record.
 """
 function simulate end
 
 """
-    simulate(::ParcelModel, system; stop = GlaciationCriterion(),
+    simulate(model::ParcelModel; conditions, stop = GlaciationCriterion(),
              t_stop = Inf, kwargs...)
-    simulate(::StationaryLangevin, system; t_stop, dt, dt_save = dt, kwargs...)
-    simulate(::NonstationaryLangevin, system; t_stop, dt, dt_save = dt, kwargs...)
+    simulate(model::StationaryLangevin; conditions, t_stop, dt_save = model.dt,
+             kwargs...)
+    simulate(model::NonstationaryLangevin; conditions, t_stop,
+             dt_save = model.dt, kwargs...)
 
-Simulate `system` (a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)) with the given
-model and return what was recorded: the shorthand for assembling a [`Simulation`](@ref), driving it
-with [`run!`](@ref), and handing back the record. For the parcel model that
-is a [`ParcelRecord`](@ref), holding every accepted step; the run stops at the criterion `stop`
-(any callback on the run; `nothing` for none) and lands on `t_stop` [s] if it gets there. For a
-Langevin model it is an [`LangevinRecord`](@ref), holding a snapshot every `dt_save` [s], and the
-run ends at `t_stop`. The result is exactly what a loop you write yourself produces.
+Simulate the cloud with the given model and return what was recorded: the shorthand for assembling
+a [`Simulation`](@ref), driving it with [`run!`](@ref), and handing back the record. For the
+parcel model that is a [`ParcelRecord`](@ref), holding every accepted step; the run stops at the
+criterion `stop` (any callback on the run; `nothing` for none) and lands on `t_stop` [s] if it
+gets there. For a Langevin model it is a [`LangevinRecord`](@ref), holding a snapshot every
+`dt_save` [s], and the run ends at `t_stop`. The result is exactly what a loop you write yourself
+produces.
 
 The arguments are:
-- `model`, `system` — the model and the scenario.
+- `model`, `conditions` — the model, with its numerical settings, and the conditions.
 - `stop`, `t_stop` — the parcel's stopping criterion and time budget.
-- `t_stop`, `dt`, `dt_save` — a Langevin run's length, fixed step and storage cadence [s]. The
-  cadence must divide the run exactly: `dt_save` must be a whole multiple of `dt`, and `t_stop` a
-  whole multiple of `dt_save`, or the call throws an `ArgumentError`. With `t_stop = 350` and
-  `dt = 0.03`, for instance, no `dt_save` will do; `dt = 0.05` and `dt_save = 1.0` will.
-- `kwargs` — forwarded to [`Simulation`](@ref): `precision` on every model; `scheme`, `reltol`,
-  `abstol` on the parcel; `N_w`, `N_i` (and `N_tracers` on the nonstationary model), `scheme`,
-  `rng` on a Langevin model.
+- `t_stop`, `dt_save` — a Langevin run's length and storage cadence [s]. The cadence must divide
+  the run exactly: `dt_save` must be a whole multiple of the model's `dt`, and `t_stop` a whole
+  multiple of `dt_save`, or the call throws an `ArgumentError`.
+- `kwargs` — forwarded to [`Simulation`](@ref): the descriptions `air`, `droplets`, `ice`, or a
+  `state`; and `rng` on a Langevin model.
 
 # Examples
+A mixed-phase cloud at 700 hPa and −15 °C, saturated over water:
 ```julia
-parcel_record = simulate(ParcelModel(), system)          # to glaciation
-parcel_record.t[end]                                     # the glaciation time [s]
+conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
-model = StationaryLangevin()
-langevin_record = simulate(model, system; N_w = 1000, N_i = 1000,
-                           t_stop = 100.0, dt = 0.05, dt_save = 10.0)
-langevin_record(45.0).mean_s_w  # the mean supersaturation there
+cloud = (air      = GasPhase(s_w = 0.0),                  # initial value; no updraft
+         droplets = CondensedPhase(n = 20e6,  r = 5e-6,   # 20 cm⁻³ of 5 μm
+                                   number_of_particles = 1000),
+         ice      = CondensedPhase(n = 0.1e6, r = 1e-6,   # 0.1 cm⁻³ of 1 μm
+                                   number_of_particles = 1000))
+
+parcel_record = simulate(ParcelModel(); conditions, cloud...)
+parcel_record.t[end]                              # the glaciation time [s]
+
+model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
+langevin_record = simulate(model; conditions, cloud...,
+                           t_stop = 100.0, dt_save = 10.0)
+langevin_record(45.0).mean_s_w                    # the mean supersaturation there
 ```
+
+The parcel model reads one radius and the concentration of each phase; `number_of_particles` is
+a Langevin model's sample size, which the parcel model, holding no sample, does not read.
 """
-function simulate(model::ParcelModel, system::CloudSystem; stop = GlaciationCriterion(), t_stop = Inf, kwargs...)
-  sim = Simulation(model, system; kwargs...)
+function simulate(model::ParcelModel; conditions::Conditions, stop = GlaciationCriterion(), t_stop = Inf, kwargs...)
+  sim = Simulation(model; conditions, kwargs...)
   return _record!(ParcelRecord(sim), stop === nothing ? Returns(true) : stop, sim, t_stop)
 end
 
-function simulate(model::LangevinModel, system::CloudSystem; t_stop, dt, dt_save = dt, kwargs...)
-  sim = Simulation(model, system; dt, kwargs...)
+function simulate(model::LangevinModel; conditions::Conditions, t_stop, dt_save = model.dt, kwargs...)
+  sim = Simulation(model; conditions, kwargs...)
   record = LangevinRecord(sim; t_stop, dt_save)
   run!(record, sim)
   return record
@@ -794,119 +816,295 @@ end
 # The DNS's run layer — its initial state, Simulation, advance!, record and simulate — in this
 # module, beside the 0-D models', since the Simulation container and the loop are one.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
-# The DNS's run layer, included inside `SimulationRun`: the initial state lowered from the scenario,
+# The DNS's run layer, included inside `SimulationRun`: the initial state built from the descriptions,
 # the `Simulation` method that assembles the run on a `FixedDomain`, `advance!` under the advective CFL
 # step, the record, `simulate`, and the bridge back to the Langevin models — the fluctuation
 # statistics measured from a record.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
-# The initial state: the scenario lowered to the fields and the particles.
+# The stationary state a forced velocity is set up for: HT's prediction, at the conditions' ν.
 
-function initial_state(model::DNS, system::CloudSystem; domain::FixedDomain, precision::Type = _real_type(domain),
-                       N_w = nothing, N_i = nothing, N_tracers = 0, rng::AbstractRNG = default_rng(),
-                       peak_shell = nothing, velocity = nothing)
-  T = _real_type(domain)
-  precision === T ||
-    throw(ArgumentError("the run's `precision` ($precision) and the domain's ($T) disagree: the DNS runs in the domain's, so leave `precision` at its default"))
-  box = periodic_box(system)
-  all(T.(box.sides) .≈ T.(domain.grid.domain_size)) ||
-    throw(ArgumentError("the domain's box $(domain.grid.domain_size) is not the scenario's $(box.sides): build the domain on `system.box`"))
-  turbulence = forced_turbulence(system)
-  velocity_spectral, scalar_spectral = new_vector_field_spectral(domain), new_scalar_field_spectral(domain)
-  # √2 times the box's fundamental of the shortest side: the envelope the package seeded with before
-  # HT counted the peak by its shell (HT 0.2.0), the same up to one rounding of its rate.
-  shell = peak_shell === nothing ? sqrt(2) * Float64(domain.grid.domain_size[1]) / Float64(minimum(box.sides)) : peak_shell
-  if velocity !== nothing
-    velocity.grid == domain.grid ||
-      throw(ArgumentError("the given `velocity` lives on a different grid than the domain"))
-    copyto!(field_data(velocity_spectral), field_data(velocity))
-  elseif turbulence !== nothing
-    random_solenoidal_velocity_spectral!(velocity_spectral, domain, turbulence.kinetic_energy;
-                                         peak_shell = shell, rng)
-  end                                             # still air: the velocity stays zero
-  σ = turbulence === nothing ? zero(T) : T(turbulence.σ_s_w)
-  σ > 0 && random_scalar_spectral!(scalar_spectral, domain, σ^2; peak_shell = shell, rng)   # the fluctuation, its mean zero
-  particles = dns_particles(system, domain; N_w, N_i, N_tracers, rng)
-  air = system.phases.air
-  return DNSState(velocity_spectral, scalar_spectral, nothing, nothing, particles.droplets, particles.ice, particles.tracers,
-                  T(air.s_w), zero(T), T(air.u_vert))
+# A forcing named before its domain exists is built on it now; a built one is taken as it is.
+_materialize_forcing(f::AbstractForcing, ::FixedDomain, design) = f
+_materialize_forcing(f::DeferredForcing, domain::FixedDomain, design) = f(domain, design)
+
+# A deferred `StochasticOU` named without a seed takes one from the run's `rng`, so that one stream
+# varies or repeats the whole run — the fields, the particles and the forcing together.
+_seeded(spec, rng) = spec
+_seeded(d::DeferredForcing{StochasticOU}, rng) =
+  d.parameters.seed === nothing ? DeferredForcing{StochasticOU}(merge(d.parameters, (; seed = rand(rng, Int)))) : d
+
+function _positive(value, name, meaning)
+  (isfinite(value) && value > 0) || throw(ArgumentError("$name must be positive and finite, got $value: $meaning"))
+  return Float64(value)
+end
+
+"""
+    predicted_stationary_state(domain; velocity_forcing, viscosity,
+                               kinetic_energy = nothing, dissipation = nothing)
+
+The stationary state a forced flow on `domain` is predicted to settle in at the kinematic
+viscosity `viscosity` [m²/s]: the kinetic energy ``k`` [m²/s²], the dissipation rate
+``\\varepsilon`` [m²/s³], the energy ``k_{\\mathrm{band}}`` held in the forced band, and the two
+Reynolds numbers. It is what a direct numerical simulation sets its velocity up for, given one of
+``k`` and ``\\varepsilon`` (or the forcing's own target): the other is predicted. The prediction
+goes through the kinetic energy in box units — lengths in the box side ``L``, velocities in
+``(\\varepsilon L)^{1/3}`` — ``k = \\tilde{k} (\\varepsilon L)^{2/3}``
+([`kinetic_energy_in_box_units`](@ref GBGCloudPhysics.Forcing.kinetic_energy_in_box_units)), and
+the band's share of it ([`band_energy_fraction`](@ref GBGCloudPhysics.Forcing.band_energy_fraction)),
+both at the box Reynolds number ``\\mathrm{Re}_{\\mathrm{box}} = \\varepsilon^{1/3}L^{4/3}/\\nu``;
+given ``k``, ``\\varepsilon`` is solved for by bisection in ``\\log\\varepsilon``.
+
+Returns a named tuple `(; kinetic_energy, dissipation, band_kinetic_energy, viscosity,
+reynolds_box, reynolds_taylor, kinetic_energy_in_box_units, κ_max_η)` in `Float64`. It throws an
+`ArgumentError` for a forcing it does not cover, a state given twice or not at all, and a ``k`` no
+``\\varepsilon`` within a factor ``10^6`` of ``k^{3/2}/L`` gives.
+
+!!! warning "A prediction, not a measurement"
+    The values rest on a model of ``\\tilde{k}`` and ``k_{\\mathrm{band}}/k`` that does not yet
+    depend on the Reynolds number. A forcing that holds ``\\varepsilon`` or ``k`` exactly meets
+    that member in the stationary mean; the rest is as good as the model.
+"""
+function predicted_stationary_state(domain::FixedDomain; velocity_forcing, viscosity::Real, kinetic_energy = nothing,
+                                    dissipation = nothing)
+  reason = _uncovered_reason(velocity_forcing)
+  reason === nothing || throw(ArgumentError("predicted_stationary_state: $reason"))
+  stated = _stated_state(velocity_forcing)
+  count(!isnothing, (kinetic_energy, dissipation, stated)) == 1 ||
+    throw(ArgumentError("the stationary state is given $(count(!isnothing, (kinetic_energy, dissipation, stated))) times: give it " *
+                        "once — the kinetic energy k, the dissipation rate ε, or the forcing's own target"))
+  ε_stated = dissipation !== nothing ? dissipation : stated !== nothing && haskey(stated, :dissipation) ? stated.dissipation : nothing
+  k_stated = kinetic_energy !== nothing ? kinetic_energy :
+             stated !== nothing && haskey(stated, :kinetic_energy) ? stated.kinetic_energy : nothing
+  ε_stated === nothing || (ε_stated = _positive(ε_stated, "the dissipation rate", "it is ε = ν⟨|ω|²⟩, the rate the run holds"))
+  ε_stated === nothing && (k_stated = _positive(k_stated, "the kinetic energy", "it is k = ½⟨|u|²⟩, the energy the run holds"))
+  L = Float64(domain.grid.domain_size[1])
+  κ_max = Float64(max_resolved_wavenumber(domain))
+  k̃_at(re) = kinetic_energy_in_box_units(velocity_forcing; reynolds_box = re)
+  ν = _positive(viscosity, "the viscosity", "it is the kinematic viscosity ν")
+  if ε_stated !== nothing
+    ε = ε_stated
+  else
+    # k = k̃(Re_box(ε)) (εL)^{2/3}, solved for ε by bisection in log ε: the right side increases with ε
+    # whenever d ln k̃/d ln Re_box > −2. The bracket is six decades either side of k^{3/2}/L, and a root
+    # outside it is refused rather than returned as the bracket's edge.
+    energy(log_ε) = k̃_at(reynolds_box(L, exp(log_ε), ν)) * (exp(log_ε) * L)^(2 / 3)
+    estimate = log(k_stated^(3 / 2) / L)
+    low, high = estimate - 6 * log(10), estimate + 6 * log(10)
+    energy(low) <= k_stated <= energy(high) ||
+      throw(ArgumentError("no dissipation rate within six decades of k^{3/2}/L gives the stationary kinetic energy " *
+                          "k = $k_stated at ν = $ν; state `ε` instead"))
+    for _ in 1:300
+      middle = (low + high) / 2
+      energy(middle) < k_stated ? (low = middle) : (high = middle)
+      high - low < 1e-13 && break
+    end
+    ε = exp((low + high) / 2)
+  end
+  re = reynolds_box(L, ε, ν)
+  k̃ = k̃_at(re)
+  k = ε_stated !== nothing ? k̃ * (ε * L)^(2 / 3) : k_stated
+  resolution = κ_max * (ν^3 / ε)^(1 / 4)
+  band = band_energy_fraction(velocity_forcing; reynolds_box = re) * k
+  return (; kinetic_energy = k, dissipation = ε, band_kinetic_energy = band, viscosity = ν, reynolds_box = re,
+          reynolds_taylor = reynolds_taylor(k, ε, ν), kinetic_energy_in_box_units = k̃, κ_max_η = resolution)
+end
+
+# The stationary state the model's velocity forcing holds, at the conditions' ν: predicted where the
+# model covers the forcing; where it does not, the level stated (a forcing outside the model with no
+# level is refused by the model value) and no ε. Still air holds none. The box time (L²/ε)^{1/3} and
+# the turnover time 2k/(3ε) convert a forcing's times stated in the flow's units.
+function _design(model::DNS, velocity_forcing, ν)
+  _unforced(velocity_forcing) && return (; kinetic_energy = nothing, dissipation = nothing, band_kinetic_energy = nothing,
+                                         variance = nothing, box_time = nothing, turnover_time = nothing)
+  L = Float64(model.domain.grid.domain_size[1])
+  if _uncovered_reason(velocity_forcing) === nothing
+    prediction = predicted_stationary_state(model.domain; velocity_forcing, viscosity = ν, kinetic_energy = model.k,
+                                            dissipation = model.ε)
+    k, ε, band = prediction.kinetic_energy, prediction.dissipation, prediction.band_kinetic_energy
+  else
+    stated = _stated_state(velocity_forcing)
+    k = model.k !== nothing ? model.k : stated !== nothing && haskey(stated, :kinetic_energy) ? Float64(stated.kinetic_energy) : nothing
+    ε = model.ε !== nothing ? model.ε : stated !== nothing && haskey(stated, :dissipation) ? Float64(stated.dissipation) : nothing
+    k === nothing &&
+      throw(ArgumentError("the velocity forcing is one the stationary-state model does not cover, so the energy the velocity " *
+                          "is seeded at cannot be predicted from ε: state `k`"))
+    band = nothing
+  end
+  # A whole-field target left out of the velocity forcing is the energy k (HT's `variance`).
+  return (; kinetic_energy = k, dissipation = ε, band_kinetic_energy = band, variance = k,
+          box_time = ε === nothing ? nothing : cbrt(L^2 / ε),
+          turnover_time = (ε === nothing || k === nothing) ? nothing : 2 * k / (3 * ε))
+end
+
+_unforced(f) = f isa NoForcing || f isa DeferredForcing{NoForcing}
+
+# The variance the supersaturation's fluctuation is seeded at: the model's `var_s_w`, or the
+# whole-field target its forcing states; `nothing` when neither is stated.
+function _variance_level(model::DNS, forcing)
+  model.var_s_w === nothing || return model.var_s_w
+  stated = _stated_state(forcing)
+  return stated === nothing ? nothing : Float64(stated.kinetic_energy)
 end
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 # The run.
 
-# The step control of a DNS: the advective-CFL coefficient, the caller's ceiling, and the particle
-# scheme the run advects with after each field step.
-struct CFLStep{S}
-  cfl             :: Float64
-  max_dt          :: Float64
-  particle_scheme :: S
+# An adopted spectrum must be that of a real field, or every spectral diagnostic disagrees with the
+# physical field and the first step projects the difference away.
+function _check_reality(field, name)
+  residual = reality_residual(field)
+  scale = maximum(abs, field_data(field))
+  residual <= sqrt(eps(field_scalar_type(field))) * scale ||
+    throw(ArgumentError("the given state's $name coefficients are not the spectrum of a real field: the conjugate-symmetry " *
+                        "residual is $residual against a field scale of $scale. Repair them with `reality_projection!`, " *
+                        "the projector onto the nearest real field's spectrum, or fix the conversion that produced them"))
+  return nothing
 end
 
-# The forcings the scenario's turbulence prescribes: the velocity held at k, the supersaturation
-# fluctuations held at σ² when asked for, both by feedback controllers on the lowest shells. The
-# scalar controller takes the flow's own settling time, which a scalar variance cannot supply.
-_forcings(turbulence::Nothing, domain) = (NoForcing(), NoForcing())
-function _forcings(turbulence::ForcedTurbulence, domain)
-  velocity = VarianceController(domain; target = turbulence.kinetic_energy, gain = turbulence.gain)
-  scalar = turbulence.σ_s_w > 0 ?
-    VarianceController(domain; target = turbulence.σ_s_w^2, gain = turbulence.gain, turnover_time = velocity.turnover_time) :
-    NoForcing()
-  return velocity, scalar
+# A forcing's evolving state: started afresh, or the adopted one kept when it fits the forcing, and
+# refused by name when it does not — a process silently restarted or misapplied is a different run.
+function _forcing_state(forcing, carried, field, domain, name)
+  started = initial_forcing_state(forcing, field, domain)
+  carried === nothing && return started
+  typeof(started) === typeof(carried) && (!(carried isa StochasticOUState) ||
+                                         size(field_data(started.process)) == size(field_data(carried.process))) &&
+    return carried
+  throw(ArgumentError("the given state carries a $(nameof(typeof(carried))) for the $name, which does not fit the " *
+                      "$(nameof(typeof(forcing))) of the model: give the state without it to start the forcing afresh"))
 end
 
-function Simulation(model::DNS, system::CloudSystem; domain::FixedDomain, precision::Type = _real_type(domain),
-                    scheme::AbstractIntegrator = IFLowStorageRK3(), cfl = nothing, max_dt::Real = Inf,
-                    particle_scheme::AbstractParticleIntegrator = TrajectoryHeun(), ordered_interpolation::Bool = true,
-                    N_w = nothing, N_i = nothing, N_tracers = 0, interpolation_scheme = CatmullRom,
-                    peak_shell = nothing, velocity = nothing, rng = nothing)
-  rng = _run_rng(rng)
-  scheme isa Union{IFLowStorageRK3, IFLowStorageRK4} ||
-    throw(ArgumentError("a DNS advances with `IFLowStorageRK3()` (the default) or `IFLowStorageRK4()`, got $(typeof(scheme))"))
-  cfl = cfl === nothing ? recommended_cfl(scheme, domain) : cfl   # the scheme's ceiling, once the scheme is known to be a field scheme
-  isfinite(cfl) && cfl > 0 || throw(ArgumentError("`cfl` must be a positive, finite number, got $cfl"))
-  max_dt > 0 || throw(ArgumentError("`max_dt` must be positive, got $max_dt"))
-  state = initial_state(model, system; domain, precision, N_w, N_i, N_tracers, rng, peak_shell, velocity)
+# The supersaturation's fluctuation, from the air's description: the field given, its mean zero;
+# else seeded at the level the forcing holds, under a forcing; else uniform air, a zero field.
+function _supersaturation_field(model::DNS, air::GasPhase, forcing, domain, rng)
   T = _real_type(domain)
-  conditions = _conditions(system)
-  velocity_forcing, scalar_forcing = _forcings(forced_turbulence(system), domain)
-  flow = FlowConditions(; viscosity = conditions.ν, diffusivity = conditions.ϰ, velocity_forcing, scalar_forcing)
-  resolved = ResolvedGenerator(domain, flow; scalar = true)
-  s_w_inv = supersaturation_invariant(state.mean_s_w, _liquid(state.droplets, conditions, T), _ice(state.ice, conditions, T),
-                                      state.h, conditions)
-  generator = DNSGenerator(domain, resolved, conditions, s_w_inv, state.droplets, state.ice; interpolation_scheme)
-  state.mean_s_w = mean_water_supersaturation(generator, state)        # the closed form, to the last bit
-  cache = ObservablesCache(domain; scalar = true, state.droplets, state.ice, state.tracers,
-                           particle_integration_scheme = particle_scheme)
+  φ̂ = new_scalar_field_spectral(domain)
+  if air.fluct_s_w !== nothing
+    air.fluct_s_w isa ScalarFieldPhysical && air.fluct_s_w.grid == domain.grid ||
+      throw(ArgumentError("on a direct numerical simulation the air's `fluct_s_w` is a `ScalarFieldPhysical` on the model's grid"))
+    to_spectral!(φ̂, air.fluct_s_w, domain.transform_plans)
+    mean_mode = field_data(φ̂)[1:1, 1:1, 1:1]
+    scale = maximum(abs, field_data(φ̂))
+    abs(Array(mean_mode)[1]) ≤ 64 * eps(T) * scale ||
+      throw(ArgumentError("the air's `fluct_s_w` has a mean, $(real(Array(mean_mode)[1])): the mean is the air's `s_w`, and " *
+                          "`fluct_s_w` the fluctuation about it; give the field less its mean"))
+    view(field_data(φ̂), 1:1, 1:1, 1:1) .= zero(eltype(field_data(φ̂)))
+  elseif !_unforced(forcing)
+    level = _variance_level(model, model.supersaturation_forcing)
+    level === nothing &&
+      throw(ArgumentError("the supersaturation's forcing states no variance to seed the field at: give the model's `var_s_w`, " *
+                          "or the field itself as the air's `fluct_s_w`"))
+    random_scalar_spectral!(φ̂, domain, level; rng)
+  end
+  return φ̂
+end
+
+_particles(domain, ::Nothing, given, unwrapped, rng) = given
+_particles(domain, phase, given, unwrapped, rng) = PhaseParticles(domain, phase; unwrapped, rng)
+
+function Simulation(model::DNS; conditions::Conditions, state = nothing, air = nothing, droplets = nothing, ice = nothing,
+                    tracers = nothing, rng = nothing)
+  rng = _run_rng(rng)
+  domain = model.domain
+  T = _real_type(domain)
+  air === nothing || air.var_s_w === nothing && air.number_of_tracers === nothing ||
+    throw(ArgumentError("a direct numerical simulation resolves the supersaturation's fluctuation: give the air without " *
+                        "`var_s_w`, its level being the model's, and without `number_of_tracers`, the tracers being `Tracers`"))
+  droplets === nothing || droplets isa CondensedPhase || throw(ArgumentError("`droplets` must be a `CondensedPhase`"))
+  ice === nothing || ice isa CondensedPhase || throw(ArgumentError("`ice` must be a `CondensedPhase`"))
+  tracers === nothing || tracers isa Tracers || throw(ArgumentError("`tracers` must be a `Tracers`"))
+  if state !== nothing
+    state isa DNSState || throw(ArgumentError("a direct numerical simulation continues a `DNSState`, got a $(typeof(state))"))
+    state.velocity_spectral.grid == domain.grid ||
+      throw(ArgumentError("the given state lives on a different grid than the model's domain: grid size, box size and element " *
+                          "type must all agree for it to be continued"))
+    field_data(state.velocity_spectral) isa domain.array_family ||
+      throw(ArgumentError("the given state lives on a different storage backend than the model's domain"))
+    _check_reality(state.velocity_spectral, "velocity")
+  end
+  carries = air !== nothing || (state !== nothing && state.scalar_spectral !== nothing)
+  phases = (droplets, ice, state === nothing ? nothing : state.droplets, state === nothing ? nothing : state.ice)
+  carries || all(isnothing, phases) ||
+    throw(ArgumentError("droplets and ice grow from the supersaturation: give the `air`, or a state that carries it"))
+
+  # The forcings, built on the model's domain against the stationary state the velocity forcing holds.
+  velocity_spec = _seeded(model.velocity_forcing, rng)
+  design = _design(model, velocity_spec, conditions.ν)
+  velocity_forcing = _materialize_forcing(velocity_spec, domain, design)
+  supersaturation_forcing = carries ?
+    _materialize_forcing(_seeded(model.supersaturation_forcing, rng), domain,
+                         (; variance = model.var_s_w, design.turnover_time, design.box_time)) : NoForcing()
+
+  # The fields: the state's, or seeded — the velocity at the level its forcing holds (still air
+  # unforced), the supersaturation from the air's description.
+  if state !== nothing
+    û = state.velocity_spectral
+  else
+    û = new_vector_field_spectral(domain)
+    _unforced(velocity_forcing) || random_solenoidal_velocity_spectral!(û, domain, design.kinetic_energy; rng)
+  end
+  if air !== nothing
+    φ̂ = _supersaturation_field(model, air, supersaturation_forcing, domain, rng)
+    mean_s_w, h, u_vert = T(air.s_w), T(air.h), T(air.u_vert)
+  elseif carries
+    φ̂ = state.scalar_spectral
+    _check_reality(φ̂, "supersaturation")
+    mean_mode = Array(field_data(φ̂)[1:1, 1:1, 1:1])[1]
+    abs(mean_mode) ≤ 64 * eps(T) * maximum(abs, field_data(φ̂)) ||
+      throw(ArgumentError("the given state's supersaturation field has a mean, $(real(mean_mode)): the field is the fluctuation, " *
+                          "its mean the state's `mean_s_w`"))
+    mean_s_w, h, u_vert = state.mean_s_w, state.h, state.u_vert
+  else
+    φ̂, mean_s_w, h, u_vert = nothing, nothing, nothing, nothing
+  end
+  # The particles: each set from its description, drawn in this order from the run's stream, or the state's.
+  given(name) = state === nothing ? nothing : getproperty(state, name)
+  w = _particles(domain, droplets, given(:droplets), model.unwrapped, rng)
+  i = _particles(domain, ice, given(:ice), model.unwrapped, rng)
+  tr = _particles(domain, tracers, given(:tracers), model.unwrapped, rng)
+  velocity_forcing_state = _forcing_state(velocity_forcing, state === nothing ? nothing : state.velocity_forcing_state, û, domain,
+                                          "velocity forcing")
+  supersaturation_forcing_state = φ̂ === nothing ? nothing :
+    _forcing_state(supersaturation_forcing, (state === nothing || air !== nothing) ? nothing : state.scalar_forcing_state, φ̂,
+                   domain, "supersaturation forcing")
+  state = DNSState(û, φ̂, velocity_forcing_state, supersaturation_forcing_state, w, i, tr, mean_s_w, h, u_vert)
+
+  s_w_inv = carries ? supersaturation_invariant(mean_s_w, _liquid(w, conditions, T), _ice(i, conditions, T), h, conditions) : nothing
+  flow = FlowConditions(; viscosity = conditions.ν, diffusivity = conditions.ϰ, velocity_forcing,
+                        scalar_forcing = supersaturation_forcing)
+  resolved = ResolvedGenerator(domain, flow; scalar = carries)
+  generator = DNSGenerator(domain, resolved, conditions, model, s_w_inv, w, i)
+  carries && (state.mean_s_w = mean_water_supersaturation(generator, state))   # the closed form, to the last bit
+  cache = ObservablesCache(domain; scalar = carries, droplets = w, ice = i, tracers = tr,
+                           particle_integration_scheme = all(isnothing, (w, i, tr)) ? nothing : model.particle_integration_scheme)
   traversal(::Nothing) = nothing
-  traversal(particles::PhaseParticles) = ordered_interpolation ? ParticleTraversal(domain, particles) : nothing
-  buffers = allocate_buffers(scheme, state, cache, domain; droplet_traversal = traversal(state.droplets),
-                             ice_traversal = traversal(state.ice), tracer_traversal = traversal(state.tracers))
+  traversal(particles::PhaseParticles) = model.traversal_mode === :none ? nothing :
+    ParticleTraversal(domain, particles; automatic = model.traversal_mode === :automatic)
+  buffers = allocate_buffers(model.field_integration_scheme, state, cache, domain; droplet_traversal = traversal(w),
+                             ice_traversal = traversal(i), tracer_traversal = traversal(tr))
   deposit!(cache, state, generator, buffers, 0.0)                      # the seeding deposit
-  sim = Simulation(model, state, generator, cache, buffers, scheme, CFLStep(Float64(cfl), Float64(max_dt), particle_scheme),
-                   rng, NaN, Clock(0.0, 0))
-  sim.dt = cfl_timestep(sim)
-  return sim
+  return Simulation(generator, state, cache, buffers, Clock(0.0, 0), CFLStep(model.cfl, model.max_dt), rng, domain)
 end
 
 # The advective-CFL step Δt = C·Δ/max|u|, bounded by the longest mode's diffusive-decay time and the
-# caller's ceiling (as the resolved flow's run layer chooses it), and by the fastest growth in the
-# cloud: no droplet or ice particle may change its squared radius by more than half in one step,
-# which keeps the explicit growth stages inside the law's own scale.
-function cfl_timestep(sim::Simulation{<:DNS})
-  domain = sim.generator.domain
+# model's ceiling, and by the fastest growth in the cloud: no droplet or ice particle may change its
+# squared radius by more than half in one step, which keeps the explicit growth stages inside the
+# law's own scale. Read off the cache and the last stage's growth rates, both current at the state.
+function cfl_timestep(sim::Simulation{<:DNSGenerator})
+  domain, policy = sim.domain, sim.step_policy
   Δ = Float64(domain.grid.grid_spacing[1])
   speed = max_speed(sim.cache)
   isfinite(speed) || error("non-finite velocity at step $(sim.clock.step): the run appears to have blown up")
-  advective = speed > 0 ? sim.controller.cfl * Δ / speed : Inf
+  advective = speed > 0 ? policy.cfl * Δ / speed : Inf
   conditions = sim.generator.conditions
   κ_min = 2π / Float64(maximum(domain.grid.domain_size))
-  resolution = 1 / (max(Float64(conditions.ν), Float64(conditions.ϰ)) * κ_min^2)
+  diffusivity = sim.state.scalar_spectral === nothing ? Float64(conditions.ν) : max(Float64(conditions.ν), Float64(conditions.ϰ))
+  resolution = 1 / (diffusivity * κ_min^2)
   growth = min(_growth_bound(sim.state.droplets, sim.generator.growth_rates.droplets),
                _growth_bound(sim.state.ice, sim.generator.growth_rates.ice))
-  return min(advective, resolution, growth, sim.controller.max_dt)
+  return min(advective, resolution, growth, policy.max_dt)
 end
 
 _growth_bound(::Nothing, rates) = Inf
@@ -921,14 +1119,14 @@ function _growth_bound(particles::PhaseParticles, rates)
   return growth
 end
 
-function advance!(sim::Simulation{<:DNS}; dt = nothing, t_stop = Inf)
-  Δt = dt === nothing ? sim.dt : Float64(dt)
+function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing, t_stop = Inf)
+  Δt = dt === nothing ? cfl_timestep(sim) : Float64(dt)
   Δt = min(Δt, Float64(t_stop) - sim.clock.time)
   isfinite(Δt) && Δt > 0 || throw(ArgumentError("the timestep must be positive and finite, got $Δt" *
                                                 (dt === nothing ? " (the run stands at t_stop = $t_stop, or the adaptive step degenerated)" : "")))
-  state, domain = sim.state, sim.generator.domain
+  state, domain, model = sim.state, sim.domain, sim.generator.model
   _current_samples(sim.cache, state)                                # the checked reads: the newest samples are current
-  step!(sim.scheme, state, sim.generator, sim.buffers, sim.cache, Δt)
+  step!(model.field_integration_scheme, state, sim.generator, sim.buffers, sim.cache, Δt)
   deposit!(sim.cache, state, domain, sim.buffers.field)             # the fields' closing deposit
   traversals = sim.buffers.traversals
   _rebuild!(traversals.droplets, domain, state.droplets)
@@ -936,20 +1134,21 @@ function advance!(sim::Simulation{<:DNS}; dt = nothing, t_stop = Inf)
   _rebuild!(traversals.tracers, domain, state.tracers)
   traversal_keywords = (droplet_traversal = traversals.droplets, ice_traversal = traversals.ice,
                         tracer_traversal = traversals.tracers)
-  advect!(sim.controller.particle_scheme, state, sim.generator, domain, sim.cache, Δt; traversal_keywords...)
-  deposit!(sim.cache, state, sim.generator, sim.clock.time + Δt; traversal_keywords...)
+  if _carries_particles(state)
+    advect!(model.particle_integration_scheme, state, sim.generator, domain, sim.cache, Δt; traversal_keywords...)
+    deposit!(sim.cache, state, sim.generator, sim.clock.time + Δt; traversal_keywords...)
+  end
   check_field_deposits(sim.cache)
   isfinite(max_speed(sim.cache)) || error("non-finite velocity at step $(sim.clock.step + 1): the run appears to have blown up")
-  (isfinite(state.mean_s_w) && isfinite(scalar_variance(state.scalar_spectral))) ||
+  state.scalar_spectral === nothing || (isfinite(state.mean_s_w) && isfinite(scalar_variance(state.scalar_spectral))) ||
     error("non-finite supersaturation at step $(sim.clock.step + 1): the run appears to have blown up")
   (_finite_radii(state.droplets) && _finite_radii(state.ice)) || error("non-finite radius at step $(sim.clock.step + 1)")
   sim.clock.time += Δt
   sim.clock.step += 1
-  sim.dt = cfl_timestep(sim)
   return sim
 end
 
-glaciated(sim::Simulation{<:DNS}) = sim.state.droplets === nothing || all(≤(0), sim.state.droplets.r)
+glaciated(sim::Simulation{<:DNSGenerator}) = sim.state.droplets === nothing || all(≤(0), sim.state.droplets.r)
 
 # A traversal is rebuilt before each advance from the positions it orders, unless its caller rebuilds it.
 _rebuild!(::Nothing, domain, particles) = nothing
@@ -995,7 +1194,7 @@ The arguments are:
 - `particles` — whether to store every droplet's and ice particle's radius and supersaturation at each snapshot.
 
 # Fields
-- `t` — the snapshots' instants [s]; every other series is in the run's precision.
+- `t` — the snapshots' instants [s]; every other series is in the model's element type.
 - `mean_s_w`, `mean_s_i`, `h`, `mean_r_w_cubed`, `mean_r_i_cubed`, `LWC`, `IWC`, `ice_fraction`,
   `kinetic_energy`, `dissipation`, `s_w_variance` — one entry per snapshot.
 - `s_w_tracers`, `r_w`, `r_i`, `s_w_w`, `s_w_i` — one vector per snapshot (the last four empty unless `particles = true`).
@@ -1026,10 +1225,13 @@ mutable struct DNSRecord{T, G}
   const s_w_i          :: Vector{Vector{T}}
 end
 
-function DNSRecord(sim::Simulation{<:DNS}; t_stop, dt_save, particles::Bool = false)
+function DNSRecord(sim::Simulation{<:DNSGenerator}; t_stop, dt_save, particles::Bool = false)
+  sim.state.scalar_spectral === nothing &&
+    throw(ArgumentError("the record is the cloud's, and this run carries the velocity alone: drive it with `run!` and a " *
+                        "callback of your own"))
   isfinite(t_stop) && t_stop > 0 || throw(ArgumentError("`t_stop` must be a positive, finite time [s], got $t_stop"))
   isfinite(dt_save) && dt_save > 0 || throw(ArgumentError("`dt_save` must be a positive, finite time [s], got $dt_save"))
-  T = _real_type(sim.generator.domain)
+  T = _real_type(sim.domain)
   return DNSRecord(sim.generator, Float64(dt_save), Float64(t_stop), particles, 0.0, Float64[],
                    T[], T[], T[], T[], T[], T[], T[], T[], T[], T[], T[],
                    Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[], Vector{T}[])
@@ -1039,7 +1241,7 @@ end
 # deposited field at their current positions (the generator's own values are those of the last
 # stage, at the positions before the push); an empty vector for a set the run does not carry.
 _gather_supersaturation(sim, ::Nothing, traversal, ::Type{T}) where {T} = T[]
-function _gather_supersaturation(sim::Simulation{<:DNS}, particles::PhaseParticles, traversal, ::Type{T}) where {T}
+function _gather_supersaturation(sim::Simulation{<:DNSGenerator}, particles::PhaseParticles, traversal, ::Type{T}) where {T}
   s = ScalarPointValues(similar(point_positions(particles.positions), T, npoints(particles.positions)))
   interpolate!(s, scalar_physical(sim.cache), particles.positions, sim.generator.interpolation_scheme;
                traversal = _traversal_order(traversal))
@@ -1055,7 +1257,7 @@ _liquid(particles::PhaseParticles, p, ::Type{T}) where {T} = T(liquid_water_mixi
 _ice(::Nothing, p, ::Type{T}) where {T} = zero(T)
 _ice(particles::PhaseParticles, p, ::Type{T}) where {T} = T(ice_water_mixing_ratio(particles.n, particles.r, p))
 
-function (record::DNSRecord{T})(sim::Simulation{<:DNS}) where {T}
+function (record::DNSRecord{T})(sim::Simulation{<:DNSGenerator}) where {T}
   t = current_time(sim)
   if t ≥ record.next
     record.next = (floor(t / record.dt_save) + 1) * record.dt_save
@@ -1102,16 +1304,15 @@ end
 
 
 """
-    simulate(::DNS, system; domain, t_stop, dt_save, particles = false, kwargs...)
+    simulate(model::DNS; conditions, t_stop, dt_save, particles = false, kwargs...)
 
-The DNS form of [`simulate`](@ref): assemble the run on `domain` (a
-[`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) built on the scenario's box), drive it to
+The direct numerical simulation's form of [`simulate`](@ref): assemble the run, drive it to
 `t_stop` [s] under a [`DNSRecord`](@ref) storing a snapshot every `dt_save` [s], and return the
-record. Every other keyword is forwarded to [`Simulation`](@ref): `scheme`, `cfl`, `max_dt`, the
-sample sizes `N_w`, `N_i`, `N_tracers`, `interpolation_scheme`, `particle_scheme`, `velocity`, `rng`.
+record. Every other keyword is forwarded to [`Simulation`](@ref): the descriptions `air`,
+`droplets`, `ice`, `tracers`, or a `state`, and `rng`.
 """
-function simulate(model::DNS, system::CloudSystem; domain::FixedDomain, t_stop, dt_save, particles::Bool = false, kwargs...)
-  sim = Simulation(model, system; domain, kwargs...)
+function simulate(model::DNS; conditions::Conditions, t_stop, dt_save, particles::Bool = false, kwargs...)
+  sim = Simulation(model; conditions, kwargs...)
   record = DNSRecord(sim; t_stop, dt_save, particles)
   run!(record, sim; t_stop)
   return record
@@ -1124,19 +1325,24 @@ end
 """
     SupersaturationFluctuations(record::DNSRecord; t_start = 0)
 
-The statistics of the supersaturation fluctuations measured from a DNS record, as a Langevin model
-consumes them: ``\\sigma_{s_\\text{w}}`` from the variance of the supersaturation field averaged
-over the snapshots from `t_start` on, and ``\\tau_{s_\\text{w}}`` from the Lagrangian
+The statistics of the supersaturation fluctuations measured from a DNS record, as the stationary
+Langevin model takes them, a named tuple `(; var_s_w, τ_s_w)`: ``\\sigma_{s_\\text{w}}^2`` the
+variance of the supersaturation field averaged over the snapshots from `t_start` on, and ``\\tau_{s_\\text{w}}`` from the Lagrangian
 autocorrelation of the supersaturation along the empty tracers' paths — the correlation between
 snapshots a lag apart, averaged over pairs, integrated over the lag up to its first zero crossing
 (the record's cadence bounds the resolution of the integral). The variance-dissipation time is not
-measured and is left at `Inf`. The record must carry tracers and at least three snapshots past
-`t_start`.
+measured. The record must carry tracers and at least three snapshots past `t_start`.
+
+# Examples
+```julia
+model = StationaryLangevin(; SupersaturationFluctuations(record)..., dt = 0.01)
+```
 """
+function SupersaturationFluctuations end
 function SupersaturationFluctuations(record::DNSRecord; t_start = 0)
   keep = findall(≥(t_start), record.t)
   length(keep) ≥ 3 || throw(ArgumentError("the record holds $(length(keep)) snapshots from t_start = $t_start on; the statistics need at least 3"))
-  all(!isempty, record.s_w_tracers) || throw(ArgumentError("the record carries no empty tracers, whose paths the autocorrelation is measured along; run with `N_tracers`"))
+  all(!isempty, record.s_w_tracers) || throw(ArgumentError("the record carries no empty tracers, whose paths the autocorrelation is measured along; give the run `tracers = Tracers(number_of_particles = …)`"))
   σ² = sum(record.s_w_variance[keep]) / length(keep)
   σ² > 0 || throw(ArgumentError("the supersaturation field carries no variance over the record; there are no fluctuations to characterize"))
   fluctuations = [record.s_w_tracers[j] .- sum(record.s_w_tracers[j]) / length(record.s_w_tracers[j]) for j in keep]
@@ -1157,7 +1363,7 @@ function SupersaturationFluctuations(record::DNSRecord; t_start = 0)
     lag_time, ρ = lag_time_next, ρ_next
   end
   τ > 0 || throw(ArgumentError("the measured autocorrelation time is not positive; the record is too short or too coarse for the fluctuations' decorrelation"))
-  return SupersaturationFluctuations(σ_s_w = sqrt(σ²), τ_s_w = τ)
+  return (; var_s_w = σ², τ_s_w = τ)
 end
 
 

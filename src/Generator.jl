@@ -3,9 +3,9 @@
 
 The right-hand side of a model's equations, evaluated at a state. A generator holds everything a
 simulation needs that does not change with the state — the reference state, the thermodynamic
-coefficients evaluated there, the growth laws and their multipliers, the turbulence of the air a
-Langevin model evolves the fluctuations with, and the conserved supersaturation invariant fixed by
-the initial state — and computes from them the growth of every particle, the mean supersaturation
+coefficients evaluated there, the growth laws and their multipliers, the model — with the
+statistics of the turbulent fluctuations a Langevin model assumes — and the conserved
+supersaturation invariant fixed by the initial state — and computes from them the growth of every particle, the mean supersaturation
 in closed form, the turbulent closure and the sink on the fluctuations. A time-stepping scheme asks
 for these numbers and does only the arithmetic of its stages.
 
@@ -18,8 +18,8 @@ The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
 - The Langevin right-hand side and the dynamics of the fluctuations: [`rhs!`](@ref),
   [`fluctuation_transition`](@ref), [`relaxation_rate`](@ref), [`noise_amplitude`](@ref),
   [`fluctuation_sink!`](@ref), [`conditional_sink`](@ref).
-- The turbulent closures and the estimates they produce: [`StationaryFluctuations`](@ref),
-  [`ConditionalRatesKDE`](@ref), [`ConditionalRatesLinear`](@ref), [`estimate_closure`](@ref),
+- The models: [`ParcelModel`](@ref), [`StationaryLangevin`](@ref), [`NonstationaryLangevin`](@ref).
+- The turbulent closures and the estimates they produce: [`ConditionalRatesKDE`](@ref), [`ConditionalRatesLinear`](@ref), [`estimate_closure`](@ref),
   [`KDEConditionalRates`](@ref), [`LinearConditionalRates`](@ref).
 - Storing the observables of a step: [`deposit!`](@ref), [`empty_closure`](@ref).
 
@@ -46,7 +46,6 @@ using GBGPeriodicFields
 
 import ..Thermodynamics
 using ..Processes: DiffusionalGrowth, growth_rate
-using ..Systems: CloudSystem, process_onto, CondensedPhase, SupersaturationFluctuations, supersaturation_fluctuations, in_precision
 using ..SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..State: ParcelState, PhaseSample, LangevinState, PhaseParticles, DNSState
@@ -56,11 +55,12 @@ import ..Observables: mean_water_supersaturation
 import ..Cache: growth_rates, growth_jacobian
 using ..Cache: LangevinCache, ParcelCache, take_growth!, take_drift!, deposit_growth!, deposit_closure!, deposit_drift!,
                deposit_numbers!, deposit_jacobian!
-using ..Forcing: AbstractForcing, NoForcing, VarianceController, steady_linear_rate, project_forcing!, prepare_forcing!,
-                 add_forcing_source!
+using ..Forcing: AbstractForcing, DeferredForcing, NoForcing, VarianceController, steady_linear_rate, project_forcing!,
+                 prepare_forcing!, add_forcing_source!, _stated_state
 
-export Conditions, ParcelGenerator, LangevinGenerator,
-       StationaryFluctuations, ConditionalRatesKDE, ConditionalRatesLinear,
+export Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
+       ParcelGenerator, LangevinGenerator,
+       ConditionalRatesKDE, ConditionalRatesLinear,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_sink,
@@ -71,10 +71,13 @@ export Conditions, ParcelGenerator, LangevinGenerator,
 
 
 #####################################################
-#         Compiling a CloudSystem: conditions       #
+#                  The conditions                   #
 #####################################################
 
 """
+    Conditions(; p_0, T_0, s_w_0, droplet_growth = DiffusionalGrowth(),
+               ice_growth = DiffusionalGrowth(), λ_3_w = 1, λ_3_i = 1, λ_2_w = 1,
+               λ_2_i = 1)
     Conditions(p_0, T_0, s_w_0, droplet_growth, ice_growth,
                λ_3_w, λ_3_i, λ_2_w, λ_2_i)
 
@@ -101,7 +104,16 @@ particles deplete the supersaturation. The stored ``A_2`` and ``A_3`` are the th
 the multipliers are applied where the coefficients are used, never folded into them.
 
 The constructor rejects a non-finite reference state and a negative or non-finite
-multiplier, naming the argument and the value in the error.
+multiplier, naming the argument and the value in the error. The keyword form takes the reference
+state and defaults the rest to the physical laws and multipliers; the positional form takes every
+argument. One `Conditions` value describes one cloud for every model: pass the same value to the
+[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) of each.
+
+# Examples
+```julia
+conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)   # 700 hPa, −15 °C
+slow_ice   = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_3_i = 0.5)
+```
 
 # Fields
 - `p_0`, `T_0`, `s_w_0`, `droplet_growth`, `ice_growth`, `λ_3_w`, `λ_3_i`, `λ_2_w`, `λ_2_i` — as
@@ -159,15 +171,11 @@ struct Conditions{DG, IG}
   end
 end
 
-# The scenario's numbers lowered to the conditions, through the positional constructor: the
-# reference state and the laws and multipliers the two processes carry.
-function _conditions(system::CloudSystem)
-  ref = system.reference_thermodynamic_state
-  cond = process_onto(system, :droplets)   # the condensation (vapor → droplets)
-  dep  = process_onto(system, :ice)        # the deposition   (vapor → ice)
-  return Conditions(ref.p_0, ref.T_0, ref.s_w_0, cond.law, dep.law,
-                    cond.rate_scale, dep.rate_scale, cond.sink_scale, dep.sink_scale)
-end
+# The keyword form carries the defaults, as HT's `FlowConditions` has both forms: the physical
+# laws and multipliers, the reference state required.
+Conditions(; p_0, T_0, s_w_0, droplet_growth = DiffusionalGrowth(), ice_growth = DiffusionalGrowth(),
+           λ_3_w = 1, λ_3_i = 1, λ_2_w = 1, λ_2_i = 1) =
+  Conditions(p_0, T_0, s_w_0, droplet_growth, ice_growth, λ_3_w, λ_3_i, λ_2_w, λ_2_i)
 
 # The conditions' numbers in the element type `T` of the state they meet, the multipliers among
 # them: what a verb computes with. The laws are passed through as they are.
@@ -183,11 +191,12 @@ _typed(p::Conditions, ::Type{T}) where {T} =
 #####################################################
 
 """
-    ParcelGenerator(conditions, s_w_inv)
+    ParcelGenerator(conditions, model, s_w_inv)
 
 The right-hand side of the parcel model under `conditions` (a [`Conditions`](@ref)), with the
 well-mixed, monodisperse assumptions of a parcel: every particle sees the same air. Besides the
-coefficients and material properties, it holds the one number the initial state fixes,
+coefficients and material properties and the model value `model` (a [`ParcelModel`](@ref), which
+states how the run is computed), it holds the one number the initial state fixes,
 `s_w_inv`, the conserved combination of the mean supersaturation and the condensed water and ice
 ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant) of the
 initial state), in the floating-point type of the run. A [`Simulation`](@ref
@@ -195,12 +204,14 @@ GBGCloudPhysics.SimulationRun.Simulation) builds it.
 
 # Fields
 - `conditions`: the [`Conditions`](@ref).
+- `model`: the [`ParcelModel`](@ref).
 - `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``; the mean
   supersaturation at any later state is the closed form from it
   ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 """
-struct ParcelGenerator{C <: Conditions, T}
+struct ParcelGenerator{C <: Conditions, M, T}
   conditions :: C
+  model      :: M
   s_w_inv    :: T
 end
 
@@ -213,11 +224,6 @@ function mean_water_supersaturation(generator::ParcelGenerator, x::ParcelState)
                                     ice_water_mixing_ratio(x.n_i, x.r_i, p), x.h, p)
 end
 
-# The one radius the parcel model gives a population: the radius itself when every particle has it
-# — the path the validated runs took, kept bitwise — and otherwise the radius of the same water
-# content, ⟨r³⟩^{1/3}, so that the parcel's invariant is the population's.
-parcel_radius(phase::CondensedPhase, ::Type{T}) where {T} =
-  phase.r isa Real ? T(phase.r) : T(cbrt(mean_cubed_radius(phase)))
 
 # The one growth kernel of every rung, in the variable diffusional growth is linear in: the
 # constitutive law *is* ∂ₜ r² = λ_3 · growth_rate(law, A_3, s, r), where the total
@@ -368,22 +374,12 @@ end
 #####################################################
 
 """
-    StationaryFluctuations()
-
-The closure of the stationary Langevin model: the supersaturation fluctuations are a stationary
-Ornstein–Uhlenbeck process unaffected by the phase changes — constant variance
-``\\sigma_{s_\\text{w}}^2``, relaxation ``-s_\\text{w}'/\\tau_{s_\\text{w}}``, and no sink from the
-conditional condensation rate.
-"""
-struct StationaryFluctuations end
-
-"""
     ConditionalRatesKDE(; bins = 256, query_points = 64)
 
 The full closure of the nonstationary Langevin model: the conditional condensation and deposition
 rates ``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle`` are estimated from the particle ensemble by
 kernel smoothing of the size-versus-fluctuation statistics. The formulas are given with
-[`NonstationaryLangevin`](@ref GBGCloudPhysics.StochasticModels.NonstationaryLangevin).
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin).
 
 At every state the fluctuations of the tracers, the droplets and the ice are each accumulated into
 a `Histogram1D` of the `GBGStreamingStatistics` package over a common interval — the range of the
@@ -428,46 +424,419 @@ ConditionalRatesKDE(; bins::Integer = 256, query_points::Integer = 64) =
 The linear (Gaussian) closure of the nonstationary Langevin model: the conditional rates are
 replaced by their regression slopes ``\\langle C_\\phi' s_\\text{w}' \\rangle / \\langle s_\\text{w}'^2 \\rangle``
 times the fluctuation — the `closure = ConditionalRatesLinear()` of a
-[`NonstationaryLangevin`](@ref GBGCloudPhysics.StochasticModels.NonstationaryLangevin). The
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin). The
 estimate at a given state is a [`LinearConditionalRates`](@ref).
 """
 struct ConditionalRatesLinear end
 
-"""
-    LangevinGenerator(conditions, turbulence, closure, s_w_inv)
+#####################################################
+#                    The models                     #
+#####################################################
 
-The right-hand side of a Langevin model under `conditions` (a [`Conditions`](@ref)), evolving the
-supersaturation fluctuations with the statistics `turbulence` (a
-[`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations), in the
-run's floating-point type) under the fluctuation `closure` ([`StationaryFluctuations`](@ref),
-[`ConditionalRatesKDE`](@ref) or [`ConditionalRatesLinear`](@ref)), with `s_w_inv` the conserved
-combination of the mean supersaturation and the condensed water and ice that the initial state
-fixes ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)),
-in the same type. A [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds it; a
-cloud whose air states no turbulence is refused there.
+# A model value holds what its model assumes, the parameters of its equations and how a run of it
+# is computed. Every number is held in Float64, as the conditions' are; the run's element type is
+# the model's `element_type`. The keyword constructors, whose defaults are the schemes, are in
+# `Propagator`, which defines the schemes.
+
+"""
+    ParcelModel(; integration_scheme = RosenbrockW34(), reltol = 1e-6, abstol = 1e-12,
+                element_type = Float64)
+
+The well-mixed parcel model: one mean droplet radius and one mean ice radius, growing in the
+parcel-mean supersaturations over water and over ice with no turbulent fluctuations. The mean
+supersaturation is not integrated but recovered at each instant from a conserved combination of
+supersaturation and condensed water, leaving the two radii as the only integrated variables, which
+the scheme advances as ``r^2``; the run locates the instant a phase evaporates completely. A phase
+is described by one radius: a population given by its radii is refused, since one radius in
+their place would keep the water and change the sink. The model follows no individual particle,
+so a phase's `number_of_particles` is not read.
+
+The arguments are:
+- `integration_scheme` — the scheme, by default the linearly implicit
+  [`RosenbrockW34`](@ref GBGCloudPhysics.Propagator.RosenbrockW34) under embedded-error step-size
+  control.
+- `reltol`, `abstol` — the relative and the absolute [m] tolerance the step-size control judges
+  the scheme's embedded error estimate against; positive.
+- `element_type` — the floating-point type the run is carried out in, `Float64` or `Float32`.
+
+# Examples
+```julia
+conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+air        = GasPhase(s_w = 0.0)
+droplets   = CondensedPhase(n = 20e6, r = 5e-6)
+ice        = CondensedPhase(n = 0.1e6, r = 1e-6)
+
+record = simulate(ParcelModel(); conditions, air, droplets, ice)   # to glaciation
+record.t[end]                                     # the glaciation time [s]
+record(record.t[end] / 2).r_w                     # the mean droplet radius halfway [m]
+
+precise = ParcelModel(reltol = 1e-8, abstol = 1e-14)
+```
+"""
+struct ParcelModel{S, T}
+  integration_scheme :: S
+  reltol             :: Float64
+  abstol             :: Float64
+  element_type       :: Type{T}
+  function ParcelModel(integration_scheme::S, reltol::Real, abstol::Real, element_type::Type{T}) where {S, T}
+    isfinite(reltol) && reltol > 0 || throw(ArgumentError("`reltol` must be a positive, finite tolerance, got $reltol"))
+    isfinite(abstol) && abstol > 0 || throw(ArgumentError("`abstol` must be a positive, finite tolerance [m], got $abstol"))
+    return new{S, _element_type(element_type)}(integration_scheme, Float64(reltol), Float64(abstol), element_type)
+  end
+end
+
+# The run's floating-point type: a concrete IEEE type, the two the package is tested in.
+_element_type(::Type{T}) where {T <: Union{Float32, Float64}} = T
+_element_type(T) = throw(ArgumentError("`element_type` must be `Float64` or `Float32`, got $T"))
+
+_positive_time(value, name) = isfinite(value) && value > 0 ? Float64(value) :
+  throw(ArgumentError("`$name` must be a positive, finite time [s], got $value"))
+
+"""
+    StationaryLangevin(; var_s_w, τ_s_w, dt, integration_scheme = IFHeun(),
+                       element_type = Float64)
+
+The Stationary Langevin Model (SLM), in which the turbulent supersaturation fluctuations are
+statistically stationary — of fixed variance, unaffected by the phase change. The model follows a
+sample of droplets and ice particles, and evolves each particle's radius together with the
+supersaturation fluctuation along its trajectory, an Ornstein–Uhlenbeck process of variance
+``\\sigma_{s_\\text{w}}^2`` and autocorrelation time ``\\tau_{s_\\text{w}}``. The sample sizes
+are the phases' own, `number_of_particles` of each
+[`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase) (or the number of radii it gives);
+they need not be the physical particle numbers, which enter only through the concentrations: they
+set how well the size distributions are sampled.
+
+The arguments are:
+- `var_s_w` — the variance ``\\sigma_{s_\\text{w}}^2`` of the supersaturation fluctuations;
+  non-negative, zero being the well-mixed limit in which every particle sees the mean.
+- `τ_s_w` — their Lagrangian autocorrelation time ``\\tau_{s_\\text{w}}`` [s]; positive.
+- `dt` — the fixed timestep [s].
+- `integration_scheme` — the scheme the run steps with,
+  [`IFHeun`](@ref GBGCloudPhysics.Propagator.IFHeun) or
+  [`IFEuler`](@ref GBGCloudPhysics.Propagator.IFEuler).
+- `element_type` — the floating-point type the run is carried out in, `Float64` or `Float32`.
+
+# Examples
+
+```julia
+using GBGCloudPhysics, Statistics
+
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
+conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+air        = GasPhase(s_w = 0.0)                              # no updraft
+droplets   = CondensedPhase(n = 20e6, r = 5e-6, number_of_particles = 10^4)
+ice        = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 10^3)
+
+model  = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.01)  # 2 %, 60 s
+record = simulate(model; conditions, air, droplets, ice, t_stop = 350.0, dt_save = 1.0)
+
+r_w = vec(mean(record.r_w, dims = 1)) / 1e-6 # ⟨r_w⟩ [μm] per snapshot
+r_i = vec(mean(record.r_i, dims = 1)) / 1e-6 # ⟨r_i⟩ [μm] per snapshot
+```
+
+`record.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
+means above are the droplet and the ice radii in micrometres at each of them. Drawing them takes
+`Plots`, `LaTeXStrings` and the `PGFPlotsX` backend, none of them dependencies of this package:
+
+```julia
+using Plots, LaTeXStrings
+pgfplotsx()
+
+label_w = L"\$\\langle r_\\mathrm{w} \\rangle\$, [\$\\mu\$m]"
+label_i = L"\$\\langle r_\\mathrm{i} \\rangle\$, [\$\\mu\$m]"
+
+plot(record.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
+  xlabel = L"\$t\$, [s]", xlims = (0, 350), ylims = (0, 60), size = (640, 480))
+
+savefig("stationary_langevin_solution.svg")
+```
+
+This should result in the following plot:
+
+![Stationary Langevin Model radii plot](stationary_langevin_solution.svg)
+
+# The Stationary Langevin Model
+
+The Stationary Langevin Model (SLM) assumes a statistically stationary state of turbulent
+supersaturation fluctuations, which is unaffected by the phase change of droplets and ice
+particles. In particular, both the variance ``\\sigma_{s_\\text{w}}^2 = \\langle s_\\text{w}'^2 \\rangle`` and its dissipation rate ``\\varepsilon_{s_\\text{w}}`` are constant in time, and ``s_\\text{w}'`` is Gaussian-distributed. Turbulent fluctuations do, however, affect the growth of droplets and ice particles; in that regard the particle dynamics is enslaved to that of supersaturation fluctuations. Below we list the SLM equations. The ``A``-parameters along with other parameters not detailed here, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
+
+The parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle`` and ``\\langle s_\\text{i} \\rangle`` over water and ice evolve as
+
+```math
+\\begin{aligned}
+  \\frac{\\mathrm{d} \\langle s_\\text{w} \\rangle}{\\mathrm{d} t}
+  &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle, \\\\
+  \\langle s_\\text{i} \\rangle
+  &= A_4 (\\langle s_\\text{w} \\rangle + 1) - 1.
+\\end{aligned}
+```
+
+The parcel-mean condensation and deposition rates ``\\langle C_\\text{w} \\rangle`` and ``\\langle C_\\text{i} \\rangle`` are computed as
+```math
+  \\langle C_\\text{w} \\rangle
+  = \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} \\langle n_\\text{w} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{w}^3 \\rangle}{\\mathrm{d}t}, \\qquad
+  \\langle C_\\text{i} \\rangle
+  = \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} \\langle n_\\text{i} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{i}^3 \\rangle}{\\mathrm{d}t},
+```
+
+using the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle`` and ``\\langle r_\\text{i}^3 \\rangle`` of droplets and ice particles. Those are calculated over ``N_\\text{w}`` droplets and ``N_\\text{i}`` ice particles:
+
+```math
+\\langle r_\\text{w}^3 \\rangle = \\frac{1}{N_\\text{w}} \\sum_{\\alpha = 1}^{N_\\text{w}} r_{\\text{w}, \\alpha}^3 \\quad
+\\langle r_\\text{i}^3 \\rangle = \\frac{1}{N_\\text{i}} \\sum_{\\alpha = 1}^{N_\\text{i}} r_{\\text{i}, \\alpha}^3.
+```
+
+The radii of each droplet and ice particle evolve according to
+
+```math
+\\begin{aligned}
+  \\frac{\\mathrm{d} r_\\text{w}^2}{\\mathrm{d} t}
+  &= \\Biggl\\{ \\begin{aligned}
+  & 2 A_{3, \\text{w}} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}' \\bigr) && \\text{if \$ r_\\text{w} > 0 \$}, \\\\
+  & 0 && \\text{otherwise},
+  \\end{aligned} \\\\
+  \\frac{\\mathrm{d} r_\\text{i}^2}{\\mathrm{d} t}
+  &= \\Biggl\\{ \\begin{aligned}
+  & 2 A_{3, \\text{i}} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}' \\bigr) && \\text{if \$ r_\\text{i} > 0 \$}, \\\\
+  & 0 && \\text{otherwise},
+  \\end{aligned}
+\\end{aligned}
+```
+
+where the fluctuating supersaturation along each particle's trajectory is governed by the following stochastic differential equation:
+
+```math
+\\begin{aligned}
+  \\frac{\\mathrm{d} s_\\text{w}'}{\\mathrm{d} t}
+  &= -\\frac{1}{\\tau_{s_\\text{w}}} s_\\text{w}' + \\sqrt \\frac{2 \\sigma_{s_\\text{w}}^2}{\\tau_{s_\\text{w}}} \\frac{\\mathrm{d} W}{\\mathrm{d} t}, \\\\
+  s_\\text{i}' &= A_4 s_\\text{w}'.
+\\end{aligned}
+```
+
+Here ``W(t)`` is a Wiener process with independent realizations for each particle. Turbulence is characterized by the supersaturation variance ``\\sigma_{s_\\text{w}}^2`` and its Lagrangian autocorrelation time ``\\tau_{s_\\text{w}}``,
+
+```math
+\\tau_{s_\\text{w}} = \\frac{1}{\\sigma_{s_\\text{w}}^2} \\int_0^{\\infty} \\langle s_\\text{w}'(t) s_\\text{w}'(0) \\rangle \\, \\mathrm{d} t.
+```
+
+Both ``\\sigma_{s_\\text{w}}^2`` and ``\\tau_{s_\\text{w}}`` are parameters of the model, constant in time.
+"""
+struct StationaryLangevin{S, T}
+  var_s_w            :: Float64
+  τ_s_w              :: Float64
+  dt                 :: Float64
+  integration_scheme :: S
+  element_type       :: Type{T}
+  function StationaryLangevin(var_s_w::Real, τ_s_w::Real, dt::Real, integration_scheme::S, element_type::Type{T}) where {S, T}
+    # Zero is admitted: the well-mixed limit, which reduces the model to the parcel's equations.
+    isfinite(var_s_w) && var_s_w ≥ 0 || throw(ArgumentError("`var_s_w` must be a non-negative, finite variance, got $var_s_w"))
+    return new{S, _element_type(element_type)}(Float64(var_s_w), _positive_time(τ_s_w, "τ_s_w"), _positive_time(dt, "dt"),
+                                               integration_scheme, element_type)
+  end
+end
+
+"""
+    NonstationaryLangevin(; τ_s_w, τ_ε_s_w, closure, dt, integration_scheme = IFHeun(),
+                          element_type = Float64)
+
+The Nonstationary Langevin Model (nSLM). Like [`StationaryLangevin`](@ref), but the
+supersaturation variance evolves dynamically — depleted by the phase change and by dissipation —
+and is sampled by *empty tracers*, Lagrangian particles without a condensed phase that follow the
+parcel's supersaturation field. The initial spread of the fluctuations and the number of tracers
+are the air's ([`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), `var_s_w` or `fluct_s_w`, and
+`number_of_tracers`, at least two for a variance); the sample sizes of the droplets and the ice
+are the phases' own, as on the stationary model.
+
+The arguments are:
+- `τ_s_w` — the Lagrangian autocorrelation time ``\\tau_{s_\\text{w}}`` [s] of the fluctuations; positive.
+- `τ_ε_s_w` — the dissipation time ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] of their variance;
+  positive, `Inf` for no dissipation.
+- `closure` — how the conditional condensation and deposition rates in the fluctuation equation
+  below — the mean rates among the particles that currently see a given fluctuation
+  ``s_\\text{w}'`` — are estimated from the particle sample:
+  [`ConditionalRatesKDE`](@ref) by kernel density estimation, so the fluctuation distributions of
+  droplets, ice particles and tracers may take any shape, or [`ConditionalRatesLinear`](@ref) by
+  their linear (Gaussian-closure) approximation, in which each conditional rate is proportional
+  to ``s_\\text{w}'`` — cheaper, and exact when those distributions are jointly Gaussian. The two
+  lead to different equations, so neither is a default.
+- `dt`, `integration_scheme`, `element_type` — as on [`StationaryLangevin`](@ref).
+
+# Examples
+
+```julia
+using GBGCloudPhysics, Statistics
+
+# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
+conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
+air        = GasPhase(s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = 10^4)
+droplets   = CondensedPhase(n = 20e6, r = 5e-6, number_of_particles = 10^3)
+ice        = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 10^3)
+
+model  = NonstationaryLangevin(τ_s_w = 60.0, τ_ε_s_w = 60.0,
+                               closure = ConditionalRatesKDE(), dt = 0.01)
+record = simulate(model; conditions, air, droplets, ice, t_stop = 350.0, dt_save = 1.0)
+
+r_w = vec(mean(record.r_w, dims = 1)) / 1e-6 # ⟨r_w⟩ [μm] per snapshot
+r_i = vec(mean(record.r_i, dims = 1)) / 1e-6 # ⟨r_i⟩ [μm] per snapshot
+```
+
+`record.r_w` holds every sampled droplet's radius, one column per stored instant, so the two
+means above are the droplet and the ice radii in micrometres at each of them. That run takes
+minutes: the kernel-density closure costs about 20 ms a step at these sizes, and
+`closure = ConditionalRatesLinear()` is far cheaper. Drawing the radii takes `Plots`,
+`LaTeXStrings` and the `PGFPlotsX` backend, none of them dependencies of this package:
+
+```julia
+using Plots, LaTeXStrings
+pgfplotsx()
+
+label_w = L"\$\\langle r_\\mathrm{w} \\rangle\$, [\$\\mu\$m]"
+label_i = L"\$\\langle r_\\mathrm{i} \\rangle\$, [\$\\mu\$m]"
+
+plot(record.t, [r_w, r_i], label = [label_w label_i], legend = :topleft,
+  xlabel = L"\$t\$, [s]", xlims = (0, 350), ylims = (0, 60), size = (640, 480))
+
+savefig("nonstationary_langevin_solution.svg")
+```
+
+This should result in the following plot:
+
+![Nonstationary Langevin Model radii plot](nonstationary_langevin_solution.svg)
+
+# The Nonstationary Langevin Model
+
+The Nonstationary Langevin Model (nSLM) assumes that the supersaturation evolution along the paths of droplets, ice particles or empty tracers is governed by the same equation, although the distributions of ``s_\\text{w}'`` might differ between the three kinds of particles. The empty tracers are supposed to sample the Eulerian distribution of supersaturation fluctuations, thus they represent Lagrangian particles uniformly distributed across the parcel (the flow is incompressible). We also neglect the supersaturation production due to the vertical velocity fluctuations inside the parcel and keep only the production of the mean supersaturation due to the motion of the parcel as a whole.
+
+Below we list the nSLM equations. The ``A``-parameters along with other parameters not detailed here, are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
+
+The parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle`` and ``\\langle s_\\text{i} \\rangle`` over water and ice evolve as
+
+```math
+\\begin{aligned}
+  \\frac{\\mathrm{d} \\langle s_\\text{w} \\rangle}{\\mathrm{d} t}
+  &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle, \\\\
+  \\langle s_\\text{i} \\rangle
+  &= A_4 (\\langle s_\\text{w} \\rangle + 1) - 1.
+\\end{aligned}
+```
+
+The parcel-mean condensation and deposition rates ``\\langle C_\\text{w} \\rangle`` and ``\\langle C_\\text{i} \\rangle`` are computed as
+```math
+  \\langle C_\\text{w} \\rangle
+  = \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} \\langle n_\\text{w} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{w}^3 \\rangle}{\\mathrm{d}t}, \\qquad
+  \\langle C_\\text{i} \\rangle
+  = \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} \\langle n_\\text{i} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{i}^3 \\rangle}{\\mathrm{d}t}.
+```
+
+The radii of each droplet and ice particle evolve according to
+
+```math
+\\begin{aligned}
+  \\frac{\\mathrm{d} r_\\text{w}^2}{\\mathrm{d} t}
+  &= \\Biggl\\{ \\begin{aligned}
+  & 2 A_{3, \\text{w}} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}' \\bigr) && \\text{if \$ r_\\text{w} > 0 \$}, \\\\
+  & 0 && \\text{otherwise},
+  \\end{aligned} \\\\
+  \\frac{\\mathrm{d} r_\\text{i}^2}{\\mathrm{d} t}
+  &= \\Biggl\\{ \\begin{aligned}
+  & 2 A_{3, \\text{i}} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}' \\bigr) && \\text{if \$ r_\\text{i} > 0 \$}, \\\\
+  & 0 && \\text{otherwise},
+  \\end{aligned}
+\\end{aligned}
+```
+
+where the fluctuating supersaturation along each particle's trajectory is governed by the following stochastic differential equation:
+
+```math
+\\begin{aligned}
+  \\frac{\\mathrm{d} s_\\text{w}'}{\\mathrm{d} t}
+  &= -A_{2, \\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}', t \\rangle - A_{2, \\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}', t \\rangle - \\biggl( \\frac{1}{\\tau_{s_\\text{w}}} + \\frac{1}{\\tau_{\\varepsilon_{s_\\text{w}}}} \\biggr) s_\\text{w}' + \\sqrt \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{s_\\text{w}}} \\frac{\\mathrm{d} W}{\\mathrm{d} t}, \\\\
+  s_\\text{i}' &= A_4 s_\\text{w}'.
+\\end{aligned}
+```
+
+Here ``W(t)`` is a Wiener process with independent realizations for each particle, and the supersaturation variance ``\\langle s_\\text{w}'^2 \\rangle`` is that over the empty tracers. Turbulence is characterized by the two timescales, ``\\tau_{s_\\text{w}}`` and ``\\tau_{\\varepsilon_{s_\\text{w}}}``. The role of ``\\tau_{\\varepsilon_{s_\\text{w}}}`` is easiest to understand from the equation for ``\\langle s_\\text{w}'^2 \\rangle`` that follows from the nSLM:
+
+```math
+  \\frac{\\mathrm{d} \\langle s_\\text{w}'^2 \\rangle}{\\mathrm{d} t}
+	= -2 A_{2,\\text{w}} \\langle C_\\text{w}' s_\\text{w}' \\rangle - 2 A_{2,\\text{i}} \\langle C_\\text{i}' s_\\text{w}' \\rangle - \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{\\varepsilon_{s_\\text{w}}}}.
+```
+
+The last term is the dissipation of the variance; the longer ``\\tau_{\\varepsilon_{s_\\text{w}}}``, the weaker it is. In the limit ``\\tau_{\\varepsilon_{s_\\text{w}}} \\to \\infty`` the term vanishes and the equations describe a forced supersaturation field, in which dissipation is perfectly countered by the forcing — reached by giving the model `τ_ε_s_w = Inf`. The variance is then still depleted by the growing particles through the term before it, so this is not the stationary model, in which the variance never changes at all.
+
+The fluctuating conditional condensation and deposition rates are
+
+```math
+\\begin{aligned}
+  \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle
+	&= 4 \\pi \\frac{\\rho_\\text{w}}{\\rho_0} A_{3, \\text{w}} \\langle n_\\text{w} \\rangle \\frac{f_\\text{w}(s_\\text{w}', t)}{f(s_\\text{w}', t)} \\langle r_\\text{w} \\mid s_\\text{w}', t \\rangle s_\\text{w} - \\langle C_\\text{w} \\rangle, \\\\[2ex]
+  \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle
+	&= 4 \\pi \\frac{\\rho_\\text{i}}{\\rho_0} A_{3, \\text{i}} \\langle n_\\text{i} \\rangle \\frac{f_\\text{i}(s_\\text{w}', t)}{f(s_\\text{w}', t)} \\langle r_\\text{i} \\mid s_\\text{w}', t \\rangle s_\\text{i} - \\langle C_\\text{i} \\rangle.
+\\end{aligned}
+```
+
+Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the particle ensemble. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
+"""
+struct NonstationaryLangevin{C, S, T}
+  τ_s_w              :: Float64
+  τ_ε_s_w            :: Float64
+  closure            :: C
+  dt                 :: Float64
+  integration_scheme :: S
+  element_type       :: Type{T}
+  function NonstationaryLangevin(τ_s_w::Real, τ_ε_s_w::Real, closure::C, dt::Real, integration_scheme::S,
+                                 element_type::Type{T}) where {C, S, T}
+    closure isa Union{ConditionalRatesKDE, ConditionalRatesLinear} ||
+      throw(ArgumentError("`closure` must be a `ConditionalRatesKDE` or a `ConditionalRatesLinear`, got $(typeof(closure))"))
+    τ_ε_s_w > 0 || throw(ArgumentError("`τ_ε_s_w` must be a positive time [s], or `Inf` for no dissipation, got $τ_ε_s_w"))
+    return new{C, S, _element_type(element_type)}(_positive_time(τ_s_w, "τ_s_w"), Float64(τ_ε_s_w), closure,
+                                                  _positive_time(dt, "dt"), integration_scheme, element_type)
+  end
+end
+
+const LangevinModel = Union{StationaryLangevin, NonstationaryLangevin}
+
+
+"""
+    LangevinGenerator(conditions, model, s_w_inv)
+
+The right-hand side of a Langevin model under `conditions` (a [`Conditions`](@ref)): the model
+value `model` (a [`StationaryLangevin`](@ref) or a [`NonstationaryLangevin`](@ref)) states the
+parameters of the fluctuations' equation and, on the nonstationary model, the closure, and
+`s_w_inv` is the conserved combination of the mean supersaturation and the condensed water and
+ice that the initial state fixes
+([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)), in
+the run's floating-point type. A [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation)
+builds it.
 
 # Fields
 - `conditions`: the [`Conditions`](@ref).
-- `turbulence`: the air's
-  [`SupersaturationFluctuations`](@ref GBGCloudPhysics.Systems.SupersaturationFluctuations), in the
-  run's precision. Under [`StationaryFluctuations`](@ref) the variance is held at
-  ``\\sigma_{s_\\text{w}}^2`` and the dissipation time is not read; under the nonstationary
-  closures the variance is read off the tracers and ``\\sigma_{s_\\text{w}}`` only sets the initial
-  draw.
-- `closure`: the closure for the supersaturation fluctuations, as given.
+- `model`: the model value, whose parameters the verbs read, converted to the run's type where
+  they meet the state.
 - `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``; the mean
   supersaturation at any later state is the closed form from it
   ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 """
-struct LangevinGenerator{C, K, T}
+struct LangevinGenerator{M, C <: Conditions, T}
   conditions :: C
-  turbulence :: SupersaturationFluctuations{T}
-  closure    :: K
+  model      :: M
   s_w_inv    :: T
-  # Typed: the turbulence and the invariant in one floating-point type, the run's.
-  LangevinGenerator(conditions::Conditions, turbulence::SupersaturationFluctuations{T}, closure, s_w_inv::T) where {T} =
-    new{typeof(conditions), typeof(closure), T}(conditions, turbulence, closure, s_w_inv)
 end
+LangevinGenerator(conditions::C, model::M, s_w_inv::T) where {C <: Conditions, M <: LangevinModel, T} =
+  LangevinGenerator{M, C, T}(conditions, model, s_w_inv)
+
+# The model's parameters in the run's type T, the invariant's: the times, and the stationary
+# model's standard deviation σ_s_w = √var_s_w, taken in Float64 before the conversion.
+_run_type(::LangevinGenerator{<:Any, <:Any, T}) where {T} = T
+_τ_s_w(g::LangevinGenerator) = _run_type(g)(g.model.τ_s_w)
+_τ_ε_s_w(g::LangevinGenerator) = _run_type(g)(g.model.τ_ε_s_w)
+_σ_s_w(g::LangevinGenerator) = _run_type(g)(sqrt(g.model.var_s_w))
+_closure(g::LangevinGenerator) = g.model.closure
+
+const StationaryGenerator = LangevinGenerator{<:StationaryLangevin}
+const KDEGenerator = LangevinGenerator{<:NonstationaryLangevin{ConditionalRatesKDE}}
+const LinearGenerator = LangevinGenerator{<:NonstationaryLangevin{ConditionalRatesLinear}}
 
 # The mean supersaturation over water at a Langevin state or a predictor: the closed form of the
 # budget at the state's radii, concentrations and height, the state's own `mean_s_w` not read. The
@@ -512,35 +881,35 @@ end
 
 The linear relaxation rate of the supersaturation fluctuations — the coefficient ``\\lambda`` in
 ``\\mathrm{d} s_\\text{w}' / \\mathrm{d}t = \\lambda s_\\text{w}' + \\dots`` — for the
-[`LangevinGenerator`](@ref) `generator`: ``\\lambda = -1/\\tau_{s_\\text{w}}`` under
-[`StationaryFluctuations`](@ref), and ``\\lambda = -(1/\\tau_{s_\\text{w}} + 1/\\tau_{\\varepsilon_{s_\\text{w}}})``
-under the nonstationary closures. This is the exactly integrable part of the dynamics of the
+[`LangevinGenerator`](@ref) `generator`: ``\\lambda = -1/\\tau_{s_\\text{w}}`` on the
+[`StationaryLangevin`](@ref) model, and ``\\lambda = -(1/\\tau_{s_\\text{w}} + 1/\\tau_{\\varepsilon_{s_\\text{w}}})``
+on the [`NonstationaryLangevin`](@ref) model. This is the exactly integrable part of the dynamics of the
 fluctuations: over a step ``\\Delta t`` it multiplies a fluctuation by
 ``\\mathrm{e}^{\\lambda \\Delta t}``.
 """
-relaxation_rate(generator::LangevinGenerator{<:Any, StationaryFluctuations}) = -1 / generator.turbulence.τ_s_w
-relaxation_rate(generator::LangevinGenerator) = -(1 / generator.turbulence.τ_s_w + 1 / generator.turbulence.τ_ε_s_w)
+relaxation_rate(generator::StationaryGenerator) = -1 / _τ_s_w(generator)
+relaxation_rate(generator::LangevinGenerator) = -(1 / _τ_s_w(generator) + 1 / _τ_ε_s_w(generator))
 
 """
     noise_amplitude(generator, tracer_variance)
 
 The diffusion coefficient ``b`` of the fluctuation channel, ``\\mathrm{d} s_\\text{w}' = \\dots + b\\, \\mathrm{d}W``,
 for the [`LangevinGenerator`](@ref) `generator`: ``b = \\sqrt{2 \\sigma_{s_\\text{w}}^2 / \\tau_{s_\\text{w}}}``
-under [`StationaryFluctuations`](@ref), where the constant variance is a parameter and
+on the [`StationaryLangevin`](@ref) model, whose constant variance is a parameter and
 `tracer_variance` is ignored, and ``b = \\sqrt{2 \\langle s_\\text{w}'^2 \\rangle / \\tau_{s_\\text{w}}}``
-under the nonstationary closures, with `tracer_variance` the variance of the tracer particles'
+on the nonstationary model, with `tracer_variance` the variance of the tracer particles'
 fluctuations at the start of the step, so that the amplitude evolves with the ensemble.
 
 This is the continuous-time coefficient. A scheme does not apply it as ``b \\sqrt{\\Delta t}`` over
 a step: it takes the increment's standard deviation from [`fluctuation_transition`](@ref), which
-under [`StationaryFluctuations`](@ref) is the exact Ornstein–Uhlenbeck transition built from ``b``
-and under the nonstationary closures is instead the scale that carries the variance across the step
+on the stationary model is the exact Ornstein–Uhlenbeck transition built from ``b``
+and on the nonstationary model is instead the scale that carries the variance across the step
 exactly, and which differs from ``b \\sqrt{\\Delta t}`` at first order in ``\\Delta t``.
 """
-noise_amplitude(generator::LangevinGenerator{<:Any, StationaryFluctuations}, tracer_variance) =
-  √(2 * generator.turbulence.σ_s_w^2 / generator.turbulence.τ_s_w)
+noise_amplitude(generator::StationaryGenerator, tracer_variance) =
+  √(2 * _σ_s_w(generator)^2 / _τ_s_w(generator))
 noise_amplitude(generator::LangevinGenerator, tracer_variance) =
-  √(2 * tracer_variance / generator.turbulence.τ_s_w)
+  √(2 * tracer_variance / _τ_s_w(generator))
 
 
 
@@ -591,18 +960,18 @@ with ``\\xi \\sim \\mathcal{N}(0, 1)``.
 
 The arguments are:
 - `generator` — the [`LangevinGenerator`](@ref).
-- `state` — the [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) at the step's start; under the nonstationary closures its tracers give the variance ``\\langle s_\\text{w}'^2 \\rangle`` of the fluctuations (the sample variance, `Statistics.var`).
+- `state` — the [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) at the step's start; on the nonstationary model its tracers give the variance ``\\langle s_\\text{w}'^2 \\rangle`` of the fluctuations (the sample variance, `Statistics.var`).
 - `t` — the step's start [s]; the transition does not depend on it.
 - `dt` — the step [s], in the same floating-point type as the state.
 
 The increment's scale is fixed by the variance the transition must carry across the step:
 
-- under [`StationaryFluctuations`](@ref), ``\\texttt{noise}^2 = \\sigma_{s_\\text{w}}^2 (1 - \\texttt{decay}^2)``
+- on the [`StationaryLangevin`](@ref) model, ``\\texttt{noise}^2 = \\sigma_{s_\\text{w}}^2 (1 - \\texttt{decay}^2)``
   — the stationary Ornstein–Uhlenbeck transition, exact in distribution for any step;
-- under the nonstationary closures, ``\\texttt{noise}^2 = \\langle s_\\text{w}'^2 \\rangle \\bigl(\\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}} - \\texttt{decay}^2\\bigr)``
+- on the [`NonstationaryLangevin`](@ref) model, ``\\texttt{noise}^2 = \\langle s_\\text{w}'^2 \\rangle \\bigl(\\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}} - \\texttt{decay}^2\\bigr)``
   with ``\\langle s_\\text{w}'^2 \\rangle`` the tracers' variance at the start of the step — the scale that makes the
   step's mean-field variance recursion ``\\langle s_\\text{w}'^2 \\rangle \\to \\langle s_\\text{w}'^2 \\rangle\\, \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}``
-  (the variance equation of [`NonstationaryLangevin`](@ref GBGCloudPhysics.StochasticModels.NonstationaryLangevin)
+  (the variance equation of [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin)
   without particles) **exact for any step**. Freezing the continuous-time amplitude
   [`noise_amplitude`](@ref) over the step instead — ``\\texttt{noise}^2 = b^2 (\\texttt{decay}^2 - 1)/(2\\lambda)``
   — is first order: the variance drifts by ``2 T \\Delta t / (\\tau_{s_\\text{w}} \\tau_{\\varepsilon_{s_\\text{w}}})``
@@ -614,7 +983,7 @@ explicitly.
 """
 function fluctuation_transition end
 
-function fluctuation_transition(generator::LangevinGenerator{<:Any, StationaryFluctuations}, x::LangevinState, t, dt)
+function fluctuation_transition(generator::StationaryGenerator, x::LangevinState, t, dt)
   λ = relaxation_rate(generator)
   b = noise_amplitude(generator, nothing)
   decay = exp(λ * dt)
@@ -624,7 +993,7 @@ end
 function fluctuation_transition(generator::LangevinGenerator, x::LangevinState, t, dt)
   tracer_variance = var(x.tracers.fluct_s_w)
   decay = exp(relaxation_rate(generator) * dt)
-  carried = exp(-2 * dt / generator.turbulence.τ_ε_s_w)               # the variance's own decay over the step
+  carried = exp(-2 * dt / _τ_ε_s_w(generator))               # the variance's own decay over the step
   return (decay = decay, noise = sqrt(tracer_variance * max(carried - decay^2, zero(carried))))
 end
 
@@ -693,14 +1062,14 @@ shaped like `state`, but with unit-width intervals and zero tables. A cache is b
     LangevinCache(state; closure = empty_closure(generator, state))
 
 and the first [`deposit!`](@ref) replaces it with the estimate at that state; nothing reads it in
-between. Returns `nothing` under [`StationaryFluctuations`](@ref), which has no closure.
+between. Returns `nothing` on the [`StationaryLangevin`](@ref) model, which has no closure.
 """
 function empty_closure end
 
-empty_closure(::LangevinGenerator{<:Any, StationaryFluctuations}, ::LangevinState) = nothing
+empty_closure(::StationaryGenerator, ::LangevinState) = nothing
 
-function empty_closure(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::LangevinState)
-  c = generator.closure
+function empty_closure(generator::KDEGenerator, x::LangevinState)
+  c = _closure(generator)
   T = eltype(x.tracers.fluct_s_w)
   p = _typed(generator.conditions, T)
   lo, hi = -one(T), one(T)
@@ -711,7 +1080,7 @@ function empty_closure(generator::LangevinGenerator{<:Any, ConditionalRatesKDE},
                              grid, zeros(T, c.query_points), zeros(T, c.query_points), p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)
 end
 
-function empty_closure(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::LangevinState)
+function empty_closure(generator::LinearGenerator, x::LangevinState)
   p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
   return LinearConditionalRates(promote(zero(eltype(x.droplets.r)), zero(eltype(x.tracers.fluct_s_w)),
                                         p.λ_2_w * p.A_2_w, p.λ_2_i * p.A_2_i)...)
@@ -788,8 +1157,8 @@ Estimate the conditional-rate closure of the [`LangevinGenerator`](@ref) `genera
 ensemble `state` (an [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)) at the parcel-mean
 supersaturations `s_w`, `s_i`: a [`KDEConditionalRates`](@ref) under
 [`ConditionalRatesKDE`](@ref), a [`LinearConditionalRates`](@ref) under
-[`ConditionalRatesLinear`](@ref), and `nothing` under [`StationaryFluctuations`](@ref), whose
-fluctuations have no such sink. The estimate is made afresh at every stage of a step, and
+[`ConditionalRatesLinear`](@ref), and `nothing` on the [`StationaryLangevin`](@ref) model,
+whose fluctuations have no such sink. The estimate is made afresh at every stage of a step, and
 [`deposit!`](@ref) stores the one belonging to the state at the end of the step.
 
 The arguments are:
@@ -798,15 +1167,15 @@ The arguments are:
 - `s_w`, `s_i` — the parcel-mean supersaturations at that state."""
 function estimate_closure end
 
-estimate_closure(::LangevinGenerator{<:Any, StationaryFluctuations}, x::LangevinState, s_w, s_i) = nothing
+estimate_closure(::StationaryGenerator, x::LangevinState, s_w, s_i) = nothing
 
-function estimate_closure(generator::LangevinGenerator{<:Any, ConditionalRatesKDE}, x::LangevinState, s_w, s_i)
+function estimate_closure(generator::KDEGenerator, x::LangevinState, s_w, s_i)
   p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
-  return conditional_condensation_rates(generator.closure, x.droplets.r, x.ice.r, x.droplets.fluct_s_w,
+  return conditional_condensation_rates(_closure(generator), x.droplets.r, x.ice.r, x.droplets.fluct_s_w,
                                         x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p, x.droplets.n, x.ice.n)
 end
 
-function estimate_closure(generator::LangevinGenerator{<:Any, ConditionalRatesLinear}, x::LangevinState, s_w, s_i)
+function estimate_closure(generator::LinearGenerator, x::LangevinState, s_w, s_i)
   p = _typed(generator.conditions, eltype(x.tracers.fluct_s_w))
   slope_w, slope_i = linear_conditional_condensation_rate_factors(x.droplets.r, x.ice.r, x.droplets.fluct_s_w,
                                                                   x.ice.fluct_s_w, x.tracers.fluct_s_w, s_w, s_i, p,
@@ -845,8 +1214,8 @@ every droplet, ice particle and tracer of `state` (an
 [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)), for the
 [`LangevinGenerator`](@ref) `generator` and the `closure` estimated at that state by
 [`estimate_closure`](@ref). The linear relaxation is **not** included — a scheme advances it exactly
-with [`relaxation_rate`](@ref). Under [`StationaryFluctuations`](@ref) there is no such sink and
-this does nothing. Returns `dstate`.
+with [`relaxation_rate`](@ref). On the [`StationaryLangevin`](@ref) model there is no such sink
+and this does nothing. Returns `dstate`.
 
 The arguments are:
 - `dstate` — the arrays written into (the fluctuation arrays).
@@ -855,7 +1224,7 @@ The arguments are:
 - `closure` — the estimate [`estimate_closure`](@ref) returned for that state."""
 function fluctuation_sink! end
 
-fluctuation_sink!(d, ::LangevinGenerator{<:Any, StationaryFluctuations}, x::LangevinState, closure) = d
+fluctuation_sink!(d, ::StationaryGenerator, x::LangevinState, closure) = d
 
 function fluctuation_sink!(d, ::LangevinGenerator, x::LangevinState, closure)
   d.droplets.fluct_s_w .= .-conditional_sink.(Ref(closure), x.droplets.fluct_s_w)
@@ -1693,18 +2062,48 @@ end
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 """
-    DNS()
+    DNS(domain; velocity_forcing, supersaturation_forcing, k = nothing, ε = nothing,
+        var_s_w = nothing, field_integration_scheme = IFLowStorageRK3(),
+        cfl = recommended_cfl(field_integration_scheme, domain), max_dt = Inf,
+        particle_integration_scheme = TrajectoryHeun(),
+        interpolation_scheme = CatmullRom, traversal_mode = :automatic,
+        unwrapped = false)
+    DNS(; grid_points_per_axis, side_length, dealiasing = TwoThirds(),
+        element_type = Float64, array_family = Array, kwargs...)
 
 Direct numerical simulation of the cloud parcel: the turbulent velocity and the supersaturation
-field are resolved on the grid of a [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) built on
-the scenario's [`PeriodicBox`](@ref GBGCloudPhysics.Systems.PeriodicBox), and every droplet and
-ice particle is followed through them, growing on the supersaturation it meets and returning its
+field are resolved on the grid of `domain` (a
+[`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)), and every droplet and ice
+particle is followed through them, growing on the supersaturation it meets and returning its
 condensation to the field. Nothing is assumed about the fluctuations: their statistics are an
-outcome, measurable from the run. Simulate a [`CloudSystem`](@ref GBGCloudPhysics.Systems.CloudSystem)
-with `simulate(DNS(), system; domain, t_stop, dt_save, …)`; the air's turbulence is stated as a
-[`ForcedTurbulence`](@ref GBGCloudPhysics.Systems.ForcedTurbulence) (or left absent for still
-air), and the particle numbers default to the physical ones, the concentrations times the box's
-volume.
+outcome of the run. The second form builds the domain on a cube of side `side_length` [m] with
+`grid_points_per_axis` points along each axis and passes the other keywords on.
+
+The arguments are:
+- `velocity_forcing`, `supersaturation_forcing` — how the velocity and the supersaturation
+  fluctuation are forced, each a forcing of the [`Forcing`](@ref GBGCloudPhysics.Forcing) module,
+  built or in its keyword form; `NoForcing()` for none. A keyword form that leaves its strength
+  out takes it from the levels below.
+- `k`, `ε` — the stationary state the velocity forcing holds: the kinetic energy ``k`` [m²/s²] or
+  the dissipation rate ``\\varepsilon`` [m²/s³], at most one, or neither when the forcing states its
+  own target; the other is predicted
+  ([`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state)).
+- `var_s_w` — the variance of the supersaturation fluctuations the supersaturation forcing holds
+  when it is left without a target, and the level the field is seeded at.
+- `field_integration_scheme`, `cfl`, `max_dt` — the fields' scheme,
+  [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) or
+  [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4); the advective Courant
+  number of the step; a ceiling on the step [s].
+- `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with and
+  the grid-to-point scheme every gather and scatter at the particles uses.
+- `traversal_mode` — `:automatic` (the particles visited in the order of their cells, rebuilt
+  every step), `:manual` (built once, rebuilt by the caller) or `:none`.
+- `unwrapped` — whether the run also keeps the particles' unwrapped positions.
+
+A forced field with no level is refused, and so is a level beside `NoForcing()`, which nothing
+would hold; a level stated twice, by the keyword and by the forcing's own target, is refused as
+well. A forced field starts seeded at the level its forcing holds, an unforced one at rest: still
+air, a uniform supersaturation.
 
 The resolved turbulent velocity and
 supersaturation fields of a resolved turbulent flow, with the droplets and ice particles carried through
@@ -1724,22 +2123,77 @@ supersaturation interpolated to its position. The field carries the fluctuation 
 about the mean, which is the state's: the mean obeys the budget of the parcel, in closed form at the
 particles' radii and the height the box has risen, and the fluctuation the same equation with the
 uniform drive and the mean condensation removed.
+
+# Examples
+```julia
+dns = DNS(; grid_points_per_axis = 64, side_length = 0.128,
+          velocity_forcing = VarianceController(), k = 4e-3,
+          supersaturation_forcing = VarianceController(), var_s_w = 0.02^2)
+```
 """
-struct DNS end
+struct DNS{D, VF, SF, FS, PS, I}
+  domain                      :: D
+  velocity_forcing            :: VF
+  supersaturation_forcing     :: SF
+  k                           :: Union{Nothing, Float64}
+  ε                           :: Union{Nothing, Float64}
+  var_s_w                     :: Union{Nothing, Float64}
+  field_integration_scheme    :: FS
+  cfl                         :: Float64
+  max_dt                      :: Float64
+  particle_integration_scheme :: PS
+  interpolation_scheme        :: I
+  traversal_mode              :: Symbol
+  unwrapped                   :: Bool
+  function DNS(domain::D, velocity_forcing::VF, supersaturation_forcing::SF, k, ε, var_s_w,
+               field_integration_scheme::FS, cfl::Real, max_dt::Real, particle_integration_scheme::PS,
+               interpolation_scheme::I, traversal_mode::Symbol, unwrapped::Bool) where {D <: FixedDomain, VF, SF, FS, PS, I}
+    level(x, name, meaning) = x === nothing ? nothing :
+      (isfinite(x) && x > 0 ? Float64(x) : throw(ArgumentError("`$name` must be positive and finite, got $x: it is $meaning")))
+    k = level(k, "k", "the kinetic energy [m²/s²] the velocity forcing holds")
+    ε = level(ε, "ε", "the dissipation rate [m²/s³] the velocity forcing holds")
+    var_s_w = level(var_s_w, "var_s_w", "the variance of the supersaturation fluctuations the forcing holds")
+    k === nothing || ε === nothing ||
+      throw(ArgumentError("the velocity's stationary state is given twice, by `k` and `ε`: give one, and the other is predicted"))
+    _unforced(velocity_forcing) && (k !== nothing || ε !== nothing) &&
+      throw(ArgumentError("a level `k` or `ε` is given beside `velocity_forcing = NoForcing()`, which holds none: " *
+                          "give the forcing that holds it, or drop the level"))
+    _unforced(supersaturation_forcing) && var_s_w !== nothing &&
+      throw(ArgumentError("`var_s_w` is given beside `supersaturation_forcing = NoForcing()`, which holds none: " *
+                          "give the forcing that holds it, or drop `var_s_w`"))
+    (k !== nothing || ε !== nothing) && _stated_state(velocity_forcing) !== nothing &&
+      throw(ArgumentError("the velocity's stationary state is given twice, by `$(k === nothing ? "ε" : "k")` and by " *
+                          "the velocity forcing's own target: give it once, and leave the forcing's target out to fill it"))
+    var_s_w !== nothing && _stated_state(supersaturation_forcing) !== nothing &&
+      throw(ArgumentError("the supersaturation's variance is given twice, by `var_s_w` and by the supersaturation " *
+                          "forcing's own target: give it once, and leave the forcing's target out to fill it"))
+    !_unforced(velocity_forcing) && k === nothing && ε === nothing && _stated_state(velocity_forcing) === nothing &&
+      throw(ArgumentError("the velocity is forced and no level is stated: give `k` or `ε`, or the forcing's own target"))
+    isfinite(cfl) && cfl > 0 || throw(ArgumentError("`cfl` must be a positive, finite number, got $cfl"))
+    max_dt > 0 || throw(ArgumentError("`max_dt` must be positive, got $max_dt"))
+    traversal_mode in (:automatic, :manual, :none) ||
+      throw(ArgumentError("`traversal_mode` must be `:automatic`, `:manual` or `:none`, got :$traversal_mode"))
+    return new{D, VF, SF, FS, PS, I}(domain, velocity_forcing, supersaturation_forcing, k, ε, var_s_w,
+                                     field_integration_scheme, Float64(cfl), Float64(max_dt), particle_integration_scheme,
+                                     interpolation_scheme, traversal_mode, unwrapped)
+  end
+end
+
+_unforced(f) = f isa NoForcing || f isa DeferredForcing{NoForcing}
 
 
 """
-    DNSGenerator(domain, resolved, conditions, s_w_inv, droplets, ice;
-                 interpolation_scheme)
+    DNSGenerator(domain, resolved, conditions, model, s_w_inv, droplets, ice)
 
 The right-hand sides of a DNS on `domain` (a [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)):
 the resolved flow's ([`ResolvedGenerator`](@ref GBGCloudPhysics.Generator.ResolvedGenerator),
 `resolved` — the Navier–Stokes and scalar-advection terms with their forcings), the cloud's
 coefficients ([`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), `conditions` — the
-thermodynamic coefficients, the growth laws and their multipliers), the conserved supersaturation
+thermodynamic coefficients, the growth laws and their multipliers), the model value `model` (a
+[`DNS`](@ref), its forcings built on `domain`), the conserved supersaturation
 combination `s_w_inv` fixed by the initial state
 ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)), the
-grid-to-point scheme every gather and scatter at the particles uses, and the working storage of
+grid-to-point scheme every gather and scatter at the particles uses (the model's), and the working storage of
 the coupling: the supersaturation at the droplets and the ice particles (the mean plus the
 fluctuation interpolated there), their growth rates, the condensation each gives back, and the
 sink on the fluctuation in both representations. `droplets` and `ice` are the state's
@@ -1747,7 +2201,7 @@ sink on the fluctuation in both representations. `droplets` and `ice` are the st
 does not hold; they size the storage. `Simulation` builds one.
 
 # Fields
-- `domain`, `resolved`, `conditions`, `s_w_inv`, `interpolation_scheme` — as above.
+- `domain`, `resolved`, `conditions`, `model`, `s_w_inv`, `interpolation_scheme` — as above.
 - `multiplicity_w`, `multiplicity_i` — the physical particles each computational droplet or ice
   particle stands for: the concentration the particles carry times the box's volume over their
   number.
@@ -1757,11 +2211,12 @@ does not hold; they size the storage. `Simulation` builds one.
 - `sink_physical`, `sink_spectral` — the field ``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} C_\\text{w} - \\lambda_{2,\\text{i}} A_{2,\\text{i}} C_\\text{i}`` assembled at a stage, in the two representations, its mean removed in the second.
 - `cell_volume` — the volume [m³] of one grid cell, which turns a scattered quantity into a density.
 """
-struct DNSGenerator{D, RG, C, T, S, SA, GR, CO, SP, SS}
+struct DNSGenerator{D, RG, C, M, SI, T, S, SA, GR, CO, SP, SS}
   domain               :: D
   resolved             :: RG
   conditions           :: C
-  s_w_inv              :: T
+  model                :: M
+  s_w_inv              :: SI
   interpolation_scheme :: S
   multiplicity_w       :: T
   multiplicity_i       :: T
@@ -1773,9 +2228,8 @@ struct DNSGenerator{D, RG, C, T, S, SA, GR, CO, SP, SS}
   cell_volume          :: T
 end
 
-function DNSGenerator(domain::FixedDomain, resolved::ResolvedGenerator, conditions::Conditions, s_w_inv,
-                      droplets::Union{Nothing, PhaseParticles}, ice::Union{Nothing, PhaseParticles};
-                      interpolation_scheme)
+function DNSGenerator(domain::FixedDomain, resolved::ResolvedGenerator, conditions::Conditions, model::DNS, s_w_inv,
+                      droplets::Union{Nothing, PhaseParticles}, ice::Union{Nothing, PhaseParticles})
   T = _real_type(domain)
   volume = prod(T.(domain.grid.domain_size))
   values(::Nothing) = nothing
@@ -1783,7 +2237,7 @@ function DNSGenerator(domain::FixedDomain, resolved::ResolvedGenerator, conditio
   per_phase() = (droplets = values(droplets), ice = values(ice))
   multiplicity(::Nothing) = zero(T)
   multiplicity(particles::PhaseParticles) = particles.n * volume / length(particles.r)
-  return DNSGenerator(domain, resolved, conditions, T(s_w_inv), interpolation_scheme,
+  return DNSGenerator(domain, resolved, conditions, model, s_w_inv === nothing ? nothing : T(s_w_inv), model.interpolation_scheme,
                       multiplicity(droplets), multiplicity(ice),
                       per_phase(), per_phase(), per_phase(),
                       new_scalar_field_physical(domain), new_scalar_field_spectral(domain), T(prod(domain.grid.grid_spacing)))
@@ -1792,7 +2246,7 @@ end
 
 # The mean supersaturation over water of a DNS state: the closed form of the budget at the
 # particles' radii and concentrations and the state's height, an absent phase holding no water.
-function mean_water_supersaturation(generator::DNSGenerator, x::DNSState)
+function mean_water_supersaturation(generator::DNSGenerator{<:Any, <:Any, <:Any, <:Any, <:Real}, x::DNSState)
   p, T = generator.conditions, typeof(generator.s_w_inv)
   q_w = x.droplets === nothing ? zero(T) : liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
   q_i = x.ice === nothing      ? zero(T) : ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
@@ -1817,7 +2271,7 @@ supersaturation_at_particles(generator::DNSGenerator) =
 # −A_2 (4/3)π (ρ/ρ_0) · multiplicity · d r³/dt / V_cell with d r³/dt = (3/2) r d r²/dt: summed over
 # the stencil with weights adding to one, it deposits the sink density the note's C_φ field carries.
 function _growth_and_condensation!(generator::DNSGenerator, state::DNSState)
-  T = typeof(generator.s_w_inv)
+  T = typeof(generator.cell_volume)
   p = _typed(generator.conditions, T)
   if state.droplets !== nothing
     s = point_values(generator.s_at_particles.droplets)
@@ -1844,7 +2298,7 @@ end
 # to the scalar's right-hand side. The uniform updraft drive and the mean condensation act on the
 # mean, which the state holds in closed form; the field is the fluctuation, its mean zero.
 function _add_condensation_sink!(N̂, generator::DNSGenerator, state::DNSState, droplet_order, ice_order)
-  T = typeof(generator.s_w_inv)
+  T = typeof(generator.cell_volume)
   fill!(field_data(generator.sink_physical), zero(T))
   state.droplets === nothing ||
     anterpolate!(generator.sink_physical, state.droplets.positions, generator.condensation.droplets,

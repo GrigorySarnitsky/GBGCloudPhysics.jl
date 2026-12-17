@@ -33,6 +33,8 @@ GBGCloudPhysics.Propagator.land_on_crossing
 ## Step control
 
 ```@docs
+GBGCloudPhysics.Propagator.FixedStep
+GBGCloudPhysics.Propagator.CFLStep
 GBGCloudPhysics.Propagator.error_norm
 GBGCloudPhysics.Propagator.StepController
 GBGCloudPhysics.Propagator.initial_step
