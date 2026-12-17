@@ -147,6 +147,16 @@ end
     @test a.state.mean_s_w == b.state.mean_s_w
   end
 
+  @testset "adding tracers leaves the fields and the cloud's particles as they were drawn" begin
+    # The fields are seeded first and each set drawn on its own, the tracers last, from the run's stream.
+    without = Simulation(forced(); conditions, scenario()..., rng = Xoshiro(7))
+    with = Simulation(forced(); conditions, scenario()..., tracers = Tracers(; number_of_particles = 37), rng = Xoshiro(7))
+    @test point_positions(with.state.droplets.positions) == point_positions(without.state.droplets.positions)
+    @test point_positions(with.state.ice.positions) == point_positions(without.state.ice.positions)
+    @test field_data(with.state.velocity_spectral) == field_data(without.state.velocity_spectral)
+    @test field_data(with.state.scalar_spectral) == field_data(without.state.scalar_spectral)
+  end
+
   @testset "a model refuses what it cannot hold, and the state is checked" begin
     @test_throws ArgumentError Simulation(still; conditions, scenario()..., air = GasPhase(; s_w = 0.0, var_s_w = 1e-4))   # the level is the model's
     @test_throws ArgumentError Simulation(still; conditions, droplets = scenario().droplets)   # a phase without the supersaturation

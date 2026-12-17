@@ -2285,7 +2285,10 @@ the fixed phases become first-class (§5).
     - **Stage 5, the 0-D numerics**, one decision each: 47 (the parcel's landing), 48 (the
       tracers' mean fluctuation held at zero), 49 (the Langevin predictor's landing), 50 (the noise
       correction), 51 (the closures' composed law), 52 (the glaciation test), 53 (the DNS-to-Langevin
-      estimator deleted); stage 6, the DNS numerics: 54 (the traversal from the current positions). The parcel's
+      estimator deleted); stage 6, the DNS numerics: 54 (the traversal from the current positions);
+      the tracers drawn independently of the cloud's particles needed no change (since stage 4 the
+      fields are seeded first and each set is drawn on its own, the tracers last; `test/dns.jl`
+      pins that adding tracers leaves the fields and the droplets' and ice's positions bitwise). The parcel's
       guard against endless rejection, which once raised a `MethodError` because a local named
       `error` shadowed the function, was already fixed by stage 3(a)'s loop; it is now witnessed
       (`test/regressions/2026-12-17-parcel-rejection-guard-raises-its-message.jl`: a parcel
