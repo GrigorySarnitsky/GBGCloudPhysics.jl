@@ -133,7 +133,7 @@ end
 # `DNSState` below; the physical fields are recovered from it, never held in the state). The physical representations
 # are recovered where they are consumed — through the source-preserving four-argument form of PF's `to_physical!`
 # (the state is never consumed; PF decision 64) and, for the vorticity, `Observables.vorticity_physical!`
-# — and land in `Cache` (`ObservablesCache`); the per-step scratch lives with the scheme
+# — and land in `Cache` (`DNSCache`); the per-step scratch lives with the scheme
 # (`LangevinBuffers` in `Propagator`). Everything is sized to a `FixedDomain` from `SimulationDomain`.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 

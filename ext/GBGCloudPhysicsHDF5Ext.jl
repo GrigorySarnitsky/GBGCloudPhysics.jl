@@ -26,7 +26,7 @@ import GBGCloudPhysics.Forcing: write_forcing, read_forcing
 using GBGCloudPhysics.Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, LangevinModel, DNS,
                                  ConditionalRatesKDE, ConditionalRatesLinear
 using GBGCloudPhysics.Propagator: RosenbrockW34, IFHeun, IFEuler, IFLowStorageRK3, IFLowStorageRK4, AB, _steps
-using GBGCloudPhysics.Cache: ObservablesCache
+using GBGCloudPhysics.Cache: DNSCache
 using GBGCloudPhysics.SimulationRun: Simulation, Clock, _assemble
 import GBGCloudPhysics.SimulationRun: write_simulation, read_simulation
 
@@ -585,7 +585,7 @@ function _write_trail(parent, name, trail::ParticleTrail)
   return g
 end
 
-function _write_trails(parent, cache::ObservablesCache)
+function _write_trails(parent, cache::DNSCache)
   g, _ = _tagged_group(parent, "trails", "Trails")
   for (key, field) in pairs(TRAILS)
     trail = getfield(cache, field)
@@ -596,7 +596,7 @@ end
 
 # Put each stored sample back, oldest first, into the restored run's own trail; the values are moved
 # onto its backend by the field library's typed copy, which refuses a mismatch with its reason.
-function _restore_trails!(cache::ObservablesCache, g)
+function _restore_trails!(cache::DNSCache, g)
   for (key, field) in pairs(TRAILS)
     trail = getfield(cache, field)
     (trail === nothing) == !haskey(g, string(key)) ||

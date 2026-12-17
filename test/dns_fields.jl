@@ -228,7 +228,7 @@ end
     X0 = [0.1 0.2 0.3; 1.0 2.0 3.0; 2.0 3.0 4.0]
     for scheme in (AB(1), AB(2), AB(3), AB(4))
       state, generator = tracers_only(domain, copy(X0))
-      cache = ObservablesCache(domain; state.tracers, particle_integration_scheme = scheme)
+      cache = DNSCache(domain; state.tracers, particle_integration_scheme = scheme)
       advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 0.5), scheme, state, generator, domain, cache, fill(0.005, 20))
       X = point_positions(state.tracers.positions)
       @test X[:, 1] ≈ mod.(X0[:, 1] .+ 0.5 * 20 * 0.005, L) && X[:, 2] ≈ X0[:, 2] && X[:, 3] ≈ X0[:, 3]
@@ -250,7 +250,7 @@ end
     error_at(k, n, start) = begin
       Δt = Tfinal / n
       state, generator = tracers_only(domain, [1.0 1.0 1.0])
-      c = ObservablesCache(domain; state.tracers, particle_integration_scheme = AB(k))
+      c = DNSCache(domain; state.tracers, particle_integration_scheme = AB(k))
       advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, cos(ω * t + 1)), AB(k), state, generator, domain, c,
                                  start === :full ? fill(Δt, n) : shortened(Δt, 1 / ω, k))
       abs(point_positions(state.tracers.positions)[1, 1] - exact_x)
@@ -262,13 +262,13 @@ end
     @test 12.0 < error_at(4, 128, :shortened) / error_at(4, 256, :shortened) < 20.0         # fourth
 
     near, generator = tracers_only(domain, [6.2 6.2 6.2])
-    c = ObservablesCache(domain; near.tracers, particle_integration_scheme = AB(3))
+    c = DNSCache(domain; near.tracers, particle_integration_scheme = AB(3))
     advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), AB(3), near, generator, domain, c, fill(0.02, 30))
     @test all(0 .<= point_positions(near.tracers.positions) .< L)
 
     for scheme in (CatmullRom, LagrangeSpline(2))
       state, generator = tracers_only(domain, rand(MersenneTwister(1), 50, 3) .* L; interpolation_scheme = scheme)
-      c = ObservablesCache(domain; state.tracers, particle_integration_scheme = AB(3))
+      c = DNSCache(domain; state.tracers, particle_integration_scheme = AB(3))
       advect_in_prescribed_flow!((u, t) -> set_uniform_x!(u, 1.0), AB(3), state, generator, domain, c, fill(0.01, 10))
       X = point_positions(state.tracers.positions)
       @test all(isfinite, X) && all(0 .<= X .< L)
@@ -305,7 +305,7 @@ end
   end
 
   @testset "the cache refuses stale, taken and never-deposited reads" begin
-    @test_throws ErrorException velocity_physical(ObservablesCache(box; fluct_s_w = true))   # never deposited
+    @test_throws ErrorException velocity_physical(DNSCache(box; fluct_s_w = true))   # never deposited
     sim = fields_run(unforced, û0, new_scalar_field_spectral(box))
     cache = sim.cache
     @test velocity_physical(cache) === cache.velocity_physical

@@ -33,7 +33,7 @@ GBGCloudPhysics.Cache.growth_jacobian(::GBGCloudPhysics.Cache.ParcelCache)
 ## The direct numerical simulation's cache
 
 ```@docs
-GBGCloudPhysics.Cache.ObservablesCache
+GBGCloudPhysics.Cache.DNSCache
 GBGCloudPhysics.Cache.velocity_physical
 GBGCloudPhysics.Cache.vorticity_physical
 GBGCloudPhysics.Cache.water_supersaturation_fluctuation_physical

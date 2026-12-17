@@ -43,7 +43,7 @@ using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, ne
                           new_scalar_field_spectral, max_resolved_wavenumber
 using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
                PhaseParticles, ParticleTraversal, rebuild_traversal!, DNSState
-using ..Cache: ObservablesCache, velocity_physical, water_supersaturation_fluctuation_physical, check_deposits as check_field_deposits,
+using ..Cache: DNSCache, velocity_physical, water_supersaturation_fluctuation_physical, check_deposits as check_field_deposits,
                velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 using ..Forcing: AbstractForcing, NoForcing, DeferredForcing, StochasticOU, StochasticOUState, initial_forcing_state,
                  kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _stated_variance, _takes_design
@@ -910,7 +910,7 @@ function _assemble(model::DNS, conditions::Conditions, state::DNSState, s_w_inv,
   w, i, tr = state.droplets, state.ice, state.tracers
   generator = DNSGenerator(conditions, model, domain, w, i, s_w_inv)
   carries && (state.mean_s_w = mean_water_supersaturation(generator, state))   # the closed form, to the last bit
-  cache = ObservablesCache(domain; fluct_s_w = carries, droplets = w, ice = i, tracers = tr,
+  cache = DNSCache(domain; fluct_s_w = carries, droplets = w, ice = i, tracers = tr,
                            particle_integration_scheme = all(isnothing, (w, i, tr)) ? nothing : model.particle_integration_scheme)
   traversal(::Nothing) = nothing
   traversal(particles::PhaseParticles) = model.traversal_mode === :none ? nothing :

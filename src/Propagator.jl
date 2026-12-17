@@ -78,7 +78,7 @@ using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, condit
                conditional_condensation_rate_at_ice, conditional_condensation_rate_at_tracers,
                conditional_deposition_rate_at_droplets, conditional_deposition_rate_at_ice,
                conditional_deposition_rate_at_tracers, advance_epoch!,
-               ObservablesCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, advance_fields_epoch!,
+               DNSCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, advance_fields_epoch!,
                take_velocity!, take_vorticity!, take_fluct_s_w!,
                deposit_velocity!, deposit_vorticity!, deposit_fluct_s_w!, deposit_max_speed!,
                trails_for_particle_step, deposit_velocity_at_particles!,
@@ -891,7 +891,7 @@ end
 #
 # IFLowStorageRK3 (Williamson 2N) is the general-purpose workhorse; IFLowStorageRK4 is its
 # fourth-order sibling in the same two stage arrays. Each `step!` reads the deposited velocity
-# and vorticity from the `ObservablesCache` (deposited by the previous iteration's closing `deposit!`,
+# and vorticity from the `DNSCache` (deposited by the previous iteration's closing `deposit!`,
 # nothing recomputed), takes the same slots as its stage recovery registers from stage 2 on, and
 # advances the cache's fields epoch on completion; the caller closes the iteration with `deposit!`.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -917,7 +917,7 @@ next, holding nothing a caller should read between steps.
 
 There are deliberately no physical-representation stage arrays here. The step recovers each stage's
 velocity, vorticity and scalar in physical representation into the cached values of the run's
-[`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache), its storage of one
+[`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache), its storage of one
 observable each, taken as working storage mid-iteration and refilled at the iteration's end by
 [`deposit!`](@ref); a cached field is therefore meaningful only between iterations.
 Likewise there is no integrating-factor stage array: the exact linear subflow is applied by the
@@ -1090,7 +1090,7 @@ _recovery_scratch(sb::ScalarBuffers) = sb.nonlinear
 # representation, then the maximum-speed reduction — into `cache`, each cached value recorded at the current
 # fields epoch. Every recovery is work the next iteration's first stage would have done anyway. The
 # particle form, `deposit!(cache, state, generator, t; …traversal)`, is below. Returns `cache`.
-function deposit!(cache::ObservablesCache, state::DNSState, domain::FixedDomain,
+function deposit!(cache::DNSCache, state::DNSState, domain::FixedDomain,
                   buffers::FieldIntegratorBuffers)
   # A scalar-carrying state paired with a scalar-less cache used to deposit the velocity and the
   # vorticity and simply SKIP the scalar — leaving no slot to read, no error, and a run whose scalar
@@ -1366,7 +1366,7 @@ The arguments are:
 - `generator` — the run's [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator), which
   supplies the scheme that interpolates the velocity to the particles.
 - `domain` — the [`FixedDomain`](@ref), which supplies the box side the positions are wrapped into.
-- `cache` — the run's [`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache). The
+- `cache` — the run's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache). The
   step reads two things from it: the velocity field at the end of the step, which the field form of
   [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) has just left there, and the
   trails of the velocity at the particles, whose samples it integrates over.
@@ -1387,7 +1387,7 @@ While the trails hold fewer samples than the scheme integrates over, the step is
 `AB(j)` on the `j` samples present.
 """
 function advect!(scheme::AbstractParticleIntegrator, state::DNSState, generator::DNSGenerator, domain::FixedDomain,
-                 cache::ObservablesCache, dt::Real;
+                 cache::DNSCache, dt::Real;
                  droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   # A non-positive step would put the new sample at a repeated or earlier time, and the weights
   # divide by the differences of the times.
@@ -1421,7 +1421,7 @@ end
 # live in `Generator`. The cache checks that the field and the positions belong to one time, hands
 # out each trail's next cached value, and stamps the samples once; this method supplies the
 # interpolation, set by set.
-function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, t::Real;
+function deposit!(cache::DNSCache, state::DNSState, generator::DNSGenerator, t::Real;
                   droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   _any_trail(cache)                      # a cache without particles is refused by name, first
   u = velocity_physical(cache)
@@ -1538,7 +1538,7 @@ supersaturation the closed form at the new radii. The positions do not move here
 [`advect!`](@ref), along the same extrapolation.
 """
 function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, generator::DNSGenerator,
-               buffers::DNSBuffers, cache::ObservablesCache, dt; droplet_traversal = nothing, ice_traversal = nothing)
+               buffers::DNSBuffers, cache::DNSCache, dt; droplet_traversal = nothing, ice_traversal = nothing)
   domain = generator.model.domain
   û, φ̂ = state.velocity_spectral, state.fluct_s_w_spectral
   T = real(eltype(field_data(û)))
@@ -1756,7 +1756,7 @@ scheme's per-step storage (a particle scheme has none of its own), the
 [`PhaseBuffers`](@ref) of the droplets and the ice, and the two fields of the
 coupling — sized to `state` (a [`DNSState`](@ref)) on `domain`.
 """
-function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::FixedDomain)
+function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::DNSCache, domain::FixedDomain)
   field = allocate_buffers(scheme, domain; scalar = state.fluct_s_w_spectral !== nothing)
   phase(::Nothing) = nothing
   phase(particles::PhaseParticles) = state.fluct_s_w_spectral === nothing ? nothing : PhaseBuffers(particles)
@@ -1776,7 +1776,7 @@ the fastest flow speed, and then the velocity at every particle as the newest sa
 trail, labelled with the time `t` — the field deposit of the resolved flow followed by the particle
 deposit, each set gathered in the order of its traversal, if given. Returns `cache`.
 """
-function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real;
+function deposit!(cache::DNSCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real;
                   droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   deposit!(cache, state, generator.model.domain, buffers.field)
   _carries_particles(state) && deposit!(cache, state, generator, t; droplet_traversal, ice_traversal, tracer_traversal)

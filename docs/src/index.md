@@ -181,7 +181,7 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   tracers carried through them, one `PhaseParticles` each, with the `ParticleTrail` of a quantity
   sampled along their paths.
 - [`Cache`](api/Cache.md): `ParcelCache`, `LangevinCache` and the direct numerical
-  simulation's `ObservablesCache` — the observables computed at the latest iteration, kept for the
+  simulation's `DNSCache` — the observables computed at the latest iteration, kept for the
   next one and for your callback to read: the growth rates and, on the nonstationary model, the
   conditional condensation and deposition rates at every particle, or the fields in physical
   representation and the velocity along the particle paths. `growth_rates`,

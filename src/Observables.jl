@@ -26,7 +26,7 @@ A direct numerical simulation is measured on its resolved velocity and supersatu
 - [`derivative_skewness`](@ref) — the velocity-derivative skewness, the classical marker of a
   developed cascade.
 - [`max_speed`](@ref) — the fastest flow speed on the grid, which sets the advective-CFL step (its
-  [`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache) method reads the value stored
+  [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache) method reads the value stored
   at the end of every time step).
 - [`vorticity_physical!`](@ref) — the vorticity recovered in physical representation from the
   velocity's spectral representation, the one field-valued observable (its stored value is read
@@ -435,7 +435,7 @@ The magnitude is formed one grid point at a time and consumed by the maximum imm
 so no magnitude field is materialized.
 
 The second form reads the number back from an
-[`ObservablesCache`](@ref GBGCloudPhysics.Cache.ObservablesCache), where the run writes it
+[`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache), where the run writes it
 at the end of every time step — the same quantity, measured once per step and served without a reduction (or a device readback); it throws an `ErrorException` when that
 value is not current, like every cached read.
 
