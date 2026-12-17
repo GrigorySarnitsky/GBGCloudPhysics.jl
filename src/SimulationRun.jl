@@ -34,7 +34,7 @@ using ..Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_ice_supersatura
 using ..Generator: ParcelGenerator, LangevinGenerator, StationaryFluctuations, empty_closure, parcel_radius, _conditions
 using ..Cache: ParcelCache, LangevinCache, check_deposits, advance_epoch!, growth_rates
 import ..Generator: deposit!
-using ..Propagator: AbstractIntegrator, ExponentialHeun, RosenbrockW34, allocate_buffers, step!, crosses, land_on_crossing,
+using ..Propagator: AbstractIntegrator, IFHeun, RosenbrockW34, allocate_buffers, step!, crosses, land_on_crossing,
                     StepController, error_norm, initial_step, step_factor!, accept_step!, reject_step!, order, restart!
 using ..ParcelModels: ParcelModel
 using ..StochasticModels: StationaryLangevin, NonstationaryLangevin
@@ -89,7 +89,7 @@ precision run); only the clock stays `Float64`. The others follow the model:
 - **Langevin** — `dt` (required, the fixed timestep [s]); `N_w`, `N_i`, the numbers of droplets
   and ice particles to sample when a population gives one radius for every particle (omitted when
   it gives the radii themselves, which fix the number); on the nonstationary model `N_tracers`
-  (required, at least 2), the number of empty tracers sampling the air; `scheme = ExponentialHeun()`;
+  (required, at least 2), the number of empty tracers sampling the air; `scheme = IFHeun()`;
   `rng`, the run's own random stream, a `Random.Xoshiro`, which both the initial ensemble and the
   noise are drawn from and which the run advances; by default a fresh one seeded from one draw of
   `Random.default_rng()`, so `Random.seed!` before the run reproduces it. The initial state is the ensemble sampled from the
@@ -237,7 +237,7 @@ function _langevin_generator(system, closure, state)
 end
 
 function Simulation(model::StationaryLangevin, system::CloudSystem; dt, precision::Type = Float64, N_w = nothing, N_i = nothing,
-                    scheme::AbstractIntegrator = ExponentialHeun(), rng = nothing)
+                    scheme::AbstractIntegrator = IFHeun(), rng = nothing)
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
   rng = _run_rng(rng)
   state = initial_state(model, system; precision, N_w, N_i, rng)
@@ -249,7 +249,7 @@ end
 
 function Simulation(model::NonstationaryLangevin, system::CloudSystem; dt, precision::Type = Float64,
                     N_w = nothing, N_i = nothing, N_tracers = nothing,
-                    scheme::AbstractIntegrator = ExponentialHeun(), rng = nothing)
+                    scheme::AbstractIntegrator = IFHeun(), rng = nothing)
   isfinite(dt) && dt > 0 || throw(ArgumentError("`dt` must be a positive, finite timestep [s], got $dt"))
   rng = _run_rng(rng)
   state = initial_state(model, system; precision, N_w, N_i, N_tracers, rng)

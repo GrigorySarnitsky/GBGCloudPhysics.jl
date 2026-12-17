@@ -211,7 +211,7 @@ way round, from the scenario to the model to the run, so the names it used appea
   droplet and ice particle grows on the supersaturation interpolated to its position and returns
   its condensation to the field.
 - [`Propagator`](api/Propagator.md): the interchangeable time-stepping schemes and their step-size
-  control — `ExponentialHeun` and `ExponentialEuler` for the Langevin models, exact in the
+  control — `IFHeun` and `IFEuler` for the Langevin models, exact in the
   fluctuations' linear relaxation; `RosenbrockW34` for the parcel, linearly implicit, under the
   embedded-error `StepController`; `land_on_crossing`, which locates complete evaporation; and, for
   the direct numerical simulation, the integrating-factor schemes of the fields (`IFLowStorageRK3`,

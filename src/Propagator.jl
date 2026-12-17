@@ -20,7 +20,7 @@ relaxation alone for the uncorrected law, and carries the genuine stiffness of t
 activation once a curvature correction is composed in.
 
 - [`AbstractIntegrator`](@ref) — the supertype of the schemes.
-- [`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref) — the Langevin schemes: the two-stage Heun
+- [`IFHeun`](@ref), [`IFEuler`](@ref) — the Langevin schemes: the two-stage Heun
   (the default, second order in the explicit part) and the one-stage Euler (first order, one
   evaluation per step; the comparison scheme).
 - [`RosenbrockW34`](@ref) — the parcel scheme: the Rosenbrock-W method ROS34PW1a of Rang &
@@ -75,7 +75,7 @@ using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctu
                trails_for_particle_step, take_velocity_at_particles!, deposit_velocity_at_particles!,
                advance_particles_epoch!, _any_trail
 
-export AbstractIntegrator, ExponentialHeun, ExponentialEuler, RosenbrockW34,
+export AbstractIntegrator, IFHeun, IFEuler, RosenbrockW34,
        LangevinBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
        StepController, error_norm, initial_step,
        IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl, deposit!,
@@ -96,9 +96,9 @@ building exactly the workspace arrays it writes into.
 abstract type AbstractIntegrator end
 
 """
-    ExponentialHeun()
+    IFHeun()
 
-The two-stage exponential Heun scheme — the default. With ``\\lambda < 0`` the fluctuations'
+The two-stage integrating-factor (exponential) Heun scheme — the default. With ``\\lambda < 0`` the fluctuations'
 relaxation rate ([`relaxation_rate`](@ref GBGCloudPhysics.Generator.relaxation_rate)),
 ``\\alpha = \\mathrm{e}^{\\lambda \\Delta t}`` its exact flow map over the step, ``b`` the noise
 amplitude ([`noise_amplitude`](@ref GBGCloudPhysics.Generator.noise_amplitude)), ``F`` the growth
@@ -140,19 +140,19 @@ which the step writes into each; it is never stepped.
 Two evaluations of the growth law (and of the closure) per step; the workspace is one predictor
 array per state array and one growth-rate array per condensed phase.
 """
-struct ExponentialHeun <: AbstractIntegrator end
+struct IFHeun <: AbstractIntegrator end
 
 """
-    ExponentialEuler()
+    IFEuler()
 
-The one-stage exponential Euler scheme: the predictor of [`ExponentialHeun`](@ref) taken as the
+The one-stage integrating-factor (exponential) Euler scheme: the predictor of [`IFHeun`](@ref) taken as the
 update, ``r_{n+1}^2 = r_n^2 + \\Delta t F_n`` and ``s_{n+1} = \\alpha (s_n + \\Delta t G_n) + \\eta``
 — first order in the explicit part, exact in the fluctuations' relaxation and noise. One
 evaluation of the growth law per step, and no predictor array in the workspace (only the arrays the
 Gaussian increments are drawn into); the scheme to compare the default against, and adequate when
 the growth is slow on the scale of the step.
 """
-struct ExponentialEuler <: AbstractIntegrator end
+struct IFEuler <: AbstractIntegrator end
 
 
 """
@@ -169,13 +169,13 @@ overwrites it, so the workspace holds nothing you should read between steps.
 # Fields
 - `predictor` — the predictor state ``(r^{*}, s^{*})``, an
   [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) of arrays shaped like the state;
-  [`ExponentialHeun`](@ref) only, else `nothing`.
+  [`IFHeun`](@ref) only, else `nothing`.
 - `noise` — the named tuple `(; droplets, ice, tracers)` of arrays the Gaussian increments are
-  drawn into (`tracers` is `nothing` in the stationary model); [`ExponentialEuler`](@ref) only, else
+  drawn into (`tracers` is `nothing` in the stationary model); [`IFEuler`](@ref) only, else
   `nothing` (Heun draws its increment straight into the predictor).
 - `rhs` — the named tuple `(; droplets, ice)` of arrays the corrector's growth rates are written
   into (the sink part of the corrector's right-hand side is written into the cache's drift entries,
-  which the scheme overwrites part-way through the step); [`ExponentialHeun`](@ref) only, else
+  which the scheme overwrites part-way through the step); [`IFHeun`](@ref) only, else
   `nothing`.
 """
 struct LangevinBuffers{P, N, R}
@@ -189,7 +189,7 @@ end
 
 Allocate the workspace `scheme` (an [`AbstractIntegrator`](@ref)) needs for `state`. Each scheme
 builds **exactly** the arrays it writes into, and the two Langevin schemes need different ones:
-handing the workspace of [`ExponentialHeun`](@ref) to [`ExponentialEuler`](@ref), or the other way
+handing the workspace of [`IFHeun`](@ref) to [`IFEuler`](@ref), or the other way
 round, makes [`step!`](@ref) throw an `ArgumentError`. The parcel scheme [`RosenbrockW34`](@ref)
 writes into no arrays at all: its workspace is the [`ParcelBuffers`](@ref), three parcel states. Asking
 for the workspace of a scheme that has no method here is an error.
@@ -200,12 +200,12 @@ _similar_samples(x::PhaseSamples) = PhaseSamples(similar(x.r), similar(x.fluct_s
 _similar_tracers(::Nothing) = nothing
 _similar_tracers(x::TracerSamples) = TracerSamples(similar(x.fluct_s_w))
 
-allocate_buffers(::ExponentialHeun, state::LangevinState) =
+allocate_buffers(::IFHeun, state::LangevinState) =
   LangevinBuffers(LangevinState(_similar_samples(state.droplets), _similar_samples(state.ice),
                                          _similar_tracers(state.tracers), state.mean_s_w, state.h, state.u_vert),
                     nothing, (droplets = similar(state.droplets.r), ice = similar(state.ice.r)))
 
-allocate_buffers(::ExponentialEuler, state::LangevinState) =
+allocate_buffers(::IFEuler, state::LangevinState) =
   LangevinBuffers(nothing, (droplets = similar(state.droplets.fluct_s_w), ice = similar(state.ice.fluct_s_w),
                               tracers = state.tracers === nothing ? nothing : similar(state.tracers.fluct_s_w)), nothing)
 
@@ -232,10 +232,10 @@ end
 
 Advance the ensemble `state` (an [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)) from
 time `t` by one timestep `dt` [s] in place, under the concrete `scheme` (see
-[`ExponentialHeun`](@ref), [`ExponentialEuler`](@ref)).
+[`IFHeun`](@ref), [`IFEuler`](@ref)).
 
 The arguments are:
-- `scheme` — the scheme to step with, `ExponentialHeun()` or `ExponentialEuler()`.
+- `scheme` — the scheme to step with, `IFHeun()` or `IFEuler()`.
 - `state` — the ensemble this call mutates.
 - `generator` — the [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator): the
   equations of motion, their conditions, and the closure.
@@ -258,9 +258,9 @@ Returns `state`.
 """
 function step! end
 
-function step!(::ExponentialHeun, state::LangevinState, generator::LangevinGenerator,
+function step!(::IFHeun, state::LangevinState, generator::LangevinGenerator,
                buffers::LangevinBuffers, cache::LangevinCache, t, dt; rng::AbstractRNG)
-  buffers.predictor === nothing && throw(ArgumentError("these `LangevinBuffers` carry no predictor: they were not built for `ExponentialHeun` (use `allocate_buffers(ExponentialHeun(), state)`)"))
+  buffers.predictor === nothing && throw(ArgumentError("these `LangevinBuffers` carry no predictor: they were not built for `IFHeun` (use `allocate_buffers(IFHeun(), state)`)"))
   x, x★ = state, buffers.predictor
   T = eltype(x.droplets.r)
   Δt = T(dt); half = Δt / 2
@@ -320,9 +320,9 @@ function step!(::ExponentialHeun, state::LangevinState, generator::LangevinGener
   return state
 end
 
-function step!(::ExponentialEuler, state::LangevinState, generator::LangevinGenerator,
+function step!(::IFEuler, state::LangevinState, generator::LangevinGenerator,
                buffers::LangevinBuffers, cache::LangevinCache, t, dt; rng::AbstractRNG)
-  buffers.noise === nothing && throw(ArgumentError("these `LangevinBuffers` carry no arrays for the Gaussian increments: they were not built for `ExponentialEuler` (use `allocate_buffers(ExponentialEuler(), state)`)"))
+  buffers.noise === nothing && throw(ArgumentError("these `LangevinBuffers` carry no arrays for the Gaussian increments: they were not built for `IFEuler` (use `allocate_buffers(IFEuler(), state)`)"))
   x, ξ = state, buffers.noise
   T = eltype(x.droplets.r)
   Δt = T(dt)

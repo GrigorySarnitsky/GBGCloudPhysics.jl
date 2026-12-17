@@ -8,8 +8,8 @@ GBGCloudPhysics.Propagator
 
 ```@docs
 GBGCloudPhysics.Propagator.AbstractIntegrator
-GBGCloudPhysics.Propagator.ExponentialHeun
-GBGCloudPhysics.Propagator.ExponentialEuler
+GBGCloudPhysics.Propagator.IFHeun
+GBGCloudPhysics.Propagator.IFEuler
 GBGCloudPhysics.Propagator.RosenbrockW34
 ```
 

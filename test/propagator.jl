@@ -79,7 +79,7 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test isdefined(P, :rhs!) && isdefined(P, :fluctuation_transition) && isdefined(P, :stage_growth_rates)
     # rhs! returns the reconstruction the observables would make, and fills the registers the
     # part-verbs would fill.
-    state, generator, cache, _ = assemble(ExponentialHeun(); N = 50)
+    state, generator, cache, _ = assemble(IFHeun(); N = 50)
     d = (droplets = PhaseSamples(similar(state.droplets.r), nothing, nothing), ice = PhaseSamples(similar(state.ice.r), nothing, nothing),
          tracers = nothing)
     r = GBGCloudPhysics.Generator.rhs!(d, generator, state)
@@ -131,10 +131,10 @@ struct NoSuchScheme <: AbstractIntegrator end
   end
 
   @testset "registers are per scheme, with no fallback" begin
-    state, _, _, heun = assemble(ExponentialHeun())
+    state, _, _, heun = assemble(IFHeun())
     @test heun.predictor isa LangevinState && heun.noise === nothing && length(heun.rhs.droplets) == 1000
     @test size(heun.predictor.droplets.r) == size(state.droplets.r)
-    euler = allocate_buffers(ExponentialEuler(), state)
+    euler = allocate_buffers(IFEuler(), state)
     @test euler.predictor === nothing && euler.noise.tracers === nothing && length(euler.noise.droplets) == 1000
     @test_throws MethodError allocate_buffers(NoSuchScheme(), state)
   end
@@ -142,10 +142,10 @@ struct NoSuchScheme <: AbstractIntegrator end
   @testset "the relaxation is exact at any step" begin
     # One step of length 2τ on a stationary ensemble must leave the variance at σ² — the exact
     # Ornstein–Uhlenbeck transition; an explicit fixed-step scheme would blow up here.
-    state, generator, cache, buffers = assemble(ExponentialHeun(); N = 20000)
+    state, generator, cache, buffers = assemble(IFHeun(); N = 20000)
     v = [var(state.droplets.fluct_s_w)]
     for n in 0:4
-      step!(ExponentialHeun(), state, generator, buffers, cache, 2τ * n, 2τ; rng = MersenneTwister(n))
+      step!(IFHeun(), state, generator, buffers, cache, 2τ * n, 2τ; rng = MersenneTwister(n))
       deposit!(cache, state, generator)
       push!(v, var(state.droplets.fluct_s_w))
     end
@@ -159,7 +159,7 @@ struct NoSuchScheme <: AbstractIntegrator end
   # n_w = n_i = 0 there is no supersaturation sink and no updraft, so ⟨s_w⟩ is exactly constant.
   @testset "the growth is exact at any step (r² law, σ = 0)" begin
     free = scenario(s_w = 0.01, n_w = 0.0, n_i = 0.0, σ_s_w = 0.0)
-    for scheme in (ExponentialHeun(), ExponentialEuler()), dt in (0.05, 5.0, 50.0)
+    for scheme in (IFHeun(), IFEuler()), dt in (0.05, 5.0, 50.0)
       Random.seed!(3)
       a = simulate(StationaryLangevin(), free; N_w = 4, N_i = 4,
                    t_stop = 100.0, dt_save = 100.0, dt, scheme)
@@ -226,22 +226,22 @@ struct NoSuchScheme <: AbstractIntegrator end
       u1, u2, u4 = integrate(scheme, 0.02), integrate(scheme, 0.01), integrate(scheme, 0.005)
       return sqrt(sum(abs2, u1 - u2)) / sqrt(sum(abs2, u2 - u4))
     end
-    heun, euler = ratio(ExponentialHeun()), ratio(ExponentialEuler())
+    heun, euler = ratio(IFHeun()), ratio(IFEuler())
     @test 3.0 < heun < 6.0        # second order ⇒ ≈ 4
     @test 1.5 < euler < 3.0       # first order ⇒ ≈ 2
     @test heun > euler
   end
 
   @testset "the cache refuses stale, taken, and never-deposited reads" begin
-    state, generator, cache, buffers = assemble(ExponentialHeun(); N = 50)
+    state, generator, cache, buffers = assemble(IFHeun(); N = 50)
     @test mean_s_w(cache) == state.mean_s_w == mean_water_supersaturation(generator, state)
     @test mean_cubed_radius(cache, :droplets) ≈ mean_cubed_radius(state.droplets.r)
     @test growth_rates(cache).droplets isa AbstractVector
     @test_throws ArgumentError tracer_variance(cache)          # the stationary rung has none
     @test_throws ArgumentError fluctuation_drift(cache)
     @test_throws ArgumentError conditional_rates(cache)
-    @test_throws UndefKeywordError step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05)   # the stream is required
-    step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05; rng = MersenneTwister(1))
+    @test_throws UndefKeywordError step!(IFHeun(), state, generator, buffers, cache, 0.0, 0.05)   # the stream is required
+    step!(IFHeun(), state, generator, buffers, cache, 0.0, 0.05; rng = MersenneTwister(1))
     @test_throws ErrorException mean_s_w(cache)                # stale until the closing deposit
     @test_throws ErrorException growth_rates(cache)
     @test_throws ErrorException check_deposits(cache)
@@ -268,8 +268,8 @@ struct NoSuchScheme <: AbstractIntegrator end
       @test tracer_variance(cache) ≈ var(tracers)
       drift = fluctuation_drift(cache)
       @test length(drift.tracers) == 2N && all(isfinite, drift.droplets)
-      buffers = allocate_buffers(ExponentialHeun(), state)
-      step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05; rng)
+      buffers = allocate_buffers(IFHeun(), state)
+      step!(IFHeun(), state, generator, buffers, cache, 0.0, 0.05; rng)
       @test_throws ErrorException conditional_rates(cache)     # rebuilt at the predictor, then stale
       deposit!(cache, state, generator)
       @test conditional_rates(cache) isa estimate
@@ -397,10 +397,10 @@ struct NoSuchScheme <: AbstractIntegrator end
   end
 
   @testset "a stationary step allocates nothing at the ensemble's scale" begin
-    state, generator, cache, buffers = assemble(ExponentialHeun(); N = 4000)
+    state, generator, cache, buffers = assemble(IFHeun(); N = 4000)
     rng = MersenneTwister(5)
-    step!(ExponentialHeun(), state, generator, buffers, cache, 0.0, 0.05; rng); deposit!(cache, state, generator)
-    bytes = @allocated step!(ExponentialHeun(), state, generator, buffers, cache, 0.05, 0.05; rng)
+    step!(IFHeun(), state, generator, buffers, cache, 0.0, 0.05; rng); deposit!(cache, state, generator)
+    bytes = @allocated step!(IFHeun(), state, generator, buffers, cache, 0.05, 0.05; rng)
     @test bytes < 4000 * sizeof(Float64)                       # less than one ensemble array
   end
 end

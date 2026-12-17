@@ -3,7 +3,7 @@ module TestSimulationRun
 
 using GBGCloudPhysics
 using GBGCloudPhysics.Cache: growth_rates, conditional_rates, mean_cubed_radius
-using GBGCloudPhysics.Propagator: order, allocate_buffers, step!, ExponentialEuler
+using GBGCloudPhysics.Propagator: order, allocate_buffers, step!, IFEuler
 using GBGCloudPhysics.Generator: LangevinGenerator, StationaryFluctuations, ConditionalRatesLinear, empty_closure
 using GBGCloudPhysics.State: LangevinState, PhaseSamples, TracerSamples
 using GBGCloudPhysics.Observables: mean_s_w, mean_s_i, mean_cubed_radius
@@ -130,7 +130,7 @@ const quiet  = scenario(turbulent = false)     # no turbulence stated at all
     @test_throws MethodError Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, N = 8, dt = 0.05)   # the old name of `N_tracers`
     @test order(RosenbrockW34()) == 3                                # the scheme declares its order
     ens = Simulation(StationaryLangevin(), system; N_w = 4, N_i = 4, dt = 0.05)
-    @test_throws ArgumentError step!(ExponentialHeun(), ens.state, ens.generator, allocate_buffers(ExponentialEuler(), ens.state), ens.cache, 0.0, 0.05;
+    @test_throws ArgumentError step!(IFHeun(), ens.state, ens.generator, allocate_buffers(IFEuler(), ens.state), ens.cache, 0.0, 0.05;
                                      rng = ens.rng)                  # Euler's registers under Heun
     nst = Simulation(NonstationaryLangevin(closure = ConditionalRatesLinear()), system; N_w = 4, N_i = 4, N_tracers = 8, dt = 0.05)
     @test_throws ArgumentError deposit!(ens.cache, nst.state, nst.generator)   # a tracer state into a cache with no drift slots

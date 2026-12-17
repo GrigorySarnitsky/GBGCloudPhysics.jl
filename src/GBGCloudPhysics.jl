@@ -52,7 +52,7 @@ export thermodynamic_parameters,
        ParcelModel, simulate,
        StationaryLangevin, NonstationaryLangevin,
        DNS, DNSRecord,
-       ExponentialHeun, ExponentialEuler, RosenbrockW34,
+       IFHeun, IFEuler, RosenbrockW34,
        Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, LangevinRecord,
        initial_state, initial_radii,
        # the hand-run protocol: the state structs, the observables, the generators and their verbs,
@@ -141,7 +141,7 @@ using .Generator: Conditions, ParcelGenerator, LangevinGenerator, StationaryFluc
                   DNS, DNSGenerator, supersaturation_at_particles
 
 include("Propagator.jl")
-using .Propagator: ExponentialHeun, ExponentialEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers,
+using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers,
                    ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing, StepController, error_norm, initial_step,
                    IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
                    AbstractParticleIntegrator, TrajectoryHeun, ABM, AB, advect!, DNSBuffers
