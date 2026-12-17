@@ -52,7 +52,7 @@ using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles, _
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
 
 export Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step,
-       predicted_stationary_state
+       predicted_stationary_state, write_simulation, read_simulation
 
 
 mutable struct Clock
@@ -206,13 +206,22 @@ function Simulation(model::ParcelModel{<:Any, T}; conditions::Conditions, state 
   # The invariant from the initial state, and the state's mean supersaturation then completed by
   # the closed form, as every step completes it: the two never disagree.
   s_w_inv = _invariant(state.s_w, state.n_w, state.r_w, state.n_i, state.r_i, state.h, conditions)
+  sim = _assemble(model, conditions, state, s_w_inv, nothing, Clock(0.0, 0))
+  sim.step_policy.dt = initial_step(sim.generator, state, sim.cache; model.abstol, model.reltol,
+                                    order = order(model.integration_scheme))
+  return sim
+end
+
+# A run of the model on `state` with the invariant `s_w_inv`, at the clock `clock`: what a start, a
+# continuation and a restore from a checkpoint share. The state's mean is completed by the closed form
+# and the cache seeded at it.
+function _assemble(model::ParcelModel, conditions::Conditions, state::ParcelState, s_w_inv, ::Nothing, clock::Clock)
   generator = ParcelGenerator(conditions, model, s_w_inv)
   state.s_w = mean_water_supersaturation(generator, state)
   cache = deposit!(ParcelCache(state), state, generator)          # the seeding deposit
-  scheme = model.integration_scheme
   controller = StepController(model.reltol, model.abstol)
-  controller.dt = initial_step(generator, state, cache; model.abstol, model.reltol, order = order(scheme))
-  return Simulation(generator, state, cache, allocate_buffers(scheme, state), Clock(0.0, 0), controller, nothing, nothing, nothing)
+  return Simulation(generator, state, cache, allocate_buffers(model.integration_scheme, state), clock, controller, nothing,
+                    nothing, nothing)
 end
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
@@ -284,11 +293,14 @@ function Simulation(model::LangevinModel; conditions::Conditions, state = nothin
       throw(ArgumentError("a Langevin model of element type $T continues a `LangevinState` in $T, got a $(typeof(state))"))
     _matching_tracers(model, state)
   end
-  s_w_inv = _langevin_invariant(state, conditions)
+  return _assemble(model, conditions, state, _langevin_invariant(state, conditions), rng, Clock(0.0, 0))
+end
+
+function _assemble(model::LangevinModel, conditions::Conditions, state::LangevinState, s_w_inv, rng::Xoshiro, clock::Clock)
   generator = LangevinGenerator(conditions, model, s_w_inv)
   state.mean_s_w = mean_water_supersaturation(generator, state)
   cache = deposit!(_langevin_cache(model, state, generator), state, generator)   # the seeding deposit
-  return Simulation(generator, state, cache, allocate_buffers(model.integration_scheme, state), Clock(0.0, 0),
+  return Simulation(generator, state, cache, allocate_buffers(model.integration_scheme, state), clock,
                     FixedStep(model.dt), rng, nothing, nothing)
 end
 
@@ -875,8 +887,31 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
   state = DNSState(û, φ̂, velocity_forcing_state, supersaturation_forcing_state, w, i, tr, mean_s_w, h, u_vert)
 
   s_w_inv = carries ? supersaturation_invariant(mean_s_w, _liquid(w, conditions, T), _ice(i, conditions, T), h, conditions) : nothing
-  flow = FlowConditions(; viscosity = conditions.ν, diffusivity = conditions.ϰ, velocity_forcing,
-                        scalar_forcing = supersaturation_forcing)
+  return _assemble(_built(model, velocity_forcing, carries ? supersaturation_forcing : model.supersaturation_forcing),
+                   conditions, state, s_w_inv, rng, Clock(0.0, 0))
+end
+
+# The model value as the run holds it: its forcings built on the domain, a seed drawn where none was
+# named, so that the run's equations are read off it alone. A level the built forcing now states as its
+# own target is dropped beside it; one it does not state stays. On a run without the supersaturation
+# its forcing stays as named, unused, for a later run that adds the supersaturation.
+_built(model::DNS, velocity_forcing, supersaturation_forcing) =
+  DNS(model.domain, velocity_forcing, supersaturation_forcing,
+      _stated_state(velocity_forcing) === nothing ? model.k : nothing,
+      _stated_state(velocity_forcing) === nothing ? model.ε : nothing,
+      _stated_state(supersaturation_forcing) === nothing ? model.var_s_w : nothing,
+      model.field_integration_scheme, model.cfl, model.max_dt, model.particle_integration_scheme,
+      model.shortened_first_steps, model.interpolation_scheme, model.traversal_mode, model.unwrapped)
+
+# The DNS run of the built `model` on `state`; `restore!`, given, puts the cache's stored trail samples
+# back before the deposit that closes the assembly takes the newest at the clock's time.
+function _assemble(model::DNS, conditions::Conditions, state::DNSState, s_w_inv, rng::Xoshiro, clock::Clock;
+                   restore! = nothing)
+  domain = model.domain
+  carries = state.scalar_spectral !== nothing
+  w, i, tr = state.droplets, state.ice, state.tracers
+  flow = FlowConditions(; viscosity = conditions.ν, diffusivity = conditions.ϰ, velocity_forcing = model.velocity_forcing,
+                        scalar_forcing = carries ? model.supersaturation_forcing : NoForcing())
   resolved = ResolvedGenerator(domain, flow; scalar = carries)
   generator = DNSGenerator(domain, resolved, conditions, model, s_w_inv, w, i)
   carries && (state.mean_s_w = mean_water_supersaturation(generator, state))   # the closed form, to the last bit
@@ -887,9 +922,10 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
     ParticleTraversal(domain, particles; automatic = model.traversal_mode === :automatic)
   buffers = allocate_buffers(model.field_integration_scheme, state, cache, domain)
   traversals = (droplets = traversal(w), ice = traversal(i), tracers = traversal(tr))
-  deposit!(cache, state, generator, buffers, 0.0; droplet_traversal = traversals.droplets, ice_traversal = traversals.ice,
-           tracer_traversal = traversals.tracers)                      # the seeding deposit
-  return Simulation(generator, state, cache, buffers, Clock(0.0, 0), CFLStep(model.cfl, model.max_dt), rng, domain, traversals)
+  restore! === nothing || restore!(cache)
+  deposit!(cache, state, generator, buffers, clock.time; droplet_traversal = traversals.droplets,
+           ice_traversal = traversals.ice, tracer_traversal = traversals.tracers)      # the seeding deposit
+  return Simulation(generator, state, cache, buffers, clock, CFLStep(model.cfl, model.max_dt), rng, domain, traversals)
 end
 
 # The advective-CFL step Δt = C·Δ/max|u|, bounded by the longest mode's diffusive-decay time and the
@@ -1037,5 +1073,54 @@ end
 _finite_radii(::Nothing) = true
 _finite_radii(particles::PhaseParticles) = all(isfinite, particles.r)
 
+
+# ————————————————————————————————————————————————————————————————————————————————————————————————
+# The checkpoint: generics here, methods in the package's HDF5 extension (HT's arrangement; HT's own
+# pair, written for its run, is not taken).
+
+"""
+    write_simulation(parent, name, sim)
+
+Write everything needed to continue `sim` (a [`Simulation`](@ref)) exactly under `parent` (an open
+HDF5 file or group) as one HDF5 group named `name`. The arguments are:
+- `parent` — the open HDF5 file or group to write under;
+- `name` — the name of the group written;
+- `sim` — the run.
+
+The group holds the model with its schemes and settings (a direct numerical simulation's domain and
+built forcings included), the conditions as they were given, the state, the conserved
+supersaturation combination ``s_{\\text{w},\\text{inv}}`` of the run, the clock, the step controller's
+memory on the parcel model, the run's random stream, and on a direct numerical simulation the
+earlier samples of the velocity and of the supersaturation at the particles, which the next steps
+extrapolate along. Nothing the reader can compute again is written. Available once the `HDF5`
+package is loaded; opening and closing the file is the caller's.
+
+Returns the created group. Continue the run with [`read_simulation`](@ref).
+"""
+function write_simulation end
+
+"""
+    read_simulation(parent, name; array_family = Array) -> Simulation
+
+Restore the run that [`write_simulation`](@ref) wrote under `parent` as the group `name`: the
+model, the conditions, the state, ``s_{\\text{w},\\text{inv}}``, the clock, the step controller and the
+random stream as they were, so that the next [`advance!`](@ref) takes the step the written run
+would have taken. On the CPU the continuation reproduces the uninterrupted run to the last bit,
+within one Julia version, and for a direct numerical simulation on one thread with the transforms
+planned by FFTW's `ESTIMATE` heuristic (the domain's default, which a restored domain plans with). The order in which a direct numerical
+simulation visits its particles is rebuilt from their positions, as the model's
+`traversal_mode` states.
+
+`array_family` is the storage backend a direct numerical simulation is restored on, named by the
+reader so that a file written on one backend loads on another; the parcel and the Langevin models
+run on the CPU and take `Array` alone. A group that `write_simulation` did not write, or that a
+newer version of the package wrote, is refused with an `ArgumentError`. Available once the `HDF5`
+package is loaded.
+
+A restored run continues the run it was written from. To start a new run from its state, with the
+clock at zero and the conserved combination taken afresh from the state, give the state to
+`Simulation(model; conditions, state)` instead.
+"""
+function read_simulation end
 
 end # module SimulationRun

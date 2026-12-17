@@ -51,7 +51,7 @@ export ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase, Tracer
        PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
        ParticleTrail, time_derivative!, time_derivative,
-       DNSState
+       DNSState, write_state, read_state
 
 # The state stores the radius; an integration scheme is free to advance whatever function of it its
 # own arithmetic prefers (`Propagator` works in r², in which diffusional growth is non-stiff).
@@ -1297,5 +1297,39 @@ end
 # The mean cubed radius of a set of droplets or ice particles, for the records and the oracles: a
 # method of the observable on the DNS particles.
 mean_cubed_radius(particles::PhaseParticles) = mean(x -> x^3, particles.r)
+
+# ————————————————————————————————————————————————————————————————————————————————————————————————
+# The HDF5 pair: generics here, methods in the package's HDF5 extension (HT's arrangement).
+
+"""
+    write_state(parent, name, state)
+
+Write `state` — a [`ParcelState`](@ref), a [`LangevinState`](@ref) or a [`DNSState`](@ref) — under
+`parent` (an open HDF5 file or group) as one HDF5 group named `name`: every number and array the
+state holds, in its own element type, each absent phase, absent tracers and an absent
+supersaturation field left out. A direct numerical simulation's fields are written in spectral
+representation, its particle sets by their positions (and unwrapped positions, when tracked), radii
+and concentrations, and the forcings' evolving states with them. Available once the `HDF5` package
+is loaded; opening and closing the file is the caller's.
+
+Returns the created group. Read it back with [`read_state`](@ref).
+"""
+function write_state end
+
+"""
+    read_state(parent, name)
+    read_state(parent, name, domain)
+
+Rebuild the state that [`write_state`](@ref) wrote under `parent` as the group `name`: a
+[`ParcelState`](@ref) or a [`LangevinState`](@ref) from the first form, a [`DNSState`](@ref) from
+the second, its fields and particles allocated on the storage backend of `domain` (a
+[`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)), which must agree with the file
+in grid and element type. A group that `write_state` did not write, a state the form does not
+read, or a domain that disagrees is refused with an `ArgumentError`. A state read back continues a
+run as any state does, through `Simulation(model; conditions, state)`; a run restored whole is
+[`read_simulation`](@ref GBGCloudPhysics.SimulationRun.read_simulation)'s. Available once the
+`HDF5` package is loaded.
+"""
+function read_state end
 
 end # module State

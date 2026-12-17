@@ -86,7 +86,8 @@ using ..SimulationDomain: FixedDomain, TwoThirds, max_retained_wavenumber, new_s
 export AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController,
        Linear, ConstantPower, StochasticOU, StochasticOUState,
        steady_linear_rate, project_forcing!, initial_forcing_state,
-       prepare_forcing!, add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction
+       prepare_forcing!, add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction,
+       write_forcing, read_forcing
 
 
 # Is there anything in the band to rescale? The test carries NO absolute scale, which is what the
@@ -1590,5 +1591,33 @@ end
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
+
+# ————————————————————————————————————————————————————————————————————————————————————————————————
+# The HDF5 pair: generics here, methods in the package's HDF5 extension (HT's arrangement).
+
+"""
+    write_forcing(parent, name, forcing)
+
+Write the forcing `forcing` under `parent` (an open HDF5 file or group) as one HDF5 group named
+`name`: a built strategy (an [`AbstractForcing`](@ref)) by its defining parameters, its band kernel
+being rebuilt on read; a [`DeferredForcing`](@ref) by the keywords it was named with. What a
+strategy evolves is not a parameter: the process of a [`StochasticOU`](@ref) is part of the run's
+state and is written with it ([`write_state`](@ref GBGCloudPhysics.State.write_state)). Available
+once the `HDF5` package is loaded; opening and closing the file is the caller's.
+
+Returns the created group. Read it back with [`read_forcing`](@ref).
+"""
+function write_forcing end
+
+"""
+    read_forcing(parent, name, domain)
+
+Rebuild the forcing that [`write_forcing`](@ref) wrote under `parent` as the group `name`: a built
+strategy through its keyword constructor on `domain` (a
+[`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)), a deferred one as named. A
+group that `write_forcing` did not write, or that a newer version of the package wrote, is refused
+with an `ArgumentError`. Available once the `HDF5` package is loaded.
+"""
+function read_forcing end
 
 end # module Forcing

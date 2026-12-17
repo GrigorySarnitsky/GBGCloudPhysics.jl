@@ -32,7 +32,7 @@ export FixedDomain,
        new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
        new_tensor_field_spectral, new_tensor_field_physical,
        truncate_to_band!, DealiasingStrategy, TwoThirds, HouLi, PhaseShift,
-       max_retained_wavenumber, max_resolved_wavenumber
+       max_retained_wavenumber, max_resolved_wavenumber, write_domain, read_domain
 
 # ── Dealiasing strategies ────────────────────────────────────────────────────────────────────────
 # How the aliasing of the quadratic nonlinearity is controlled. Each strategy builds the `domain.dealias`
@@ -581,5 +581,33 @@ end
 
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
+
+# ————————————————————————————————————————————————————————————————————————————————————————————————
+# The HDF5 pair: generics here, methods in the package's HDF5 extension, loaded with the HDF5 package
+# (HT's arrangement).
+
+"""
+    write_domain(parent, name, domain)
+
+Write the [`FixedDomain`](@ref) `domain` under `parent` (an open HDF5 file or group) as one HDF5
+group named `name`: its defining parameters — the grid points per axis, the side length, the
+element type and the dealiasing strategy with its settings — and never the transform plans,
+wavenumbers or kernels, which the reader rebuilds. Available once the `HDF5` package is loaded;
+opening and closing the file is the caller's.
+
+Returns the created group. Read it back with [`read_domain`](@ref).
+"""
+function write_domain end
+
+"""
+    read_domain(parent, name; array_family = Array) -> FixedDomain
+
+Rebuild the [`FixedDomain`](@ref) that [`write_domain`](@ref) wrote under `parent` as the group
+`name`, through the ordinary constructor, on the storage backend `array_family`: the backend is
+the reader's to name, so a file written on one loads on any other. A group that `write_domain` did
+not write, or that a newer version of the package wrote, is refused with an `ArgumentError`.
+Available once the `HDF5` package is loaded.
+"""
+function read_domain end
 
 end # module SimulationDomain

@@ -29,3 +29,12 @@ GBGCloudPhysics.Forcing.band_energy_fraction
 GBGCloudPhysics.Forcing.add_forcing_source!
 GBGCloudPhysics.Forcing.project_forcing!
 ```
+
+## HDF5 files
+
+Available once the `HDF5` package is loaded.
+
+```@docs
+GBGCloudPhysics.Forcing.write_forcing
+GBGCloudPhysics.Forcing.read_forcing
+```

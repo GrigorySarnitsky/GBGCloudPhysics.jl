@@ -220,7 +220,8 @@ The package is one dependency chain; each module depends only on those above it 
 | **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and returns the whole right-hand side there — the growth of the radii at the state's mean supersaturation and the sink on the fluctuations, the closure estimated inside — plus the closed-form mean at a state (`mean_water_supersaturation(generator, x)`, with which the schemes complete every stage and new state) and the fluctuations' exact transition over a step, read off the state's tracers (decision 46, stage 3). A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, the multiplicities deduced from the particles' concentrations, the invariant `s_w_inv` (computed by `Simulation`), and the coupling's verbs — the growth rates at a stage, the water taken between two stages scattered into the step's supersaturation depletion, and the depletion's linear term (decisions 46, 57). |
 | **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `IFHeun` (default) and `IFEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by `step!` on the mutable state, its start kept in `ParcelBuffers` so a rejected step is undone by `copyto!`: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9; decision 46, stage 3). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams–Bashforth scheme of the particle paths (`AB(k)`, default `AB(3)`, its first steps shortened while the trails fill; `advect!`; decision 56), and the DNS `step!` with its `DNSBuffers` and `PhaseBuffers`: the particles extrapolated along their trails, the radii riding the field scheme's stages, the step's supersaturation depletion (decisions 46, 57). |
 | **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS model type is in `Generator` (decision 46), the LES rung is unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
-| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung, and `every_steps` / `every_time` the cadence tests; there are no records and no `simulate`: what a run produces is what its callback collects (§9, decision 58). The DNS run is in the same module. |
+| **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung, and `every_steps` / `every_time` the cadence tests; there are no records and no `simulate`: what a run produces is what its callback collects (§9, decision 58). The DNS run is in the same module. The checkpoint, `write_simulation` / `read_simulation`, is declared here and written in the HDF5 extension (decision 60). |
+| **`GBGCloudPhysicsHDF5Ext`** (`ext/`) | Loaded with the `HDF5` package: the methods of the HDF5 pairs declared in the modules above — the domain's, the forcings', the states', and the run's checkpoint — HT's extension merged for the domain, forcing and trail machinery (decision 60). |
 
 Cross-module access is through explicit `using ..Module: name` lists.
 
@@ -704,8 +705,8 @@ implemented:
    from the start; a run in developed turbulence adopts a velocity field through `velocity`
    (`Simulation(DNS(), …; velocity)`), from a run of a particle-free scenario. (e) The
    variance-dissipation time $\tau_{\varepsilon_{s_\mathrm{w}}}$ is not measured from a record.
-   (f) Checkpointing (the HDF5 pairs) and the phase-shift and Hou–Li dealiasing on the DNS step,
-   which takes the two low-storage schemes only. (g) The sync with HT is a merge, not a sweep (decision 45): HT's StochasticOU returned as a coarse companion field and its stationary-state
+   (f) The phase-shift and Hou–Li dealiasing on the DNS step,
+   which takes the two low-storage schemes only (checkpointing landed with decision 60). (g) The sync with HT is a merge, not a sweep (decision 45): HT's StochasticOU returned as a coarse companion field and its stationary-state
    model (`kinetic_energy_in_box_units`, `predicted_stationary_state` on HT's run) are lifted but unused here — the cloud's forcings are
    feedback controllers on the lowest shells — and `test/dns_fields.jl` exercises what HT's own oracles cover, not those additions.
 2. The two-field air representation — vapor mixing ratio $q_\mathrm{v}$ and temperature $T$ — making
@@ -2557,6 +2558,41 @@ the fixed phases become first-class (§5).
     numerical. Check: two DNS runs (forced; still air with an updraft, polydisperse droplets,
     tracers), 40 steps, every field, radius, position, the mean, `h` and the clock bitwise against
     the commit before; the DNS tests; the suite; the docs build.
+
+60. **The checkpoint: `write_simulation` and `read_simulation`, an HDF5 extension.**
+    *(2026-12-17; the target architecture, §1 SimulationRun and stage 7)* HDF5 becomes a weak
+    dependency; `ext/GBGCloudPhysicsHDF5Ext.jl` holds the methods of four pairs whose generics and
+    docstrings are in the modules they serve: `write_domain`/`read_domain` (`SimulationDomain`) and
+    `write_forcing`/`read_forcing` (`Forcing`), HT's (its extension at HT `e11008fb`, merged); the
+    state pair, HT's adapted to the three states (`read_state(parent, name)` for the parcel's and
+    the Langevin models', `read_state(parent, name, domain)` for the DNS's); and
+    `write_simulation(parent, name, sim)` / `read_simulation(parent, name; array_family = Array)`,
+    the cloud's own, HT's signatures less `traversal_mode`. The file holds what the spec lists and
+    nothing derivable: the model value (schemes, tolerances, `dt`, the closure; on the DNS the
+    domain, the built forcings, the particle scheme, the interpolation scheme), the inputs of the
+    `Conditions` (the coefficients evaluated again), the state, `s_w_inv`, the clock, on the parcel
+    the step controller's memory (`qold`, `q11`, the proposed step), the run's `Xoshiro` words, and
+    on the DNS the earlier samples of the five trails (the newest is deposited again at the stored
+    positions). A restore assembles the run through the same internal `_assemble` the start and the
+    continuation use, with the stored `s_w_inv` and clock (the owner, 2026-11-07: "yes, store the
+    invariant in hdf5."). Since the spec has the generator hold the model value as built, the DNS's
+    `generator.model` now holds its forcings built on the domain with their seeds drawn, a level the
+    built forcing states as its own target dropped beside it; on a run without the supersaturation
+    its forcing stays as named, so that one model value still serves the warm-up and the cloud
+    after it, and a deferred forcing is written by its keywords (HT refuses one). Mine, unreviewed:
+    the internal pairs for the conditions and the model values (no public names); the tracer and
+    trail pairs of HT not taken as public pairs (the particle sets are written inside the state,
+    the trails inside the run); ASCII attribute names (`kappa`, `lambda_3_w`, `tau_s_w`); the
+    parcel and the Langevin models refusing an `array_family` other than `Array`. What moved: no
+    run's numbers (two DNS fingerprints bitwise before and after the assembly was factored out).
+    Check: `test/checkpoint.jl`, a run written and restored mid-way continues to the bit — the
+    state, the clock, the random stream — on the parcel (Float64 and Float32, the bare and a
+    composed law, through to the glaciation time), the four Langevin variants (SLM in Float64 and
+    in Float32 under `IFEuler`, the nSLM under each closure) and four DNS runs (forced on both
+    fields with unwrapped positions, mid start-up and with full trails; a `StochasticOU` velocity
+    forcing under `AB(2)` and a Lagrange spline without traversal; still air under
+    `IFLowStorageRK4`); a velocity-only run restored adds the cloud exactly as the stated model
+    does; the pairs read back what they wrote; foreign groups are refused. Suite 1030/1030.
 
 ## 14. References
 

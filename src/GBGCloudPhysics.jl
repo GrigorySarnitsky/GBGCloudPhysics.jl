@@ -89,7 +89,9 @@ export thermodynamic_parameters,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
        ParticleTrail, time_derivative!, time_derivative,
        DNSState, DNSGenerator, DNSBuffers, PhaseBuffers,
-       particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
+       particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!,
+       # the HDF5 files (methods loaded with the HDF5 package)
+       write_simulation, read_simulation, write_state, read_state, write_domain, read_domain, write_forcing, read_forcing
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -101,7 +103,7 @@ using .Processes: DiffusionalGrowth, KöhlerKelvin, AccommodationCorrection,
 include("SimulationDomain.jl")
 using .SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, max_retained_wavenumber, max_resolved_wavenumber,
                          new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical,
-                         new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!
+                         new_tensor_field_spectral, new_tensor_field_physical, truncate_to_band!, write_domain, read_domain
 
 include("Observables.jl")
 using .Observables: mean_s_w, mean_s_i, mean_cubed_radius, mean_water_supersaturation, mean_ice_supersaturation,
@@ -116,7 +118,7 @@ using .State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase,
               ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
               PhaseParticles, ParticleTraversal, rebuild_traversal!, interpolate_at_particles!,
               unwrapped_positions, new_vector_point_values, new_scalar_point_values,
-              ParticleTrail, time_derivative!, time_derivative, DNSState
+              ParticleTrail, time_derivative!, time_derivative, DNSState, write_state, read_state
 
 include("Cache.jl")
 using .Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
@@ -126,7 +128,7 @@ using .Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctua
 include("Forcing.jl")
 using .Forcing: AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
                 StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
-                add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction
+                add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction, write_forcing, read_forcing
 
 include("Generator.jl")
 using .Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
@@ -146,7 +148,7 @@ using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinB
 
 include("SimulationRun.jl")
 using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step,
-                      predicted_stationary_state
+                      predicted_stationary_state, write_simulation, read_simulation
 
 
 end # module GBGCloudPhysics

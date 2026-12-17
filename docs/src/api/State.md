@@ -43,3 +43,12 @@ GBGCloudPhysics.State.time_derivative
 GBGCloudPhysics.State.ParticleTraversal
 GBGCloudPhysics.State.rebuild_traversal!
 ```
+
+## HDF5 files
+
+Available once the `HDF5` package is loaded.
+
+```@docs
+GBGCloudPhysics.State.write_state
+GBGCloudPhysics.State.read_state
+```
