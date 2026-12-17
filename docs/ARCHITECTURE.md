@@ -215,10 +215,10 @@ The package is one dependency chain; each module depends only on those above it 
 | **`SimulationDomain`** | The discretized periodic box of the DNS (`FixedDomain`: a cube of side $L$, with the grid, the transform plans, the spectral multipliers and the dealias kernel, reusable and read-only), the dealiasing strategies and the field allocators; HT's module of the same name (decisions 42, 46). |
 | **`Observables`** | The measured functions of the state: the parcel-mean supersaturation `mean_s_w`, *reconstructed* from the conserved invariant rather than integrated (§9) — `mean_water_supersaturation(s_w_inv, q_w, q_i, h, conditions)` from the mixing ratios and the height $h$ risen, `supersaturation_invariant` its inverse — and `mean_ice_supersaturation(s_w, A_4)`; the water the phases hold, `liquid_water_mixing_ratio(n_w, r_w, conditions)`, `ice_water_mixing_ratio`, `water_content(q, ρ_0)`, `ice_fraction(q_w, q_i)` (decision 46, stage 2(b)). On the DNS, the measured functions of the resolved fields: kinetic energy, dissipation, scalar variance, the spectrum, the scales (HT's `Observables`, decision 46). Before `State`, whose seeders rescale by them. |
 | **`State`** | The evolving state a rung advances, as a bare struct with every operation external: the mutable `ParcelState(s_w, r_w, r_i, h, n_w, n_i, u_vert)` (the mean supersaturation, the parcel-mean radii, the height risen, the concentrations, the updraft; decision 46, stage 3) and the mutable `LangevinState(droplets, ice, tracers, mean_s_w, h, u_vert)` (the SoA particle ensemble of the Langevin rungs, one `PhaseSample(r, fluct_s_w, n)` per condensed phase plus the air's optional `PhaseSample` of empty tracers (`r = n = nothing`), with the mean, the height and the updraft as on the parcel). What is integrated and the concentrations of the phases, nothing derived (§8, §9). On the DNS, the mutable `DNSState`, flat: the velocity and the supersaturation's fluctuation in spectral representation (its mean mode zero), the forcings' states, three `PhaseParticles(positions, r, n)` — the droplets, the ice and the empty tracers (`r = n = nothing`), each `nothing` when absent — and the mean, the height and the updraft as on the parcel (decision 46, stage 3), with `ParticleTrail` and `ParticleTraversal`; `ResolvedFields` and the seeders serve a resolved flow without particles (decision 46). |
-| **`Cache`** | The observables cache of a run (`LangevinCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation and one trail of the velocity at each set of particles, under a fields counter and one particles counter (decision 46). |
+| **`Cache`** | The observables cache of a run (`LangevinCache`, `ParcelCache`): the dated slots an iteration deposits its observables into at its end — the mean supersaturations and cubed radii, the per-particle growth rates, and under a nonstationary closure the tracer variance, the closure estimate and the per-particle sink. Dated storage **below the generator** that never computes (decision 24): a constructor allocates slots at "never deposited", producers fill them through stampers, `deposit!` — the closing verb — lives with the producer in `Generator`, and the run seeds a fresh cache with it. A read serves the deposited value or throws; the contents follow the scheme's schedule (decision 16). The exchange bus between the generator, the propagator, the run loop and a callback (§9). On the DNS, `ObservablesCache`: the fields in physical representation, one trail of the velocity at each set of particles and one of the supersaturation over water at the droplets and the ice, under a fields counter and one particles counter (decisions 46, 57). |
 | **`Forcing`** | The forcing strategies of the resolved flow (`VarianceController`, `ConstantPower`, `Linear`, `VarianceRescaling`, `StochasticOU`, `NoForcing`) and the four points of the step they act through; HT's module of the same name, before `Generator`, whose `FlowConditions` holds them (decision 46). |
-| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and returns the whole right-hand side there — the growth of the radii at the state's mean supersaturation and the sink on the fluctuations, the closure estimated inside — plus the closed-form mean at a state (`mean_water_supersaturation(generator, x)`, with which the schemes complete every stage and new state) and the fluctuations' exact transition over a step, read off the state's tracers (decision 46, stage 3). A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, the multiplicities deduced from the particles' concentrations, the invariant `s_w_inv` (computed by `Simulation`), and the coupling — the mean plus the fluctuation interpolated to the particles, and their condensation, its mean removed, scattered back onto the fluctuation (decision 46). |
-| **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `IFHeun` (default) and `IFEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by `step!` on the mutable state, its start kept in `ParcelBuffers` so a rejected step is undone by `copyto!`: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9; decision 46, stage 3). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams–Bashforth scheme of the particle paths (`AB(k)`, default `AB(3)`, its first steps shortened while the trails fill; `advect!`; decision 56), and the DNS `step!` with its `DNSBuffers`, the radii riding the field scheme's stages (decision 46). |
+| **`Generator`** | A `System` compiled for one rung into the right-hand side its time-stepping advances — `ParcelGenerator`, `LangevinGenerator` with a fluctuation closure (`StationaryFluctuations`, `ConditionalRatesKDE`, `ConditionalRatesLinear`) — behind a small verb protocol that takes a state and returns the whole right-hand side there — the growth of the radii at the state's mean supersaturation and the sink on the fluctuations, the closure estimated inside — plus the closed-form mean at a state (`mean_water_supersaturation(generator, x)`, with which the schemes complete every stage and new state) and the fluctuations' exact transition over a step, read off the state's tracers (decision 46, stage 3). A scheme does stage arithmetic over these verbs, never holds a mean supersaturation, and never assembles the physics itself (§9; decision 25). Also home of `deposit!`, the verb that closes an iteration by evaluating the generator at the new state into the cache below (decision 24). On the DNS, the `DNS` model type and `DNSGenerator`: HT's `FlowConditions` and `ResolvedGenerator` behind its six-verb protocol, the cloud's `Conditions`, the multiplicities deduced from the particles' concentrations, the invariant `s_w_inv` (computed by `Simulation`), and the coupling's verbs — the growth rates at a stage, the water taken between two stages scattered into the step's supersaturation depletion, and the depletion's linear term (decisions 46, 57). |
+| **`Propagator`** | The interchangeable time-stepping schemes as stateless tags, with per-scheme registers built exactly by `allocate_buffers` (no fallback). For the Langevin rungs `IFHeun` (default) and `IFEuler`, dispatched by `step!`: the fluctuations' linear relaxation is advanced exactly through its flow map and the matching Gaussian increment, only the growth and the sink are explicit. For the parcel `RosenbrockW34`, dispatched by `step!` on the mutable state, its start kept in `ParcelBuffers` so a rejected step is undone by `copyto!`: the linearly-implicit ROS34PW1a with the generator's Jacobian, under the embedded-error `StepController` (§9; decision 46, stage 3). On the DNS, the integrating-factor Runge–Kutta schemes of the fields (`IFLowStorageRK3` default), the Adams–Bashforth scheme of the particle paths (`AB(k)`, default `AB(3)`, its first steps shortened while the trails fill; `advect!`; decision 56), and the DNS `step!` with its `DNSBuffers` and `PhaseBuffers`: the particles extrapolated along their trails, the radii riding the field scheme's stages, the step's supersaturation depletion (decisions 46, 57). |
 | **`ParcelModels`, `StochasticModels`** | `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` — the rung types, the nonstationary one carrying its closure; the DNS model type is in `Generator` (decision 46), the LES rung is unbuilt (§12). A rung owns its closure and state layout; how it is *run* is the layer below (§9). |
 | **`SimulationRun`** | The run layer: `Simulation(model, system; …)` assembles a rung's state, generator, cache, scheme with registers, step control or fixed step, random stream and clock; `advance!` owns one iteration (the parcel's accept/reject and event location, the Langevin step), closing it with the deposit; `run!(callback, sim)` is the observation-first loop — the callback reads `sim.state` and `sim.cache` after every iteration and once at the start, and its return decides continuation; `GlaciationCriterion` is the packaged observation, valid on every rung; `ParcelRecord` / `LangevinRecord` are the packaged recording observations, afterwards the result (series, and callable at a time for the interpolated state); `simulate` is one line of sugar handing the recorder back (§9). The DNS run (`Simulation(DNS(), system; domain, …)`, `DNSRecord`) is in the same module. |
 
@@ -339,7 +339,7 @@ radius.) Properties that make this the right core:
 
 - **Pure and broadcastable.** `growth_rate` is written for one particle's numbers and then broadcast
   over the whole population's arrays — the same kernel serves the parcel (means), the Langevin rungs
-  (per-particle arrays), and the DNS (per-particle, at the field value interpolated to each particle).
+  (per-particle arrays), and the DNS (per-particle, at the supersaturation extrapolated along each particle's trail).
   Adding a process is **O(1)** across all models; adding a model is **O(1)** across all processes; never
   O(processes × models).
 - **Mass via capacitance.** Growth is written for the particle's **mass** $m$ through its
@@ -470,16 +470,16 @@ not thin glue:
   Navier–Stokes equations for the turbulent velocity (the Leray projection enforcing
   incompressibility, spectral derivatives, FFTs, a band-limited forcing holding the kinetic energy
   the scenario's `ForcedTurbulence` states, and the dealiasing of the `FixedDomain`), the
-  advection–diffusion–reaction equation for the supersaturation's fluctuation with the condensation
-  sinks scattered from the particles, their mean removed (the mean is the state's, the closed form
+  advection–diffusion–reaction equation for the supersaturation's fluctuation with the water the
+  particles take scattered from them, its mean removed (the mean is the state's, the closed form
   of the budget at the particles' radii and the height risen, the updraft driving it through the
   height), and every droplet and ice particle
   followed as a Lagrangian point carrying a radius — grown by the same `growth_rate` as the other
-  rungs at the supersaturation interpolated to its position, on the field scheme's own Runge–Kutta
-  stages, so the two-way coupling is of the scheme's order. Its state is `DNSState` (flat: the two
+  rungs at the supersaturation extrapolated along its trail, on the field scheme's own Runge–Kutta
+  stages, and the water it takes returned to the field over the step (decision 57). Its state is `DNSState` (flat: the two
   spectral fields, the forcings' states, one `PhaseParticles` each for the droplets, the ice and
   the empty tracers, and the mean, the height and the updraft), its generator `DNSGenerator` (the resolved flow's `ResolvedGenerator` beside the
-  cloud's `Conditions`, the interpolation scheme, the multiplicities and the coupling's working storage), its step the lifted low-storage
+  cloud's `Conditions`, the interpolation scheme and the multiplicities), its step the lifted low-storage
   Runge–Kutta with the radii riding along. The exchange of vapor between particles and fields is
   the interpolate/anterpolate pair of §11, with the conserved supersaturation combination of the
   whole box (the mean-field invariant) holding exactly through it — the DNS's first oracle.
@@ -2465,6 +2465,59 @@ the fixed phases become first-class (§5).
     $\tau(\Delta t/\tau)^{3/2}$ with the phase relaxation time from an independent central difference
     of the liquid and ice water, the doubling, the refusal and the acceptance of a hand step; the
     suite; the docs build.
+
+57. **The DNS coupling: the particles extrapolated along their trails, the radii on the field's
+    stages, the step's supersaturation depletion.** *(2026-12-17; decision 46, stage 6; the scheme is
+    the owner's, 2026-12-13, amended 2026-12-15: "We use AB for particles and have trails for
+    velocity and supersaturation. So during the RK stages of the fields the particles evolution is
+    treated as known from extrapolation from the trail"; "put the radii on the same RK3 stepping as
+    the fields"; "Shall we put C_w and C_i out of the RK scheme and fill them by whatever the cubed
+    radii changes are computed by RK stages."; the midpoint placement, "Yes.")* Until now each stage
+    interpolated the supersaturation fluctuation at the particles, grew them there and scattered
+    their condensation as a sink into the stage's right-hand side. Now nothing is interpolated in
+    the step. The cache keeps, beside the velocity, the trail of the supersaturation over water at
+    each droplet and ice particle (`water_supersaturation_at_droplets_trail`,
+    `water_supersaturation_at_ice_trail`; the mean plus the fluctuation, sampled with the velocity
+    by the particle deposit). Through a step $t_n \to t_n + \Delta t$: (1) the velocity and $s_\text{w}$
+    at a particle are the polynomials through its last $J = \min(k, \text{samples})$ samples; (2) the
+    squared radii ride the field scheme's 2N recursion with its $(a_i, b_i)$, at the $s_\text{w}$
+    extrapolated to each stage's time (`particle_growth_rates!`), and a stage value that would pass
+    zero lands on zero with its accumulator entry cleared; (3) between consecutive stages each
+    particle's $\lambda_2 A_2 \tfrac{4}{3}\pi(\rho/\rho_0)\,m\,\Delta(r^3)$ is scattered at the midpoint of
+    its two extrapolated positions and summed into the step's depletion $D$
+    (`add_supersaturation_depletion!`, the cache's scalar array as its working storage); the scheme
+    advances $s' + D$, whose equation carries no condensation term but the explicit
+    $(\varkappa\kappa^2 - A)\hat D$ (`add_depletion_linear_term!`), and the fluctuation at a stage and at
+    the end is the sum less $D$; (4) `advect!` moves the positions by AB(k), the end of the same
+    extrapolation; (5) the deposit samples the new fields at the new positions. Over a step the
+    field loses exactly the water the particles gained. The generator holds no per-particle
+    storage (`s_at_particles`, `growth_rates`, `condensation` and the sink field go, and with them
+    `supersaturation_at_particles`); the buffers hold `PhaseBuffers` per phase and the two spectral
+    fields. The step's bound loses the per-particle cap (half a squared radius per step) and gains
+    the phase relaxation term: $\Delta t$ times the phase relaxation rate of the mean at most $z_k$, the
+    length of AB(k)'s stability interval on the negative real axis (2, 1, 6/11, 3/10 for $k$ = 1–4;
+    computed for 5–8). Two choices are mine: the verb `add_supersaturation_depletion!` takes, beyond
+    the target's signature, the per-particle working storage of the scattered weights (the
+    buffers' `growth_rate`, free once consumed) and the two field arrays it works in, as keywords;
+    the traversals stay in `DNSBuffers` (the target moves them to the `Simulation`, a separate
+    change). The values move: every DNS run with particles. Measured on a forced 16³ case (2 cm,
+    $k = 4\times10^{-3}$ m²/s², 160 droplets, 4 ice particles, self-convergence at $t = 0.12$ s against
+    $\Delta t/64$, CFL 0.06–0.5): AB(1) first order in every quantity; AB(2) second; AB(3) with
+    `IFLowStorageRK3` and `CatmullRom` 2.8–3.0 in $r^2$, positions, $\hat s'$ and the mean; AB(4) with
+    `IFLowStorageRK4` and `LalescuSpline(6)` 3.7–4.1 in $r^2$ and positions, $\hat s'$ 3.9 falling to 3.1
+    at the finest step (the midpoint placement's second order, as the toy showed below CFL about
+    0.05); AB(3) with the $C^0$ `LagrangeSpline(4)` 2.7–3 falling to 2.05 in the positions at the
+    finest step (its cap $m + 2 = 2$). In still air at the default step (the diffusive bound, 0.5 s
+    on the 2 cm box) the supersaturation at an ice particle is $-5.6\times10^{-4}$ against a converged
+    $-9.5\times10^{-5}$, and a droplet far from the ice grows where it should shrink: the modes between
+    close particles, which the target leaves to `max_dt`; at `max_dt` = 20 ms it is within 0.3 %,
+    and both couplings converge to the same values (to $10^{-4}$ at 5 ms). Check: `test/dns.jl` —
+    without the sink ($\lambda_2 = 0$) the closed form $r^2 = r_0^2 + 2A_3 s t$ at every $k$ to
+    $10^{-12}$; a stage's depletion whose box mean is $\lambda_2 A_2\,\Delta q$ of the mixing ratios to
+    $10^{-12}$, with seven particles vanishing, its mean dropped; the linear term against the
+    Laplacian; each stored $z_k$ checked on the scheme's recurrence; AB(3) converging at third order
+    (ratios 7.9 per halving in $r^2$ and $\hat s'$) and AB(1) at first (2.4); the subsample test at
+    `max_dt` = 20 ms; the rest of the DNS tests unchanged; the suite; the docs build.
 
 ## 14. References
 

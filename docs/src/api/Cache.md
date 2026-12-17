@@ -42,4 +42,6 @@ GBGCloudPhysics.Cache.scalar_physical
 GBGCloudPhysics.Cache.velocity_at_droplets_trail
 GBGCloudPhysics.Cache.velocity_at_ice_trail
 GBGCloudPhysics.Cache.velocity_at_tracers_trail
+GBGCloudPhysics.Cache.water_supersaturation_at_droplets_trail
+GBGCloudPhysics.Cache.water_supersaturation_at_ice_trail
 ```

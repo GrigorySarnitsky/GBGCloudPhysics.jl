@@ -46,8 +46,8 @@ with an Adams scheme on the velocity sampled along their paths:
   stage arrays; the Shu–Osher SSPRK3 as arranged in the DNS code TurTLE, for code-to-code
   comparison; a two-stage Heun, imaginary-axis unstable); [`recommended_cfl`](@ref) — a scheme's
   advective-CFL ceiling.
-- [`FieldIntegratorBuffers`](@ref), [`DNSBuffers`](@ref) — the per-step working storage of the
-  fields, and of a cloud's fields and radii.
+- [`FieldIntegratorBuffers`](@ref), [`DNSBuffers`](@ref), [`PhaseBuffers`](@ref) — the per-step
+  working storage of the fields, of a cloud's fields and radii, and of one phase's particles.
 - [`AbstractParticleIntegrator`](@ref) — the particle scheme, [`AB`](@ref); [`advect!`](@ref)
   advances the trajectories one step.
 """
@@ -66,7 +66,7 @@ import ..State: trail_capacity
 using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition, noise_correction,
                    ResolvedGenerator, prepare!, finalize!, velocity_rhs!, scalar_rhs!,
                    velocity_integrating_factor, scalar_integrating_factor,
-                   DNSGenerator, _growth_and_condensation!, _add_condensation_sink!
+                   DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
 # One generic closes an advance on every model and on both sides of a DNS run — the field step's and
 # the particle step's — because it is one concept: deposit what the advance has just made measurable.
 import ..Generator: deposit!
@@ -79,14 +79,16 @@ using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctu
                take_velocity!, take_vorticity!, take_scalar!,
                deposit_velocity!, deposit_vorticity!, deposit_scalar!, deposit_max_speed!,
                trails_for_particle_step, deposit_velocity_at_particles!,
-               advance_particles_epoch!, _any_trail
+               advance_particles_epoch!, _any_trail,
+               velocity_at_droplets_trail, velocity_at_ice_trail,
+               water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail
 
 export AbstractIntegrator, IFHeun, IFEuler, RosenbrockW34,
        LangevinBuffers, ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing,
        StepController, FixedStep, CFLStep, error_norm, initial_step,
        IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl, deposit!,
        AbstractParticleIntegrator, AB, advect!,
-       DNSBuffers
+       DNSBuffers, PhaseBuffers
 
 
 """
@@ -1545,7 +1547,14 @@ function deposit!(cache::ObservablesCache, state::DNSState, generator::DNSGenera
   u = velocity_physical(cache)
   scheme = generator.interpolation_scheme
   traversals = (droplets = droplet_traversal, ice = ice_traversal, tracers = tracer_traversal)
-  deposit_velocity_at_particles!(cache, t) do value, set
+  # The supersaturation over water at the droplets and the ice: the fluctuation interpolated there
+  # plus the mean (the stencil's weights sum to one), read at the same positions and time.
+  fill_s_w! = state.scalar_spectral === nothing ? nothing : function (value, set)
+    interpolate!(value, scalar_physical(cache), _pick(state, set).positions, scheme; traversal = _order(_pick(traversals, set)))
+    point_values(value) .+= state.mean_s_w
+    return value
+  end
+  deposit_velocity_at_particles!(cache, t; fill_s_w!) do value, set
     interpolate!(value, u, _pick(state, set).positions, scheme; traversal = _order(_pick(traversals, set)))
   end
   return cache
@@ -1570,20 +1579,54 @@ Base.show(io::IO, ::AB{k}) where {k} = print(io, "AB(", k, ")")
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 
 """
-    DNSBuffers(field, traversals, radii_accumulators)
+    PhaseBuffers(accumulator, squared_radii, previous_squared_radii, s_w, growth_rate,
+                 deposit_positions)
+
+The per-step storage of one phase's particles in a DNS step, one value per particle: the
+Runge–Kutta accumulator of the squared radius (`accumulator` [m²]), the squared radius at the
+current stage of the field scheme and at the stage before (`squared_radii`,
+`previous_squared_radii` [m²], never negative), the supersaturation over water extrapolated along
+the particle's trail to the stage's time (`s_w`), the growth rate there (`growth_rate`
+[m²/s], a `ScalarPointValues`, which also holds what each particle scatters), and the positions
+the water taken between two stages is scattered at (`deposit_positions`, a `PointSet`: the
+midpoints of the particle's positions extrapolated to the two stages).
+"""
+struct PhaseBuffers{V, P, X}
+  accumulator            :: V
+  squared_radii          :: V
+  previous_squared_radii :: V
+  s_w                    :: V
+  growth_rate            :: P
+  deposit_positions      :: X
+end
+
+function PhaseBuffers(particles::PhaseParticles)
+  values() = fill!(similar(particles.r), zero(eltype(particles.r)))
+  return PhaseBuffers(values(), values(), values(), values(), ScalarPointValues(values()), deepcopy(particles.positions))
+end
+
+
+"""
+    DNSBuffers(field, traversals, droplets, ice, supersaturation_depletion_spectral,
+               stage_fluct_s_w_spectral)
 
 The per-step storage of a DNS: the field scheme's
-[`FieldIntegratorBuffers`](@ref GBGCloudPhysics.Propagator.FieldIntegratorBuffers),
-the [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) the gathers and
-scatters visit each set of particles in (a named tuple `(; droplets, ice, tracers)`, each entry
-`nothing` for a set without one), and the Runge–Kutta accumulators of the radii of the droplets and
-the ice particles (a named tuple `(; droplets, ice)`) — the radii ride the field scheme's stages,
-so their accumulators sit beside the fields'.
+[`FieldIntegratorBuffers`](@ref GBGCloudPhysics.Propagator.FieldIntegratorBuffers) (`field`), the
+[`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) the gathers and scatters visit
+each set of particles in (`traversals`, a named tuple `(; droplets, ice, tracers)`, each entry
+`nothing` for a set without one), the [`PhaseBuffers`](@ref) of the droplets and of the ice
+(`droplets`, `ice`, `nothing` for an absent phase), and two fields in spectral representation:
+the step's depletion of the supersaturation by the water the particles take
+(`supersaturation_depletion_spectral`) and the supersaturation fluctuation at the current stage
+(`stage_fluct_s_w_spectral`), each `nothing` when the run carries no cloud.
 """
-struct DNSBuffers{FB, TV, RA}
-  field              :: FB
-  traversals         :: TV
-  radii_accumulators :: RA
+struct DNSBuffers{FB, TV, BW, BI, DS}
+  field                              :: FB
+  traversals                         :: TV
+  droplets                           :: BW
+  ice                                :: BI
+  supersaturation_depletion_spectral :: DS
+  stage_fluct_s_w_spectral           :: DS
 end
 
 _traversal_order(::Nothing) = nothing
@@ -1594,18 +1637,26 @@ _traversal_order(traversal::ParticleTraversal) = traversal.order
     step!(scheme, state, generator, buffers, cache, dt)
 
 The DNS form of the package's `step!`: advance the fields, the particle radii and the height of
-`state` (a [`DNSState`](@ref)) by one step `dt` [s] under `scheme` — [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3)
-or [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4) — with the
-right-hand sides of `generator` (a [`DNSGenerator`](@ref)), the per-step storage `buffers` (a
-[`DNSBuffers`](@ref)) and the run's cache. The velocity and the supersaturation advance as the
-resolved flow's schemes advance them, and at every stage the mean supersaturation is evaluated in
-closed form at the stage's radii and height, the fluctuation is interpolated to the droplets and the
-ice particles, each radius takes its growth for that stage at the mean plus the fluctuation, and the
-condensation, its mean removed, is scattered back and enters the fluctuation's right-hand side at
-the same stage — so the coupling between particles and field is of the scheme's order, not a step
-behind. At the step's end the height is ``h_n + u_\\text{vert}\\,\\Delta t`` and the mean the closed
-form there. The positions do not move here: the particles are advected after the step, on the
-velocity at its two ends. Returns `state`.
+`state` (a [`DNSState`](@ref)) by one step `dt` [s] under `scheme` —
+[`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) or
+[`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4) — with the right-hand sides
+of `generator` (a [`DNSGenerator`](@ref)), the per-step storage `buffers` (a [`DNSBuffers`](@ref))
+and the run's cache. Returns `state`.
+
+Through the step every droplet and ice particle is taken along the path its trail extrapolates:
+its velocity and the supersaturation over water it sees are the polynomials through the samples
+of its trails ([`velocity_at_droplets_trail`](@ref GBGCloudPhysics.Cache.velocity_at_droplets_trail),
+[`water_supersaturation_at_droplets_trail`](@ref GBGCloudPhysics.Cache.water_supersaturation_at_droplets_trail)),
+and nothing is interpolated inside the step. The squared radii ride the field scheme's own stages,
+growing at the extrapolated supersaturation; a particle whose squared radius would pass zero at a
+stage lands on zero there and stays. The water the particles take between two stages is scattered
+onto the grid at the midpoint of their two extrapolated positions and summed into the step's
+depletion ``D`` of the supersaturation; the scheme advances the fluctuation plus the depletion,
+``s' + D``, whose equation carries no condensation term, and the fluctuation at a stage, and at the
+step's end, is that sum minus ``D``. Over a step the field thus loses exactly the water the
+particles gained. At the step's end the height is ``h_n + u_\\text{vert}\\,\\Delta t`` and the mean
+supersaturation the closed form at the new radii. The positions do not move here: they follow by
+[`advect!`](@ref), along the same extrapolation.
 """
 function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, generator::DNSGenerator,
                buffers::DNSBuffers, cache::ObservablesCache, dt)
@@ -1616,51 +1667,59 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   S = length(a)
   dt_T = T(dt)
   fb = buffers.field
-  # Without the supersaturation (a run of the velocity alone, `φ̂ === nothing`, its type known when
-  # this compiles) every supersaturation line below is skipped: the step is the flow's.
+  # Without the supersaturation (a run of the velocity alone, `φ̂ === nothing`) every supersaturation
+  # line below is skipped, and without droplets and ice every coupling line: the step is the flow's.
   carries = φ̂ !== nothing
+  couples = carries && !(state.droplets === nothing && state.ice === nothing)
   sb = fb.scalar
   hu = fb.stage1
   hφ = carries ? sb.stage1 : nothing
-  droplet_order = _traversal_order(buffers.traversals.droplets)
-  ice_order = _traversal_order(buffers.traversals.ice)
-  h, u_vert = state.h, state.u_vert
+  D̂, ŝ = buffers.supersaturation_depletion_spectral, buffers.stage_fluct_s_w_spectral
+  bw, bi = buffers.droplets, buffers.ice
+  if couples
+    fill!(field_data(D̂), zero(eltype(field_data(D̂))))
+    # The trails the step extrapolates along: the newest samples are at the step's start.
+    u_w = state.droplets === nothing ? nothing : velocity_at_droplets_trail(cache)
+    u_i = state.ice === nothing ? nothing : velocity_at_ice_trail(cache)
+    s_w = state.droplets === nothing ? nothing : water_supersaturation_at_droplets_trail(cache)
+    s_i = state.ice === nothing ? nothing : water_supersaturation_at_ice_trail(cache)
+    _start_radii!(bw, state.droplets)
+    _start_radii!(bi, state.ice)
+    k = _steps(generator.model.particle_integration_scheme)
+    droplet_order = _traversal_order(buffers.traversals.droplets)
+    ice_order = _traversal_order(buffers.traversals.ice)
+  end
   c = zero(T)                                     # the stage's fraction of the step: c_{i+1} = c_i + d_i
 
   prepare!(resolved, state, domain, dt)
 
   for i in 1:S
-    # The stage's height and its mean supersaturation, the closed form at the stage's radii.
-    if carries
-      state.h = h + c * u_vert * dt_T
-      state.mean_s_w = mean_water_supersaturation(generator, state)
-    end
     if i == 1
       u = velocity_physical(cache)
       ω = vorticity_physical(cache)
       φ = carries ? scalar_physical(cache) : nothing
       take_vorticity!(cache); take_velocity!(cache); carries && take_scalar!(cache)
+      stage_φ̂ = φ̂                                # the depletion is zero at the step's start
     else
       u, ω = take_velocity!(cache), take_vorticity!(cache)
       to_physical!(u, û, domain.transform_plans, fb.nonlinear)
       vorticity_physical!(ω, û, domain, fb.nonlinear)
       if carries
         φ = take_scalar!(cache)
-        to_physical!(φ, φ̂, domain.transform_plans, sb.nonlinear)
+        if couples
+          field_data(ŝ) .= field_data(φ̂) .- field_data(D̂)   # the stage's fluctuation: the sum less the depletion
+          stage_φ̂ = ŝ
+        else
+          stage_φ̂ = φ̂
+        end
+        to_physical!(φ, stage_φ̂, domain.transform_plans, sb.nonlinear)
       end
-    end
-    if carries
-      # The particles see the stage's supersaturation: gathered here, before the flux assembly consumes
-      # the velocity's array and before the scalar's right-hand side is formed.
-      _gather_supersaturation!(generator.s_at_particles.droplets, φ, state.droplets, state.mean_s_w, generator.interpolation_scheme, droplet_order)
-      _gather_supersaturation!(generator.s_at_particles.ice, φ, state.ice, state.mean_s_w, generator.interpolation_scheme, ice_order)
-      _growth_and_condensation!(generator, state)
     end
 
     velocity_rhs!(fb.nonlinear, resolved, û, u, ω, domain)
     if carries
-      scalar_rhs!(sb.nonlinear, resolved, û, φ̂, u, φ, domain; displaced_velocity_current = true)
-      _add_condensation_sink!(sb.nonlinear, generator, state, droplet_order, ice_order)
+      scalar_rhs!(sb.nonlinear, resolved, û, stage_φ̂, u, φ, domain; displaced_velocity_current = true)
+      couples && i > 1 && add_depletion_linear_term!(sb.nonlinear, generator, D̂)
     end
 
     if i == 1
@@ -1670,8 +1729,6 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
       combine!(hu, a[i], hu, dt_T, fb.nonlinear)
       carries && combine!(hφ, a[i], hφ, dt_T, sb.nonlinear)
     end
-    _accumulate_radii!(buffers.radii_accumulators.droplets, generator.growth_rates.droplets, i == 1, a[i], dt_T)
-    _accumulate_radii!(buffers.radii_accumulators.ice, generator.growth_rates.ice, i == 1, a[i], dt_T)
     ℰ = velocity_integrating_factor(resolved, d[i] * dt)
     _exponential_update!(û, one(T), û, b[i], hu, domain, ℰ)
     i < S && _exponential_rotate!(hu, domain, ℰ)
@@ -1680,13 +1737,38 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
       _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)
       i < S && _exponential_rotate!(hφ, domain, ℰφ)
     end
-    # The radii advance in r², landing on zero rather than overshooting a complete evaporation.
-    _advance_radii!(state.droplets, buffers.radii_accumulators.droplets, b[i])
-    _advance_radii!(state.ice, buffers.radii_accumulators.ice, b[i])
+
+    if couples
+      # The radii's stage: the supersaturation extrapolated to the stage's time, the law's rate at
+      # the stage's squared radii, the 2N recursion with the field's coefficients, landing on zero.
+      _extrapolate_s_w!(bw, s_w, k, Float64(c) * Float64(dt))
+      _extrapolate_s_w!(bi, s_i, k, Float64(c) * Float64(dt))
+      particle_growth_rates!(_rates(bw), _rates(bi), generator; droplet_s_w = _phase_field(bw, :s_w), ice_s_w = _phase_field(bi, :s_w),
+                             droplet_r² = _phase_field(bw, :squared_radii), ice_r² = _phase_field(bi, :squared_radii))
+      _advance_stage_radii!(bw, i == 1, a[i], b[i], dt_T)
+      _advance_stage_radii!(bi, i == 1, a[i], b[i], dt_T)
+      # The water taken between this stage and the next, scattered at the midpoints of the two
+      # extrapolated positions, the cache's scalar array (consumed by the right-hand side above) as
+      # the working storage of the scatter.
+      _midpoints!(bw, state.droplets, u_w, k, Float64(c) * Float64(dt), Float64(c + d[i]) * Float64(dt), domain)
+      _midpoints!(bi, state.ice, u_i, k, Float64(c) * Float64(dt), Float64(c + d[i]) * Float64(dt), domain)
+      add_supersaturation_depletion!(D̂, generator, domain;
+                                     droplet_r²_before = _phase_field(bw, :previous_squared_radii), droplet_r²_after = _phase_field(bw, :squared_radii),
+                                     ice_r²_before = _phase_field(bi, :previous_squared_radii), ice_r²_after = _phase_field(bi, :squared_radii),
+                                     droplet_positions = _phase_field(bw, :deposit_positions), ice_positions = _phase_field(bi, :deposit_positions),
+                                     droplet_weights = _rates(bw), ice_weights = _rates(bi),
+                                     droplet_traversal = droplet_order, ice_traversal = ice_order,
+                                     physical_working = φ, spectral_working = ŝ)
+    end
     c += d[i]
   end
+  if couples
+    field_data(φ̂) .-= field_data(D̂)              # the fluctuation at the step's end
+    _end_radii!(state.droplets, bw)
+    _end_radii!(state.ice, bi)
+  end
   if carries
-    state.h = h + u_vert * dt_T
+    state.h = state.h + state.u_vert * dt_T
     state.mean_s_w = mean_water_supersaturation(generator, state)
   end
 
@@ -1698,27 +1780,93 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   return state
 end
 
-# The per-phase pieces of the step, each a no-op for an absent phase. A particle sees the mean plus
-# the fluctuation interpolated to it (the stencil's weights sum to one).
-_gather_supersaturation!(s, φ, ::Nothing, mean, interpolation_scheme, order) = nothing
-function _gather_supersaturation!(s, φ, particles::PhaseParticles, mean, interpolation_scheme, order)
-  interpolate!(s, φ, particles.positions, interpolation_scheme; traversal = order)
-  point_values(s) .+= mean
-  return s
-end
+# The per-phase pieces of the step, each a no-op for an absent phase.
+_phase_field(::Nothing, name) = nothing
+_phase_field(buffers::PhaseBuffers, name) = getfield(buffers, name)
+_rates(::Nothing) = nothing
+_rates(buffers::PhaseBuffers) = buffers.growth_rate
 
-_accumulate_radii!(::Nothing, rates, first::Bool, a, dt) = nothing
-function _accumulate_radii!(hr, rates, first::Bool, a, dt)
-  if first
-    hr .= dt .* point_values(rates)
-  else
-    hr .= a .* hr .+ dt .* point_values(rates)
+_start_radii!(::Nothing, particles) = nothing
+_start_radii!(buffers::PhaseBuffers, particles::PhaseParticles) = (buffers.squared_radii .= particles.r .^ 2; buffers)
+
+_end_radii!(::Nothing, buffers) = nothing
+_end_radii!(particles::PhaseParticles, buffers::PhaseBuffers) = (particles.r .= sqrt.(buffers.squared_radii); particles)
+
+# The supersaturation over water at the time τ past the step's start: the polynomial through the
+# trail's samples (as many as the scheme integrates over, or the samples present), evaluated there.
+_extrapolate_s_w!(::Nothing, trail, k, τ) = nothing
+function _extrapolate_s_w!(buffers::PhaseBuffers, trail::ParticleTrail, k::Int, τ::Float64)
+  J = min(k, length(trail))
+  J == 1 && return (buffers.s_w .= point_values(trail[0].value); buffers)
+  J == 2 && return _extrapolate_s_w!(Val(2), buffers, trail, τ)
+  J == 3 && return _extrapolate_s_w!(Val(3), buffers, trail, τ)
+  J == 4 && return _extrapolate_s_w!(Val(4), buffers, trail, τ)
+  return _extrapolate_s_w!(Val(J), buffers, trail, τ)
+end
+function _extrapolate_s_w!(::Val{J}, buffers::PhaseBuffers, trail::ParticleTrail, τ::Float64) where {J}
+  newest = trail[0]
+  T = eltype(buffers.s_w)
+  nodes = ntuple(j -> trail[1 - j].time - newest.time, Val(J))
+  ℓ = _lagrange_weights(nodes, τ)
+  samples = ntuple(j -> point_values(trail[1 - j].value), Val(J))
+  buffers.s_w .= T(ℓ[1]) .* samples[1]
+  for j in 2:J
+    buffers.s_w .+= T(ℓ[j]) .* samples[j]
   end
-  return hr
+  return buffers
 end
 
-_advance_radii!(::Nothing, hr, b) = nothing
-_advance_radii!(particles::PhaseParticles, hr, b) = (particles.r .= _advance_radius.(particles.r, b .* hr); particles)
+# The Lagrange basis on `nodes` evaluated at τ: the polynomial through values f_j at the nodes is
+# Σ_j ℓ_j f_j there.
+function _lagrange_weights(nodes::NTuple{N, Float64}, τ::Float64) where {N}
+  return ntuple(Val(N)) do j
+    ℓ = 1.0
+    for m in 1:N
+      m == j && continue
+      ℓ *= (τ - nodes[m]) / (nodes[j] - nodes[m])
+    end
+    ℓ
+  end
+end
+
+# One stage of the 2N recursion for the squared radii, the field scheme's coefficients: the
+# accumulator takes the stage's rate, the squared radius its share of the accumulator. Where the
+# squared radius would pass zero the particle lands on zero, and its accumulator entry is cleared
+# with it, so that the earlier rates it remembers cannot lift it again at the next stage.
+_advance_stage_radii!(::Nothing, first, a, b, dt) = nothing
+function _advance_stage_radii!(buffers::PhaseBuffers, first::Bool, a, b, dt)
+  hr, r², before, rate = buffers.accumulator, buffers.squared_radii, buffers.previous_squared_radii, point_values(buffers.growth_rate)
+  before .= r²
+  first ? (hr .= dt .* rate) : (hr .= a .* hr .+ dt .* rate)
+  r² .= before .+ b .* hr
+  hr .= ifelse.(r² .> 0, hr, zero(eltype(hr)))
+  r² .= ifelse.(r² .> 0, r², zero(eltype(r²)))
+  return buffers
+end
+
+# The midpoints of a particle's positions extrapolated to the times τ_1 and τ_2 past the step's
+# start: the start plus the average of the two Adams weights, as many samples as the scheme
+# integrates over or the samples present, wrapped into the box.
+_midpoints!(::Nothing, particles, trail, k, τ_1, τ_2, domain) = nothing
+function _midpoints!(buffers::PhaseBuffers, particles::PhaseParticles, trail::ParticleTrail, k::Int, τ_1::Float64,
+                     τ_2::Float64, domain::FixedDomain)
+  J = min(k, length(trail))
+  J == 1 && return _midpoints!(Val(1), buffers, particles, trail, τ_1, τ_2, domain)
+  J == 2 && return _midpoints!(Val(2), buffers, particles, trail, τ_1, τ_2, domain)
+  J == 3 && return _midpoints!(Val(3), buffers, particles, trail, τ_1, τ_2, domain)
+  J == 4 && return _midpoints!(Val(4), buffers, particles, trail, τ_1, τ_2, domain)
+  return _midpoints!(Val(J), buffers, particles, trail, τ_1, τ_2, domain)
+end
+function _midpoints!(::Val{J}, buffers::PhaseBuffers, particles::PhaseParticles, trail::ParticleTrail, τ_1::Float64,
+                     τ_2::Float64, domain::FixedDomain) where {J}
+  newest = trail[0]
+  T = eltype(newest.value)
+  nodes = ntuple(j -> trail[1 - j].time - newest.time, Val(J))
+  b_1, b_2 = _adams_weights(nodes, τ_1), _adams_weights(nodes, τ_2)
+  terms = ntuple(j -> (T((b_1[j] + b_2[j]) / 2), trail[1 - j].value), Val(J))
+  displace!(buffers.deposit_positions, particles.positions, domain.grid, terms...)
+  return buffers
+end
 
 
 """
@@ -1728,16 +1876,18 @@ _advance_radii!(particles::PhaseParticles, hr, b) = (particles.r .= _advance_rad
 
 The DNS form of the package's `allocate_buffers`: the [`DNSBuffers`](@ref) of a run — the field
 scheme's per-step storage (a particle scheme has none of its own), the traversal order of each set
-of particles, and the radii's Runge–Kutta accumulators — sized to `state` (a [`DNSState`](@ref)) on
-`domain`.
+of particles, the [`PhaseBuffers`](@ref) of the droplets and the ice, and the two fields of the
+coupling — sized to `state` (a [`DNSState`](@ref)) on `domain`.
 """
 function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::ObservablesCache, domain::FixedDomain;
                           droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
   field = allocate_buffers(scheme, domain; scalar = state.scalar_spectral !== nothing)
-  accumulator(::Nothing) = nothing
-  accumulator(particles::PhaseParticles) = fill!(similar(particles.r), zero(eltype(particles.r)))
+  phase(::Nothing) = nothing
+  phase(particles::PhaseParticles) = state.scalar_spectral === nothing ? nothing : PhaseBuffers(particles)
+  couples = state.scalar_spectral !== nothing && !(state.droplets === nothing && state.ice === nothing)
   return DNSBuffers(field, (droplets = droplet_traversal, ice = ice_traversal, tracers = tracer_traversal),
-                    (droplets = accumulator(state.droplets), ice = accumulator(state.ice)))
+                    phase(state.droplets), phase(state.ice),
+                    couples ? new_scalar_field_spectral(domain) : nothing, couples ? new_scalar_field_spectral(domain) : nothing)
 end
 
 

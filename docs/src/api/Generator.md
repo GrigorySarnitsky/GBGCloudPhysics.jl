@@ -68,7 +68,9 @@ GBGCloudPhysics.Generator.empty_closure
 
 ```@docs
 GBGCloudPhysics.Generator.DNSGenerator
-GBGCloudPhysics.Generator.supersaturation_at_particles
+GBGCloudPhysics.Generator.particle_growth_rates!
+GBGCloudPhysics.Generator.add_supersaturation_depletion!
+GBGCloudPhysics.Generator.add_depletion_linear_term!
 ```
 
 ## The resolved flow: its conditions and right-hand side

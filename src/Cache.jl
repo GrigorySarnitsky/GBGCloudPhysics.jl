@@ -42,6 +42,9 @@ depends on.
 - [`velocity_at_droplets_trail`](@ref), [`velocity_at_ice_trail`](@ref),
   [`velocity_at_tracers_trail`](@ref) — the checked reads of the velocity sampled along the
   trajectories of each set of particles, its last few samples with their times.
+- [`water_supersaturation_at_droplets_trail`](@ref), [`water_supersaturation_at_ice_trail`](@ref)
+  — the checked reads of the supersaturation over water sampled along the trajectories of the
+  droplets and of the ice particles, the same few samples.
 
 The stored fields are written by [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) at the end of
 every step, from the time-stepping scheme's working arrays; the trail of the velocity at the
@@ -53,7 +56,7 @@ using GBGPeriodicFields: field_scalar_type
 
 using ..SimulationDomain: FixedDomain, new_vector_field_physical, new_scalar_field_physical
 using ..State: ParcelState, PhaseSample, LangevinState,
-               PhaseParticles, ParticleTrail, new_vector_point_values, trail_capacity,
+               PhaseParticles, ParticleTrail, new_vector_point_values, new_scalar_point_values, trail_capacity,
                _new_trail, _next_slot!, _check_time, _push!, _capacity
 import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius,
                       max_speed           # one generic: the field reduction there, the cached read here
@@ -61,7 +64,8 @@ import ..Observables: mean_s_w, mean_s_i, mean_cubed_radius,
 export LangevinCache, ParcelCache, growth_rates, fluctuation_drift, conditional_rates, tracer_variance,
        growth_jacobian,
        ObservablesCache, velocity_physical, vorticity_physical, scalar_physical,
-       velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
+       velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
+       water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail
 
 # The two generics shared with the generator, homed here in the lower module (the one-generic
 # rule: the same name reads the deposited value off a cache and evaluates it on a state through a
@@ -485,7 +489,9 @@ representation when the run carries one, the fastest flow speed on the grid (the
 [`max_speed`](@ref GBGCloudPhysics.Observables.max_speed) number the next timestep choice
 reads), and — for each set of particles the run advects — the flow velocity at the particle
 positions ``\\boldsymbol{X}``, ``\\boldsymbol{u}(t, \\boldsymbol{X}(t))``, at the current time and at
-the few earlier times the particle integration scheme works from.
+the few earlier times the particle integration scheme works from; and, when the run carries the
+supersaturation, the supersaturation over water ``s_\\text{w}(t, \\boldsymbol{X}(t))`` at the
+droplets and at the ice particles, at the same times.
 
 The contents are automatic, derived from the configuration: the cache holds
 exactly what the iteration computes, materializes, and leaves alive at its end, and nothing more.
@@ -536,10 +542,15 @@ depends on.
   [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) of the velocity sampled
   at the positions of each set of particles, or `nothing` for a set the run does not carry.
 
+- `s_w_at_droplets_trail`, `s_w_at_ice_trail` — the trail of the supersaturation over water, the
+  mean plus the fluctuation, sampled at the droplets and at the ice particles at the same times as
+  the velocity, or `nothing` for a phase the run does not carry or a run without the
+  supersaturation.
+
 - `velocity_epoch`, `vorticity_epoch`, `scalar_epoch`, `max_speed_epoch` — the epoch each cached value's
   value was deposited at, or a sentinel (never deposited / in use as working storage).
 
-- `velocity_at_particles_epoch` — the particles epoch the trails' newest samples were taken at.
+- `velocity_at_particles_epoch` — the particles epoch every trail's newest samples were taken at.
 
 - `fields_epoch` — the resolved fields' counter, advanced by every completed step. A field-derived
   cached value is readable exactly when its epoch equals this.
@@ -547,7 +558,7 @@ depends on.
 - `particles_epoch` — the particle positions' counter, advanced by every particle advance,
   [`advect!`](@ref GBGCloudPhysics.Propagator.advect!).
 """
-mutable struct ObservablesCache{PV, PS, TW, TI, TT, T <: AbstractFloat}
+mutable struct ObservablesCache{PV, PS, TW, TI, TT, SW, SI, T <: AbstractFloat}
   const velocity_physical::PV
   const vorticity_physical::PV
   const scalar_physical::PS
@@ -558,6 +569,10 @@ mutable struct ObservablesCache{PV, PS, TW, TI, TT, T <: AbstractFloat}
   const velocity_at_droplets_trail::TW
   const velocity_at_ice_trail::TI
   const velocity_at_tracers_trail::TT
+  # The supersaturation over water at the droplets and the ice, sampled with the velocity: the
+  # coupling extrapolates along them through the step (the tracers carry none).
+  const s_w_at_droplets_trail::SW
+  const s_w_at_ice_trail::SI
   velocity_epoch::Int
   vorticity_epoch::Int
   scalar_epoch::Int
@@ -589,9 +604,11 @@ function ObservablesCache(domain::FixedDomain; scalar::Bool = false,
   # to it.
   trail(particles) = particles === nothing ? nothing :
     _new_trail(new_vector_point_values, particles, trail_capacity(particle_integration_scheme), true)
+  s_trail(particles) = (particles === nothing || !scalar) ? nothing :
+    _new_trail(new_scalar_point_values, particles, trail_capacity(particle_integration_scheme), true)
   return ObservablesCache(velocity, new_vector_field_physical(domain),
                           scalar ? new_scalar_field_physical(domain) : nothing,
-                          trail(droplets), trail(ice), trail(tracers),
+                          trail(droplets), trail(ice), trail(tracers), s_trail(droplets), s_trail(ice),
                           NEVER_DEPOSITED, NEVER_DEPOSITED, NEVER_DEPOSITED,
                           T(NaN), NEVER_DEPOSITED, NEVER_DEPOSITED, 1, 1)
 end
@@ -698,16 +715,42 @@ velocity_at_ice_trail(cache::ObservablesCache) = _checked_trail(cache, cache.vel
 @doc (@doc velocity_at_droplets_trail)
 velocity_at_tracers_trail(cache::ObservablesCache) = _checked_trail(cache, cache.velocity_at_tracers_trail, "empty tracers")
 
-function _checked_trail(cache::ObservablesCache, trail, name::String)
+
+"""
+    water_supersaturation_at_droplets_trail(cache)
+    water_supersaturation_at_ice_trail(cache)
+
+It returns the supersaturation over water at the positions ``\\boldsymbol{X}`` of the droplets or
+of the ice particles, ``s_\\text{w}(t, \\boldsymbol{X}(t))``, the mean plus the fluctuation
+interpolated there, as a [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) of its last
+few samples, taken at the same times as the velocity's
+([`velocity_at_droplets_trail`](@ref)): `trail[0].value` holds one number per particle at the
+current time ``t_n``, `trail[-1]` the sample one iteration back. Through a step each particle grows
+on the polynomial through these samples, extrapolated to the step's stages. For an ice particle
+the supersaturation over ice follows as ``s_\\text{i} = A_4 (1 + s_\\text{w}) - 1``.
+
+Each is the checked read of the [`ObservablesCache`](@ref) `cache`, on the terms of
+`velocity_at_droplets_trail`. Throws an `ArgumentError` when the run carries no such particles or
+no supersaturation.
+"""
+water_supersaturation_at_droplets_trail(cache::ObservablesCache) =
+  _checked_trail(cache, cache.s_w_at_droplets_trail, "droplets", "supersaturation")
+
+@doc (@doc water_supersaturation_at_droplets_trail)
+water_supersaturation_at_ice_trail(cache::ObservablesCache) =
+  _checked_trail(cache, cache.s_w_at_ice_trail, "ice particles", "supersaturation")
+
+function _checked_trail(cache::ObservablesCache, trail, name::String, what::String = "velocity")
   trail === nothing &&
-    throw(ArgumentError("this run carries no $name, so the cache has no trail of the velocity at them"))
+    throw(ArgumentError("this run carries no $name" * (what == "velocity" ? "" : " or no supersaturation") *
+                        ", so the cache has no trail of the $what at them"))
   cache.velocity_at_particles_epoch == NEVER_DEPOSITED &&
-    error("the cached velocity at the particles was never deposited: the schedule of this run " *
+    error("the cached $what at the particles was never deposited: the schedule of this run " *
           "does not fill it before this read (a fresh cache is seeded by its deposit at construction)")
   # The particles counter alone: a sample is u(t, X(t)) at the time the positions were at X, so a
   # field step taken since does not date it — only a move of the positions does.
   cache.velocity_at_particles_epoch == cache.particles_epoch ||
-    error("the cached velocity at the particles is stale: the particle positions have advanced " *
+    error("the cached $what at the particles is stale: the particle positions have advanced " *
           "past the newest sample, and nothing in the cache is ever recomputed; read " *
           "between iterations, after the closing deposit")
   return trail
@@ -730,7 +773,7 @@ take_scalar!(cache::ObservablesCache) = (cache.scalar_epoch = SCRATCH; cache.sca
 deposit_velocity!(cache::ObservablesCache) = (cache.velocity_epoch = cache.fields_epoch; cache.velocity_physical)
 deposit_vorticity!(cache::ObservablesCache) = (cache.vorticity_epoch = cache.fields_epoch; cache.vorticity_physical)
 deposit_scalar!(cache::ObservablesCache) = (cache.scalar_epoch = cache.fields_epoch; cache.scalar_physical)
-deposit_max_speed!(cache::ObservablesCache{PV, PS, TW, TI, TT, T}, value::Real) where {PV, PS, TW, TI, TT, T} =
+deposit_max_speed!(cache::ObservablesCache{PV, PS, TW, TI, TT, SW, SI, T}, value::Real) where {PV, PS, TW, TI, TT, SW, SI, T} =
   (cache.max_speed = T(value); cache.max_speed_epoch = cache.fields_epoch; value)
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
@@ -787,9 +830,10 @@ take_velocity_at_particles!(trail::ParticleTrail) = _next_slot!(trail)
 
 # The particle deposit, around the interpolation the caller supplies as `fill_value!(value, set)`,
 # called once for each set the run carries with that set's next cached value and `Val(:droplets)`,
-# `Val(:ice)` or `Val(:tracers)`: check that the field and the positions belong to one time, add the
-# samples at time `t` to every trail, and stamp them once.
-function deposit_velocity_at_particles!(fill_value!, cache::ObservablesCache, t::Real)
+# `Val(:ice)` or `Val(:tracers)`, and `fill_s_w!(value, set)` likewise for the supersaturation's
+# trails at the droplets and the ice (unused without them): check that the field and the positions
+# belong to one time, add the samples at time `t` to every trail, and stamp them once.
+function deposit_velocity_at_particles!(fill_value!, cache::ObservablesCache, t::Real; fill_s_w! = nothing)
   _any_trail(cache)
   trails = _particle_trails(cache)
   map(trail -> trail === nothing || _check_time(trail, t), trails)    # refused before anything is changed
@@ -812,6 +856,11 @@ function deposit_velocity_at_particles!(fill_value!, cache::ObservablesCache, t:
   _push_set!(fill_value!, trails.droplets, t, Val(:droplets))
   _push_set!(fill_value!, trails.ice, t, Val(:ice))
   _push_set!(fill_value!, trails.tracers, t, Val(:tracers))
+  if !(cache.s_w_at_droplets_trail === nothing && cache.s_w_at_ice_trail === nothing)
+    fill_s_w! === nothing && error("the supersaturation at the particles has no producer — a solver scheduling bug")
+    _push_set!(fill_s_w!, cache.s_w_at_droplets_trail, t, Val(:droplets))
+    _push_set!(fill_s_w!, cache.s_w_at_ice_trail, t, Val(:ice))
+  end
   cache.velocity_at_particles_epoch = cache.particles_epoch
   return cache
 end
@@ -870,6 +919,8 @@ function Base.show(io::IO, cache::ObservablesCache)
   for name in keys(trails)
     trails[name] === nothing || print(io, ", velocity_at_", name, "_trail ", trails[name])
   end
+  cache.s_w_at_droplets_trail === nothing || print(io, ", s_w_at_droplets_trail ", cache.s_w_at_droplets_trail)
+  cache.s_w_at_ice_trail === nothing || print(io, ", s_w_at_ice_trail ", cache.s_w_at_ice_trail)
   print(io, ")")
 end
 
@@ -902,6 +953,9 @@ function Base.show(io::IO, ::MIME"text/plain", cache::ObservablesCache)
   for name in keys(trails)
     field = "velocity_at_$(name)_trail"
     trails[name] === nothing ? absent(field, "no $name") : slot(field, trails[name], _particle_standing(cache))
+  end
+  for (field, trail) in (("s_w_at_droplets_trail", cache.s_w_at_droplets_trail), ("s_w_at_ice_trail", cache.s_w_at_ice_trail))
+    trail === nothing || slot(field, trail, _particle_standing(cache))
   end
 end
 

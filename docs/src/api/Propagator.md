@@ -48,6 +48,7 @@ GBGCloudPhysics.Propagator.IFLowStorageRK4
 GBGCloudPhysics.Propagator.recommended_cfl
 GBGCloudPhysics.Propagator.FieldIntegratorBuffers
 GBGCloudPhysics.Propagator.DNSBuffers
+GBGCloudPhysics.Propagator.PhaseBuffers
 ```
 
 ## The direct numerical simulation: the particle schemes

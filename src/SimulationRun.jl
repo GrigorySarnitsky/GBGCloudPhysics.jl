@@ -51,7 +51,7 @@ using ..Cache: ObservablesCache, velocity_physical, scalar_physical, check_depos
 using ..Forcing: AbstractForcing, NoForcing, DeferredForcing, StochasticOU, StochasticOUState, initial_forcing_state,
                  kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _takes_design
 using ..Generator: FlowConditions, ResolvedGenerator, DNS, DNSGenerator
-using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles, _steps, _order_of_accuracy
+using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles, _steps, _order_of_accuracy, AB
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
 
 export Simulation, advance!, run!, GlaciationCriterion, current_time, current_step,
@@ -1153,9 +1153,11 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
 end
 
 # The advective-CFL step Δt = C·Δ/max|u|, bounded by the longest mode's diffusive-decay time and the
-# model's ceiling, and by the fastest growth in the cloud: no droplet or ice particle may change its
-# squared radius by more than half in one step, which keeps the explicit growth stages inside the
-# law's own scale. Read off the cache and the last stage's growth rates, both current at the state.
+# model's ceiling (HT's rule), and by one term more: Δt times the phase relaxation rate of the mean
+# supersaturation at most z_k, the length of AB(k)'s stability interval on the negative real axis
+# (the mean relaxes on the samples the particles' trails extrapolate). Global numbers, never a single
+# particle's: in still air this term sets the step, with a flow it is never the smallest. The
+# shortened first steps, when the model asks for them, come last.
 function cfl_timestep(sim::Simulation{<:DNSGenerator})
   domain, policy = sim.domain, sim.step_policy
   Δ = Float64(domain.grid.grid_spacing[1])
@@ -1166,9 +1168,9 @@ function cfl_timestep(sim::Simulation{<:DNSGenerator})
   κ_min = 2π / Float64(domain.grid.domain_size[1])
   diffusivity = sim.state.scalar_spectral === nothing ? Float64(conditions.ν) : max(Float64(conditions.ν), Float64(conditions.ϰ))
   resolution = 1 / (diffusivity * κ_min^2)
-  growth = min(_growth_bound(sim.state.droplets, sim.generator.growth_rates.droplets),
-               _growth_bound(sim.state.ice, sim.generator.growth_rates.ice))
-  Δt = min(advective, resolution, growth, policy.max_dt)
+  phase = sim.state.scalar_spectral === nothing ? Inf :
+    _real_axis_interval(sim.generator.model.particle_integration_scheme) * phase_relaxation_time(sim.state, conditions)
+  Δt = min(advective, resolution, phase, policy.max_dt)
   return min(Δt, _startup_bound(sim, Δt))
 end
 
@@ -1229,17 +1231,12 @@ _relaxation_rate(::Nothing, coefficient, p) = 0.0
 _relaxation_rate(phase::PhaseParticles, coefficient, p) =
   Float64(4π * coefficient / p.ρ_0 * phase.n * sum(phase.r) / length(phase.r))
 
-_growth_bound(::Nothing, rates) = Inf
-function _growth_bound(particles::PhaseParticles, rates)
-  r = particles.r
-  ρ = point_values(rates)
-  growth = Inf
-  @inbounds for k in eachindex(r)
-    (r[k] > 0 && ρ[k] != 0) || continue
-    growth = min(growth, Float64(r[k]^2 / (2 * abs(ρ[k]))))
-  end
-  return growth
-end
+# The length of AB(k)'s interval of absolute stability on the negative real axis, at uniform steps:
+# 2, 1, 6/11, 3/10 for k = 1–4 (the classical values), and for k = 5–8 the values computed from the
+# companion matrix of the scheme's characteristic polynomial, rounded down (`test/dns.jl` recomputes
+# every entry).
+const _AB_REAL_AXIS_INTERVAL = (2.0, 1.0, 6 / 11, 3 / 10, 90 / 551, 5 / 57, 0.0465, 0.0244)
+_real_axis_interval(::AB{k}) where {k} = _AB_REAL_AXIS_INTERVAL[k]
 
 function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing, t_stop = Inf)
   # While the particles' trails fill, the shortened first steps choose the step; afterwards a step by

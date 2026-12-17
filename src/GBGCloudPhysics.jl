@@ -78,6 +78,7 @@ export thermodynamic_parameters,
        kolmogorov_velocity, reynolds_box, reynolds_taylor,
        ResolvedFields, random_solenoidal_velocity_spectral!, random_scalar_spectral!,
        ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
+       water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail,
        AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
        StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
        add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction,
@@ -88,7 +89,8 @@ export thermodynamic_parameters,
        ParticleTraversal, rebuild_traversal!, advect!, interpolate_at_particles!,
        unwrapped_positions, new_vector_point_values, new_scalar_point_values,
        ParticleTrail, time_derivative!, time_derivative,
-       DNSState, DNSGenerator, DNSBuffers, supersaturation_at_particles
+       DNSState, DNSGenerator, DNSBuffers, PhaseBuffers,
+       particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
 
 include("Thermodynamics.jl")
 using .Thermodynamics: thermodynamic_parameters
@@ -119,7 +121,8 @@ using .State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase,
 
 include("Cache.jl")
 using .Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, fluctuation_drift, conditional_rates,
-              tracer_variance, ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
+              tracer_variance, ObservablesCache, velocity_physical, vorticity_physical, scalar_physical, velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail,
+                 water_supersaturation_at_droplets_trail, water_supersaturation_at_ice_trail
 
 include("Forcing.jl")
 using .Forcing: AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
@@ -134,13 +137,13 @@ using .Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLang
                   estimate_closure, fluctuation_sink!, conditional_sink, deposit!, empty_closure,
                   FlowConditions, ResolvedGenerator, prepare!, velocity_rhs!, scalar_rhs!,
                   velocity_integrating_factor, scalar_integrating_factor, finalize!,
-                  DNS, DNSGenerator, supersaturation_at_particles
+                  DNS, DNSGenerator, particle_growth_rates!, add_supersaturation_depletion!, add_depletion_linear_term!
 
 include("Propagator.jl")
 using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers,
                    ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
                    error_norm, initial_step, IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
-                   AbstractParticleIntegrator, AB, advect!, DNSBuffers
+                   AbstractParticleIntegrator, AB, advect!, DNSBuffers, PhaseBuffers
 
 include("SimulationRun.jl")
 using .SimulationRun: Simulation, advance!, run!, GlaciationCriterion, current_time, current_step, ParcelRecord, LangevinRecord,
