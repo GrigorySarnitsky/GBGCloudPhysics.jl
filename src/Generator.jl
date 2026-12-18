@@ -398,14 +398,12 @@ The arguments are:
   ``\\texttt{query\\_points} \\times \\texttt{bins}`` kernel evaluations per stage, independent of the
   ensemble size.
 
-!!! note "The kernel estimates, not the ensemble, set the cost"
-    Evaluating a kernel estimate costs one pass over the bins *and an allocation* per query point,
-    so the five estimates of one stage take about 9 ms and 18 MiB on the defaults whatever the
-    ensemble size (a step of the nonstationary model about 22 ms at ``10^3`` particles) — more
-    than the per-particle work below ``10^4`` particles. Raising `bins` or `query_points` scales
-    that linearly. The times and the memory are not intrinsic to the estimator: they come from the
-    allocation `GBGStreamingStatistics` makes per query, and a vectorized readout writing into a
-    preallocated vector would remove them.
+!!! note "The cost"
+    On the defaults the five estimates of one stage take about 2 ms and allocate 0.4 MiB, nearly
+    independent of the ensemble size: 1.8 ms with ``10^3`` droplets, ice particles and tracers
+    each, 2.8 ms with ``10^4`` of each. A step of the nonstationary model then takes about 4 ms
+    with ``10^3`` of each, 5 ms with ``10^3`` droplets and ice particles and ``10^4`` tracers,
+    and 8 ms with ``10^4`` of each (one core of an AMD Ryzen 7 9800X3D).
 """
 struct ConditionalRatesKDE
   bins         :: Int

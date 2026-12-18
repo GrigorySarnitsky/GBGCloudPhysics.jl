@@ -958,8 +958,10 @@ Langevin models need one. The package's statistical models stay on the CPU.
 - The Langevin models' step: `dt` is required; a default, or a step chosen from the model's time
   scales, needs a convergence study with coupled noise; the stability of the Langevin schemes with
   it.
-- The nSLM's cost, re-measured since GBGStreamingStatistics' faster readouts, and
-  `ConditionalRatesKDE`'s defaults with it.
+- `ConditionalRatesKDE`'s defaults. Re-measured on 2026-12-18 with GBGStreamingStatistics'
+  faster readouts, one stage's estimates take about 2 ms and a step of the docstring's example
+  ($10^3$ droplets and ice particles, $10^4$ tracers) about 5 ms, against 22 ms before; whether
+  the first defaults, 1024 bins and 256 query points, come back is open.
 - Time-dependent mixing parameters $\sigma_{s_\mathrm{w}}(t)$, $\tau_{s_\mathrm{w}}(t)$ (the two verbs that
   read them already take $t$).
 - LES; the GPU lane of the DNS, untested from this package (the domain takes an `array_family`); a
