@@ -977,8 +977,9 @@ The arguments are:
   model, whose variance is the model's, accepts it only equal to the model's.
 - `fluct_s_w` — the fluctuations themselves, instead of `var_s_w`: on the nonstationary Langevin
   model a vector, the air's sample, which is how a start that is not Gaussian is given; on a
-  direct numerical simulation a `ScalarFieldPhysical` on the model's grid. Its mean must be zero
-  to round-off, the mean being `s_w`.
+  direct numerical simulation a `ScalarFieldPhysical` on the model's grid, which the run truncates
+  to the wavenumbers its dealiasing retains. Its mean must be zero to round-off, the mean being
+  `s_w`.
 - `number_of_tracers` — the size of the air's sample on the nonstationary Langevin model, at least
   2: how many empty tracers sample the fluctuations. Left out when `fluct_s_w` gives the sample.
 

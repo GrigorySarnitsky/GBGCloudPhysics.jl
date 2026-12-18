@@ -40,7 +40,7 @@ using GBGPeriodicFields: field_data, point_values, point_positions, npoints, Poi
                          LalescuSpline, LagrangeSpline
 using Statistics: var
 using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, new_vector_field_spectral,
-                          new_scalar_field_spectral, max_resolved_wavenumber
+                          new_scalar_field_spectral, max_resolved_wavenumber, truncate_to_band!
 using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
                PhaseParticles, ParticleTraversal, rebuild_traversal!, DNSState
 using ..Cache: DNSCache, velocity_physical, water_supersaturation_fluctuation_physical, check_deposits as check_field_deposits,
@@ -785,7 +785,8 @@ function _forcing_state(forcing, carried, field, domain, name)
                       "$(nameof(typeof(forcing))) of the model: give the state without it to start the forcing afresh"))
 end
 
-# The supersaturation's fluctuation, from the air's description: the field given, its mean zero;
+# The supersaturation's fluctuation, from the air's description: the field given, its mean zero,
+# truncated to the retained band;
 # else seeded at the level the forcing holds, under a forcing; else uniform air, a zero field.
 function _supersaturation_field(model::DNS, air::GasPhase, forcing, domain, rng)
   T = _real_type(domain)
@@ -800,6 +801,7 @@ function _supersaturation_field(model::DNS, air::GasPhase, forcing, domain, rng)
       throw(ArgumentError("the air's `fluct_s_w` has a mean, $(real(Array(mean_mode)[1])): the mean is the air's `s_w`, and " *
                           "`fluct_s_w` the fluctuation about it; give the field less its mean"))
     view(field_data(φ̂), 1:1, 1:1, 1:1) .= zero(eltype(field_data(φ̂)))
+    truncate_to_band!(φ̂, domain)                                  # the modes the run resolves, as every field it seeds
   elseif !_unforced(forcing)
     level = _variance_level(model, model.supersaturation_forcing)
     level === nothing &&
