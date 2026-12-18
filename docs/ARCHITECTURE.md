@@ -3040,6 +3040,35 @@ phases.
     release; §12 lists them there, and nothing is left under "Owed before the release". What
     moved: nothing in the code. Check: the docs build.
 
+73. **Where the code departs from the target, recorded.** *(2026-12-18; owner's approval)* A
+    sweep of the target's §1 and §8 against the code found departures no entry had recorded. Each
+    is kept, for the reason given; none changes behaviour.
+    - The DNS `step!(scheme, state, generator, buffers, cache, dt; droplet_traversal,
+      ice_traversal)` takes no `domain`, where the target's §8 has it gain one. The domain is the
+      model's (decision 62) and the step reads `generator.model.domain`; an argument would state
+      it a second time. `advect!` and the field `deposit!` keep HT's `domain`.
+    - The DNS particle `deposit!(cache, state, generator, t; …)` keeps `t`, which decision 46,
+      stage 3(c) kept "until the trails are reworked (stage 6)" and no entry since settled. The
+      trails date each sample by its time, and `AB(k)`'s weights divide by the differences of the
+      sample times, uneven under the CFL step, so the sample needs its time.
+    - The run's internal `Clock` keeps HT's field `time`, where the target's naming policy gives
+      `t`: no user reads the field (`current_time(sim)` is the reading), so the policy's purpose,
+      short names left free for the user, is not at stake.
+    - `LangevinBuffers(predictor, noise, rhs, sink)` orders its fields so, where the target has
+      (predictor, rhs, noise); `sink` is decision 65's. The order is the constructor's only.
+    - `LangevinState{Tr, W, I, T}` has a fourth parameter, where the target has three: it types the
+      mean, the height and the updraft, which a concrete state needs.
+    - On the parcel the run advances the cache's epoch when it accepts a step, not `step!`: a
+      rejected step is undone and retried from the same cache, which must stay current for it.
+    - One `Simulation` method serves both Langevin models (`model::LangevinModel`), where the
+      target has one per model type; what differs between them is dispatched below it
+      (`_langevin_air`, `_particle_fluctuations`, `_tracer_sample`, `_matching_tracers`).
+    - `advect!` reads no interpolation scheme and no velocity field, where the target's §1 has it
+      read both: under `AB(k)` the positions move by the trail's samples alone (decision 56), which
+      the particle `deposit!` interpolated.
+
+    What moved: nothing in the code. Check: the docs build.
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).
