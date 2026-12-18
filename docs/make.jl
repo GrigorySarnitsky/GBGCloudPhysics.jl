@@ -7,15 +7,11 @@ function remove_jupyter_files()
 end
 
 # Render the design-rationale docs into the site without moving them: ARCHITECTURE.md stays the
-# single source (the repo's entry point, referenced by CLAUDE.md), copied into src/ at build time
-# along with the figures it embeds by relative path. The copies (src/architecture.md, the svg) are
-# gitignored. Mirrors GBGPeriodicFields' docs/make.jl.
+# single source (the repo's entry point, referenced by CLAUDE.md), copied into src/ at build time.
+# The copy (src/architecture.md) is gitignored. Mirrors GBGPeriodicFields' docs/make.jl.
 function copy_rationale_pages()
   for name in ("ARCHITECTURE.md",)
     cp(joinpath(@__DIR__, name), joinpath(@__DIR__, "src", lowercase(name)); force = true)
-  end
-  for figure in ("architecture-ladder.svg",)
-    cp(joinpath(@__DIR__, figure), joinpath(@__DIR__, "src", figure); force = true)
   end
 end
 

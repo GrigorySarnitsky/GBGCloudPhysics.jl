@@ -878,7 +878,7 @@ of scheme.
 
 **Cross-model checks.** With $\sigma = 0$ the SLM's ensemble means reproduce the parcel's trajectory
 (`test/stochasticmodel.jl`), and still uniform air on the DNS reduces to the parcel. The checks of
-the other limits between models (§11) are postponed.
+the other limits between models (§11) are taken up after the release (§12).
 
 **Coverage contract.** A new model ships, wherever a closed form exists, an independent analytic
 oracle, and a cross-model check against the model below it; a new process ships a cross-model
@@ -930,15 +930,6 @@ Langevin models need one. The package's statistical models stay on the CPU.
 
 ## 12. Open
 
-**Owed before the release.**
-- **The projectors** of §11, and with them the cross-model checks of their limits, postponed.
-- **The kernel closure's bursts.** On a few seeds the nSLM under `ConditionalRatesKDE` departs: the
-  tracers' spread collapses while the droplets' stays, and `noise_correction` grows large at the
-  onset; the linear closure shows none of it. The suspect is the kernel's density ratio where the
-  tracers are thin.
-- **The figure** `architecture-ladder.svg`, which this document no longer embeds, shows the
-  retired "one system" picture.
-
 **Stated limitations.**
 - `Float32` runs are exploratory; a publishable run is `Float64`. In `Float32` the height accumulates
   round-off (measured $6.2\times10^{-5}$ relative after $3\times10^4$ steps) and a composed law is
@@ -957,6 +948,11 @@ Langevin models need one. The package's statistical models stay on the CPU.
   any model.
 
 **After the release.**
+- **The projectors** of §11, and with them the cross-model checks of their limits.
+- **The kernel closure's bursts.** On a few seeds the nSLM under `ConditionalRatesKDE` departs: the
+  tracers' spread collapses while the droplets' stays, and `noise_correction` grows large at the
+  onset; the linear closure shows none of it. The suspect is the kernel's density ratio where the
+  tracers are thin.
 - The Langevin models' step: `dt` is required; a default, or a step chosen from the model's time
   scales, needs a convergence study with coupled noise; the stability of the Langevin schemes with
   it.
@@ -3029,6 +3025,16 @@ phases.
     docstring with the measured case and the check of halving it. What moved: nothing in the code;
     the `DNS` and `CFLStep` docstrings, §8's step size, and §12, which no longer lists it. Check:
     the docs build; the suite.
+
+72. **The retired figure is gone; the projectors and the bursts are after the release.**
+    *(2026-12-18; owner's ruling)* Decision 69 stopped embedding `architecture-ladder.svg` but left
+    the file in `docs/`, copied into every build, and listed it in §12 as owed. It drew the retired
+    picture: one system under a ladder of models. A description written from the target carries no
+    figure of the design it replaced, so the file is deleted, with its copy in `docs/make.jl` and
+    its line in `.gitignore`. The owner ruled the same day that the projectors of §11, with the
+    cross-model checks of their limits, and the kernel closure's bursts are taken up after the
+    release; §12 lists them there, and nothing is left under "Owed before the release". What
+    moved: nothing in the code. Check: the docs build.
 
 ## 14. References
 
