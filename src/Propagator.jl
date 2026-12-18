@@ -42,10 +42,8 @@ A direct numerical simulation advances its fields with an integrating-factor sch
 diffusive part exactly, the nonlinear term by a Runge–Kutta stage combination — and its particles
 with an Adams scheme on the velocity sampled along their paths:
 - [`IFLowStorageRK3`](@ref), [`IFLowStorageRK4`](@ref) — the
-  field schemes (the low-storage third-order workhorse; its fourth-order sibling in the same two
-  stage arrays; the Shu–Osher SSPRK3 as arranged in the DNS code TurTLE, for code-to-code
-  comparison; a two-stage Heun, imaginary-axis unstable); [`recommended_cfl`](@ref) — a scheme's
-  advective-CFL ceiling.
+  field schemes (the low-storage third-order workhorse and its fourth-order sibling in the same two
+  stage arrays); [`recommended_cfl`](@ref) — a scheme's advective-CFL ceiling.
 - [`FieldIntegratorBuffers`](@ref), [`DNSBuffers`](@ref), [`PhaseBuffers`](@ref) — the per-step
   working storage of the fields, of a cloud's fields and radii, and of one phase's particles.
 - [`AbstractParticleIntegrator`](@ref) — the particle scheme, [`AB`](@ref); [`advect!`](@ref)
