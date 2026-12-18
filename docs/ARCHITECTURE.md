@@ -187,7 +187,9 @@ The pieces by model:
   coefficient: `conditions.A_2_w` is always the thermodynamic $A_{2,\mathrm{w}}$. There is no
   multiplier on the concentrations, which the user gives directly.
 - A phase is **absent** when it is `nothing` (on the parcel: $n = 0$ with $r = 0$); a present phase
-  has $n > 0$ and at least one particle.
+  has $n > 0$ and at least one particle. The tracers carry neither radii nor a concentration, and
+  on the DNS the supersaturation's fluctuation and its mean are present together. A `Simulation`
+  given a state refuses one that breaks any of this.
 
 ## 3. Conventions and documentation
 

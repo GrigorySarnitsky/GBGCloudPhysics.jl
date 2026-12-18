@@ -88,7 +88,9 @@ The arguments are:
   [`Tracers`](@ref GBGCloudPhysics.State.Tracers), or `nothing`.
 - `state` — the state of an earlier run, to continue it. The parcel and the Langevin models take it
   with no description beside it; a direct numerical simulation takes the descriptions beside it,
-  each replacing that part of the state or adding it.
+  each replacing that part of the state or adding it. A state is refused that holds a phase
+  with no particle or no positive concentration, tracers with radii or a concentration, or a
+  mean supersaturation without its fluctuation field or the field without its mean.
 - `rng` — the run's own random stream, a `Random.Xoshiro`, which the initial particles and fields
   and the Langevin noise are drawn from and which the run advances; by default a fresh one seeded
   from one draw of `Random.default_rng()`, so `Random.seed!` before the run reproduces it. The
@@ -162,6 +164,34 @@ function _state_alone(state, air, droplets, ice)
     throw(ArgumentError("give the cloud's start, `air` (with `droplets` and `ice`), or the `state` of an earlier run to continue"))
   state === nothing || (air === nothing && droplets === nothing && ice === nothing) ||
     throw(ArgumentError("a continued run takes the `state` as it is: give the state alone, or the descriptions alone"))
+  return nothing
+end
+
+# The rules of presence a continued state keeps on the Langevin models and the DNS, as the
+# descriptions keep them: a phase present holds its radii, a positive concentration and at least one
+# particle, an absent one is `nothing`; the tracers carry neither radii nor a concentration.
+_present_phase(::Nothing, name) = nothing
+function _present_phase(phase, name)
+  phase.r === nothing &&
+    throw(ArgumentError("the given state's phase `$name` carries no radii: a condensed phase holds its radii and its concentration, " *
+                        "the empty tracers go in `tracers`"))
+  phase.n isa Real && isfinite(phase.n) && phase.n > 0 ||
+    throw(ArgumentError("the given state's phase `$name` has the concentration $(phase.n): a phase present has a positive " *
+                        "concentration, an absent one is `nothing`"))
+  _number_of_particles(phase) ≥ 1 ||
+    throw(ArgumentError("the given state's phase `$name` holds no particle: a phase present has at least one, an absent one is `nothing`"))
+  return nothing
+end
+_number_of_particles(phase::PhaseSample) = length(phase.r)
+_number_of_particles(phase::PhaseParticles) = npoints(phase.positions)
+_empty_tracers(::Nothing) = nothing
+_empty_tracers(tracers) = tracers.r === nothing && tracers.n === nothing ? nothing :
+  throw(ArgumentError("the given state's `tracers` carry radii or a concentration: the tracers are empty, a set with " *
+                      "radii goes in `droplets` or `ice`"))
+function _presence(state)
+  _present_phase(state.droplets, "droplets")
+  _present_phase(state.ice, "ice")
+  _empty_tracers(state.tracers)
   return nothing
 end
 
@@ -290,6 +320,7 @@ function Simulation(model::LangevinModel; conditions::Conditions, state = nothin
     state isa LangevinState && typeof(state.mean_s_w) === T ||
       throw(ArgumentError("a Langevin model of element type $T continues a `LangevinState` in $T, got a $(typeof(state))"))
     _matching_tracers(model, state)
+    _presence(state)
   end
   return _assemble(model, conditions, state, _langevin_invariant(state, conditions), rng, Clock(0.0, 0))
 end
@@ -841,6 +872,11 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
     field_data(state.velocity_spectral) isa domain.array_family ||
       throw(ArgumentError("the given state lives on a different storage backend than the model's domain"))
     _check_reality(state.velocity_spectral, "velocity")
+    _presence(state)
+    (state.fluct_s_w_spectral === nothing) == (state.mean_s_w === nothing) ||
+      throw(ArgumentError("the given state holds " * (state.mean_s_w === nothing ? "a supersaturation fluctuation without its mean" :
+                                                      "a mean supersaturation without its fluctuation") *
+                          ": the field, its mean, the height and the updraft are present together or absent together"))
   end
   carries = air !== nothing || (state !== nothing && state.fluct_s_w_spectral !== nothing)
   phases = (droplets, ice, state === nothing ? nothing : state.droplets, state === nothing ? nothing : state.ice)
