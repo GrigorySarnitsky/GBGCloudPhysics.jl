@@ -839,8 +839,10 @@ on one thread, with the `ESTIMATE` planning flag). The invariant is stored altho
 determines it, because it determines it only to round-off, and a recomputed one would leave the
 original run at the next step.
 
-`predicted_stationary_state(domain; velocity_forcing, viscosity, kinetic_energy, dissipation)` is
-HT's prediction of a forced flow's stationary state, used to fill a forcing's omitted strength.
+`predicted_stationary_state(domain; velocity_forcing, k = nothing, ε = nothing, ν)` is HT's
+prediction of a forced flow's stationary state, used to fill a forcing's omitted strength; its
+keywords are the symbols of HT's `kinetic_energy`, `dissipation` and `viscosity`, and HT's
+`κ_max_η` is not taken (decision 74).
 
 ## 10. Validation and testing
 
@@ -3068,6 +3070,19 @@ phases.
       the particle `deposit!` interpolated.
 
     What moved: nothing in the code. Check: the docs build.
+
+74. **`predicted_stationary_state` takes `k`, `ε` and `ν`.** *(2026-12-18; owner's approval)* The
+    target merges HT's prediction with HT's signature and its keywords spelt as symbols by the
+    naming policy, `predicted_stationary_state(domain; velocity_forcing, k = nothing, ε = nothing,
+    κ_max_η = nothing, ν)`, `velocity_forcing` and `ν` required. The code kept HT's words
+    `kinetic_energy`, `dissipation` and `viscosity`; it now takes `k`, `ε` and `ν`, the names the
+    `DNS` model already uses for the same levels. HT's body is kept as the internal
+    `_predicted_stationary_state`, in HT's words. HT's `κ_max_η` is not taken. HT accepts at most
+    one of `κ_max_η` and `viscosity`, solving $\nu$ from the resolution when it is given. With `ν`
+    required, as the target has it and as the conditions fix it on a run, a given `κ_max_η` could
+    only be refused, so the keyword would be dead; the returned `κ_max_η` stays. Check: a new test
+    in `test/dns.jl` (`k` and `ε` give each other back to $10^{-10}$; both given, or `ν` left out,
+    is refused), the suite and the docs build.
 
 ## 14. References
 

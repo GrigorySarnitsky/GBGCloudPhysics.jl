@@ -172,6 +172,16 @@ end
     @test length(point_values(water_supersaturation_at_ice_trail(sim.cache)[0].value)) == 4
   end
 
+  @testset "the predicted stationary state takes k or ε at the conditions' ν" begin
+    p = predicted_stationary_state(domain; velocity_forcing = VarianceController(), k = 4e-3, ν = conditions.ν)
+    @test p.kinetic_energy == 4e-3 && p.viscosity == conditions.ν && p.dissipation > 0
+    q = predicted_stationary_state(domain; velocity_forcing = VarianceController(), ε = p.dissipation, ν = conditions.ν)
+    @test q.kinetic_energy ≈ 4e-3 rtol = 1e-10                    # ε from k and k from ε agree
+    @test_throws ArgumentError predicted_stationary_state(domain; velocity_forcing = VarianceController(), k = 4e-3,
+                                                          ε = p.dissipation, ν = conditions.ν)   # given twice
+    @test_throws UndefKeywordError predicted_stationary_state(domain; velocity_forcing = VarianceController(), k = 4e-3)
+  end
+
   @testset "the particles' order is a function of the state: a rebuild mid-run changes no bit" begin
     # A run continued from a state builds its orders from the current positions; the run that reached
     # that state must have been visiting them in the same order, or the scatter's sums differ. The

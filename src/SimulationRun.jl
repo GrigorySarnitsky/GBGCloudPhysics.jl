@@ -681,14 +681,13 @@ function _positive(value, name, meaning)
 end
 
 """
-    predicted_stationary_state(domain; velocity_forcing, viscosity,
-                               kinetic_energy = nothing, dissipation = nothing)
+    predicted_stationary_state(domain; velocity_forcing, k = nothing, ε = nothing, ν)
 
 The stationary state a forced flow on `domain` is predicted to settle in at the kinematic
-viscosity `viscosity` [m²/s]: the kinetic energy ``k`` [m²/s²], the dissipation rate
+viscosity `ν` [m²/s]: the kinetic energy ``k`` [m²/s²], the dissipation rate
 ``\\varepsilon`` [m²/s³], the energy ``k_{\\mathrm{band}}`` held in the forced band, and the two
 Reynolds numbers. It is what a direct numerical simulation sets its velocity up for, given one of
-``k`` and ``\\varepsilon`` (or the forcing's own target): the other is predicted. The prediction
+`k` and `ε` (or the forcing's own target): the other is predicted. The prediction
 goes through the kinetic energy in box units — lengths in the box side ``L``, velocities in
 ``(\\varepsilon L)^{1/3}`` — ``k = \\tilde{k} (\\varepsilon L)^{2/3}``
 ([`kinetic_energy_in_box_units`](@ref GBGCloudPhysics.Forcing.kinetic_energy_in_box_units)), and
@@ -706,8 +705,11 @@ reynolds_box, reynolds_taylor, kinetic_energy_in_box_units, κ_max_η)` in `Floa
     depend on the Reynolds number. A forcing that holds ``\\varepsilon`` or ``k`` exactly meets
     that member in the stationary mean; the rest is as good as the model.
 """
-function predicted_stationary_state(domain::FixedDomain; velocity_forcing, viscosity::Real, kinetic_energy = nothing,
-                                    dissipation = nothing)
+predicted_stationary_state(domain::FixedDomain; velocity_forcing, k = nothing, ε = nothing, ν::Real) =
+  _predicted_stationary_state(domain, velocity_forcing, k, ε, ν)
+
+# HT's prediction, in HT's words for the quantities; the keywords above are their symbols.
+function _predicted_stationary_state(domain::FixedDomain, velocity_forcing, kinetic_energy, dissipation, viscosity::Real)
   reason = _uncovered_reason(velocity_forcing)
   reason === nothing || throw(ArgumentError("predicted_stationary_state: $reason"))
   stated = _stated_state(velocity_forcing)
@@ -760,8 +762,7 @@ function _design(model::DNS, velocity_forcing, ν)
                                          variance = nothing, box_time = nothing, turnover_time = nothing)
   L = Float64(model.domain.grid.domain_size[1])
   if _uncovered_reason(velocity_forcing) === nothing
-    prediction = predicted_stationary_state(model.domain; velocity_forcing, viscosity = ν, kinetic_energy = model.k,
-                                            dissipation = model.ε)
+    prediction = predicted_stationary_state(model.domain; velocity_forcing, k = model.k, ε = model.ε, ν)
     k, ε, band = prediction.kinetic_energy, prediction.dissipation, prediction.band_kinetic_energy
   else
     stated = _stated_state(velocity_forcing)
