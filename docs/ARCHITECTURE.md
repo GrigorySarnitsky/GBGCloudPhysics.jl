@@ -740,9 +740,11 @@ at fixed radii, at most $z_k$, the length of `AB(k)`'s stability interval on the
 ($6/11$ for `AB(3)`, $3/10$ for `AB(4)`). For the bare laws the rate is
 $(4\pi/\rho_0)(\lambda_{2,\mathrm{w}} A_{2,\mathrm{w}} \lambda_{3,\mathrm{w}} A_{3,\mathrm{w}} \rho_\mathrm{w} n_\mathrm{w} \langle r_\mathrm{w}\rangle + A_4 \lambda_{2,\mathrm{i}} A_{2,\mathrm{i}} \lambda_{3,\mathrm{i}} A_{3,\mathrm{i}} \rho_\mathrm{i} n_\mathrm{i} \langle r_\mathrm{i}\rangle)$,
 from the state at each step: global numbers, never a single particle's. With a flow this term is
-never the smallest; in still air it sets the step. It is necessary, not sufficient: in a dense
-cloud in still air `AB(3)` and `AB(4)` go unstable below it, which today the user's `max_dt` covers
-(§12). While the
+never the smallest; in still air it sets the step. It is necessary, not sufficient: with the
+particles at random positions, the sink they exert through the resolved field has modes faster than
+the mean's, and a dense cloud in still air goes unstable below the bound (from $0.8$ of it under
+`AB(3)` and $0.7$ under `AB(4)` in the case measured). Still air is the user's `max_dt`, and the
+`DNS` docstring says so (decision 71). While the
 trails fill, the first steps are shortened (`shortened_first_steps`, HT's mechanism): the first is
 $\tau(\Delta t/\tau)^{q/2}$, $\tau$ the smaller of the Kolmogorov time and the phase relaxation time,
 then the step doubles; a step given by hand is refused only while the trails fill.
@@ -929,16 +931,6 @@ Langevin models need one. The package's statistical models stay on the CPU.
 ## 12. Open
 
 **Owed before the release.**
-- **The DNS step in still air.** Since decision 70 the depletion's linear part is integrated
-  exactly, and at the default still-air step the supersaturation at an ice particle is within a few
-  per cent of its converged value (the subsample case of `test/dns.jl`). The step is still not
-  stable up to $z_k \tau_\mathrm{phase}$ in a dense cloud: a step given by hand at a fraction
-  $\alpha$ of it, in still air on $16^3$ over 2 cm with droplets of 10 µm, goes unstable from
-  $\alpha \approx 0.85$ under `AB(3)` at $n_\mathrm{w} = 10^9\,\mathrm{m}^{-3}$, and from
-  $\alpha \approx 0.6$ under `AB(4)` at $10^8\,\mathrm{m}^{-3}$ (stable to 0.75 before decision
-  70); `AB(1)` and `AB(2)` are stable to $\alpha = 0.5$, the largest tried. The suspect, untested:
-  each particle reads the depletion it has just made through the extrapolation of its lagged trail,
-  and the extrapolation weights of `AB(k)` amplify it.
 - **The projectors** of §11, and with them the cross-model checks of their limits, postponed.
 - **The kernel closure's bursts.** On a few seeds the nSLM under `ConditionalRatesKDE` departs: the
   tracers' spread collapses while the droplets' stays, and `noise_correction` grows large at the
@@ -3004,6 +2996,39 @@ phases.
     mode as $e^z\hat D + \varphi_1(z)\Delta\hat D$, with $z$ from $-1.3$ to $-250$ ($10^{-12}$ relative);
     $\varphi_1$ against `BigFloat`, within one unit in the last place in `Float32` and `Float64`;
     the DNS tests; the suite; the docs build.
+
+71. **Still air is the user's `max_dt`.** *(2026-12-18; owner's ruling)* In a dense cloud in
+    still air the step went unstable short of its bound $\Delta t \le z_k \tau_\mathrm{phase}$
+    (decision 57; §12 as of decision 70). The cause was found, and with it the suspect of §12
+    dropped. Each test was run on 16³ over 2 cm with droplets of 10 µm at
+    $n_\mathrm{w} = 10^9\,\mathrm{m}^{-3}$, starting at $s_\mathrm{w} = 0.01$, for 300 steps given by
+    hand at a fraction $\alpha$ of the bound.
+    - **The mean alone.** With no water put into the field every `AB(k)` is stable to
+      $\alpha = 0.95$, so the bound is right for the mean and the field's feedback is the cause.
+    - **Lattice against random positions.** On a lattice of $20^3$ or $16^3$ particles the step is
+      as stable as the mean's; at the same count placed at random, `AB(3)` goes unstable from
+      $0.8$ and `AB(4)` from $0.7$.
+    - **The particle's own deposit is not the cause.** A model of one particle with its own
+      deposit is stable at the physical multiplicity; it explains only multiplicities of 64 and
+      more, where every droplet evaporates.
+    - **The cause.** The sink the particles exert through the field is
+      $C = \Phi^\mathsf{H}\Phi/(N\tau_\mathrm{phase})$, with $\Phi$ the gather of each kept mode at
+      each particle and its adjoint the scatter. Its largest eigenvalue is $1/\tau_\mathrm{phase}$
+      on a lattice, and $1.57/\tau_\mathrm{phase}$ for 8000 random particles ($3.56$ for 1000,
+      $11.5$ for 125); groups of nearby particles deplete faster than the mean.
+    - **The exact map agrees.** The exact linearized step (the last $k$ vectors of the 619 kept
+      modes) reproduces the measured thresholds for 8000 particles, $0.99$, $0.95$, $0.80$ and
+      $0.70$ for `AB(1)`–`AB(4)`, and for 1000. The one disagreement is 125 particles under
+      `AB(1)`, unstable in the map at $0.5$ where the run decays; there the run ends far from the
+      state it was linearized about.
+
+    A bound from $\lambda_{\max}(C)$, found by power iteration with the step's own gather and
+    scatter, was measured and not taken. An iteration costs 2.8, 6.4 and 61 ms at 16³, 32³ and 64³
+    with 8000, 20 000 and 200 000 particles, and 13 to 27 iterations bring it within 5 % (from
+    below). The owner ruled that still air is the user's: `max_dt`, documented in the `DNS`
+    docstring with the measured case and the check of halving it. What moved: nothing in the code;
+    the `DNS` and `CFLStep` docstrings, §8's step size, and §12, which no longer lists it. Check:
+    the docs build; the suite.
 
 ## 14. References
 

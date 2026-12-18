@@ -826,7 +826,9 @@ end
 
 The step policy of a direct numerical simulation: the advective step ``C \\Delta x / \\max\\lvert\\boldsymbol{u}\\rvert``
 at the Courant number `cfl`, bounded by the longest mode's diffusive time, by the growth of the
-particles, and by the ceiling `max_dt` [s].
+particles, and by the ceiling `max_dt` [s]. In still air the particles' bound sets the step and is
+not enough in a dense cloud, so there `max_dt` is the user's to set (see
+[`DNS`](@ref GBGCloudPhysics.Generator.DNS)).
 """
 struct CFLStep
   cfl    :: Float64

@@ -2087,6 +2087,23 @@ smallest of ``k``, the field scheme's order and two more than the interpolant's 
 relaxation time of the mean supersaturation; each later step is at most twice the one before.
 A step given by hand is refused while the trails fill, and taken as given afterwards.
 
+The step is also bounded by the particles' growth: ``\\Delta t \\le z_k \\tau_\\text{phase}``, with
+``z_k`` the length of the stability interval of `AB(k)` on the negative real axis (``6/11`` for
+`AB(3)`, ``3/10`` for `AB(4)`) and ``\\tau_\\text{phase}`` the phase relaxation time of the mean
+supersaturation, for the uncorrected laws
+
+```math
+\\tau_\\text{phase}^{-1} = \\frac{4\\pi}{\\rho_0}\\bigl(\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\lambda_{3,\\text{w}} A_{3,\\text{w}} \\rho_\\text{w} n_\\text{w} \\langle r_\\text{w}\\rangle
+  + A_4 \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\lambda_{3,\\text{i}} A_{3,\\text{i}} \\rho_\\text{i} n_\\text{i} \\langle r_\\text{i}\\rangle\\bigr).
+```
+
+In still air this bound sets the step, and in a dense cloud it is not enough. Particles at random
+positions form groups that deplete the supersaturation around them faster than the mean does, and
+the step goes unstable short of the bound: from 0.8 of it under `AB(3)` and 0.7 under `AB(4)` for
+8000 droplets of 10 µm at ``10^9\\,\\mathrm{m}^{-3}`` on ``16^3`` points, and shorter still with
+fewer particles per resolved mode. In still air set `max_dt`, and check that halving it leaves the
+result unchanged.
+
 A forced field with no level is refused, and so is a level beside `NoForcing()`, which nothing
 would hold; a level stated twice, by the keyword and by the forcing's own target, is refused as
 well. A forced field starts seeded at the level its forcing holds, an unforced one at rest: still

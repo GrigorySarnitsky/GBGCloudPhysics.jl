@@ -928,8 +928,10 @@ end
 # model's ceiling (HT's rule), and by one term more: Δt times the phase relaxation rate of the mean
 # supersaturation at most z_k, the length of AB(k)'s stability interval on the negative real axis
 # (the mean relaxes on the samples the particles' trails extrapolate). Global numbers, never a single
-# particle's: in still air this term sets the step, with a flow it is never the smallest. The
-# shortened first steps, when the model asks for them, come last.
+# particle's: in still air this term sets the step, with a flow it is never the smallest. It is
+# necessary, not sufficient: randomly placed particles deplete faster than the mean through the field,
+# so a dense cloud in still air goes unstable short of it, and there `max_dt` is the user's (decision
+# 71, owner's ruling). The shortened first steps, when the model asks for them, come last.
 function cfl_timestep(sim::Simulation{<:DNSGenerator})
   domain, policy = sim.domain, sim.step_policy
   Δ = Float64(domain.grid.grid_spacing[1])
