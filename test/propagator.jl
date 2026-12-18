@@ -4,7 +4,7 @@ module TestPropagator
 using GBGCloudPhysics
 using GBGCloudPhysics.State: ParcelState, PhaseSample, LangevinState
 using GBGCloudPhysics.Generator: noise_correction, fluctuation_transition, ParcelGenerator, LangevinGenerator, ConditionalRatesLinear, ConditionalRatesKDE,
-                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, deposit!, estimate_closure,
+                                 KDEConditionalRates, LinearConditionalRates, growth_jacobian, estimate_closure,
                                  conditional_condensation_rate, conditional_deposition_rate
 using GBGCloudPhysics.Cache: LangevinCache, ParcelCache, check_deposits, advance_epoch!, growth_rates,
                              conditional_condensation_rate_at_droplets, conditional_condensation_rate_at_ice,
@@ -84,8 +84,9 @@ struct NoSuchScheme <: AbstractIntegrator end
     included = filter(n -> n in order, names(GBGCloudPhysics; all = true))
     @test findfirst(==(:Cache), order) < findfirst(==(:Generator), order)
     @test !isdefined(GBGCloudPhysics.Cache, :LangevinGenerator) && !isdefined(GBGCloudPhysics.Cache, :estimate_closure)
-    @test !isdefined(GBGCloudPhysics.Cache, :deposit!)          # the closing verb lives with the producer
-    @test isdefined(GBGCloudPhysics.Generator, :deposit!)
+    @test !isdefined(GBGCloudPhysics.Cache, :deposit!)          # the closing verb lives with the schemes, as HT's,
+    @test !isdefined(GBGCloudPhysics.Generator, :deposit!)      # one place for every model
+    @test parentmodule(deposit!) === GBGCloudPhysics.Propagator
   end
 
   # The scheme consumes the physics only through whole-right-hand-side verbs (decision 25): it does

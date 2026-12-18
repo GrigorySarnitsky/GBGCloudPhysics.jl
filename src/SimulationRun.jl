@@ -30,8 +30,7 @@ using ..Observables: mean_cubed_radius, mean_ice_supersaturation, liquid_water_m
 using ..Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, LangevinModel,
                    ParcelGenerator, LangevinGenerator, _liquid_water, _ice_water
 using ..Cache: ParcelCache, LangevinCache, check_deposits, advance_epoch!, growth_rates
-import ..Generator: deposit!
-using ..Propagator: allocate_buffers, step!, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
+using ..Propagator: deposit!, allocate_buffers, step!, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
                     error_norm, initial_step, step_factor!, accept_step!, reject_step!, order
 
 # The direct numerical simulation's run

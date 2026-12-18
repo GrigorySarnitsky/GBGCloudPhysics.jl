@@ -436,7 +436,7 @@ The cache holds the observables deposited at the close of an iteration, dated by
 never computes: a read serves the deposited value or throws, whether stale, taken as working
 storage or never deposited, and nothing is recomputed on a read (decisions 16, 24). It sits below
 the generator: the constructors allocate every cached value at "never deposited", and the closing
-verb `deposit!` lives with the producer, in `Generator` (the DNS's in `Propagator`). A generic with
+verb `deposit!` lives with the schemes, in `Propagator`, for every model, as HT's (decision 76). A generic with
 only a cached value (`growth_rates`, `growth_jacobian`) is homed here and extended by its producer,
 HT's one-generic rule. `check_deposits` guards completeness after each iteration.
 
@@ -557,8 +557,10 @@ not read).
   step (a no-op on the SLM). `fluctuation_transition(generator, x, t, dt)` returns `(; decay, noise)`,
   the exact transition of the linear part (§8), and `noise_correction(generator, x, G, t, dt)` the
   corrector's factor (§8); these two take the time because the mixing parameters may one day depend
-  on it, every other verb being autonomous. The parts, `growth_rhs!`, `estimate_closure`,
-  `relaxation_rate`, `noise_amplitude`, stay readable on their own.
+  on it, every other verb being autonomous. `growth_and_conditional_rates!(growth, rates,
+  generator, x)` writes what the deposit stores at a new state: the growth rate of every particle,
+  and on the nSLM the two conditional rates at every particle from one closure estimate. The parts,
+  `growth_rhs!`, `estimate_closure`, `relaxation_rate`, `noise_amplitude`, stay readable on their own.
 - `DNSGenerator(conditions, model, domain, droplets, ice, s_w_inv)`, mutable as HT's generator is:
   HT's `ResolvedGenerator` and `FlowConditions` merged (decision 62), reading $\nu$ and $\varkappa$ off
   the conditions (where HT holds a Schmidt number) and the forcings off the model. Its constant
@@ -603,7 +605,10 @@ is one for every model, HT's: `step!(scheme, state, generator, buffers, cache, d
 only what a model's equations force: the time and the run's `rng` on the Langevin models, and the
 traversals of the particles on the DNS, whose domain is the model's and read off the generator. The step policies live here too: `StepController(reltol, abstol)`, the parcel's
 proportional–integral controller with its memory; `FixedStep(dt)`, the Langevin models';
-`CFLStep(cfl, max_dt)`, the DNS's. The models' keyword constructors are defined here because their
+`CFLStep(cfl, max_dt)`, the DNS's. The closing `deposit!` is here for every model, as HT's: on the
+parcel it stores `growth_rates(generator, state)` and `growth_jacobian(generator, state)`, on the
+Langevin models what `growth_and_conditional_rates!` writes, on the DNS the fields recovered in
+physical representation and sampled at the particles; it evaluates nothing itself (decision 76). The models' keyword constructors are defined here because their
 defaults are this module's schemes.
 
 **Every scheme advances the growth in $r^2$.** In $r^2$ the bare law is linear in time at constant
@@ -3101,6 +3106,24 @@ phases.
     $\partial f/\partial r^2$ differently ($k\,(a/b)$ for $(k a)/b$); its parcel run drifts
     within the tolerance, by $7\times10^{-7}$ in the time after 300 steps. Check: new tests in
     `test/processes.jl`, the suite, the benchmark and the docs build.
+
+76. **`deposit!` lives in `Propagator`, for every model.** *(2026-12-18; owner's ruling: "It should
+    be in the same place for every model.", and approval)* The function, its docstring and the
+    parcel's and the Langevin models' methods were in `Generator`; the DNS's three methods were in
+    `Propagator`, extending it. HT keeps every `deposit!` with its schemes (`Propagator`, the
+    particle form in `ParticlePropagator`), and the target's §8 moves the closing `deposit!` there.
+    All five methods are now in `Propagator`. The parcel's moved unchanged: it stores
+    `growth_rates(generator, state)` and `growth_jacobian(generator, state)`, whole values at the
+    state. The Langevin method evaluated the generator's parts inline (the conditions'
+    $A_4$, `mean_ice_supersaturation`, `growth_rhs!`, `estimate_closure`), which decision 25 keeps
+    out of `Propagator`; that work is now the new `Generator` verb
+    `growth_and_conditional_rates!(growth, rates, generator, state)`, writing into the arrays the
+    cache hands out, and the deposit takes them, calls it and stamps them. A deposit evaluates
+    nothing itself on any model, and the decision-25 tests hold unchanged. What moved: nothing.
+    The parcel, both Langevin models and the DNS are bitwise identical to the commit before, a
+    corrected law included, and the parcel benchmark is unchanged (296 steps, 0.05 ms/run,
+    0.5 KiB/run). Check: `test/propagator.jl` now pins `deposit!` to `Propagator` and absent from
+    `Generator`, the suite and the docs build.
 
 ## 14. References
 

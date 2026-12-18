@@ -18,7 +18,7 @@ using GBGCloudPhysics.Propagator: AbstractIntegrator, step!, error_norm, step_fa
                                   crosses, land_on_crossing
 using GBGCloudPhysics.State: ParcelState
 using GBGCloudPhysics.Cache: advance_epoch!
-using GBGCloudPhysics.Generator: deposit!
+using GBGCloudPhysics.Propagator: deposit!
 using Test
 
 # The parcel scheme, its trials counted.

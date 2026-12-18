@@ -22,7 +22,7 @@ The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
 - The models: [`ParcelModel`](@ref), [`StationaryLangevin`](@ref), [`NonstationaryLangevin`](@ref).
 - The turbulent closures and the estimates they produce: [`ConditionalRatesKDE`](@ref), [`ConditionalRatesLinear`](@ref), [`estimate_closure`](@ref),
   [`KDEConditionalRates`](@ref), [`LinearConditionalRates`](@ref).
-- Storing the observables of a step: [`deposit!`](@ref).
+- The values a step leaves for the next one to read: [`growth_and_conditional_rates!`](@ref).
 
 A direct numerical simulation is the [`DNS`](@ref) model, with a [`DNSGenerator`](@ref): the
 resolved flow's right-hand side, the cloud's [`Conditions`](@ref), and the coupling between the
@@ -51,7 +51,6 @@ using ..Observables: mean_cubed_radius, vorticity_physical!, liquid_water_mixing
                      mean_ice_supersaturation, supersaturation_invariant
 import ..Observables: mean_water_supersaturation
 import ..Cache: growth_rates, growth_jacobian
-using ..Cache: LangevinCache, ParcelCache, take_growth!, take_rates!, deposit_growth!, deposit_rates!, deposit_jacobian!
 using ..Forcing: AbstractForcing, DeferredForcing, NoForcing, VarianceController, steady_linear_rate, project_forcing!,
                  prepare_forcing!, add_forcing_source!, _stated_state, _stated_variance
 
@@ -61,7 +60,7 @@ export Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition, noise_correction,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_condensation_rate,
-       conditional_deposition_rate, deposit!,
+       conditional_deposition_rate, growth_and_conditional_rates!,
        prepare!, velocity_rhs!, supersaturation_rhs!, velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
        DNS, DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!
 
@@ -1071,65 +1070,49 @@ end
 
 
 #####################################################
-#      Closing an iteration: the deposit           #
+#   The values a deposit stores, at a new state     #
 #####################################################
 
 """
-    deposit!(cache, state, generator)
+    growth_and_conditional_rates!(growth, rates, generator, state)
 
-Store in `cache` the observables of the `state` a step has just produced, what the next step's
-first stage reads. On a Langevin model: the per-particle growth rates and, on the nonstationary
-model, the conditional condensation and deposition rates at every droplet, ice particle and tracer,
-from the closure estimated at `state`. On the parcel model: the growth rates and their Jacobian. The values are recorded as belonging to the current iteration, so that they can
-afterwards be read through the accessors of the cache.
+Write the values the next step's first stage reads at `state`, a
+[`LangevinState`](@ref GBGCloudPhysics.State.LangevinState): into `growth`, the growth rate
+``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of every droplet and ice particle, at the state's mean
+supersaturation and the fluctuation each particle sees; and on the nonstationary model, into
+`rates`, the conditional condensation and deposition rates
+``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle``, ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``
+[s⁻¹] at every droplet, ice particle and tracer, from the closure estimated at `state` once.
 
 The arguments are:
-- `cache` — the [`LangevinCache`](@ref GBGCloudPhysics.Cache.LangevinCache) or [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache) written into.
-- `state` — the state just produced.
-- `generator` — the generator of the model being advanced.
+- `growth` — the named tuple `(; droplets, ice)` of arrays, one rate per particle; an absent
+  phase's entry is `nothing`.
+- `rates` — the named tuple `(; condensation, deposition)`, each `(; droplets, ice, tracers)` of
+  arrays, an absent set's entry `nothing`; `nothing` on the stationary model, which has no closure.
+- `generator` — the [`LangevinGenerator`](@ref) of the model.
+- `state` — the state the values belong to.
 
-A `Simulation` stores the observables of the initial state when it is built and calls this after
-every step. In a loop you write yourself, call it after each `step!`.
-
-Returns `cache`.
+Returns `nothing`.
 """
-function deposit!(cache::LangevinCache, state::LangevinState, generator::LangevinGenerator)
-  # A tracer-carrying state deposited into a cache built without the rates would advance its sink
-  # and never observe it; the mispairing is a construction mistake, named here.
-  nonstationary = state.tracers !== nothing
-  nonstationary == (cache.conditional_condensation_rate_at_tracers !== nothing) ||
-    throw(ArgumentError("this state and this cache disagree about the tracer particles: the state " *
-                        (nonstationary ? "carries them" : "carries none") * " and the cache was built " *
-                        (nonstationary ? "without them" : "with them") * "; build both from the same ensemble"))
+function growth_and_conditional_rates!(growth, rates, generator::LangevinGenerator, state::LangevinState)
   s_w = state.mean_s_w
   s_i = mean_ice_supersaturation(s_w, generator.conditions.A_4)
-  g = take_growth!(cache)
-  growth_rhs!((droplets = _growth_into(g.droplets), ice = _growth_into(g.ice), tracers = nothing), generator, state, s_w, s_i)
-  deposit_growth!(cache)
-  if nonstationary
-    closure = estimate_closure(generator, state, s_w, s_i)
-    rates = take_rates!(cache)
-    for set in (:droplets, :ice, :tracers)
-      particles = getproperty(state, set)
-      particles === nothing && continue
-      getproperty(rates.condensation, set) .= conditional_condensation_rate.(Ref(closure), particles.fluct_s_w)
-      getproperty(rates.deposition, set)   .= conditional_deposition_rate.(Ref(closure), particles.fluct_s_w)
-    end
-    deposit_rates!(cache)
+  growth_rhs!((droplets = _growth_into(growth.droplets), ice = _growth_into(growth.ice), tracers = nothing), generator, state, s_w, s_i)
+  rates === nothing && return nothing
+  closure = estimate_closure(generator, state, s_w, s_i)
+  for set in (:droplets, :ice, :tracers)
+    particles = getproperty(state, set)
+    particles === nothing && continue
+    getproperty(rates.condensation, set) .= conditional_condensation_rate.(Ref(closure), particles.fluct_s_w)
+    getproperty(rates.deposition, set)   .= conditional_deposition_rate.(Ref(closure), particles.fluct_s_w)
   end
-  return cache
+  return nothing
 end
 
 # The derivative a phase's growth rates are written into; an absent phase has none. A rate carries
 # no concentration.
 _growth_into(::Nothing) = nothing
 _growth_into(growth::AbstractVector) = PhaseSample(growth, nothing, nothing)
-
-function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGenerator)
-  deposit_growth!(cache, growth_rates(generator, state))
-  deposit_jacobian!(cache, growth_jacobian(generator, state))
-  return cache
-end
 
 
 
@@ -1206,7 +1189,7 @@ supersaturations `s_w`, `s_i`: a [`KDEConditionalRates`](@ref) under
 [`ConditionalRatesKDE`](@ref), a [`LinearConditionalRates`](@ref) under
 [`ConditionalRatesLinear`](@ref), and `nothing` on the [`StationaryLangevin`](@ref) model,
 whose fluctuations have no such sink. The estimate is made afresh at every stage of a step, and
-[`deposit!`](@ref) stores the one belonging to the state at the end of the step.
+[`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) stores its rates at the state at the end of the step.
 
 The arguments are:
 - `generator` — the [`LangevinGenerator`](@ref); its closure selects the estimator.

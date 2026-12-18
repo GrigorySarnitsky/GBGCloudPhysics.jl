@@ -7,7 +7,7 @@ GBGCloudPhysics.Cache
 ## The caches
 
 A cache holds the observables computed at the current state. It is allocated when the simulation is
-built, and its entries are filled by [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) at the
+built, and its entries are filled by [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) at the
 end of every step; a cache never computes anything itself.
 
 ```@docs

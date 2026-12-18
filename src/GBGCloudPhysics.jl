@@ -63,7 +63,7 @@ export thermodynamic_parameters,
        KDEConditionalRates, LinearConditionalRates,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition, noise_correction,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_condensation_rate,
-       conditional_deposition_rate, deposit!,
+       conditional_deposition_rate, growth_and_conditional_rates!, deposit!,
        LangevinCache, ParcelCache, conditional_condensation_rate_at_droplets, conditional_condensation_rate_at_ice,
        conditional_condensation_rate_at_tracers, conditional_deposition_rate_at_droplets,
        conditional_deposition_rate_at_ice, conditional_deposition_rate_at_tracers,
@@ -139,13 +139,13 @@ using .Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLang
                   ParcelGenerator, LangevinGenerator, ConditionalRatesKDE, ConditionalRatesLinear,
                   KDEConditionalRates, LinearConditionalRates,
                   stage_growth_rates, rhs!, fluctuation_transition, noise_correction, growth_rhs!, relaxation_rate, noise_amplitude,
-                  estimate_closure, fluctuation_sink!, conditional_condensation_rate, conditional_deposition_rate, deposit!,
+                  estimate_closure, fluctuation_sink!, conditional_condensation_rate, conditional_deposition_rate, growth_and_conditional_rates!,
                   prepare!, velocity_rhs!, supersaturation_rhs!,
                   velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
                   DNS, DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!
 
 include("Propagator.jl")
-using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers,
+using .Propagator: IFHeun, IFEuler, RosenbrockW34, AbstractIntegrator, LangevinBuffers, deposit!,
                    ParcelBuffers, allocate_buffers, step!, order, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
                    error_norm, initial_step, IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
                    AbstractParticleIntegrator, AB, advect!, DNSBuffers, PhaseBuffers

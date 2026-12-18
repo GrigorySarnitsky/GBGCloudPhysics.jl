@@ -61,7 +61,7 @@ GBGCloudPhysics.Generator.noise_amplitude
 ## Storing the observables
 
 ```@docs
-GBGCloudPhysics.Generator.deposit!
+GBGCloudPhysics.Generator.growth_and_conditional_rates!
 ```
 
 ## The direct numerical simulation

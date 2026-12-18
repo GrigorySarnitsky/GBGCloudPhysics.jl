@@ -35,7 +35,7 @@ activation once a curvature correction is composed in.
   parcel, the Langevin models and the DNS.
 - [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
   control of the parcel: the tolerance-weighted error norm, the PI controller, and the first step.
-- [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) — store the observables at the new state,
+- [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) — store the observables at the new state,
   which a step leaves for you to do.
 
 A direct numerical simulation advances its fields with an integrating-factor scheme — the
@@ -65,10 +65,8 @@ using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!,
                    fluctuation_sink!,
                    prepare!, finalize!, velocity_rhs!, supersaturation_rhs!,
                    velocity_integrating_factor, supersaturation_integrating_factor,
-                   DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!
-# One generic closes an advance on every model and on both sides of a DNS run — the field step's and
-# the particle step's — because it is one concept: deposit what the advance has just made measurable.
-import ..Generator: deposit!
+                   DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!,
+                   growth_and_conditional_rates!
 # The model values' keyword constructors are defined here, where their default schemes are.
 import ..Generator: ParcelModel, StationaryLangevin, NonstationaryLangevin, DNS
 using ..SimulationDomain: TwoThirds
@@ -77,6 +75,7 @@ using ..Cache: LangevinCache, ParcelCache, growth_rates, growth_jacobian, condit
                conditional_deposition_rate_at_droplets, conditional_deposition_rate_at_ice,
                conditional_deposition_rate_at_tracers, advance_epoch!,
                DNSCache, velocity_physical, vorticity_physical, water_supersaturation_fluctuation_physical, advance_fields_epoch!,
+               take_growth!, take_rates!, deposit_growth!, deposit_rates!, deposit_jacobian!,
                take_velocity!, take_vorticity!, take_fluct_s_w!,
                deposit_velocity!, deposit_vorticity!, deposit_fluct_s_w!, deposit_max_speed!,
                trails_for_particle_step, deposit_velocity_at_particles!,
@@ -316,7 +315,7 @@ start, and later stages are evaluated afresh from `generator`. The step lifts th
 ``u_\\text{vert} \\Delta t`` and completes the mean supersaturation of the predictor and of the
 new state by the closed form at their radii and height. Once the step completes, the values in `cache`
 describe the state at `t`, not the one just produced, and reading them throws until you recompute
-them with [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!): a loop you write yourself is
+them with [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!): a loop you write yourself is
 `step!` then `deposit!`.
 
 Returns `state`.
@@ -564,7 +563,7 @@ each with the mean supersaturation in closed form there. The new state's height 
 ``h_n + u_\\text{vert} \\Delta t`` and its mean supersaturation the closed form at its radii and
 height. The start is kept in `buffers.start`: a rejected step is undone by
 `copyto!(state, buffers.start)`. On acceptance, store the observables at the new state with
-[`deposit!`](@ref GBGCloudPhysics.Generator.deposit!); a rejected step leaves `cache` current at the
+[`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!); a rejected step leaves `cache` current at the
 start, which is where the next trial needs it.
 """
 function step!(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, buffers::ParcelBuffers,
@@ -1077,6 +1076,59 @@ allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, domain::FixedD
                          scalar ? ScalarBuffers(scheme, domain) : nothing)
 
 
+#####################################################
+#      Closing an iteration: the deposit           #
+#####################################################
+
+# One generic closes an advance on every model and on both sides of a DNS run, the field step's and
+# the particle step's, because it is one concept: store what the advance has just made measurable.
+# It lives with the schemes, as HT's. A deposit evaluates nothing itself: the 0-D forms take the
+# generator's whole values at the new state, the DNS forms recover the fields and sample them.
+
+"""
+    deposit!(cache, state, generator)
+
+Store in `cache` the observables of the `state` a step has just produced, what the next step's
+first stage reads. On a Langevin model: the per-particle growth rates and, on the nonstationary
+model, the conditional condensation and deposition rates at every droplet, ice particle and tracer,
+from the closure estimated at `state`. On the parcel model: the growth rates and their Jacobian. The values are recorded as belonging to the current iteration, so that they can
+afterwards be read through the accessors of the cache.
+
+The arguments are:
+- `cache` — the [`LangevinCache`](@ref GBGCloudPhysics.Cache.LangevinCache) or [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache) written into.
+- `state` — the state just produced.
+- `generator` — the generator of the model being advanced.
+
+A `Simulation` stores the observables of the initial state when it is built and calls this after
+every step. In a loop you write yourself, call it after each `step!`.
+
+Returns `cache`.
+"""
+function deposit! end
+
+function deposit!(cache::LangevinCache, state::LangevinState, generator::LangevinGenerator)
+  # A tracer-carrying state deposited into a cache built without the rates would advance its sink
+  # and never observe it; the mispairing is a construction mistake, named here.
+  nonstationary = state.tracers !== nothing
+  nonstationary == (cache.conditional_condensation_rate_at_tracers !== nothing) ||
+    throw(ArgumentError("this state and this cache disagree about the tracer particles: the state " *
+                        (nonstationary ? "carries them" : "carries none") * " and the cache was built " *
+                        (nonstationary ? "without them" : "with them") * "; build both from the same ensemble"))
+  growth = take_growth!(cache)
+  rates = nonstationary ? take_rates!(cache) : nothing
+  growth_and_conditional_rates!(growth, rates, generator, state)
+  deposit_growth!(cache)
+  nonstationary && deposit_rates!(cache)
+  return cache
+end
+
+function deposit!(cache::ParcelCache, state::ParcelState, generator::ParcelGenerator)
+  deposit_growth!(cache, growth_rates(generator, state))
+  deposit_jacobian!(cache, growth_jacobian(generator, state))
+  return cache
+end
+
+
 # The closing deposit's spectral working space is a stage array that is dead once the step closes
 # (and, before the first step, merely zeroed): the right-hand side, consumed into its update before
 # `step!` returns.
@@ -1085,7 +1137,7 @@ _recovery_scratch(sb::ScalarBuffers) = sb.nonlinear
 
 
 # `deposit!(cache, state, domain, buffers)` — the field form of the package's generic `deposit!`
-# (its docstring is the home, in `Generator`): close the step by depositing the field-derived
+# (declared above, with its docstring): close the step by depositing the field-derived
 # observables — the velocity, vorticity and (when carried) scalar recoveries in physical
 # representation, then the maximum-speed reduction — into `cache`, each cached value recorded at the current
 # fields epoch. Every recovery is work the next iteration's first stage would have done anyway. The
@@ -1368,7 +1420,7 @@ The arguments are:
 - `domain` — the [`FixedDomain`](@ref), which supplies the box side the positions are wrapped into.
 - `cache` — the run's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache). The
   step reads two things from it: the velocity field at the end of the step, which the field form of
-  [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) has just left there, and the
+  [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) has just left there, and the
   trails of the velocity at the particles, whose samples it integrates over.
 - `dt` — the step size ``\\Delta t``, positive.
 - `droplet_traversal`, `ice_traversal`, `tracer_traversal` — a
@@ -1417,8 +1469,7 @@ function _advect_set!(scheme::AB, particles::PhaseParticles, trail::ParticleTrai
 end
 
 
-# The particle method of `deposit!` — the generic, and the one docstring covering all its forms,
-# live in `Generator`. The cache checks that the field and the positions belong to one time, hands
+# The particle method of `deposit!`, the generic declared above. The cache checks that the field and the positions belong to one time, hands
 # out each trail's next cached value, and stamps the samples once; this method supplies the
 # interpolation, set by set.
 function deposit!(cache::DNSCache, state::DNSState, generator::DNSGenerator, t::Real;

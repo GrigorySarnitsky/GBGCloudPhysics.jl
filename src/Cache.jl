@@ -44,7 +44,7 @@ depends on.
   — the checked reads of the supersaturation over water sampled along the trajectories of the
   droplets and of the ice particles, the same few samples.
 
-The stored fields are written by [`deposit!`](@ref GBGCloudPhysics.Generator.deposit!) at the end of
+The stored fields are written by [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) at the end of
 every step, from the time-stepping scheme's working arrays; the trail of the velocity at the
 particles receives its new sample from the particle method of `deposit!`, after the particles move.
 """
@@ -259,7 +259,7 @@ conditional_deposition_rate_at_tracers(cache::LangevinCache) =
 
 # A producer takes a slot's arrays to write into (its epoch goes to SCRATCH: reads throw until the
 # matching stamper dates it), then stamps it at the current epoch. The cache does none of the
-# computing; `deposit!` in `Generator` is the one orchestration of these, at an iteration's close.
+# computing; `deposit!` in `Propagator` is the one orchestration of these, at an iteration's close.
 take_growth!(cache::LangevinCache) = (cache.growth_epoch = SCRATCH; (droplets = cache.droplet_growth_rate, ice = cache.ice_growth_rate))
 function take_rates!(cache::LangevinCache)
   cache.rates_epoch = SCRATCH

@@ -23,6 +23,12 @@ GBGCloudPhysics.Propagator.ParcelBuffers
 GBGCloudPhysics.Propagator.order
 ```
 
+## Closing a step
+
+```@docs
+GBGCloudPhysics.Propagator.deposit!
+```
+
 ## Event location
 
 ```@docs
