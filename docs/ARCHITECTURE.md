@@ -600,8 +600,8 @@ verbs and the cache through its reads, takes and epoch advance; it never reads t
 dispatches on no closure (a test pins that it cannot reach the closure estimate or the parts of the
 right-hand side, only the whole-right-hand-side verbs). The interface
 is one for every model, HT's: `step!(scheme, state, generator, buffers, cache, dt)`, and beyond it
-only what a model's equations force: the domain on the DNS, the time and the run's `rng` on the
-Langevin models. The step policies live here too: `StepController(reltol, abstol)`, the parcel's
+only what a model's equations force: the time and the run's `rng` on the Langevin models, and the
+traversals of the particles on the DNS, whose domain is the model's and read off the generator. The step policies live here too: `StepController(reltol, abstol)`, the parcel's
 proportional–integral controller with its memory; `FixedStep(dt)`, the Langevin models';
 `CFLStep(cfl, max_dt)`, the DNS's. The models' keyword constructors are defined here because their
 defaults are this module's schemes.
@@ -667,7 +667,7 @@ multiplicative through the sample variance), one on the SLM.
 exactly through $\exp(-\nu \kappa^2 \Delta t)$ (and $\varkappa$ for $s'$), the rest explicitly and
 dealiased. The particles move by `AB(k)` alone, HT's Adams–Bashforth scheme, which owns no storage
 (decision 56): a corrected step would depart from the extrapolation the field's stages used. The
-DNS `step!(scheme, state, generator, domain, buffers, cache, dt; droplet_traversal, ice_traversal)`
+DNS `step!(scheme, state, generator, buffers, cache, dt; droplet_traversal, ice_traversal)`
 is the cloud's own, because HT's cannot host the radii on its stages. For a step
 $t_n \to t_n + \Delta t$ (decision 57):
 
