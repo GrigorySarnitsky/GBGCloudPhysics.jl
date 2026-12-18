@@ -14,6 +14,23 @@ using Test
     @test growth_rate(g, A_3, s, 1.0e-6) == growth_rate(g, A_3, s, 9.0e-6)  # bare law is r-independent
   end
 
+  # The condition at r = 0 is the law's (owner, 2026-12-14): a particle that has evaporated stays at
+  # zero, and the law's derivatives say so too; the rate for r > 0, continued past zero, is what the
+  # parcel's search for complete evaporation evaluates.
+  @testset "the law states what a particle at r = 0 does" begin
+    P = GBGCloudPhysics.Processes
+    A_3, s = 3.0e-11, 0.01
+    corrected = DiffusionalGrowth(equilibrium_supersaturation = KöhlerKelvin(0.6, 1.0e-7, 1.2e-9),
+                                  accommodation_factor = AccommodationCorrection(2.0e-6))
+    for g in (DiffusionalGrowth(), corrected)
+      @test growth_rate(g, A_3, s, 0.0) === 0.0 && growth_rate(g, A_3, -s, 0.0) === 0.0
+      @test P.∂s_growth_rate(g, A_3, s, 0.0) === 0.0 && P.∂r²_growth_rate(g, A_3, s, 0.0) === 0.0
+      @test growth_rate(g, A_3, s, 5.0e-6) === P.continued_growth_rate(g, A_3, s, 5.0e-6)
+    end
+    @test P.continued_growth_rate(DiffusionalGrowth(), A_3, -s, 0.0) == 2 * A_3 * -s   # continued through zero
+    @test growth_rate(DiffusionalGrowth(), 3.0f-11, 0.01f0, 0.0f0) === 0.0f0
+  end
+
   @testset "disabled corrections via `nothing`" begin
     @test equilibrium_supersaturation(nothing, 5e-6) == 0.0
     @test accommodation_factor(nothing, 5e-6) == 1.0

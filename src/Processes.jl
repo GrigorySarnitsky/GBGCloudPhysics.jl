@@ -155,8 +155,11 @@ Rate of change of the squared radius, ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s], o
 radius `r` [m] in supersaturation `s`, for the diffusional growth `law` ([`DiffusionalGrowth`](@ref))
 with growth coefficient `A_3` [m²/s]:
 ```math
-  \\frac{\\mathrm{d}r^2}{\\mathrm{d}t} = 2 A_3\\, a_3(r)\\, \\bigl(s - s_\\text{K}(r)\\bigr).
+  \\frac{\\mathrm{d}r^2}{\\mathrm{d}t} = 2 A_3\\, a_3(r)\\, \\bigl(s - s_\\text{K}(r)\\bigr), \\qquad r > 0,
 ```
+and zero at ``r = 0``: a particle that has evaporated or sublimated completely stays at zero, the
+law having no reactivation.
+
 The arguments are:
 - `law` — the [`DiffusionalGrowth`](@ref) law, with its corrections.
 - `A_3` — the growth coefficient ``A_3`` [m²/s] of the phase, from the thermodynamics.
@@ -170,7 +173,28 @@ multiplier ``\\lambda_3`` of the conditions is not applied here: each model mult
 rate when it forms its growth term.
 """
 growth_rate(law::DiffusionalGrowth, A_3, s, r) =
+  r > 0 ? continued_growth_rate(law, A_3, s, r) : zero(promote_type(typeof(A_3), typeof(s), typeof(r)))
+
+# The law's rate for a particle with r > 0, continued to every r. The parcel alone evaluates it past
+# zero, at the trial stages of a step from a state where the phase is present: the trial r² carried
+# through zero by it is the quantity whose root is the instant of complete evaporation. Every other
+# caller asks `growth_rate`, which states what a particle at r = 0 does.
+continued_growth_rate(law::DiffusionalGrowth, A_3, s, r) =
   2 * A_3 * accommodation_factor(law.accommodation_factor, r) * (s - equilibrium_supersaturation(law.equilibrium_supersaturation, r))
+
+# The law's partial derivatives, which a linearly implicit scheme stepping in r² needs. In s: the law
+# is linear in s, so the derivative is exactly the difference of two evaluations one unit apart,
+# whatever the corrections. In r² at fixed s, through ∂r/∂r² = 1/(2r): identically zero for the bare
+# law, which does not depend on r; a central difference for a law carrying corrections (a W-method
+# keeps its order with an inexact Jacobian, so the approximation costs stability margin at most); and
+# zero at r = 0, where the law is zero for every s.
+∂s_growth_rate(law::DiffusionalGrowth, A_3, s, r) = growth_rate(law, A_3, s + one(s), r) - growth_rate(law, A_3, s, r)
+∂r²_growth_rate(::DiffusionalGrowth{Nothing, Nothing}, A_3, s, r) = zero(r)
+function ∂r²_growth_rate(law::DiffusionalGrowth, A_3, s, r)
+  r > 0 || return zero(r)
+  h = sqrt(eps(one(r))) * r
+  return (growth_rate(law, A_3, s, r + h) - growth_rate(law, A_3, s, r - h)) / (2h) / (2 * r)
+end
 
 
 end # module Processes

@@ -43,7 +43,7 @@ using GBGStreamingStatistics: Histogram1D, Histogram2D, observe!, observe_pairs!
 using GBGPeriodicFields
 
 import ..Thermodynamics
-using ..Processes: DiffusionalGrowth, growth_rate
+using ..Processes: DiffusionalGrowth, growth_rate, continued_growth_rate, ∂s_growth_rate, ∂r²_growth_rate
 using ..SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..State: ParcelState, PhaseSample, LangevinState, PhaseParticles, DNSState
@@ -226,10 +226,9 @@ end
 # supersaturation `s` already includes the local fluctuation. For the bare law this is 2 A_3 s —
 # independent of r, so r² is exactly linear in t at frozen s and the growth carries no stiffness at
 # all; the 1/r² blow-up of the retired log-radius formulation was an artefact of that coordinate
-# (decision 22), and so was the cutoff radius that guarded it (decision 23). A particle that has
-# evaporated completely sits at r = 0 and does not grow again: the one condition here is a modelling
-# statement (nothing is left to grow on), not a length.
-dr²dt(law, λ_3, A_3, s, r) = r > 0 ? λ_3 * growth_rate(law, A_3, s, r) : zero(r)
+# (decision 22), and so was the cutoff radius that guarded it (decision 23). What a particle at r = 0
+# does is the law's to state (it stays there); nothing here asks.
+dr²dt(law, λ_3, A_3, s, r) = λ_3 * growth_rate(law, A_3, s, r)
 
 # The parcel-mean supersaturations over water and ice of a state: its own over water, and the one
 # over ice that follows from it.
@@ -264,29 +263,11 @@ function growth_rates(generator::ParcelGenerator, state::ParcelState{T}) where {
           ice      = dr²dt(p.ice_growth,     p.λ_3_i, p.A_3_i, s_i, state.r_i))
 end
 
-# The growth law is linear in the supersaturation — g = 2 A_3 a_3(r) (s − s_K(r)) — so its
-# s-derivative is exactly the difference of two evaluations one unit apart, whatever the corrections.
-∂s_growth_rate(law, A_3, s, r) = growth_rate(law, A_3, s + one(s), r) - growth_rate(law, A_3, s, r)
-
-# The r-derivative at fixed s: identically zero for the bare law (no r-dependence at all), and a
-# central difference for a law carrying corrections — a W-method keeps its order with an inexact
-# Jacobian, so the approximation costs stability margin at most, never accuracy.
-∂r_growth_rate(::DiffusionalGrowth{Nothing, Nothing}, A_3, s, r) = zero(r)
-function ∂r_growth_rate(law::DiffusionalGrowth, A_3, s, r)
-  h = sqrt(eps(one(r))) * r
-  return (growth_rate(law, A_3, s, r + h) - growth_rate(law, A_3, s, r - h)) / (2h)
-end
-
-# One phase's growth f = dr²dt = k g(s, r) (k the multiplier λ_3) differentiated at a state with
-# the phase present: ∂f/∂s and ∂f/∂r² at fixed s, the latter through ∂r/∂r² = 1/(2r). At r = 0 the
-# phase is gone, f ≡ 0 and so are both. For the bare law ∂f/∂r² vanishes identically — the growth
-# contributes nothing to the Jacobian, which is then the phase relaxation alone.
-function _growth_partials(law, k, A_3, s, r)
-  r > 0 || return (zero(r), zero(r))
-  ∂s  = k * ∂s_growth_rate(law, A_3, s, r)
-  ∂r² = k * ∂r_growth_rate(law, A_3, s, r) / (2 * r)
-  return ∂s, ∂r²
-end
+# One phase's growth f = dr²dt = k g(s, r) (k the multiplier λ_3) differentiated: ∂f/∂s and ∂f/∂r² at
+# fixed s, the law's own derivatives times k (both zero at r = 0, by the law). For the bare law ∂f/∂r²
+# vanishes identically — the growth contributes nothing to the Jacobian, which is then the phase
+# relaxation alone.
+_growth_partials(law, k, A_3, s, r) = (k * ∂s_growth_rate(law, A_3, s, r), k * ∂r²_growth_rate(law, A_3, s, r))
 
 """
     stage_growth_rates(generator, stage, start)
@@ -311,7 +292,7 @@ applies the same law to a state, where a vanished phase is instead held at zero.
 function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState{T}, start::ParcelState) where {T}
   p = _typed(generator.conditions, T)
   s_w, s_i = _parcel_means(generator, stage)
-  continued(law, k, A_3, s, r, alive) = alive ? k * growth_rate(law, A_3, s, r) : zero(r)
+  continued(law, k, A_3, s, r, alive) = alive ? k * continued_growth_rate(law, A_3, s, r) : zero(r)
   return (droplets = continued(p.droplet_growth, p.λ_3_w, p.A_3_w, s_w, stage.r_w, start.r_w > 0),
           ice      = continued(p.ice_growth,     p.λ_3_i, p.A_3_i, s_i, stage.r_i, start.r_i > 0))
 end

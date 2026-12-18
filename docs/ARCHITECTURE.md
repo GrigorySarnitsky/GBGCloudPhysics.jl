@@ -3084,6 +3084,24 @@ phases.
     in `test/dns.jl` (`k` and `ε` give each other back to $10^{-10}$; both given, or `ν` left out,
     is refused), the suite and the docs build.
 
+75. **The condition at $r = 0$ is the law's.** *(2026-12-18; owner's ruling of 2026-12-14, approval
+    of the change)* The owner ruled that "the branching condition should be part of the growth
+    law, not defined and treated explicitly anywhere else"; the code kept it in `Generator`, in the
+    kernel `dr²dt` (`r > 0 ? λ_3 g : 0`) and again in the Jacobian's partials, while
+    `Processes.growth_rate` returned $2A_3 s$ at $r = 0$. Now `growth_rate(law, A_3, s, r)` is zero
+    at $r = 0$, and the law's derivatives move to `Processes` with it (`∂s_growth_rate`,
+    `∂r²_growth_rate`, both zero at $r = 0$), since the Jacobian's guard was the same condition. The
+    law's rate for $r > 0$ continued past zero is the internal `continued_growth_rate`, which only
+    the parcel's `stage_growth_rates` calls, for a phase present at the step's start: the trial
+    $r^2$ it carries through zero is the event function of the crossing (§8). `Generator` keeps no
+    test on a radius but that presence. What moved: nothing for the bare law. The parcel
+    benchmark is identical (296 steps, 0.050–0.051 ms/run, 0.5 KiB/run, the tolerance sweep to
+    the last digit printed), and the SLM, the nSLM under the kernel closure and the DNS are
+    bitwise identical. A law with corrections and $\lambda_3 \ne 1$ rounds its Jacobian entry
+    $\partial f/\partial r^2$ differently ($k\,(a/b)$ for $(k a)/b$); its parcel run drifts
+    within the tolerance, by $7\times10^{-7}$ in the time after 300 steps. Check: new tests in
+    `test/processes.jl`, the suite, the benchmark and the docs build.
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).
