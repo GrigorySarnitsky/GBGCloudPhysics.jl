@@ -608,14 +608,16 @@ end
 
 # The mixing ratios of liquid water and of ice on each model's own state; a run without droplets has
 # no glaciation to reach.
+_no_droplets() =
+  throw(ArgumentError("a run without droplets has no glaciation to reach: `GlaciationCriterion` would hold from the start"))
 function _condensed_water(sim::Simulation{<:ParcelGenerator})
   x, p = sim.state, sim.generator.conditions
+  x.n_w == 0 && _no_droplets()                                  # an absent phase on the parcel: n = 0
   return liquid_water_mixing_ratio(x.n_w, x.r_w, p), ice_water_mixing_ratio(x.n_i, x.r_i, p)
 end
 function _condensed_water(sim::Simulation)
   x, p = sim.state, sim.generator.conditions
-  x.droplets === nothing &&
-    throw(ArgumentError("a run without droplets has no glaciation to reach: `GlaciationCriterion` would hold from the start"))
+  x.droplets === nothing && _no_droplets()
   q_w = liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
   return q_w, x.ice === nothing ? zero(q_w) : ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
 end
