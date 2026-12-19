@@ -1815,10 +1815,10 @@ supersaturation_integrating_factor(generator::DNSGenerator, δt::Real) =
 
 
 """
-    supersaturation_rhs!(N̂, generator, û, φ̂, u_consumed, φ, domain;
-                displaced_velocity_current = false)
+    supersaturation_rhs!(N̂, generator, û, fluct_s_w_spectral, u_consumed,
+                         fluct_s_w, domain; displaced_velocity_current = false)
 
-Assemble the explicit right-hand side of the equation of the supersaturation fluctuation ``\\varphi``
+Assemble the explicit right-hand side of the equation of the supersaturation fluctuation ``s_\\mathrm{w}'``
 (advected as a passive scalar) into `N̂` — the dealiased advection term plus any additive forcing
 source; the condensation enters through [`advance_supersaturation_depletion!`](@ref). Two arguments are written, not one: `N̂` receives
 the result, and `u_consumed` is consumed in place — the `_consumed` suffix marks it, since Julia's
@@ -1827,34 +1827,34 @@ the result, and `u_consumed` is consumed in place — the `_consumed` suffix mar
 # Arguments
 - `N̂` — the field in spectral representation receiving the assembled term.
 - `generator` — the [`DNSGenerator`](@ref) whose forcing and assembly working storage are used.
-- `û`, `φ̂` — the stage velocity and supersaturation fluctuation in spectral representation, only read: [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)
+- `û`, `fluct_s_w_spectral` — the stage velocity and supersaturation fluctuation in spectral representation, only read: [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)
   consults them, and a mask strategy leaves both unused.
 - `u_consumed` — the stage velocity in physical representation; on return it is overwritten by the
   flux (see the note below).
-- `φ` — the stage supersaturation fluctuation in physical representation, only read.
+- `fluct_s_w` — the stage supersaturation fluctuation in physical representation, only read.
 - `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the term.
 - `displaced_velocity_current = false` — the reuse promise for `PhaseShift`'s displaced velocity,
   explained below.
 
-In conservative form the advection is ``-\\nabla\\cdot(\\boldsymbol{u}\\varphi)`` (equal to
-``-\\boldsymbol{u}\\cdot\\nabla\\varphi`` since ``\\nabla\\cdot\\boldsymbol{u} = 0``). The conservative
+In conservative form the advection is ``-\\nabla\\cdot(\\boldsymbol{u}s_\\mathrm{w}')`` (equal to
+``-\\boldsymbol{u}\\cdot\\nabla s_\\mathrm{w}'`` since ``\\nabla\\cdot\\boldsymbol{u} = 0``). The conservative
 form conserves the mean of the fluctuation exactly: the divergence has no ``\\boldsymbol{\\kappa}=\\boldsymbol{0}``
 component, and the domain's dealiasing multiplier (the sharp ``2/3`` rule by default) leaves
 that mode untouched.
 
 The term is computed pseudospectrally as
-``- \\operatorname{dealias}\\bigl(\\mathrm{i}\\boldsymbol{\\kappa}\\cdot\\widehat{\\boldsymbol{u}\\varphi}\\bigr)``,
+``- \\operatorname{dealias}\\bigl(\\mathrm{i}\\boldsymbol{\\kappa}\\cdot\\widehat{\\boldsymbol{u}s_\\mathrm{w}'}\\bigr)``,
 plus the per-stage additive source of the model's supersaturation forcing (its
 [`add_forcing_source!`](@ref GBGCloudPhysics.Forcing.add_forcing_source!)).
 
 The dealiasing strategy controls the aliasing of the quadratic product. A mask strategy
-([`TwoThirds`](@ref), [`HouLi`](@ref)) forms the flux once from `u_consumed`, `φ`, leaving `û` and
-`φ̂` unused. `PhaseShift` instead averages it with the flux recovered on a grid displaced
-half a cell — using `φ̂` and the generator's displaced-evaluation working storage, and reading the displaced
+([`TwoThirds`](@ref), [`HouLi`](@ref)) forms the flux once from `u_consumed`, `fluct_s_w`, leaving `û` and
+`fluct_s_w_spectral` unused. `PhaseShift` instead averages it with the flux recovered on a grid displaced
+half a cell — using `fluct_s_w_spectral` and the generator's displaced-evaluation working storage, and reading the displaced
 velocity the same stage's [`velocity_rhs!`](@ref) left fresh there (a bare `supersaturation_rhs!` with no
 preceding velocity evaluation rebuilds it from `û` instead) — before the spherical truncation.
 
-The diffusion ``\\varkappa\\nabla^{2}\\varphi`` and the exactly-linear part of a forcing are not in
+The diffusion ``\\varkappa\\nabla^{2}s_\\mathrm{w}'`` and the exactly-linear part of a forcing are not in
 `N̂`: they are advanced exactly by [`supersaturation_integrating_factor`](@ref).
 
 Pass `displaced_velocity_current = true` only if nothing has changed since this generator's
@@ -1869,21 +1869,21 @@ stays correct.
 The advective term's ``\\kappa = 0`` mode is zero exactly by construction, under every dealiasing
 strategy: the divergence multiplier ``\\mathrm{i}\\boldsymbol{\\kappa}`` vanishes identically at
 ``\\boldsymbol{\\kappa} = \\boldsymbol{0}``, so no further step removes it. That exactness matters,
-since the mean of ``\\varphi`` has no diffusive damping. The forcing source, added after, may carry
+since the mean of ``s_\\mathrm{w}'`` has no diffusive damping. The forcing source, added after, may carry
 a mean.
 
 It returns `N̂`.
 
 !!! note "The assembly consumes the velocity argument"
-    The flux ``\\boldsymbol{u}\\varphi`` is formed in place over the velocity's array (a pointwise
-    product may write into an operand), so on return `u_consumed` no longer holds the velocity; `φ`
+    The flux ``\\boldsymbol{u}s_\\mathrm{w}'`` is formed in place over the velocity's array (a pointwise
+    product may write into an operand), so on return `u_consumed` no longer holds the velocity; `fluct_s_w`
     is only read. The operation allocates nothing.
 """
-supersaturation_rhs!(N̂, generator::DNSGenerator, û, φ̂, u_consumed, φ, domain::FixedDomain;
-            displaced_velocity_current::Bool = false) =
-  (_scalar_nonlinear!(domain.dealiasing, N̂, generator, û, φ̂, u_consumed, φ, domain,
+supersaturation_rhs!(N̂, generator::DNSGenerator, û, fluct_s_w_spectral, u_consumed, fluct_s_w, domain::FixedDomain;
+                     displaced_velocity_current::Bool = false) =
+  (_scalar_nonlinear!(domain.dealiasing, N̂, generator, û, fluct_s_w_spectral, u_consumed, fluct_s_w, domain,
                       displaced_velocity_current);
-   add_forcing_source!(generator.model.supersaturation_forcing, generator.supersaturation_forcing_state, N̂, φ̂, domain,
+   add_forcing_source!(generator.model.supersaturation_forcing, generator.supersaturation_forcing_state, N̂, fluct_s_w_spectral, domain,
                        generator.conditions.ϰ))
 
 # Mask strategies: one flux evaluation, then the divergence with the low-pass kernel AND the −∇·

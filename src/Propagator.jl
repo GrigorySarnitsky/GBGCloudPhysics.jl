@@ -882,11 +882,11 @@ end
 # protocol (prepare!/velocity_rhs!/supersaturation_rhs!/velocity_integrating_factor/supersaturation_integrating_factor/finalize!) — it does
 # stage arithmetic and stage-state recoveries, never assembling the right-hand side itself.
 #
-# `step!` advances the velocity û and the passive scalar φ̂ *together* through the same RK stages: the
-# scalar is passive, so the only time-accurate coupling is to evaluate both nonlinear terms at each
-# stage's state — the velocity rotated by its viscous integrating factor E_ν, the scalar by its
-# diffusive one E_ϰ (ϰ the scalar diffusivity), both reaching the same lab time each substep. Advancing velocity
-# fully and then the scalar would drop the substage velocities and degrade the coupling to first order.
+# `step!` advances the velocity û and the supersaturation fluctuation ŝ′ *together* through the same RK stages:
+# the supersaturation is passive, so the only time-accurate coupling is to evaluate both nonlinear terms at
+# each stage's state — the velocity rotated by its viscous integrating factor E_ν, the supersaturation by its
+# diffusive one E_ϰ (ϰ the vapor diffusivity), both reaching the same lab time each substep. Advancing velocity
+# fully and then the supersaturation would drop the substage velocities and degrade the coupling to first order.
 #
 # IFLowStorageRK3 (Williamson 2N) is the general-purpose workhorse; IFLowStorageRK4 is its
 # fourth-order sibling in the same two stage arrays. Each `step!` reads the deposited velocity
@@ -1153,8 +1153,8 @@ function deposit!(cache::DNSCache, state::DNSState, domain::FixedDomain,
   vorticity_physical!(ω, state.velocity_spectral, domain, _recovery_scratch(buffers))
   deposit_vorticity!(cache)
   if state.fluct_s_w_spectral !== nothing && cache.fluct_s_w_physical !== nothing
-    φ = take_fluct_s_w!(cache)
-    to_physical!(φ, state.fluct_s_w_spectral, domain.transform_plans, _recovery_scratch(buffers.scalar))
+    fluct_s_w = take_fluct_s_w!(cache)
+    to_physical!(fluct_s_w, state.fluct_s_w_spectral, domain.transform_plans, _recovery_scratch(buffers.scalar))
     deposit_fluct_s_w!(cache)
   end
   deposit_max_speed!(cache, max_speed(u))
@@ -1572,19 +1572,19 @@ supersaturation over water recomputed in closed form from the new radii and heig
 function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, generator::DNSGenerator,
                buffers::DNSBuffers, cache::DNSCache, dt; droplet_traversal = nothing, ice_traversal = nothing)
   domain = generator.model.domain
-  û, φ̂ = state.velocity_spectral, state.fluct_s_w_spectral
+  û, Σ = state.velocity_spectral, state.fluct_s_w_spectral   # Σ = ŝ′ + D̂, the variable the scheme advances
   T = real(eltype(field_data(û)))
   a, b, d = _tableau(scheme, T)
   S = length(a)
   dt_T = T(dt)
   fb = buffers.field
-  # Without the supersaturation (a run of the velocity alone, `φ̂ === nothing`) every supersaturation
+  # Without the supersaturation (a run of the velocity alone, `Σ === nothing`) every supersaturation
   # line below is skipped, and without droplets and ice every coupling line: the step is the flow's.
-  carries = φ̂ !== nothing
+  carries = Σ !== nothing
   couples = carries && !(state.droplets === nothing && state.ice === nothing)
   sb = fb.scalar
   hu = fb.stage1
-  hφ = carries ? sb.stage1 : nothing
+  hΣ = carries ? sb.stage1 : nothing
   D̂, ŝ = buffers.supersaturation_depletion_spectral, buffers.stage_fluct_s_w_spectral
   bw, bi = buffers.droplets, buffers.ice
   if couples
@@ -1608,44 +1608,44 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
     if i == 1
       u = velocity_physical(cache)
       ω = vorticity_physical(cache)
-      φ = carries ? water_supersaturation_fluctuation_physical(cache) : nothing
+      fluct_s_w = carries ? water_supersaturation_fluctuation_physical(cache) : nothing
       take_vorticity!(cache); take_velocity!(cache); carries && take_fluct_s_w!(cache)
-      stage_φ̂ = φ̂                                # the depletion is zero at the step's start
+      stage_ŝ = Σ                                  # the depletion is zero at the step's start
     else
       u, ω = take_velocity!(cache), take_vorticity!(cache)
       to_physical!(u, û, domain.transform_plans, fb.nonlinear)
       vorticity_physical!(ω, û, domain, fb.nonlinear)
       if carries
-        φ = take_fluct_s_w!(cache)
+        fluct_s_w = take_fluct_s_w!(cache)
         if couples
-          field_data(ŝ) .= field_data(φ̂) .- field_data(D̂)   # the stage's fluctuation: the sum less the depletion
-          stage_φ̂ = ŝ
+          field_data(ŝ) .= field_data(Σ) .- field_data(D̂)    # the stage's fluctuation: the sum less the depletion
+          stage_ŝ = ŝ
         else
-          stage_φ̂ = φ̂
+          stage_ŝ = Σ
         end
-        to_physical!(φ, stage_φ̂, domain.transform_plans, sb.nonlinear)
+        to_physical!(fluct_s_w, stage_ŝ, domain.transform_plans, sb.nonlinear)
       end
     end
 
     velocity_rhs!(fb.nonlinear, generator, û, u, ω, domain)
     if carries
-      supersaturation_rhs!(sb.nonlinear, generator, û, stage_φ̂, u, φ, domain; displaced_velocity_current = true)
+      supersaturation_rhs!(sb.nonlinear, generator, û, stage_ŝ, u, fluct_s_w, domain; displaced_velocity_current = true)
     end
 
     if i == 1
       multiply!(hu, dt_T, fb.nonlinear)
-      carries && multiply!(hφ, dt_T, sb.nonlinear)
+      carries && multiply!(hΣ, dt_T, sb.nonlinear)
     else
       combine!(hu, a[i], hu, dt_T, fb.nonlinear)
-      carries && combine!(hφ, a[i], hφ, dt_T, sb.nonlinear)
+      carries && combine!(hΣ, a[i], hΣ, dt_T, sb.nonlinear)
     end
     ℰ = velocity_integrating_factor(generator, d[i] * dt)
     _exponential_update!(û, one(T), û, b[i], hu, domain, ℰ)
     i < S && _exponential_rotate!(hu, domain, ℰ)
     if carries
-      ℰφ = supersaturation_integrating_factor(generator, d[i] * dt)
-      _exponential_update!(φ̂, one(T), φ̂, b[i], hφ, domain, ℰφ)
-      i < S && _exponential_rotate!(hφ, domain, ℰφ)
+      ℰΣ = supersaturation_integrating_factor(generator, d[i] * dt)
+      _exponential_update!(Σ, one(T), Σ, b[i], hΣ, domain, ℰΣ)
+      i < S && _exponential_rotate!(hΣ, domain, ℰΣ)
     end
 
     if couples
@@ -1668,12 +1668,12 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
                                          droplet_positions = _phase_field(bw, :deposit_positions), ice_positions = _phase_field(bi, :deposit_positions),
                                          droplet_weights = _rates(bw), ice_weights = _rates(bi),
                                          droplet_traversal = droplet_order, ice_traversal = ice_order,
-                                         physical_working = φ, spectral_working = ŝ)
+                                         physical_working = fluct_s_w, spectral_working = ŝ)
     end
     c += d[i]
   end
   if couples
-    field_data(φ̂) .-= field_data(D̂)              # the fluctuation at the step's end
+    field_data(Σ) .-= field_data(D̂)               # the fluctuation at the step's end: ŝ′ = Σ − D̂
     _end_radii!(state.droplets, bw)
     _end_radii!(state.ice, bi)
   end
@@ -1685,7 +1685,7 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   finalize!(generator, state, domain)
   helmholtz_projection!(û, û, domain.multipliers)
   reality_projection!(û)
-  carries && reality_projection!(φ̂)
+  carries && reality_projection!(state.fluct_s_w_spectral)
   advance_fields_epoch!(cache)
   return state
 end

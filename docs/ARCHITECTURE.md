@@ -3207,6 +3207,22 @@ phases.
     position the second. Mutation-tested: a planted uncalled function, an unread positional argument,
     an unread keyword and an unused import each fail it. What moved: nothing.
 
+81. **The supersaturation is not written $\varphi$ where it is known to be the supersaturation.**
+    *(2026-12-19; owner: "Scalar is to be renamed into supersaturation only where the scalar is
+    known to be supersaturation", applied to HT's symbol $\varphi$; owner approved the rename.)*
+    `supersaturation_rhs!` wrote the supersaturation fluctuation as $\varphi$ and named its
+    arguments `φ̂`, `φ`; it is now `supersaturation_rhs!(N̂, generator, û, fluct_s_w_spectral,
+    u_consumed, fluct_s_w, domain; displaced_velocity_current)` and its docstring writes
+    $s_\mathrm{w}'$. The names are the package's own for that quantity (the state's field, the
+    descriptions' keyword), not new symbols. In the DNS `step!` the state's field, which holds
+    $\Sigma = \hat s' + \hat D$ during the stages (§8), is `Σ`, its stage increment `hΣ` and
+    integrating factor `ℰΣ`, the stage's fluctuation `stage_ŝ`, its physical form `fluct_s_w`; in
+    the fields' deposit and in `Simulation`'s seeding the fluctuation is `fluct_s_w` and
+    `fluct_s_w_spectral`. Kept: $\varphi$ in what acts on any scalar — `Forcing`, the scalar
+    reductions in `Observables`, `random_scalar_spectral!`, the flux helpers and `PhaseShiftBuffers`
+    that `supersaturation_rhs!` calls — and $\varphi$ as the phase index (water or ice) and in
+    $\varphi_1$, which are other symbols. What moved: nothing. Check: the suite and the docs build.
+
 ## 14. References
 
 The works this package implements or pins to (cited short in the text above; full references here).

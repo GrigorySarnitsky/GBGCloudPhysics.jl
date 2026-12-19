@@ -825,26 +825,26 @@ end
 # else seeded at the level the forcing holds, under a forcing; else uniform air, a zero field.
 function _supersaturation_field(model::DNS, air::GasPhase, forcing, domain, rng)
   T = _real_type(domain)
-  φ̂ = new_scalar_field_spectral(domain)
+  fluct_s_w_spectral = new_scalar_field_spectral(domain)
   if air.fluct_s_w !== nothing
     air.fluct_s_w isa ScalarFieldPhysical && air.fluct_s_w.grid == domain.grid ||
       throw(ArgumentError("on a direct numerical simulation the air's `fluct_s_w` is a `ScalarFieldPhysical` on the model's grid"))
-    to_spectral!(φ̂, air.fluct_s_w, domain.transform_plans)
-    mean_mode = field_data(φ̂)[1:1, 1:1, 1:1]
-    scale = maximum(abs, field_data(φ̂))
+    to_spectral!(fluct_s_w_spectral, air.fluct_s_w, domain.transform_plans)
+    mean_mode = field_data(fluct_s_w_spectral)[1:1, 1:1, 1:1]
+    scale = maximum(abs, field_data(fluct_s_w_spectral))
     abs(Array(mean_mode)[1]) ≤ 64 * eps(T) * scale ||
       throw(ArgumentError("the air's `fluct_s_w` has a mean, $(real(Array(mean_mode)[1])): the mean is the air's `s_w`, and " *
                           "`fluct_s_w` the fluctuation about it; give the field less its mean"))
-    view(field_data(φ̂), 1:1, 1:1, 1:1) .= zero(eltype(field_data(φ̂)))
-    truncate_to_band!(φ̂, domain)                                  # the modes the run resolves, as every field it seeds
+    view(field_data(fluct_s_w_spectral), 1:1, 1:1, 1:1) .= zero(eltype(field_data(fluct_s_w_spectral)))
+    truncate_to_band!(fluct_s_w_spectral, domain)                                  # the modes the run resolves, as every field it seeds
   elseif !_unforced(forcing)
     level = _variance_level(model, model.supersaturation_forcing)
     level === nothing &&
       throw(ArgumentError("the supersaturation's forcing states no variance to seed the field at: give the model's `var_s_w`, " *
                           "or the field itself as the air's `fluct_s_w`"))
-    random_scalar_spectral!(φ̂, domain, level; rng)
+    random_scalar_spectral!(fluct_s_w_spectral, domain, level; rng)
   end
-  return φ̂
+  return fluct_s_w_spectral
 end
 
 # The mixing ratio of liquid water and of ice the particles of one set hold, in the run's type; none
@@ -904,18 +904,18 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
     _unforced(velocity_forcing) || random_solenoidal_velocity_spectral!(û, domain, design.kinetic_energy; rng)
   end
   if air !== nothing
-    φ̂ = _supersaturation_field(model, air, supersaturation_forcing, domain, rng)
+    fluct_s_w_spectral = _supersaturation_field(model, air, supersaturation_forcing, domain, rng)
     mean_s_w, h, u_vert = T(air.s_w), T(air.h), T(air.u_vert)
   elseif carries
-    φ̂ = state.fluct_s_w_spectral
-    _check_reality(φ̂, "supersaturation")
-    mean_mode = Array(field_data(φ̂)[1:1, 1:1, 1:1])[1]
-    abs(mean_mode) ≤ 64 * eps(T) * maximum(abs, field_data(φ̂)) ||
+    fluct_s_w_spectral = state.fluct_s_w_spectral
+    _check_reality(fluct_s_w_spectral, "supersaturation")
+    mean_mode = Array(field_data(fluct_s_w_spectral)[1:1, 1:1, 1:1])[1]
+    abs(mean_mode) ≤ 64 * eps(T) * maximum(abs, field_data(fluct_s_w_spectral)) ||
       throw(ArgumentError("the given state's supersaturation field has a mean, $(real(mean_mode)): the field is the fluctuation, " *
                           "its mean the state's `mean_s_w`"))
     mean_s_w, h, u_vert = state.mean_s_w, state.h, state.u_vert
   else
-    φ̂, mean_s_w, h, u_vert = nothing, nothing, nothing, nothing
+    fluct_s_w_spectral, mean_s_w, h, u_vert = nothing, nothing, nothing, nothing
   end
   # The particles: each set from its description, drawn in this order from the run's stream, or the state's.
   given(name) = state === nothing ? nothing : getproperty(state, name)
@@ -924,10 +924,10 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
   tr = _particles(domain, tracers, given(:tracers), model.unwrapped, rng)
   velocity_forcing_state = _forcing_state(velocity_forcing, state === nothing ? nothing : state.velocity_forcing_state, û, domain,
                                           "velocity forcing")
-  supersaturation_forcing_state = φ̂ === nothing ? nothing :
-    _forcing_state(supersaturation_forcing, (state === nothing || air !== nothing) ? nothing : state.supersaturation_forcing_state, φ̂,
+  supersaturation_forcing_state = fluct_s_w_spectral === nothing ? nothing :
+    _forcing_state(supersaturation_forcing, (state === nothing || air !== nothing) ? nothing : state.supersaturation_forcing_state, fluct_s_w_spectral,
                    domain, "supersaturation forcing")
-  state = DNSState(û, φ̂, velocity_forcing_state, supersaturation_forcing_state, w, i, tr, mean_s_w, h, u_vert)
+  state = DNSState(û, fluct_s_w_spectral, velocity_forcing_state, supersaturation_forcing_state, w, i, tr, mean_s_w, h, u_vert)
 
   s_w_inv = carries ? supersaturation_invariant(mean_s_w, _liquid(w, conditions, T), _ice(i, conditions, T), h, conditions) : nothing
   return _assemble(_built(model, velocity_forcing, carries ? supersaturation_forcing : model.supersaturation_forcing),
