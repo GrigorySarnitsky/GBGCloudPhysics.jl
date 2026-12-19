@@ -1298,8 +1298,9 @@ The interval of stability shrinks fast with ``k``. A displacement of the traject
 the flow compresses at the rate ``\\gamma`` is damped only while ``\\gamma\\Delta t``, ``\\Delta t`` the step, stays below
 ``0.30`` for `AB(4)`, ``0.088`` for `AB(6)` and ``0.024`` for `AB(8)`, and a region of intense
 strain can exceed the last two at an ordinary timestep: above ``k = 4`` the scheme is unsafe.
-`AB(3)` is the scheme to pair with `IFLowStorageRK3` and the interpolant `CatmullRom`, `AB(4)`
-with `IFLowStorageRK4` and `LalescuSpline(6)`.
+`AB(3)` is the scheme to pair with `IFLowStorageRK3` and the interpolant `LalescuSpline(6)`,
+`AB(4)` with `IFLowStorageRK4` and `LalescuSpline(8)`: under `TwoThirds` dealiasing these are the
+narrowest Lalescu splines whose interpolation error falls to the time error at the run's own step.
 
 !!! warning "The interpolant sets a floor no timestep can cross"
     Interpolating the velocity perturbs the field the particles follow, and that perturbation does not
@@ -1838,7 +1839,7 @@ NonstationaryLangevin(; τ_s_w::Real, τ_ε_s_w::Real, closure, dt::Real, integr
 function DNS(domain::FixedDomain; velocity_forcing, supersaturation_forcing, k = nothing, ε = nothing, var_s_w = nothing,
              field_integration_scheme::AbstractIntegrator = IFLowStorageRK3(), cfl = nothing, max_dt::Real = Inf,
              particle_integration_scheme::AbstractParticleIntegrator = AB(3), shortened_first_steps::Bool = true,
-             interpolation_scheme = CatmullRom, traversal_mode::Symbol = :automatic, unwrapped::Bool = false)
+             interpolation_scheme = LalescuSpline(6), traversal_mode::Symbol = :automatic, unwrapped::Bool = false)
   field_integration_scheme isa Union{IFLowStorageRK3, IFLowStorageRK4} ||
     throw(ArgumentError("a DNS advances its fields with `IFLowStorageRK3()` (the default) or `IFLowStorageRK4()`, " *
                         "got $(typeof(field_integration_scheme))"))

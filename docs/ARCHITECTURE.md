@@ -505,7 +505,7 @@ takes only what there is:
   yet (§12).
 - `DNS(domain; velocity_forcing, supersaturation_forcing, k, ε, var_s_w, field_integration_scheme =
   IFLowStorageRK3(), cfl, max_dt = Inf, particle_integration_scheme = AB(3), shortened_first_steps
-  = true, interpolation_scheme = CatmullRom, traversal_mode = :automatic, unwrapped = false)`, and
+  = true, interpolation_scheme = LalescuSpline(6), traversal_mode = :automatic, unwrapped = false)`, and
   `DNS(; grid_points_per_axis, side_length, dealiasing, element_type, array_family, …)` building the
   domain. The model value holds the domain, so `Simulation` has one shape for every model and a
   continued run cannot lose its domain. The two forcings are required and are terms of the DNS's own
@@ -725,9 +725,12 @@ polynomial of degree $k - 1$, between subsystems of order at least $k$, give ord
 the fields and `AB(k)` for the particles, order $\min(k, 3)$. Their result is for a constant step
 and the condensation terms on the stages; with the CFL step, the interpolant's smoothness $m$ (a
 $C^m$ spline; Nordam & Duran, 2020) and the form of step 3, the coupled order is
-$q = \min(k, p, m + 2)$, $p$ the field scheme's order, derived and measured on toy models. HT's
-default `CatmullRom` is $C^1$, so the recommended pairs are `AB(3)` with `LalescuSpline(4)` under
-`IFLowStorageRK3` and `AB(4)` with `LalescuSpline(6)` under `IFLowStorageRK4`. On the package, still
+$q = \min(k, p, m + 2)$, $p$ the field scheme's order, derived and measured on toy models. The
+interpolant also sets a floor under the trajectory error that no step crosses (HT's decision 125):
+under `TwoThirds` the narrowest splines that bring it down to the time error are `LalescuSpline(6)`
+($C^2$) under `IFLowStorageRK3` and `LalescuSpline(8)` ($C^3$) under `IFLowStorageRK4`, so the
+pairs are `AB(3)` with `LalescuSpline(6)`, the default, and `AB(4)` with `LalescuSpline(8)`
+(decision 79). On the package, still
 uniform air with particles reproduces the parcel's closed form at every $k$, and `AB(3)` with RK3
 converges at third order (§10).
 
@@ -950,9 +953,10 @@ Langevin models need one. The package's statistical models stay on the CPU.
   the cloud's $\nu$, $L$ and $k$; its accuracy there is not measured.
 - The cost of the DNS's three sets of particles (a gather, a scatter and a traversal each) is not
   measured.
-- Whether the default pair, `AB(3)` with `CatmullRom`, has its trajectory error at the time
-  scheme's or at the interpolant's floor is not measured; HT finds the floor set by the spline
-  width and the dealiasing (its decision 125).
+- The interpolant's floor is HT's measurement (its decision 125: Re$_\lambda \approx 65$,
+  $\kappa_\mathrm{max}\eta = 2$, HT's `ABM` tracer schemes); it is not measured on this
+  package's `AB(k)`, nor on the supersaturation the particles sample, nor under `HouLi` or
+  `PhaseShift`, where HT finds no width that reaches the time error.
 - A growth law that depends on $r$: the order and stability of the DNS step with it are not derived,
   and a law that changes fast with $r$ within one field step (haze under `KöhlerKelvin`) is not
   resolved by one step per field step; how a step is kept above the dry radius is not designed, on
@@ -3163,6 +3167,28 @@ phases.
     4), `_model_covers` and `_zeros` (dead in HT, lifted with it), and the extension's
     `_model_kind` (written with decision 60, never called); they are deleted, and 28 imported
     names no file used. What moved: nothing. Check: the suite and the docs build.
+
+79. **The particles' default interpolant is HT's, `LalescuSpline(6)`.** *(2026-12-19; owner: "Our
+    defaults are RK3 and TwoThirds, same as HT. So CatmullRom is most likely insufficient, we need
+    to take whatever HT uses.")* HT's decision 125 measured the interpolation floor under the
+    trajectory error (rms, box side over $2\pi$, Re$_\lambda \approx 65$,
+    $\kappa_\mathrm{max}\eta = 2$, `TwoThirds`): `CatmullRom` $2.7\times10^{-4}$,
+    `LalescuSpline(6)` $6.1\times10^{-5}$, `LalescuSpline(8)` $2.5\times10^{-5}$, against a time
+    error of $3.4$–$5\times10^{-5}$ under RK3 and $2.3$–$2.7\times10^{-5}$ under RK4; HT's
+    `ParticleTracking` defaults to `LalescuSpline(6)` and pairs `LalescuSpline(8)` with
+    `IFLowStorageRK4`. Our defaults are HT's (`IFLowStorageRK3`, `TwoThirds`), and our `CatmullRom`
+    default sat five to eight times above the time error, so the `DNS` default is now
+    `LalescuSpline(6)` and the recommended pairs `AB(3)` with `LalescuSpline(6)` under
+    `IFLowStorageRK3` and `AB(4)` with `LalescuSpline(8)` under `IFLowStorageRK4` (§8, which had
+    recommended `LalescuSpline(4)`, that is `CatmullRom`, against its own default). The coupled order
+    $q = \min(k, p, m + 2)$ stays 3 ($m = 2$). Cost, measured at $32^3$ with $N$ droplets and $N$
+    tracers (one iteration; the velocity alone 2.65 ms): `CatmullRom` / `LalescuSpline(6)` /
+    `LalescuSpline(8)` 5.8 / 8.0 / 12.2 ms at $N = 10^3$, 14.9 / 36.2 / 78.4 ms at $10^4$, 108 / 319 /
+    742 ms at $10^5$: the work at the particles grows with the stencil's volume, $6^3/4^3 = 3.4$. The
+    floor is HT's measurement on HT's `ABM` schemes; it is not measured on `AB(k)` nor on the
+    supersaturation the particles sample (§12). What moved: the default; a run with `CatmullRom`
+    named is as before. Check: the suite; the coupled-order test, which runs on the default, measures
+    ratios 8.0 and 7.9 per halving (7.9 and 7.9 under `CatmullRom`), AB(1) 2.4 as before.
 
 ## 14. References
 

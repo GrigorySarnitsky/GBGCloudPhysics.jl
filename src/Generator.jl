@@ -2000,7 +2000,7 @@ end
         var_s_w = nothing, field_integration_scheme = IFLowStorageRK3(),
         cfl = recommended_cfl(field_integration_scheme, domain), max_dt = Inf,
         particle_integration_scheme = AB(3), shortened_first_steps = true,
-        interpolation_scheme = CatmullRom, traversal_mode = :automatic,
+        interpolation_scheme = LalescuSpline(6), traversal_mode = :automatic,
         unwrapped = false)
     DNS(; grid_points_per_axis, side_length, dealiasing = TwoThirds(),
         element_type = Float64, array_family = Array, kwargs...)
@@ -2030,8 +2030,12 @@ The arguments are:
   number of the step; a ceiling on the step [s].
 - `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with,
   [`AB`](@ref GBGCloudPhysics.Propagator.AB)`(j)`, and the spline scheme every gather and scatter
-  at the particles uses. `AB(3)` with `CatmullRom` is the pair for `IFLowStorageRK3`,
-  `AB(4)` with `LalescuSpline(6)` the pair for `IFLowStorageRK4`.
+  at the particles uses. `AB(3)` with `LalescuSpline(6)` is the pair for `IFLowStorageRK3`,
+  `AB(4)` with `LalescuSpline(8)` the pair for `IFLowStorageRK4`: under `TwoThirds` dealiasing,
+  the narrowest Lalescu splines whose interpolation error falls to the time error at the run's
+  own step.
+  Their stencils are 6 and 8 points per axis, against 4 for `CatmullRom`, and the work at the
+  particles grows with the stencil's volume.
 - `shortened_first_steps` — whether the first steps are shortened while the particles' trails fill
   (below).
 - `traversal_mode` — `:automatic` (the particles visited in the order of their cells, rebuilt

@@ -309,7 +309,7 @@ end
 # Particles — the Lagrangian particles a run carries, as state and as a place to measure. Each set
 # (droplets, ice, empty tracers) is positions in the periodic box with, for the condensed phases,
 # radii; any physical field can be sampled at them through the package's grid→point interpolation (a
-# selectable `GBGPeriodicFields` spline scheme, `CatmullRom` by default in a run), and a `ParticleTrail` keeps the last few
+# selectable `GBGPeriodicFields` spline scheme, `LalescuSpline(6)` by default in a run), and a `ParticleTrail` keeps the last few
 # samples of one quantity with their times, so that its time derivative along the trajectories can
 # be taken. Accumulating statistics over the samples is the caller's analysis, not this package's.
 #
@@ -479,8 +479,9 @@ trajectories.
 - `field` — the field in physical representation.
 - `particles` — the [`PhaseParticles`](@ref) whose positions are used.
 - `interpolation_scheme` — the `GBGPeriodicFields` grid-to-point scheme: `CatmullRom`, the narrow
-  ``C^1`` scheme a run uses by default, or a wider `LalescuSpline` or `LagrangeSpline`, of higher
-  smoothness or order, useful for derivative-sensitive readouts such as acceleration statistics.
+  ``C^1`` scheme, the ``C^2`` `LalescuSpline(6)` a run uses by default, or another `LalescuSpline`
+  or `LagrangeSpline`, of higher smoothness or order at a wider stencil, useful for
+  derivative-sensitive readouts such as acceleration statistics.
 - `traversal = nothing` — a [`ParticleTraversal`](@ref) built over `particles`, to gather in its
   memory-locality order; `nothing` gathers in particle order, with identical values.
 """

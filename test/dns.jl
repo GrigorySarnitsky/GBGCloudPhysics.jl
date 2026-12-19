@@ -226,7 +226,7 @@ end
     @test SR.phase_relaxation_time(x, p) ≈ τ_phase rtol = 1e-5
     ε = GBGCloudPhysics.Observables.dissipation(x.velocity_spectral, shortened.domain, p.ν)
     τ = min(sqrt(p.ν / ε), τ_phase)
-    @test SR.cfl_timestep(shortened) ≈ τ * (Δt / τ)^(3 / 2) rtol = 1e-5    # q = 3: AB(3), IFLowStorageRK3, CatmullRom
+    @test SR.cfl_timestep(shortened) ≈ τ * (Δt / τ)^(3 / 2) rtol = 1e-5    # q = 3: AB(3), IFLowStorageRK3, LalescuSpline(6)
     @test_throws ArgumentError advance!(shortened; dt = 1e-3)               # a hand step while the trails fill
     advance!(full; dt = 1e-3)                                               # but not without the start-up
     previous = 0.0
@@ -335,7 +335,7 @@ end
     ratios(k) = (fine = coupled(k, 0.0005); e(x) = (maximum(abs, x.r² .- fine.r²), maximum(abs, x.s .- fine.s));
                  e(coupled(k, 0.004)) ./ e(coupled(k, 0.002)))
     third, first = ratios(3), ratios(1)
-    @test 6.0 < third[1] < 11.0 && 6.0 < third[2] < 11.0                       # measured 7.9, 7.9
+    @test 6.0 < third[1] < 11.0 && 6.0 < third[2] < 11.0                       # measured 8.0, 7.9
     @test 1.5 < first[1] < 3.0                                                # measured 2.4
   end
 
