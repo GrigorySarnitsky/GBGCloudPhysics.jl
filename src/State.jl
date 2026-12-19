@@ -218,8 +218,8 @@ with ``\\kappa = \\lvert\\boldsymbol{\\kappa}\\rvert`` the shell magnitude and `
 ``\\kappa_{\\mathrm{p}}`` below the dealias cutoff: a peak near it puts most of the pre-rescale
 seed into shells the dealiasing zeroes, and the seeder warns at the cutoff.
 
-The seed is a starting point for the warm-up, not an initial condition the package vouches for:
-the field a run begins measuring is the one its warm-up brought to stationarity.
+The seed is only a starting point: before measuring, run the flow until its statistics are
+stationary (a warm-up).
 """
 function random_solenoidal_velocity_spectral!(û, domain::FixedDomain, kinetic_energy::Real;
                                      peak_shell::Real = DEFAULT_PEAK_SHELL,
@@ -272,12 +272,13 @@ wavevector ``\\boldsymbol{\\kappa}=\\boldsymbol{0}``, and that mode's coefficien
 
 The scalar is concentrated at large scales by a Gaussian envelope
 ``\\exp\\bigl(-\\lvert\\boldsymbol{\\kappa}\\rvert^{2}/(2\\kappa_{\\mathrm{p}}^{2})\\bigr)`` on the mode
-amplitudes, zeroed at the origin as above. Its shell-summed variance spectrum, ``\\kappa = \\lvert\\boldsymbol{\\kappa}\\rvert`` the shell magnitude,
-``\\propto \\kappa^{2}\\exp\\bigl(-\\kappa^{2}/\\kappa_{\\mathrm{p}}^{2}\\bigr)`` then peaks at ``\\kappa_{\\mathrm{p}}``.
+amplitudes, zeroed at the origin as above. Its shell-summed variance spectrum is
+``\\propto \\kappa^{2}\\exp\\bigl(-\\kappa^{2}/\\kappa_{\\mathrm{p}}^{2}\\bigr)``, with ``\\kappa = \\lvert\\boldsymbol{\\kappa}\\rvert`` the shell magnitude, and peaks at ``\\kappa_{\\mathrm{p}}``.
 Keep ``\\kappa_{\\mathrm{p}}`` below the dealias cutoff: a peak near it puts most of the
 pre-rescale seed into shells the dealiasing zeroes, and the seeder warns at the cutoff.
 
-The seed is a starting point for the warm-up, not an initial condition the package vouches for.
+The seed is only a starting point: before measuring, run the field until its statistics are
+stationary (a warm-up).
 """
 function random_scalar_spectral!(φ̂, domain::FixedDomain, scalar_variance::Real;
                         peak_shell::Real = DEFAULT_PEAK_SHELL,
@@ -383,7 +384,7 @@ that lets it be rebuilt in place. Particles seeded at random, or mixed by the fl
 grid in no order at all, so each interpolation stencil is a cache miss; visiting them
 tile by tile (blocks of neighbouring grid cells) turns the gather into a sweep, and `GBGPeriodicFields`' `interpolate!` accepts such an
 order through its `traversal` keyword. The order only reorders the visits — it changes no value,
-so a run with and without it produces to the last bit-identical trajectories and samples.
+so a run produces the same trajectories and samples, to the last bit, with or without it.
 
 A run builds one for you, one for each set of particles, as the `traversal_mode` of its
 [`DNS`](@ref GBGCloudPhysics.Generator.DNS) model says: under `:automatic` it builds the order from
@@ -404,17 +405,16 @@ A caller's own gather takes it through the `traversal` keyword of
   fraction of the gather it accelerates, so every iteration is the default; a stale order is never
   wrong, only progressively less useful as the flow mixes the particles away from it.
 
-!!! note "One order serves every gather of the step"
+!!! note "One order serves every interpolation of the step"
     `GBGPeriodicFields` accepts any same-length order for a point set of the same count, so the one
-    order built from a set's positions is also passed to the gather at the predicted positions
-    a predictor–corrector step makes; those sit a step's displacement from the particles, well inside the
-    tiles the order groups.
+    order built from a set's positions is also passed to the step's scatter of the condensed water at
+    positions extrapolated within the step; those sit within a step's displacement of the particles,
+    well inside the tiles the order groups.
 
 # Fields
 - `order` — the `PointTraversalOrder`: one `Int32` index per particle, a permutation of the visits.
-- `working storage` — the
-  `PointTraversalOrderScratch`
-  the in-place rebuild sorts in: the per-particle tile keys and the per-tile counts and offsets.
+- the second field — the `PointTraversalOrderScratch` the in-place rebuild sorts in: the
+  per-particle tile keys and the per-tile counts and offsets.
 - `automatic` — whether a run rebuilds the order every iteration.
 """
 struct ParticleTraversal{O, S}
@@ -470,13 +470,13 @@ end
                               traversal = nothing) -> out
 
 Sample a physical field at the current positions of a set of particles. This is how a field is gathered along the
-trajectories; what is then accumulated over those values is the caller's own analysis.
+trajectories.
 
 # Arguments
 - `out` — the point-value buffer written: a
   `VectorPointValues` for the
   velocity, a `ScalarPointValues`
-  for the scalar ``\\varphi``.
+  for a scalar field such as the supersaturation fluctuation.
 - `field` — the field in physical representation.
 - `particles` — the [`PhaseParticles`](@ref) whose positions are used.
 - `interpolation_scheme` — the `GBGPeriodicFields` grid-to-point scheme: `CatmullRom`, the narrow
@@ -500,17 +500,10 @@ winding kept, each coordinate the literal sum of every displacement since seedin
 the periodic box. These are the positions a mean-square-displacement or dispersion diagnostic
 needs: those are functions of the displacement ``\\boldsymbol{X}(t) - \\boldsymbol{X}(0)``, with
 ``\\boldsymbol{X}`` a particle's position, which box-wrapped
-positions cannot supply across a crossing. Accumulating such statistics over them — on the raw
-per-particle array `GBGPeriodicFields`'
-`point_positions` extracts —
-is the caller's analysis.
+positions cannot supply across a crossing. `GBGPeriodicFields`' `point_positions` gives them as a raw array, one row per particle.
 
 The unwrapped positions exist only when the set was built with `unwrapped = true`; reading
-an untracked set throws an `ArgumentError` (which is why this throwing read exists while the plain
-state is read straight off the struct's fields). The wrapped positions remain the dynamical state either
-way — the dynamics always advance wrapped, since a coordinate that grows with winding loses
-absolute floating-point resolution, while the unwrapped positions only ever feed differences,
-whose *relative* accuracy the growth does not touch.
+an untracked set throws an `ArgumentError`. Either way the particles move by their wrapped positions.
 """
 function unwrapped_positions(particles::PhaseParticles)
   particles.unwrapped_positions === nothing &&
@@ -534,7 +527,7 @@ new_vector_point_values(particles::PhaseParticles) = VectorPointValues(similar(p
 
 Allocate a `ScalarPointValues` of
 length ``N``, the number of particles in the [`PhaseParticles`](@ref) `particles`, for use as the `out` of
-[`interpolate_at_particles!`](@ref) when sampling the scalar ``\\varphi`` at the particle positions.
+[`interpolate_at_particles!`](@ref) when sampling a scalar field, such as the supersaturation fluctuation, at the particle positions.
 """
 new_scalar_point_values(particles::PhaseParticles) =
   ScalarPointValues(similar(point_positions(particles.positions),
@@ -560,7 +553,7 @@ it serves derivatives, and a long history is the caller's to keep, more sparsely
 # Arguments
 - `allocator` — a function of `particles` that returns one fresh point-values object:
   [`new_scalar_point_values`](@ref) or [`new_vector_point_values`](@ref). It is called `capacity`
-  times, so the trail owns all of its storage and adding a sample allocates nothing.
+  times, once for each sample's storage, so adding a sample allocates nothing.
 - `particles` — the [`PhaseParticles`](@ref) the values are sized to.
 - `capacity` — the largest number of samples kept, at least 1.
 
@@ -581,9 +574,11 @@ push!(trail, t) do value
 end
 ```
 
-The trails a run keeps for the velocity at each set of particles, read through
+The trails a run keeps — of the velocity at each set of particles, read through
 [`velocity_at_droplets_trail`](@ref GBGCloudPhysics.Cache.velocity_at_droplets_trail) and its two
-siblings, are filled by the run alone and refuse `push!`.
+siblings, and of the supersaturation over water at the droplets and the ice, read through
+[`water_supersaturation_at_droplets_trail`](@ref GBGCloudPhysics.Cache.water_supersaturation_at_droplets_trail)
+and its sibling — are filled by the run alone and refuse `push!`.
 
 # Examples
 The supersaturation fluctuation along the trajectories and its rate of change, sampled once per
@@ -607,10 +602,10 @@ end
 # Fields
 These are the trail's internals; read a trail through its indexing, never through them.
 
-- `values`, `times` — the cached values of the ring, one point-values object each, and the time of the
-  sample in each.
+- `values`, `times` — the `capacity` point-values objects the samples are written into in turn,
+  and the time of the sample in each.
 
-- `newest`, `filled` — the cached value of the newest sample, and how many cached values hold one.
+- `newest`, `filled` — the index in `values` of the newest sample, and how many of them hold one.
 
 - `cache_owned` — whether the trail is a run's own, which `push!` refuses.
 
@@ -910,7 +905,7 @@ Base.show(io::IO, traversal::ParticleTraversal) =
 
 The state a DNS advances: the velocity ``\\hat{\\boldsymbol{u}}`` and the fluctuation of the
 supersaturation over water ``\\hat{s}_\\text{w}'`` in spectral representation, the evolving state
-of each forcing, the three sets of particles, the mean supersaturation over water
+of each forcing, the three sets of particles (droplets, ice particles, tracers), the mean supersaturation over water
 ``\\langle s_\\text{w} \\rangle``, the height ``h`` [m] the box has risen since the run's start,
 and the updraft ``u_\\text{vert}`` [m/s] lifting it. The supersaturation at a point is the mean
 plus the fluctuation there; the fluctuation's mean (its zero mode) is zero. The velocity and the
@@ -1234,8 +1229,8 @@ mean_cubed_radius(particles::PhaseParticles) = mean(x -> x^3, particles.r)
 
 Write `state` — a [`ParcelState`](@ref), a [`LangevinState`](@ref) or a [`DNSState`](@ref) — under
 `parent` (an open HDF5 file or group) as one HDF5 group named `name`: every number and array the
-state holds, in its own element type, each absent phase, absent tracers and an absent
-supersaturation field left out. A direct numerical simulation's fields are written in spectral
+state holds, in its own element type; an absent phase, absent tracers or an absent
+supersaturation field is left out. A direct numerical simulation's fields are written in spectral
 representation, its particle sets by their positions (and unwrapped positions, when tracked), radii
 and concentrations, and the forcings' evolving states with them. Available once the `HDF5` package
 is loaded; opening and closing the file is the caller's.

@@ -33,7 +33,7 @@
     Forcing
 
 This module provides the interchangeable energy-injection strategies — one implementation each serving both the velocity
-and the scalar through operators that act alike on a vector and a scalar field.
+and the scalar ``\\varphi`` (in the direct numerical simulation, the supersaturation fluctuation) through operators that act alike on a vector and a scalar field.
 
 Every strategy is an [`AbstractForcing`](@ref). It enters the time step through four functions, each
 called at its own point of the step:
@@ -66,9 +66,9 @@ Two functions predict the stationary state of a forced run, from provisional val
 
 One object serves construction:
 
-- [`DeferredForcing`](@ref) — the keyword form of a strategy, built into the concrete strategy once the
-  [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) has built the domain; a
-  construction-time object that no step calls.
+- [`DeferredForcing`](@ref) — the keyword form of a strategy, built into the concrete strategy on the
+  [`DNS`](@ref GBGCloudPhysics.Generator.DNS) model's domain when the
+  [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) is built.
 
 The velocity and the scalar are forced independently: the
 [`DNS`](@ref GBGCloudPhysics.Generator.DNS) model takes a separate `velocity_forcing` and
@@ -137,7 +137,7 @@ integrating factor holds a rate fixed for the whole step, so a rate re-solved fr
 through `add_forcing_source!` instead; freezing it in the integrating factor would drop the scheme to
 first order.
 
-The rate function is handed neither the field nor the time, so the rate it returns cannot depend on the
+[`steady_linear_rate`](@ref) is handed neither the field nor the time, so the rate it returns cannot depend on the
 state: it is steady by construction.
 
 Each mutating function returns the argument it mutated: `add_forcing_source!` the right-hand side,
@@ -162,10 +162,11 @@ abstract type AbstractForcing end
 """
     DeferredForcing
 
-A `DeferredForcing` is a forcing named before its domain exists. It is built into the concrete
-`AbstractForcing` once the [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)
-exists, which [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) does for you. A
-forcing argument accepts either a ready-built `AbstractForcing` (from the `domain`-taking
+A `DeferredForcing` is a forcing named without a domain. A
+[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds it into the concrete
+`AbstractForcing` on the `DNS` model's
+[`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain). The model's `velocity_forcing`
+and `supersaturation_forcing` accept either a ready-built `AbstractForcing` (from the `domain`-taking
 constructor) or a `DeferredForcing`.
 
 These keyword constructors take no domain, and each returns a `DeferredForcing` holding its
@@ -190,20 +191,20 @@ run is set up for:
 
 - `ConstantPower` its `injection_rate`, from the dissipation rate ``\\varepsilon``;
 - `VarianceController` and `VarianceRescaling(over = :total)` their `target`, from the kinetic
-  energy ``k`` — or, bound to the scalar, from the scalar's `variance` — and a controller
+  energy ``k`` — or, bound to the scalar, from the `DNS` model's `var_s_w` — and a controller
   its `turnover_time`, from the flow's ``2k/(3\\varepsilon)`` whichever field it drives;
 - `VarianceRescaling(over = :band)` its `target`, from the predicted energy in the band
   ``k_{\\mathrm{band}}``;
 - `Linear` its `rate`, from ``A = \\varepsilon/(2 k_{\\mathrm{band}})``, the rate that injects ``\\varepsilon``;
-- `StochasticOU` its `forcing_variance`, from ``\\varepsilon/T_{\\mathrm{L}}`` — the variance whose injection
+- `StochasticOU` its `forcing_variance` ``\\sigma^{2}``, from ``\\varepsilon/T_{\\mathrm{L}}``, with ``T_{\\mathrm{L}}``
+  its correlation time — the variance whose injection
   ``\\sigma^{2} T_{\\mathrm{L}}`` matches ``\\varepsilon`` while ``T_{\\mathrm{L}}`` is short.
 
 The stationary state, and ``k_{\\mathrm{band}}`` with it, is the one
-a run's stationary-state
-model returns. The deferred `StochasticOU` may be given its correlation time in box units, a multiple of
-``(L^{2}/\\varepsilon)^{1/3}`` (``L`` the domain side), which the run converts once into the strategy's constant time ``T_L``; its `seed`, left out, is drawn from the run's `rng`. A scalar forcing takes only a
-whole-field target from the run, the scalar's `variance`, since no scalar stationary state
-is modelled; anything else it carries. Otherwise keywords and defaults are those of the
+[`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state) returns. The deferred `StochasticOU` may be given its correlation time in box units, a multiple of
+``(L^{2}/\\varepsilon)^{1/3}`` (``L`` the domain side), which the run converts once into the strategy's constant time ``T_{\\mathrm{L}}``; its `seed`, left out, is drawn from the run's `rng`. A scalar forcing takes only a
+whole-field target from the run, the `DNS` model's `var_s_w`, since no scalar stationary state
+is modelled; any other strength it must be given. Otherwise keywords and defaults are those of the
 `domain`-taking forms documented on each strategy.
 
 # Examples
@@ -262,7 +263,7 @@ It is called once, when the run is set up. A rate that is a function of
 mode inside the integrating factor and stored nowhere; any other rate as a scalar field in spectral
 representation holding real values.
 
-*Steady*, not merely linear, is the load-bearing word: a per-mode rate re-solved from the state each
+*Steady*, not merely linear, is the condition: a per-mode rate re-solved from the state each
 step must not be returned here. Freezing it would be the left-endpoint rectangle rule on
 ``\\int A\\,\\mathrm{d}t``, dropping the scheme to first order; such a forcing goes through
 [`add_forcing_source!`](@ref) instead. This function is handed no field, so a rate it returns is steady by
@@ -280,9 +281,9 @@ see `VarianceRescaling`.
 # Arguments
 - `forcing` — the strategy.
 - `advanced_field` — a velocity or scalar ``\\varphi`` field in spectral representation, as the step
-  has advanced it. Unlike [`prepare_forcing!`](@ref) and [`add_forcing_source!`](@ref), which read the start-of-step
-  field, this one is handed the
-  field at that later instant, since a strategy that rescales toward a target must measure the state
+  has advanced it. Unlike [`prepare_forcing!`](@ref), which reads the start-of-step field, and
+  [`add_forcing_source!`](@ref), which reads each stage's, this one is handed the
+  field at the end of the step, since a strategy that rescales toward a target must measure the state
   it is correcting, not the one it started from.
 - `domain` — the [`FixedDomain`](@ref).
 """
@@ -449,7 +450,8 @@ _target_factor(field) = field_tensor_order(field) == 0 ? 1 : 1 // 2
 """
     NoForcing()
 
-The unforced case: all four methods keep their defaults (do nothing) — a freely decaying field.
+This is the unforced case: all four functions keep their defaults, which do nothing, so the field
+decays freely.
 """
 struct NoForcing <: AbstractForcing end
 
@@ -485,16 +487,15 @@ to the field being a vector.
   `over = :total` holds on the same band: both rescale the same modes, and they are taken to reach
   the same stationary flow.
 - `over` — *where* the target applies, `:band` or `:total`. It is required: the right
-  choice depends on what the run is calibrated against. A
-  [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) deriving ``\\nu`` derives it
-  from the assumed kinetic energy, so a `VarianceRescaling` given to it must be `:total`, or that
-  calibration stops holding; where nothing calibrates against ``k``, `:band` is the gentler clamp.
+  choice depends on what the run is calibrated against. A run meant to hold the kinetic energy
+  ``k`` itself takes `:total`; where nothing calibrates against ``k``, `:band` is the gentler clamp.
   The two modes differ in which quantity a run may no longer measure:
     * `:band` holds the band's own value. The whole-field value then floats, oscillating about its
       mean as the band feeds the cascade. On the default shells 1–2 — the energy-containing range —
       most of ``k`` is held rather than free, though it remains a measurable.
     * `:total` rescales the band to absorb the whole-field deficit, so the whole-field value equals
-      `target`. For the velocity this pins ``u'`` and with it the scale of ``\\mathrm{Re}_\\lambda``
+      `target`. For the velocity this pins the rms velocity ``u'`` and with it the scale of the Taylor-microscale
+      Reynolds number ``\\mathrm{Re}_\\lambda``
       (whose value still fluctuates with the instantaneous dissipation). Here ``k`` is what the
       forcing sets and the band is free.
 - `lowest_shell = 1`, `highest_shell = 2` — the rescaled band, as integer shells in units of
@@ -512,7 +513,7 @@ transfer: the band and whole-field observables are read in a single pass, in eit
     the rescale is applied *after* the step, which is Lie–Trotter operator splitting — the step's
     map and the rescale's map composed one after the other, a composition whose error is
     ``O(\\Delta t)`` regardless of how accurate either map is alone — so it
-    is first-order however good the scheme is. Measured on the third-order [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3): 1.02
+    is first-order however good the scheme is. The order measured with the third-order [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) is 1.02
     here, against 3.01 for `Linear`, `ConstantPower`, `VarianceController` and an unforced run.
     (A stochastic forcing is outside that comparison — it has no classical order to lose.)
     Molecular dynamics reached the same
@@ -536,7 +537,7 @@ transfer: the band and whole-field observables are read in a single pass, in eit
 - `target` — the held value.
 - `over` — `:band` or `:total`.
 - `lowest_shell`, `highest_shell` — the forced band's shell bounds: the parameters the band kernel
-  is derived from, kept so the strategy remains its own record.
+  is derived from.
 """
 struct VarianceRescaling{K, T} <: AbstractForcing
   band::K              # annular band-pass kernel (ScalarFieldSpectral)
@@ -604,8 +605,9 @@ transfer of a number from the GPU to the CPU.
 - `rate` — the fixed linear rate ``A``. A positive value amplifies the field. The deferred form, a
   [`DeferredForcing`](@ref), may
   leave it out; a run then supplies ``A = \\varepsilon/(2 k_{\\mathrm{band}})``, with
-  ``k_{\\mathrm{band}}`` the kinetic energy held in the forced band, from the state
-  a run's stationary-state model returns.
+  ``\\varepsilon`` the dissipation rate and ``k_{\\mathrm{band}}`` the kinetic energy held in the
+  forced band, from the state
+  [`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state) returns.
   The rate is not fed back from the measured state, so the run settles near that state, not
   exactly at it.
 - `lowest_shell = 1`, `highest_shell = 2` — the forced band, in integer shells of the box's
@@ -653,23 +655,21 @@ This is constant-injection-rate forcing, built on the [`FixedDomain`](@ref) `dom
 forcing ``f = A \\cdot \\texttt{field}`` on the integer shells `lowest_shell` to `highest_shell` (in units
 of the domain's fundamental ``2\\pi/L``, ``L`` the domain side; default 1–2),
 whose rate ``A`` is re-solved at every stage to hold the `injection_rate`. A
-linear rate injects at ``2 A k_{\\mathrm{band}}``, with ``k_{\\mathrm{band}}`` the band's own
-observable, so the rate that holds it is
+linear rate injects at ``2 A k_{\\mathrm{band}}``, with ``k_{\\mathrm{band}}`` the band's kinetic
+energy for the velocity and its variance for the scalar, so the rate that holds it is
 
 ```math
 A = \\frac{\\texttt{injection\\_rate}}{2 k_{\\mathrm{band}}}.
 ```
 
-In stationarity the injection balances dissipation, so `injection_rate` is the value ``\\varepsilon``
-relaxes to in the stationary mean — chosen to agree with the diagnostics —
-the rate ``\\varepsilon`` for the velocity (measured by
+In stationarity the injection balances dissipation, so `injection_rate` is the value the
+dissipation rate relaxes to in the stationary mean, chosen to agree with the diagnostics:
+``\\varepsilon`` for the velocity (measured by
 [`dissipation`](@ref GBGCloudPhysics.Observables.dissipation)) and
-``\\varepsilon_\\varphi`` for the scalar (by
-[`scalar_dissipation`](@ref GBGCloudPhysics.Observables.scalar_dissipation)). The keyword
-names the kind of quantity it is — a *rate*, where `VarianceRescaling`'s `target` is an
-*amplitude*.
+``\\varepsilon_\\varphi`` for the scalar ``\\varphi`` (by
+[`scalar_dissipation`](@ref GBGCloudPhysics.Observables.scalar_dissipation)).
 
-Since that amplitude is re-solved from the state, it enters the right-hand side at every stage
+Since ``A`` is re-solved from the state, it enters the right-hand side at every stage
 rather than the integrating factor, where freezing it would cost the scheme its order. Like
 [`Linear`](@ref) it is a per-mode multiple of the field, so it preserves a solenoidal velocity.
 
@@ -698,8 +698,7 @@ rather than the integrating factor, where freezing it would cost the scheme its 
 - Lundgren, T. S. (2003). [*Linearly forced isotropic turbulence.*](https://web.stanford.edu/group/ctr/ResBriefs03/lundgren.pdf) *CTR Annual Research Briefs*, 461–473. *(No DOI.)*
 
 # Fields
-- `band` — the band-pass kernel, evaluated per mode where used: the per-stage source both weights the band observable with it
-  and convolves against it, so no indicator array is stored.
+- `band` — the band-pass kernel, evaluated per mode where used and never stored.
 - `injection_rate` — the held rate.
 - `lowest_shell`, `highest_shell` — the forced band's shell bounds: the parameters `band` is derived
   from.
@@ -723,7 +722,7 @@ Prefer it to [`VarianceRescaling`](@ref) whenever accuracy in time matters, whic
 it enters the right-hand side as a smooth rate the scheme integrates and keeps its order, where a
 rescaling is a post-step projection capping the iteration at first order.
 
-The rate is the marginal law, the rate that reinjects exactly the instantaneous dissipation, ``A = \\varepsilon/2k_{\\mathrm{band}}``, with ``k_{\\mathrm{band}}`` the variance held in
+The rate ``A`` is the marginal law ``A = \\varepsilon/2k_{\\mathrm{band}}``, which reinjects exactly the instantaneous dissipation ``\\varepsilon``, with ``k_{\\mathrm{band}}`` the variance held in
 the forced band, plus a proportional restoring term:
 
 ```math
@@ -753,7 +752,8 @@ in the band if the run depends on the controller taking hold.
   returns the deferred form, a [`DeferredForcing`](@ref).
 - `target` — the whole-field variance ``k_\\infty`` to hold, in the field's own convention: the
   kinetic energy for the velocity, ``\\langle\\varphi^{2}\\rangle`` for the scalar. The deferred
-  velocity form may leave it out; the run then supplies its stationary ``k``.
+  form may leave it out; the run then supplies its stationary ``k`` for the velocity and the `DNS`
+  model's `var_s_w` for the scalar.
 - `gain = 1` — the dimensionless gain ``G``. A larger gain relaxes faster; Bassenne et al. report
   ``O(1-10)``, and the default sits at its gentle end so the controller perturbs the
   dynamics least. `0` is the bare marginal law above.
@@ -764,7 +764,7 @@ in the band if the run depends on the controller taking hold.
   predicts; built on a domain, the controller takes
   ``\\varepsilon_\\infty = (k_\\infty/\\tilde{k})^{3/2}/L``, with ``L`` the domain side and ``\\tilde{k}`` its band's placeholder kinetic
   energy in box units
-  ([`kinetic_energy_in_box_units`](@ref)), and refuses a band that model does not cover. A run in
+  ([`kinetic_energy_in_box_units`](@ref)), and refuses a band that function has no value for. A run in
   a very different regime should pass its own value. The
   derivation reads `target` as a kinetic energy, so it is valid only for the velocity: a
   controller left at the default and bound to the supersaturation with a
@@ -968,7 +968,7 @@ energy is ``k = \\tilde{k} (\\varepsilon L)^{2/3}``. Its companion [`band_energy
 - `forcing` — the velocity forcing, built or in its deferred keyword form. The value depends on its
   strategy, its band and, for [`VarianceRescaling`](@ref), on `over`, but not on its strength.
 - `reynolds_box`, `reynolds_taylor` — the Reynolds number the value is wanted at: exactly one of the box
-  Reynolds number ``\\varepsilon^{1/3}L^{4/3}/\\nu`` ([`reynolds_box`](@ref GBGCloudPhysics.Observables.reynolds_box))
+  Reynolds number ``\\varepsilon^{1/3}L^{4/3}/\\nu``, ``\\nu`` the kinematic viscosity ([`reynolds_box`](@ref GBGCloudPhysics.Observables.reynolds_box))
   and the Taylor-microscale ``\\mathrm{Re}_\\lambda``
   ([`reynolds_taylor`](@ref GBGCloudPhysics.Observables.reynolds_taylor)).
 
@@ -997,7 +997,8 @@ end
 
 The function predicts the share of the kinetic energy a flow driven by `forcing` holds in its forced band, in its
 stationary state: ``k_{\\mathrm{band}}/k``, with ``k_{\\mathrm{band}} = \\tfrac{1}{2}\\sum_{\\mathrm{band}}
-\\lvert\\hat{\\boldsymbol{u}}\\rvert^{2}`` over the shells `lowest_shell` to `highest_shell`. A run uses it
+\\lvert\\hat{\\boldsymbol{u}}\\rvert^{2}`` over the shells `lowest_shell` to `highest_shell`,
+``\\hat{\\boldsymbol{u}}`` the velocity's Fourier coefficients. A run uses it
 to set a strength defined through the band: the rate of [`Linear`](@ref),
 ``A = \\varepsilon/(2 k_{\\mathrm{band}})``, and the target of `VarianceRescaling(over = :band)`, which
 is ``k_{\\mathrm{band}}`` itself. The band that holds everything but the mean (`highest_shell = Inf`) has
@@ -1128,7 +1129,7 @@ held at a value.
 
 Its strength is `forcing_variance`, the stationary mean square
 ``\\sigma^{2} = \\langle\\lvert\\boldsymbol{f}\\rvert^{2}\\rangle`` of the term added: an acceleration
-when it drives the velocity, a rate of change of ``\\varphi`` when it drives the scalar. It is not
+when it drives the velocity, a rate of change of the scalar ``\\varphi`` when it drives the scalar. It is not
 the field's own variance, which `VarianceController` holds.
 
 The forcing lives on the band's Fourier modes — the integer shells `lowest_shell` to `highest_shell` in
@@ -1215,7 +1216,7 @@ builds it for you.
   unit-variance draw into the stationary distribution.
 - `rng` — the random-number generator, reseeded before every draw from the seed, the state's draw
   count, and which field is being forced, which is what makes a velocity and a scalar forcing of one
-  seed independent. Working storage, not state.
+  seed independent. It is working storage, not state.
 """
 struct StochasticOU{T, D, K, V, S} <: AbstractForcing
   forcing_variance::T                    # σ²: the stationary mean square of the added term
@@ -1241,9 +1242,8 @@ It is created by [`initial_forcing_state`](@ref), advanced in place every step b
 [`DNSState`](@ref GBGCloudPhysics.State.DNSState). There is no
 reason to build one by hand.
 
-Holding the force as an ordinary field is what keeps the rest simple. The draw is made real-valued and
-then transformed, so its spectrum satisfies the reality condition by construction; the transverse
-projection is [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)'; and the state is saved by that package's field persistence.
+The draw is made real-valued and then transformed, so its spectrum satisfies the reality condition
+by construction.
 
 The amplitudes are physical — the coefficients of
 ``e^{\\mathrm{i}\\boldsymbol{\\kappa}\\cdot\\boldsymbol{x}}`` in the force, with no transform
@@ -1608,8 +1608,8 @@ Write the forcing `forcing` under `parent` (an open HDF5 file or group) as one H
 `name`: a built strategy (an [`AbstractForcing`](@ref)) by its defining parameters, its band kernel
 being rebuilt on read; a [`DeferredForcing`](@ref) by the keywords it was named with. What a
 strategy evolves is not a parameter: the process of a [`StochasticOU`](@ref) is part of the run's
-state and is written with it ([`write_state`](@ref GBGCloudPhysics.State.write_state)). Available
-once the `HDF5` package is loaded; opening and closing the file is the caller's.
+state and is written with it ([`write_state`](@ref GBGCloudPhysics.State.write_state)). It is
+available once the `HDF5` package is loaded; the caller opens and closes the file.
 
 It returns the created group. Read it back with [`read_forcing`](@ref).
 """
@@ -1622,7 +1622,7 @@ Rebuild the forcing that [`write_forcing`](@ref) wrote under `parent` as the gro
 strategy through its keyword constructor on `domain` (a
 [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)), a deferred one as named. A
 group that `write_forcing` did not write, or that a newer version of the package wrote, is refused
-with an `ArgumentError`. Available once the `HDF5` package is loaded.
+with an `ArgumentError`. It is available once the `HDF5` package is loaded.
 """
 function read_forcing end
 

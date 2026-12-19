@@ -1479,12 +1479,13 @@ supersaturation. The arguments are:
 [`velocity_rhs!`](@ref) and [`supersaturation_rhs!`](@ref) at each stage,
 [`velocity_integrating_factor`](@ref) and [`supersaturation_integrating_factor`](@ref) for the exact
 linear parts, and [`finalize!`](@ref) after the step; the coupling through
-[`particle_growth_rates!`](@ref) and [`advance_supersaturation_depletion!`](@ref). The working storage of these evaluations is the generator's
-own; the physical quadratic products are formed in place over the cached fields' arrays, the
-negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}``, with ``\\boldsymbol{u}`` the velocity and
-``\\boldsymbol{\\omega}`` its vorticity, over the vorticity, and the supersaturation flux
-``\\boldsymbol{u} s_\\text{w}'`` of the fluctuation ``s_\\text{w}'`` over the velocity, so no product field in physical representation is
-allocated.
+[`particle_growth_rates!`](@ref) and [`advance_supersaturation_depletion!`](@ref).
+
+The generator holds their working storage. The
+quadratic products in physical representation are formed in place over the arrays passed in, so
+none is allocated: the negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}`` (``\\boldsymbol{u}`` the
+velocity, ``\\boldsymbol{\\omega}`` its vorticity) over the vorticity, and the supersaturation flux
+``\\boldsymbol{u} s_\\text{w}'`` of the fluctuation ``s_\\text{w}'`` over the velocity.
 
 !!! note "One optimization crosses two of these functions"
     Under [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift) dealiasing,
@@ -1619,8 +1620,8 @@ Close a step of the generator: apply each of its forcings' post-step projections
 rescale of a [`VarianceRescaling`](@ref GBGCloudPhysics.Forcing.VarianceRescaling)) to the
 advanced state, velocity first, then the supersaturation fluctuation when the run carries it. A scheme calls this once
 after its final stage, so everything that follows the step — the diagnostics, the derived
-observables, the tracer advance — sees the forced end-of-step fields. This `finalize!` is the
-protocol's step-closing function, unrelated to `Base.finalize`, Julia's garbage-collection finalizer.
+observables, the particles' advance — sees the forced end-of-step fields. This `finalize!` is
+unrelated to `Base.finalize`, Julia's garbage-collection finalizer.
 
 # Arguments
 - `generator` — the [`DNSGenerator`](@ref) whose forcings project.
@@ -1686,9 +1687,8 @@ becomes
 Here ``\\boldsymbol{f}`` is the forcing. The term computed is the spectral image of ``-\\mathbb{P} (\\boldsymbol{\\omega}\\times\\boldsymbol{u})``,
 dealiased by the domain's [`DealiasingStrategy`](@ref), plus the per-stage additive source of the
 generator's velocity forcing (its
-[`add_forcing_source!`](@ref GBGCloudPhysics.Forcing.add_forcing_source!)). Its minus
-sign costs nothing: the product is formed as the negated Lamb vector
-``\\boldsymbol{u}\\times\\boldsymbol{\\omega}``, operands in the order that carries the sign.
+[`add_forcing_source!`](@ref GBGCloudPhysics.Forcing.add_forcing_source!)). The product is
+formed as the negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}``.
 
 A mask strategy (`TwoThirds`, `HouLi`) forms the term once from `u`, `ω_consumed` and multiplies
 by the domain's dealiasing multiplier, leaving `û` unused; `PhaseShift` forms it twice — from `u`,
@@ -1708,15 +1708,12 @@ It returns `N̂`.
 !!! note "The vorticity argument is read and then overwritten"
     The negated Lamb vector is formed in place over the vorticity's array — the backend's cross product may
     write into one of its operands — so `ω_consumed` must hold the vorticity on entry and no longer
-    does on return, while `u` is only read. This is what keeps a product field in physical
-    representation from existing at all; passing a copy instead would cost a resident ``N^{3}``
-    vector (``N`` the grid points per axis), which the package's preference for the smallest working set forbids.
+    does on return, while `u` is only read. No product field in physical representation is
+    allocated; a copy passed instead would cost an ``N^{3}`` vector (``N`` the grid points per
+    axis).
 
-    Which operand is consumed follows the physics, not the argument position: the negated Lamb
-    vector forms over the vorticity here, and the scalar flux over the velocity in
-    [`supersaturation_rhs!`](@ref) — which is why both name the consumed argument rather than leaving a caller
-    to infer it. Only the spectral product working storage remains on the generator, and the operation
-    allocates nothing.
+    The consumed argument differs between the two right-hand sides: the vorticity here, the
+    velocity in [`supersaturation_rhs!`](@ref). The operation allocates nothing.
 """
 velocity_rhs!(N̂, generator::DNSGenerator, û, u, ω_consumed, domain::FixedDomain) =
   (_velocity_nonlinear!(domain.dealiasing, N̂, generator, û, u, ω_consumed, domain);
@@ -1774,8 +1771,8 @@ end
 """
     velocity_integrating_factor(generator, δt)
 
-The function gives the velocity's exact linear subflow over a substep ``\\delta t`` (`δt`) as the
-parameters of its exponential rather than a materialized kernel. The `generator` (a [`DNSGenerator`](@ref))
+Return the parameters of the exponential that advances the velocity's linear part exactly over a
+substep ``\\delta t`` (`δt`). The `generator` (a [`DNSGenerator`](@ref))
 supplies the viscosity ``\\nu`` and the linear forcing rate; `δt` is the sub-interval the stage advances.
 
 The linear part of the momentum equation — the diffusion
@@ -1791,9 +1788,7 @@ with ``A = 0`` when no linear forcing is active. Multiplying a field by ``\\math
 viscous (and linear-forcing) part exactly — machine-exact, with no stability restriction; only a
 scheme's explicit stage combination carries truncation error.
 
-A scheme applies the multiplier through the backend's fused exponential convolution
-(`exponential_convolve!`),
-which evaluates it per mode from the wavenumber arrays: nothing is built, stored, or swept for it.
+A scheme applies the multiplier with `exponential_convolve!`, which evaluates it per mode.
 It returns the named tuple `(; coefficient, offset_scale, offset)` that function takes:
 ``\\texttt{coefficient} = -\\nu\\delta t`` (the factor on ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``),
 ``\\texttt{offset\\_scale} = \\delta t``, and ``\\texttt{offset} = A(\\boldsymbol{\\kappa})``, a radial
@@ -1807,8 +1802,9 @@ velocity_integrating_factor(generator::DNSGenerator, δt::Real) =
 """
     supersaturation_integrating_factor(generator, δt)
 
-The exact linear subflow of the supersaturation fluctuation over a substep `δt`, as the same
-exponential parameters [`velocity_integrating_factor`](@ref) returns for `generator`, with the
+Return, for `generator`, the parameters of the exponential that advances the supersaturation
+fluctuation's linear part exactly over a substep `δt`: those of
+[`velocity_integrating_factor`](@ref), with the
 diffusivity ``\\varkappa`` of its conditions in place of ``\\nu`` and the supersaturation forcing's
 linear rate in place of the velocity's.
 """
@@ -1842,7 +1838,7 @@ the result, and `u_consumed` is consumed in place — the `_consumed` suffix mar
 
 In conservative form the advection is ``-\\nabla\\cdot(\\boldsymbol{u}\\varphi)`` (equal to
 ``-\\boldsymbol{u}\\cdot\\nabla\\varphi`` since ``\\nabla\\cdot\\boldsymbol{u} = 0``). The conservative
-form conserves the scalar mean exactly: the divergence has no ``\\boldsymbol{\\kappa}=\\boldsymbol{0}``
+form conserves the mean of the fluctuation exactly: the divergence has no ``\\boldsymbol{\\kappa}=\\boldsymbol{0}``
 component, and the domain's dealiasing multiplier (the sharp ``2/3`` rule by default) leaves
 that mode untouched.
 
@@ -1865,9 +1861,10 @@ Pass `displaced_velocity_current = true` only if nothing has changed since this 
 `velocity_rhs!` was called on the same `û` — a time-stepping scheme knows this because it evaluates
 both right-hand sides at one stage before updating either field; a hand-written caller generally
 does not. Reuse needs both the keyword and the generator's recorded source matching `û`. The
-record alone can only force a rebuild, never a wrong reuse; the keyword is the load-bearing half —
-containers are rewritten in place, so a false promise over the *same* container is quietly wrong,
-where the default merely rebuilds (one shift, three inverse transforms) and stays correct.
+record alone can only force a rebuild, never a wrong reuse; the keyword decides. The
+arrays are rewritten in place, so a false promise on the *same* `û` array gives a wrong term without
+warning, where the default rebuilds the displaced velocity (one shift, three inverse transforms) and
+stays correct.
 
 The advective term's ``\\kappa = 0`` mode is zero exactly by construction, under every dealiasing
 strategy: the divergence multiplier ``\\mathrm{i}\\boldsymbol{\\kappa}`` vanishes identically at
@@ -1880,9 +1877,7 @@ It returns `N̂`.
 !!! note "The assembly consumes the velocity argument"
     The flux ``\\boldsymbol{u}\\varphi`` is formed in place over the velocity's array (a pointwise
     product may write into an operand), so on return `u_consumed` no longer holds the velocity; `φ`
-    is only read. As in `velocity_rhs!`, the consumed argument is fixed by the physics rather than
-    by its position in the signature, and is named for it. Only the spectral product working storage remains
-    on the generator, and the operation allocates nothing.
+    is only read. The operation allocates nothing.
 """
 supersaturation_rhs!(N̂, generator::DNSGenerator, û, φ̂, u_consumed, φ, domain::FixedDomain;
             displaced_velocity_current::Bool = false) =
@@ -2034,7 +2029,7 @@ The arguments are:
   [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4); the advective Courant
   number of the step; a ceiling on the step [s].
 - `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with,
-  [`AB`](@ref GBGCloudPhysics.Propagator.AB)`(k)`, and the spline scheme every gather and scatter
+  [`AB`](@ref GBGCloudPhysics.Propagator.AB)`(j)`, and the spline scheme every gather and scatter
   at the particles uses. `AB(3)` with `CatmullRom` is the pair for `IFLowStorageRK3`,
   `AB(4)` with `LalescuSpline(6)` the pair for `IFLowStorageRK4`.
 - `shortened_first_steps` — whether the first steps are shortened while the particles' trails fill
@@ -2044,17 +2039,17 @@ The arguments are:
   bit), `:manual` (built once, rebuilt by the caller, which gives that up) or `:none`.
 - `unwrapped` — whether the run also keeps the particles' unwrapped positions.
 
-The particle scheme integrates over the last ``k`` samples of each particle's trail, and at the
+The particle scheme `AB(j)` integrates over the last ``j`` samples of each particle's trail, and at the
 start it has fewer: the first step is forward Euler, whose error over a full step would cut the
 coupled run's order to two. Under `shortened_first_steps` the first step is
 ``\\tau (\\Delta t/\\tau)^{q/2}``, with ``\\Delta t`` the step the other bounds give, ``q`` the
-smallest of ``k``, the field scheme's order and two more than the interpolant's smoothness, and
+smallest of ``j``, the field scheme's order and two more than the interpolant's smoothness, and
 ``\\tau`` the smaller of the Kolmogorov time ``\\sqrt{\\nu/\\varepsilon}`` and the phase
 relaxation time of the mean supersaturation; each later step is at most twice the one before.
 A step given by hand is refused while the trails fill, and taken as given afterwards.
 
-The step is also bounded by the particles' growth: ``\\Delta t \\le z_k \\tau_\\text{phase}``, with
-``z_k`` the length of the stability interval of `AB(k)` on the negative real axis (``6/11`` for
+The step is also bounded by the particles' growth: ``\\Delta t \\le z_j \\tau_\\text{phase}``, with
+``z_j`` the length of the stability interval of `AB(j)` on the negative real axis (``6/11`` for
 `AB(3)`, ``3/10`` for `AB(4)`) and ``\\tau_\\text{phase}`` the phase relaxation time of the mean
 supersaturation, for the uncorrected laws
 
@@ -2075,21 +2070,22 @@ would hold; a level stated twice, by the keyword and by the forcing's own target
 well. A forced field starts seeded at the level its forcing holds, an unforced one at rest: still
 air, a uniform supersaturation.
 
-The resolved turbulent velocity and
-supersaturation fields of a resolved turbulent flow, with the droplets and ice particles carried through
-them as Lagrangian particles that grow on the supersaturation they meet and give their
-condensation back to the field. The velocity obeys the incompressible Navier–Stokes equations,
-forced to a stated kinetic energy; the supersaturation ``s_\\text{w}`` obeys
+The velocity obeys the incompressible Navier–Stokes equations,
+forced to the stated ``k`` or ``\\varepsilon``; the supersaturation ``s_\\text{w}`` obeys
 
 ```math
 \\frac{\\mathrm{d} s_\\text{w}}{\\mathrm{d} t}
-  = \\varkappa \\nabla^2 s_\\text{w} + A_1 g u_\\text{vert} - A_{2,\\text{w}} C_\\text{w} - A_{2,\\text{i}} C_\\text{i} + \\mathfrak{F}^{(s)},
+  = \\varkappa \\nabla^2 s_\\text{w} + A_1 g u_\\text{vert} - \\lambda_{2,\\text{w}} A_{2,\\text{w}} C_\\text{w} - \\lambda_{2,\\text{i}} A_{2,\\text{i}} C_\\text{i} + \\mathfrak{F}^{(s)},
 ```
 
-with the condensation rate ``C_\\phi(\\boldsymbol{x}) = \\tfrac{4}{3}\\pi (\\rho_\\phi/\\rho_0) \\sum_\\alpha G(\\boldsymbol{x} - \\boldsymbol{x}_\\alpha)\\, \\mathrm{d}r_\\alpha^3/\\mathrm{d}t``
-of each phase scattered from its particles onto the grid by the same stencil that reads the field
-at a particle, and each particle's radius growing by the package's growth law at the
-supersaturation interpolated to its position. The field carries the fluctuation ``s_\\text{w}'``
+with ``\\mathfrak{F}^{(s)}`` the supersaturation forcing and the condensation rate
+``C_\\phi(\\boldsymbol{x}) = \\tfrac{4}{3}\\pi (\\rho_\\phi/\\rho_0)\\, m_\\phi \\sum_\\alpha G(\\boldsymbol{x} - \\boldsymbol{x}_\\alpha)\\, \\mathrm{d}r_\\alpha^3/\\mathrm{d}t``
+of each phase ``\\phi`` scattered from its particles ``\\alpha``, at ``\\boldsymbol{x}_\\alpha``, onto the
+grid by ``G``, the stencil that reads the field at a particle divided by the cell volume, ``m_\\phi`` the
+physical particles each stands for. Each particle's radius grows by the growth law of the conditions
+at the supersaturation interpolated to its position.
+
+The field carries the fluctuation ``s_\\text{w}'``
 about the mean, which is the state's: the mean obeys the budget of the parcel, in closed form at the
 particles' radii and the height the box has risen, and the fluctuation the same equation with the
 uniform drive and the mean condensation removed.
@@ -2216,7 +2212,7 @@ without one) and ``\\hat C`` the rate at which the particles take water, in unit
 supersaturation. Over the interval the rate is taken constant, at the value that gives the water
 ``\\Delta\\hat D`` the particles took: each particle's
 ``\\lambda_2 A_2 \\tfrac{4}{3}\\pi (\\rho/\\rho_0)\\, m\\, (r_\\text{after}^3 - r_\\text{before}^3)``,
-with ``\\rho = \\rho_\\text{w}`` or ``\\rho_\\text{i}`` and ``m`` the phase's multiplicity, divided by
+with ``\\rho = \\rho_\\text{w}`` or ``\\rho_\\text{i}`` and ``m`` the phase's multiplicity (the physical particles each particle followed stands for), divided by
 the cell volume and scattered onto the grid at `…_positions` by the generator's interpolation
 scheme, the adjoint of the interpolation that reads the field at a particle. The linear part is
 then integrated exactly:

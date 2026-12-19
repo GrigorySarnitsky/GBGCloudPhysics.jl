@@ -269,8 +269,8 @@ velocity, with no vorticity formed — use it to measure off the state, where a
 - `ω` — the vorticity method: a vorticity field, in either representation, or its point values (then
   averaged over the points).
 - `û` — the velocity method: the velocity in spectral representation.
-- `domain` — the velocity method: the [`FixedDomain`](@ref) supplying the
-  ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}`` multiplier.
+- `domain` — the velocity method: the [`FixedDomain`](@ref) supplying the squared wavenumber
+  ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``, ``\\boldsymbol{\\kappa}`` the wavevector.
 - `viscosity` — both methods: the kinematic viscosity ``\\nu``.
 
 The velocity method trades the curl for a ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``-weighted spectral
@@ -377,15 +377,14 @@ k(l) &= \\tfrac{1}{2}\\sum_{\\boldsymbol{\\kappa}} \\bigl[1 - W_l(\\boldsymbol{\
 ```
 
 with ``W_l(\\boldsymbol{\\kappa}) = \\prod_{a} \\operatorname{sinc}(\\kappa_a l/2)`` the transfer function of
-the box mean, the sums in the normalized convention of [`kinetic_energy`](@ref). Both rise from zero
+the box mean (``\\operatorname{sinc} x = \\sin x/x``, ``\\kappa_a`` the components of the wavevector ``\\boldsymbol{\\kappa}``), the sums in the normalized convention of [`kinetic_energy`](@ref). Both rise from zero
 as ``l \\to 0`` to ``k`` and ``\\varepsilon`` at ``l = L``, where the box is the domain and only the mean
 is removed. The value ``k(l)`` is the position average of the residual kinetic energy of a top-hat filter of
 width ``l`` in Pope (2000, Exercise 13.22); in the inertial range it grows as ``(\\varepsilon l)^{2/3}``.
 
 The box mean is that of the band-limited field the coefficients represent, not the mean of the grid
-values inside the box, even for a side of a whole number of cells (the window is
-`tophat_window`). Each value is the whole-field
-reduction minus the retained part, so its relative precision is lower by the ratio ``k/k(l)``.
+values inside the box, even for a side of a whole number of cells. Each value is the whole-field
+reduction minus the box-mean part, so its relative precision is lower by the ratio ``k/k(l)``.
 
 # Arguments
 - `û` — the velocity in spectral representation, divergence-free: the dissipation is measured by the
@@ -428,19 +427,17 @@ The function measures the fastest flow speed on the grid, ``\\max_{\\boldsymbol{
 of the velocity field `u` in physical representation, the speed that sets the advective-CFL
 timestep. On `VectorPointValues`,
 the velocity sampled at a set of points, the maximum runs over those points instead.
-The magnitude is formed one grid point at a time and consumed by the maximum immediately,
-so no magnitude field is materialized.
+No field of magnitudes is allocated.
 
-The second form reads the number back from an
+The second form reads the number back from a
 [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache), where the run writes it
 at the end of every time step — the same quantity, served without a reduction (or a device readback); it throws an `ErrorException` when that
 value is not current, that is, when the state has changed since the step that stored it.
 
 !!! note "A grid maximum, not a continuum supremum"
     The reduction runs over grid points, so between them the flow can be faster than any sampled
-    value, which makes the sampled maximum an under-estimate, which
-    [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl) accounts for when it sets
-    its margin. A CFL condition bounds the *stability* of the explicit advective term; it is not by
+    value, so the sampled maximum is an under-estimate;
+    [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl) allows for it in its margin. A CFL condition bounds the *stability* of the explicit advective term; it is not by
     itself a guarantee of accuracy.
 
 """
@@ -459,7 +456,7 @@ max_speed(u) = sqrt(maximum(_speed_squared, u))
     vorticity_physical!(ω, û, domain, spectral_scratch)
 
 Compute the vorticity ``\\boldsymbol{\\omega} = \\nabla\\times\\boldsymbol{u}`` in physical
-representation into `ω` — the field-valued observable each time step writes into the run's observables cache at its end. The
+representation into `ω` — the field each time step writes into the run's cache at its end. The
 curl is formed as ``\\mathrm{i}\\boldsymbol{\\kappa}\\times\\hat{\\boldsymbol{u}}`` in spectral
 representation and transformed to physical.
 
@@ -504,12 +501,12 @@ The function measures the mean scalar-variance dissipation rate
 
 # Arguments
 - `φ̂` — the scalar field in spectral representation.
-- `domain` — the [`FixedDomain`](@ref) bundle.
+- `domain` — the [`FixedDomain`](@ref) supplying the squared-wavenumber weights.
 - `diffusivity` — the scalar diffusivity ``\\varkappa``.
 
 The gradient energy ``\\langle\\lvert\\nabla\\varphi\\rvert^{2}\\rangle`` — the mean square of the
 scalar's gradient, the Dirichlet or ``H^{1}`` energy in the Sobolev naming — equals
-``\\langle\\hat\\varphi,\\lvert\\boldsymbol{\\kappa}\\rvert^{2}\\hat\\varphi\\rangle``: a
+``\\langle\\hat\\varphi,\\lvert\\boldsymbol{\\kappa}\\rvert^{2}\\hat\\varphi\\rangle``, with ``\\boldsymbol{\\kappa}`` the wavevector: a
 ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``-weighted spectral inner product against the
 `domain.squared_wavenumber_kernel` multiplier, formed straight from the spectral coefficients with
 no physical gradient ``\\nabla\\varphi`` materialized.
@@ -535,7 +532,8 @@ each defined in its own docstring. The dissipation is identical to the last bit 
 variance equal to within summation-order roundoff, a few ulp. The pair costs one read of the
 coefficients and one blocking device-to-host readback instead of two. Their ratio
 ``\\langle\\varphi^{2}\\rangle/\\varepsilon_\\varphi`` is the scalar's own decay time, which set
-against the eddy-turnover time ``k/\\varepsilon`` gives the mechanical-to-scalar time-scale ratio.
+against the eddy-turnover time ``k/\\varepsilon`` (``k`` the turbulent kinetic energy, ``\\varepsilon`` its
+dissipation rate) gives the mechanical-to-scalar time-scale ratio.
 
 # Arguments
 - `φ̂` — the scalar field in spectral representation.
@@ -587,7 +585,7 @@ allocates in physical representation. The mean ``\\langle\\det\\boldsymbol{S}\\r
 reduction, storing no determinant field, and a field with no strain returns zero.
 
 The denominator needs no physical field: for a solenoidal field
-``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = \\tfrac{1}{2}\\langle\\lvert\\boldsymbol{\\omega}\\rvert^{2}\\rangle``, the Dirichlet energy, reduced from `û`.
+``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = \\tfrac{1}{2}\\langle\\lvert\\boldsymbol{\\omega}\\rvert^{2}\\rangle``, half the mean-square vorticity ``\\boldsymbol{\\omega}``, reduced from `û`.
 
 Because ``\\langle\\det\\boldsymbol{S}\\rangle`` is a cubic invariant, its grid mean carries a small
 residual aliasing on a ``2/3``-truncated field — negligible for a well-resolved run, but, unlike the
@@ -602,8 +600,7 @@ empirical, weakly Reynolds-number-dependent value) — the enstrophy-production 
 state is over.
 
 !!! note "This is the run's largest transient allocation"
-    The rank-2 strain tensor is allocated per call rather than kept resident — an occasional
-    diagnostic should not hold field-scale storage for a whole run — but while it lives it is the
+    The rank-2 strain tensor is allocated per call rather than kept for the whole run, but while it lives it is the
     most memory any call of a default run holds at once, more than the fields kept throughout. A run that samples it on an interval — as a gate on the skewness during a spin-up would —
     should size its memory for the diagnostic rather than for the steady state.
 
@@ -632,14 +629,14 @@ end
 The function measures the kinetic-energy spectral density ``E(\\kappa)`` of the velocity field `û`
 (in spectral representation), where ``E(\\kappa)\\,\\mathrm{d}\\kappa`` is the turbulent kinetic energy
 carried by wavenumber magnitudes in ``[\\kappa, \\kappa + \\mathrm{d}\\kappa]``, so
-``k = \\int_0^\\infty E(\\kappa)\\,\\mathrm{d}\\kappa``. A model spectrum from the literature
+the turbulent kinetic energy is ``k = \\int_0^\\infty E(\\kappa)\\,\\mathrm{d}\\kappa``. A model spectrum from the literature
 predicts the same density, so the two compare value for value. The `domain` (a
 [`FixedDomain`](@ref)) supplies the wavenumber multipliers and the shell width.
 
 It returns a named tuple `(; wavenumbers, energy)`: the shell-center wavenumber magnitudes ``\\kappa``
 and the density estimate at each (positional destructuring `κ, E = energy_spectrum(û, domain)` also
-works). Both come back as host `Vector`s whatever backend `û` lives on — the ``O(N)`` shell accumulators
-return with the reduction, so a caller needs no transfer of its own.
+works). Both come back as host `Vector`s whatever backend `û` lives on, so a caller needs no
+transfer of its own.
 
 Each value is the shell's energy — half the [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/) radial spectrum, which sums
 ``\\lvert\\hat{\\boldsymbol{u}}\\rvert^2`` — divided by the shell width
@@ -684,8 +681,8 @@ field once.
 
 The integrals above are the idealized continuous definition; they are evaluated as quadrature sums
 over the shells, the common shell width canceling in the ratio. The cancellation is exact; what is
-approximate is the *shell* itself: ``E_m`` is the exact sum over a shell's lattice modes, and
-identifying it with ``E(\\kappa_m)\\Delta\\kappa`` is a midpoint quadrature whose error is largest
+approximate is the *shell* itself: the shell energy ``E_m`` is the exact sum over the lattice modes of
+the shell centred at ``\\kappa_m``, and identifying it with ``E(\\kappa_m)\\Delta\\kappa``, ``\\Delta\\kappa`` the shell width, is a midpoint quadrature whose error is largest
 at the low shells, where the mode count departs most from the continuum ``4\\pi\\kappa^2``. Those
 are also the shells this ratio weights most, so read ``L_{11}`` as resolution-limited at coarse
 grids.
@@ -694,7 +691,7 @@ For reference, two related scales follow from the same spectrum. The transverse 
 is ``L_{22} = L_{11}/2`` (the incompressible-isotropic relation). The scale defined from the full
 trace velocity correlation
 ``R_{ii}(r) = \\langle\\boldsymbol{u}(\\boldsymbol{x})\\cdot\\boldsymbol{u}(\\boldsymbol{x}+r\\boldsymbol{e})\\rangle``
-(``\\boldsymbol{e}`` a unit vector) — with no directional projection — is
+(``\\boldsymbol{e}`` a unit vector, ``r`` the separation) — with no directional projection — is
 
 ```math
 \\begin{aligned}
@@ -863,7 +860,7 @@ end
 The function computes the Kolmogorov time ``\\tau_\\eta = (\\nu/\\varepsilon)^{1/2}`` from the
 dissipation rate `dissipation` (``\\varepsilon``) and the kinematic viscosity `viscosity` (``\\nu``):
 the turnover time of an eddy of the Kolmogorov length ``\\eta`` ([`kolmogorov_length`](@ref)), and
-the inverse root-mean-square strain rate, ``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = 1/(2\\tau_\\eta^{2})``.
+the inverse root-mean-square strain rate, ``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = 1/(2\\tau_\\eta^{2})`` with ``\\boldsymbol{S}`` the strain-rate tensor.
 The arguments run from the largest scale to the smallest.
 
 It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite

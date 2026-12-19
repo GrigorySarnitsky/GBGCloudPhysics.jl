@@ -378,8 +378,8 @@ end
                      droplets = nothing, ice = nothing, tracers = nothing,
                      particle_integration_scheme = nothing)
 
-The observables cache of a run is the storage where each iteration deposits, at its end, the
-observables its own schedule produces: the velocity ``\\boldsymbol{u}`` and vorticity
+The storage into which each iteration of a direct numerical simulation writes, at its end, what
+the next step and a callback between steps read: the velocity ``\\boldsymbol{u}`` and vorticity
 ``\\boldsymbol{\\omega}`` in physical representation, the supersaturation fluctuation
 ``s_\\text{w}'`` in physical representation when the run carries the supersaturation, the fastest flow speed on the grid (the
 [`max_speed`](@ref GBGCloudPhysics.Observables.max_speed) number the next timestep choice
@@ -389,14 +389,12 @@ the few earlier times the particle integration scheme works from; and, when the 
 supersaturation, the supersaturation over water ``s_\\text{w}(t, \\boldsymbol{X}(t))`` at the
 droplets and at the ice particles, at the same times.
 
-The contents are automatic, derived from the configuration: the cache holds
-exactly what the iteration computes, materializes, and leaves alive at its end, and nothing more.
-The cache allocates and owns every cached value, the velocity at the particles included — that sample is an
-observable of the flow, not particle state (a tracer has no velocity of its own), so its storage
-lives here and the particle advance writes into it exactly as the step writes into the field cached values.
+The arguments decide what it holds: the velocity, the vorticity and the fastest speed always, the
+supersaturation fluctuation and the trails of the supersaturation with `fluct_s_w = true`, and a
+trail of the velocity for each set of particles given.
 
-Build it on a [`FixedDomain`](@ref) `domain`. [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds, wires,
-and seeds one for you.
+Build it on a [`FixedDomain`](@ref) `domain`. [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds
+and fills one for you.
 
 # Arguments
 - `domain` — the `FixedDomain` the run lives on; it sizes every field cached value.
@@ -413,8 +411,7 @@ Read through the accessors — [`velocity_physical`](@ref), [`vorticity_physical
 returns the deposited value or throws.
 Nothing in the cache is ever recomputed: a read that finds a cached value stale, *taken* (in use as the
 step's own working storage mid-iteration), or never deposited throws an `ErrorException` naming the cached value
-and its state — a scheduling error whose only repair is to fix the schedule that failed to
-deposit.
+and its state.
 
 !!! note "A cached array is the next iteration's working storage"
     A cached value is also the array its producer computes in: between deposits the step writes its own
@@ -422,10 +419,9 @@ deposit.
     returned array as read-only — it is the storage the next iteration will work in.
 
 # Fields
-The word *epoch* names two things here, and these fields are of both kinds. The two counters, `fields_epoch` and
-`particles_epoch`, rise as the state and the positions change; every other `*_epoch` field records the counter's value at the moment its cached value
-was filled. A cached value is readable exactly while the epoch it records still equals the counter it
-depends on.
+Two counters, `fields_epoch` and `particles_epoch`, rise by one with every step of the fields and
+every move of the particles; every other `*_epoch` field records the value of its counter when its
+cached value was filled. A cached value is readable exactly while that record equals its counter.
 
 - `velocity_physical`, `vorticity_physical` — the cached velocity and vorticity in physical
   representation. Mid-iteration the step also writes each stage's velocity and vorticity *into
@@ -445,10 +441,10 @@ depends on.
   the velocity, or `nothing` for a phase the run does not carry or a run without the
   supersaturation.
 
-- `velocity_epoch`, `vorticity_epoch`, `fluct_s_w_epoch`, `max_speed_epoch` — the epoch each cached value's
-  value was deposited at, or a sentinel (never deposited / in use as working storage).
+- `velocity_epoch`, `vorticity_epoch`, `fluct_s_w_epoch`, `max_speed_epoch` — the value of `fields_epoch`
+  at which each was filled, or a sentinel (never filled, or in use as working storage).
 
-- `velocity_at_particles_epoch` — the particles epoch every trail's newest samples were taken at.
+- `velocity_at_particles_epoch` — the value of `particles_epoch` at which the trails' newest samples were taken.
 
 - `fields_epoch` — the counter of the velocity and supersaturation fluctuation fields the run advances, raised by every completed step. A field-derived
   cached value is readable exactly when its epoch equals this.
@@ -532,11 +528,10 @@ end
 """
     velocity_physical(cache)
 
-It returns the velocity ``\\boldsymbol{u}`` in physical representation at the current epoch, the
-checked read of the [`DNSCache`](@ref) `cache`'s velocity cached value: the deposited field when its
-epoch is current, and throws otherwise (the cached value is mid-iteration working storage, stale, or was never
-deposited): the throw is an `ErrorException` naming the cached value and which of the three states it is in,
-and nothing is ever recomputed on a read. Treat the returned field as read-only — it is the
+It returns the velocity ``\\boldsymbol{u}`` in physical representation that the last iteration
+stored in the [`DNSCache`](@ref) `cache`. It throws an `ErrorException`, naming which of three
+states the stored field is in, when it is not current: in use as working storage mid-iteration,
+stale, or never stored. Nothing is ever recomputed on a read. Treat the returned field as read-only — it is the
 storage the next iteration works in.
 """
 function velocity_physical(cache::DNSCache)
@@ -548,9 +543,9 @@ end
 """
     vorticity_physical(cache)
 
-It returns the vorticity in physical representation at the current epoch, the checked read of the
-[`DNSCache`](@ref) `cache`'s vorticity cached value, with exactly
-[`velocity_physical`](@ref)'s contract (the deposited field or a throw; never a recomputation;
+It returns the vorticity ``\\boldsymbol{\\omega}`` in physical representation that the last iteration
+stored in the [`DNSCache`](@ref) `cache`, on the terms of
+[`velocity_physical`](@ref) (the deposited field or a throw; never a recomputation;
 read-only). The deposited value is produced by
 [`vorticity_physical!`](@ref GBGCloudPhysics.Observables.vorticity_physical!) — measure with
 that function, read with this one.
@@ -565,8 +560,8 @@ end
     water_supersaturation_fluctuation_physical(cache)
 
 It returns the fluctuation of the supersaturation over water ``s_\\text{w}'`` in physical
-representation at the current epoch (the field without its mean, the state's `mean_s_w`), the
-checked read of the [`DNSCache`](@ref) `cache`, on [`velocity_physical`](@ref)'s terms (the
+representation that the last iteration stored in the [`DNSCache`](@ref) `cache` (the field without
+its mean, the state's `mean_s_w`), on [`velocity_physical`](@ref)'s terms (the
 deposited field or a throw; never a recomputation; read-only) plus one of its own: it throws an
 `ArgumentError` when the run carries no supersaturation, so there is no cached value to read.
 """
@@ -592,14 +587,14 @@ end
     velocity_at_tracers_trail(cache)
 
 It returns the flow velocity at the positions ``\\boldsymbol{X}`` of the droplets, of the ice
-particles or of the empty tracers, ``\\boldsymbol{u}(t, \\boldsymbol{X}(t))``, which is the genuine
-Lagrangian velocity and the input to the caller's statistics, as a
+particles or of the empty tracers, ``\\boldsymbol{u}(t, \\boldsymbol{X}(t))``, the Lagrangian
+velocity, as a
 [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) of its last few samples.
 For `trail = velocity_at_tracers_trail(cache)`, `trail[0].value` is the velocity at the current
 time ``t_n``, one vector per tracer, and `trail[0].time` is that time; `trail[-1]` is the sample
 one iteration back. How many samples a trail keeps is fixed by the run's particle integration
 scheme, whose docstring states it. Treat every value as read-only — it is the cache's own storage,
-and the particle advance writes into it mid-iteration.
+and once the trail is full each new sample is written over the oldest.
 
 Each is the checked read of the [`DNSCache`](@ref) `cache`: it serves the deposited
 samples or throws an `ErrorException`, like every cached read. The samples belong to the
@@ -626,7 +621,8 @@ few samples, taken at the same times as the velocity's
 ([`velocity_at_droplets_trail`](@ref)): `trail[0].value` holds one number per particle at the
 current time ``t_n``, `trail[-1]` the sample one iteration back. Through a step each particle grows
 on the polynomial through these samples, extrapolated to the step's stages. For an ice particle
-the supersaturation over ice follows as ``s_\\text{i} = A_4 (1 + s_\\text{w}) - 1``.
+the supersaturation over ice follows as ``s_\\text{i} = A_4 (1 + s_\\text{w}) - 1``, with ``A_4`` the ratio of the saturation vapor
+pressures over water and over ice at the reference temperature.
 
 Each is the checked read of the [`DNSCache`](@ref) `cache`, on the terms of
 `velocity_at_droplets_trail`. It throws an `ArgumentError` when the run carries no such particles or

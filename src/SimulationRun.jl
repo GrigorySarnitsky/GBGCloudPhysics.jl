@@ -83,8 +83,8 @@ The arguments are:
   [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)s: the cloud at the start; an
   absent phase is `nothing`. `air` is required unless `state` is given, except on a direct
   numerical simulation, where a run without it carries the velocity alone.
-- `tracers` — on a direct numerical simulation, the empty tracers, a
-  [`Tracers`](@ref GBGCloudPhysics.State.Tracers), or `nothing`.
+- `tracers` — on a direct numerical simulation, particles without a condensed phase that the
+  flow carries, a [`Tracers`](@ref GBGCloudPhysics.State.Tracers), or `nothing`.
 - `state` — the state of an earlier run, to continue it. The parcel and the Langevin models take it
   with no description beside it; a direct numerical simulation takes the descriptions beside it,
   each replacing that part of the state or adding it. A state is refused that holds a phase
@@ -97,8 +97,8 @@ The arguments are:
 
 A model refuses what it cannot hold rather than drop it: the parcel model a phase given by its
 radii, positions, fluctuations or the air's `var_s_w`; the Langevin models positions; a direct
-numerical simulation fluctuations at the particles and the air's `var_s_w`, its level being the
-model's. Read the state through `sim.state` and the observables through `sim.cache`, each with
+numerical simulation fluctuations at the particles, the air's `var_s_w`, its level being the
+model's, and the air's `number_of_tracers`, its tracers being a `Tracers`. Read the state through `sim.state` and the observables through `sim.cache`, each with
 its accessor, and the clock through [`current_time`](@ref) / [`current_step`](@ref).
 
 # Fields
@@ -366,7 +366,8 @@ The arguments are:
 
 A `dt` given here is taken as it stands — no error estimate, and the step-size control's history
 untouched, as a convergence study wants; a step given by hand onto an instant is how a run lands
-exactly on it. A step that leaves a non-finite state
+exactly on it. On a direct numerical simulation under `shortened_first_steps`, a `dt` is refused
+while the particles' trails fill. A step that leaves a non-finite state
 is an error, raised after the observables are recomputed, so that they stand at the last finite
 instant.
 
@@ -684,10 +685,11 @@ end
 
 The stationary state a forced flow on `domain` is predicted to settle in at the kinematic
 viscosity `ν` [m²/s]: the kinetic energy ``k`` [m²/s²], the dissipation rate
-``\\varepsilon`` [m²/s³], the energy ``k_{\\mathrm{band}}`` held in the forced band, and the two
-Reynolds numbers. It is what a direct numerical simulation sets its velocity up for, given one of
-`k` and `ε` (or the forcing's own target): the other is predicted. The prediction
-goes through the kinetic energy in box units — lengths in the domain side ``L``, velocities in
+``\\varepsilon`` [m²/s³], the energy ``k_{\\mathrm{band}}`` held in the forced band, and the box and
+Taylor-microscale Reynolds numbers. It is what a direct numerical simulation sets its velocity up for, given one of
+`k` and `ε` (or the forcing's own target): the other is predicted.
+
+The prediction goes through the kinetic energy in box units — lengths in the domain side ``L``, velocities in
 ``(\\varepsilon L)^{1/3}`` — ``k = \\tilde{k} (\\varepsilon L)^{2/3}``
 ([`kinetic_energy_in_box_units`](@ref GBGCloudPhysics.Forcing.kinetic_energy_in_box_units)), and
 the band's share of it ([`band_energy_fraction`](@ref GBGCloudPhysics.Forcing.band_energy_fraction)),
@@ -695,14 +697,16 @@ both at the box Reynolds number ``\\mathrm{Re}_{\\mathrm{box}} = \\varepsilon^{1
 given ``k``, ``\\varepsilon`` is solved for by bisection in ``\\log\\varepsilon``.
 
 It returns a named tuple `(; kinetic_energy, dissipation, band_kinetic_energy, viscosity,
-reynolds_box, reynolds_taylor, kinetic_energy_in_box_units, κ_max_η)` in `Float64`. It throws an
+reynolds_box, reynolds_taylor, kinetic_energy_in_box_units, κ_max_η)` in `Float64`, `κ_max_η` the
+resolution ``\\kappa_\\text{max}\\eta``: the largest resolved wavenumber times the Kolmogorov length
+``\\eta = (\\nu^3/\\varepsilon)^{1/4}``. It throws an
 `ArgumentError` for a forcing it does not cover, a state given twice or not at all, and a ``k`` no
 ``\\varepsilon`` within a factor ``10^6`` of ``k^{3/2}/L`` gives.
 
 !!! warning "A prediction, not a measurement"
     The values rest on a model of ``\\tilde{k}`` and ``k_{\\mathrm{band}}/k`` that does not yet
     depend on the Reynolds number. A forcing that holds ``\\varepsilon`` or ``k`` exactly meets
-    that member in the stationary mean; the rest is as good as the model.
+    that value in the stationary mean; the rest is as good as the model.
 """
 predicted_stationary_state(domain::FixedDomain; velocity_forcing, k = nothing, ε = nothing, ν::Real) =
   _predicted_stationary_state(domain, velocity_forcing, k, ε, ν)

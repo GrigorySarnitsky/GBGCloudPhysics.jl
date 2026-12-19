@@ -12,7 +12,8 @@
 The discretized periodic box a direct numerical simulation lives on — the reusable, read-only
 frame, a cube:
 - [`FixedDomain`](@ref) — the fixed, unsheared box (grid, transform plans, spectral multipliers,
-  and the lazy ``\\lvert\\boldsymbol{\\kappa}\\rvert^2`` and dealias kernels).
+  and the squared-wavenumber ``\\lvert\\boldsymbol{\\kappa}\\rvert^2`` and dealias kernels, evaluated
+  per mode, with ``\\boldsymbol{\\kappa}`` the wavevector).
 - [`DealiasingStrategy`](@ref) — the aliasing-control strategy, [`TwoThirds`](@ref), [`HouLi`](@ref), or
   [`PhaseShift`](@ref), and the two band limits it sets, [`max_retained_wavenumber`](@ref) and
   [`max_resolved_wavenumber`](@ref).
@@ -22,7 +23,7 @@ frame, a cube:
   (a zeroed field of the named kind and representation, on the domain's backend and element type).
 - [`truncate_to_band!`](@ref) — apply the dealias kernel to a field in spectral representation, in place.
 
-Precision and backend enter here and flow everywhere from here.
+The domain's element type and storage backend are those of every field built on it.
 """
 module SimulationDomain
 
@@ -50,7 +51,8 @@ acts on the assembled quadratic product alone; a *shift* strategy also changes h
 evaluated. The concrete strategies are [`TwoThirds`](@ref) (the sharp ``2/3`` rule, a mask),
 [`HouLi`](@ref) (the smooth Hou–Li filter, a mask), and [`PhaseShift`](@ref) (the half-cell shift-average, a shift,
 truncated spherically at ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}``, with
-``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side). The
+``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side of
+length ``L``). The
 [`DNS`](@ref GBGCloudPhysics.Generator.DNS) model's keyword constructor defaults to `TwoThirds`.
 """
 abstract type DealiasingStrategy end
@@ -59,7 +61,7 @@ abstract type DealiasingStrategy end
     TwoThirds()
 
 The sharp isotropic ``2/3``-rule truncation of Orszag (1971).
-Keep the modes
+It keeps the modes of wavenumber magnitude
 ``\\kappa \\le \\kappa_{\\max} = \\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}`` and zero the rest, where
 ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` is the Nyquist wavenumber of ``N``
 points per side of length ``L``, and ``\\kappa_{\\max}`` the [resolved-band](@ref max_resolved_wavenumber) limit, which a sharp cutoff makes the [retained](@ref max_retained_wavenumber) limit too. It dealiases
@@ -76,7 +78,7 @@ struct TwoThirds <: DealiasingStrategy end
 The smooth spectral filter of Hou & Li (2007). Each mode is multiplied
 by the transfer function
 ``\\exp\\bigl(- \\texttt{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\texttt{order}}\\bigr)``,
-applied isotropically in ``\\kappa``, with
+applied isotropically in the wavenumber magnitude ``\\kappa``, with
 ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per
 side of length ``L``. It keeps more
 modes than the ``2/3`` rule but only *damps* aliasing rather than removing it exactly — a
@@ -96,13 +98,13 @@ CFL step than the ``2/3`` rule — handled automatically by
   precision's machine epsilon; pass a value to override.
 - `materialized = false` — how the filter is *applied*, a memory-for-compute choice with no effect
   on the numbers. `false` keeps the filter as a closed-form radial symbol re-evaluated per mode in
-  every traversal of the spectral array: zero resident storage, the minimal-footprint side. `true` evaluates the same expression
+  every traversal of the spectral array, with no stored array. `true` evaluates the same expression
   once into a stored coefficient array — one resident complex array of spectral-mode size (``\\approx 17`` MB at
   ``128^3`` `Float64`, ``\\approx 135`` MB at ``256^3``) — that each traversal then merely reads. Because
   the coefficients are the same expression evaluated once, the two settings advance a run
   bit-identically.
 
-On the fly, every traversal recomputes the filter's exponential and power per mode;
+With `materialized = false`, every traversal recomputes the filter's exponential and power per mode;
 `materialized = true` makes that an array read, but the integrating factor's exponential is still
 computed per mode, so only part of the cost is recovered. Prefer `true` when compute is the scarce resource, `false` when memory is.
 
@@ -110,7 +112,7 @@ computed per mode, so only part of the cost is recovered. Prefer `true` when com
     The filter keeps every mode energetic ([`max_retained_wavenumber`](@ref) is the Nyquist), but
     applying it every step of length ``\\Delta t`` adds a damping rate
     ``\\texttt{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\texttt{order}}/\\Delta t`` that
-    overtakes the viscous rate ``\\nu\\kappa^{2}`` near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the
+    overtakes the viscous rate ``\\nu\\kappa^{2}``, ``\\nu`` the kinematic viscosity, near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the
     default `order`; beyond that, mode amplitudes are set by the filter, not by Navier–Stokes.
     The resolution criterion ``\\kappa_{\\max}\\eta``, with ``\\eta`` the Kolmogorov microscale, therefore uses
     [`max_resolved_wavenumber`](@ref), which is ``\\tfrac{4}{5} \\kappa_{\\mathrm{Ny}}`` under
@@ -154,10 +156,10 @@ keeping the resolved band out to
 further than the [`TwoThirds`](@ref) rule's ``\\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}``
 (``\\approx 2.8\\times`` the modes in the retained sphere).
 
-Use it when the recovered bulk of the top third of the band that the two-thirds rule discards — out to
-``\\approx 0.94\\kappa_{\\mathrm{Ny}}``, never the Nyquist-adjacent remainder — is worth the price: a second nonlinear-term transform
-per time-integration stage (``2\\times`` the transforms) and the second evaluation's buffers (a field-scale
-spectral-representation array per phase-shifted term). Because it retains energy out to
+Use it when the modes between ``\\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}`` and ``\\approx 0.94\\kappa_{\\mathrm{Ny}}``,
+which the two-thirds rule discards, are worth the price: a second nonlinear-term transform per
+time-integration stage (``2\\times`` the transforms) and the second evaluation's storage (a field-sized
+array in spectral representation per phase-shifted term). Because it retains energy out to
 ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` it takes a proportionally smaller advective-CFL step
 than the ``2/3`` rule — handled automatically by
 [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl).
@@ -242,11 +244,11 @@ wide = FixedDomain(; grid_points_per_axis = 64, side_length = 0.192,
     The grid, the box, the aliasing control, the precision and the storage backend are each a
     decision about the run; the keyword constructor
     [`DNS`](@ref GBGCloudPhysics.Generator.DNS)`(; grid_points_per_axis, side_length, …)`
-    supplies them when you would rather not.
+    still takes the grid and the box, and defaults the rest: `TwoThirds()`, `Float64` and `Array`.
 
 # Fields
-The machinery types below are [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl)
-objects, each linked to its own documentation.
+The types below are [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl)
+objects, documented there.
 - `grid`, `layout` — the `Grid3D` and its
   `RealFourierLayout` memory layout.
 - `transform_plans` — the real-to-complex
@@ -257,18 +259,17 @@ objects, each linked to its own documentation.
 - `multipliers` — the
   `FieldSpectralMultipliers`,
   the spectral first-derivative operators.
-- `squared_wavenumber_kernel` — ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}`` as a lazy
-  `RadialKernel` (in spectral
-  representation ``-\\nabla^{2}`` acts as multiplication by it) — the weight that turns a Parseval sum into a mean-square-gradient
-  (Dirichlet-energy) sum, which the weighted spectral reductions take; never materialized — evaluated per mode from the multipliers,
-  with no array allocated.
-- `unit_kernel` — the constant weight ``1``, the same lazy form: the identity weight that lets a plain
+- `squared_wavenumber_kernel` — ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``, ``\\boldsymbol{\\kappa}`` the
+  wavevector, as a `RadialKernel` evaluated per mode from the multipliers, with no array allocated
+  (in spectral representation ``-\\nabla^{2}`` acts as multiplication by it): the weight that turns a
+  Parseval sum into a mean-square-gradient (Dirichlet-energy) sum.
+- `unit_kernel` — the constant weight ``1``, evaluated per mode the same way: the identity weight that lets a plain
   variance join a multi-weight fused reduction (one traversal answering several weighted sums at
   once), since for a field ``f`` the inner product ``\\langle f, 1\\cdot f\\rangle`` is the mean square — the variance of a
   mean-zero field.
 - `array_family` — the array family (`Array` /
   `CuArray` / `ROCArray`) the run's arrays live in — a type,
-  not an array; the allocators hand it to `GBGPeriodicFields`' family-taking field constructors.
+  not an array.
 - `dealias`, `dealiasing` — the dealias kernel (a compressed
   `SpectralKernel`, evaluated per
   mode) and the [`DealiasingStrategy`](@ref) that built it.
@@ -440,12 +441,13 @@ criterion ``\\kappa_{\\max}\\eta`` — with ``\\eta`` the Kolmogorov (dissipatio
 run is set up to meet.
 
 For the sharp-cutoff strategies, `TwoThirds` and `PhaseShift`, resolved and retained coincide, since a sharp cutoff damps no mode.
-Under `HouLi` they differ, because the filter, applied every step ``\\Delta t``, acts as an
+Under `HouLi` they differ, because the filter, applied every time step of length ``\\Delta t``, acts as an
 extra damping rate
 ``\\texttt{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\texttt{order}}/\\Delta t``, with
-`strength` and `order` the parameters of `HouLi` and ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side, that overtakes
-the viscous rate ``\\nu\\kappa^{2}`` near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the default
-`order = 36` — beyond it the dynamics is filter-dominated, its energy numerical residue.
+`strength` and `order` the parameters of `HouLi` and ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side. This rate overtakes
+the viscous rate ``\\nu\\kappa^{2}`` (``\\nu`` the kinematic viscosity, ``\\kappa`` the wavenumber
+magnitude) near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the default `order = 36`; beyond it the dynamics is
+the filter's, and the energy there numerical residue.
 
 The ``4/5`` value is a convention, but a robust one: the crossover scales as the
 ``1/(\\texttt{order} - 2)``-th power — the ``1/34``-th at the default — of
@@ -529,10 +531,10 @@ Apply the dealias kernel `domain.dealias` — `domain` a [`FixedDomain`](@ref) �
 [`DealiasingStrategy`](@ref) built: the sharp ``2/3`` cutoff ([`TwoThirds`](@ref), exact dealiasing),
 the smooth [`HouLi`](@ref) filter (which only damps aliasing), or the spherical
 ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` truncation ([`PhaseShift`](@ref)), with
-``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side. The `field` is a vector or
+``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side of length ``L``. The `field` is a vector or
 scalar field in spectral representation. It returns `field`.
 
-!!! note "This verb truncates; under PhaseShift that is half the dealiasing"
+!!! note "This function truncates; under PhaseShift that is half the dealiasing"
     For `TwoThirds` this call is the whole of it; for `HouLi` the taper damps the aliases rather than
     removing them. Under `PhaseShift` it is only the second half — a product assembled without the
     displaced-evaluation average stays aliased, so a hand-built assembly must pair the two as the
@@ -594,7 +596,7 @@ end
 Write the [`FixedDomain`](@ref) `domain` under `parent` (an open HDF5 file or group) as one HDF5
 group named `name`: its defining parameters — the grid points per axis, the side length, the
 element type and the dealiasing strategy with its settings — and never the transform plans,
-wavenumbers or kernels, which the reader rebuilds. Available once the `HDF5` package is loaded;
+wavenumbers or kernels, which [`read_domain`](@ref) rebuilds. Available once the `HDF5` package is loaded;
 opening and closing the file is the caller's.
 
 It returns the created group. Read it back with [`read_domain`](@ref).
