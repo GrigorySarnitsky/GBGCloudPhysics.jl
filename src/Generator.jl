@@ -2031,8 +2031,8 @@ The arguments are:
   [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4); the advective Courant
   number of the step; a ceiling on the step [s].
 - `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with,
-  [`AB`](@ref GBGCloudPhysics.Propagator.AB)`(k)`, and the grid-to-point scheme every gather and
-  scatter at the particles uses. `AB(3)` with `CatmullRom` is the pair for `IFLowStorageRK3`,
+  [`AB`](@ref GBGCloudPhysics.Propagator.AB)`(k)`, and the spline scheme every gather and scatter
+  at the particles uses. `AB(3)` with `CatmullRom` is the pair for `IFLowStorageRK3`,
   `AB(4)` with `LalescuSpline(6)` the pair for `IFLowStorageRK4`.
 - `shortened_first_steps` — whether the first steps are shortened while the particles' trails fill
   (below).
@@ -2142,6 +2142,10 @@ struct DNS{D, VF, SF, FS, PS, I}
     max_dt > 0 || throw(ArgumentError("`max_dt` must be positive, got $max_dt"))
     traversal_mode in (:automatic, :manual, :none) ||
       throw(ArgumentError("`traversal_mode` must be `:automatic`, `:manual` or `:none`, got :$traversal_mode"))
+    interpolation_scheme isa Union{DirectDFT, NUFFT} &&
+      throw(ArgumentError("the particles take a spline interpolation scheme (`LalescuSpline`, " *
+                          "`LagrangeSpline` or `CatmullRom`); `$(nameof(typeof(interpolation_scheme)))` " *
+                          "is not supported"))
     return new{D, VF, SF, FS, PS, I}(domain, velocity_forcing, supersaturation_forcing, k, ε, var_s_w,
                                      field_integration_scheme, Float64(cfl), Float64(max_dt), particle_integration_scheme,
                                      shortened_first_steps, interpolation_scheme, traversal_mode, unwrapped)
