@@ -288,7 +288,7 @@ roles) and the cloud's two physics modules put first. The extension `GBGCloudPhy
 **HT's code is merged, not depended on.** What the cloud uses of HT is copied into the module of
 its role, in that module's own file, beside the cloud's code, and adapted where it meets the
 cloud's types; there is no folder of HT's files and no synchronization tool (decision 46, reversing
-decision 45). HT's later changes are followed by hand. Every adaptation that departs from HT's
+decision 45). HT's later changes are followed by hand (to HT `68433470`, decision 77). Every adaptation that departs from HT's
 behaviour or API is stated with its reason where it is made. Taken: the domain, the dealiasing, the
 field allocators, the field observables and seeders, the forcings, HT's six field verbs (merged
 into the DNS generator), the integrating-factor low-storage Runge–Kutta schemes, the Adams–Bashforth
@@ -951,6 +951,9 @@ Langevin models need one. The package's statistical models stay on the CPU.
   the cloud's $\nu$, $L$ and $k$; its accuracy there is not measured.
 - The cost of the DNS's three sets of particles (a gather, a scatter and a traversal each) is not
   measured.
+- Whether the default pair, `AB(3)` with `CatmullRom`, has its trajectory error at the time
+  scheme's or at the interpolant's floor is not measured; HT finds the floor set by the spline
+  width and the dealiasing (its decision 125).
 - A growth law that depends on $r$: the order and stability of the DNS step with it are not derived,
   and a law that changes fast with $r$ within one field step (haze under `KöhlerKelvin`) is not
   resolved by one step per field step; how a step is kept above the dry radius is not designed, on
@@ -3124,6 +3127,23 @@ phases.
     corrected law included, and the parcel benchmark is unchanged (296 steps, 0.05 ms/run,
     0.5 KiB/run). Check: `test/propagator.jl` now pins `deposit!` to `Propagator` and absent from
     `Generator`, the suite and the docs build.
+
+77. **HT followed to `68433470`.** *(2026-12-19; owner: "Do 2 and 3.")* The DNS was lifted
+    from HT at `e11008fb`; HT has since made 67 commits to its sources (2026-12-14 to 18). Read
+    with the docstrings and line numbers stripped from the syntax tree, three change code: HT's
+    `ResolvedFields` takes the forcing states as keywords (not taken: `DNSState` has no optional
+    positional arguments), its `Tracers` refuses the spectral interpolation schemes `DirectDFT` and
+    `NUFFT` (taken: the `DNS` model's constructor refuses them with HT's message, where before the
+    run failed in `Simulation` with a bare `MethodError`; witness
+    `2026-12-19-dns-refuses-spectral-interpolation.jl`), and a `Forcing` message says "the domain
+    side" (taken). The rest is HT's documentation review, taken where our text still held HT's
+    (84 passages word for word, about 30 by hand) and adapted to this package's vocabulary and
+    fields; what describes what this package does not have (`ABM`, `TrajectoryHeun`, `IFSSPRK3`,
+    the field `IFHeun`, `Tracers`, `ParticleTracking`, HT's `Simulation`) is not taken. HT's
+    decision 125 (the interpolation error sets a floor under the trajectory error, and the spline
+    width that brings it down to the time error depends on the dealiasing) was measured on HT's
+    tracer schemes; whether `CatmullRom` with `AB(3)` under `TwoThirds` sits at that floor here is
+    not measured (§12). What moved: nothing; the suite and the docs build are the check.
 
 ## 14. References
 
