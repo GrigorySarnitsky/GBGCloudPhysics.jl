@@ -51,7 +51,7 @@ using GBGPeriodicFields: field_scalar_type
 using ..SimulationDomain: FixedDomain, new_vector_field_physical, new_scalar_field_physical
 using ..State: ParcelState, PhaseSample, LangevinState,
                PhaseParticles, ParticleTrail, new_vector_point_values, new_scalar_point_values, trail_capacity,
-               _new_trail, _next_slot!, _check_time, _push!, _capacity
+               _new_trail, _check_time, _push!, _capacity
 import ..Observables: max_speed           # one generic: the field reduction there, the cached read here
 
 export LangevinCache, ParcelCache, growth_rates, growth_jacobian,
@@ -718,10 +718,6 @@ function _check_capacity(trail::ParticleTrail, capacity::Integer)
                         "works from $capacity: build the cache with the scheme that advances the particles"))
   return nothing
 end
-
-# The storage the particle step may use as working storage for the velocity at a set's predicted
-# positions: the cached value the closing deposit will fill, which no read can reach meanwhile.
-take_velocity_at_particles!(trail::ParticleTrail) = _next_slot!(trail)
 
 # The particle deposit, around the interpolation the caller supplies as `fill_value!(value, set)`,
 # called once for each set the run carries with that set's next cached value and `Val(:droplets)`,

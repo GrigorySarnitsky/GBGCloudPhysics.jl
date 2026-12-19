@@ -21,33 +21,33 @@ state through `sim.state`, the observables through their accessors on `sim.cache
 """
 module SimulationRun
 
-using Random: AbstractRNG, Xoshiro, default_rng, randn
+using Random: Xoshiro, default_rng
 using Statistics: mean
 
 using ..State: ParcelState, PhaseSample, LangevinState, GasPhase, CondensedPhase, Tracers
-using ..Observables: mean_cubed_radius, mean_ice_supersaturation, liquid_water_mixing_ratio,
-                     ice_water_mixing_ratio, water_content, ice_fraction, mean_water_supersaturation, supersaturation_invariant
+using ..Observables: liquid_water_mixing_ratio,
+                     ice_water_mixing_ratio, ice_fraction, mean_water_supersaturation, supersaturation_invariant
 using ..Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, LangevinModel,
                    ParcelGenerator, LangevinGenerator, _liquid_water, _ice_water
-using ..Cache: ParcelCache, LangevinCache, check_deposits, advance_epoch!, growth_rates
+using ..Cache: ParcelCache, LangevinCache, check_deposits, advance_epoch!
 using ..Propagator: deposit!, allocate_buffers, step!, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
                     error_norm, initial_step, step_factor!, accept_step!, reject_step!, order
 
 # The direct numerical simulation's run
-using GBGPeriodicFields: field_data, point_values, point_positions, npoints, PointSet, ScalarPointValues,
-                         ScalarFieldPhysical, interpolate!, to_spectral!, reality_residual, field_scalar_type,
+using GBGPeriodicFields: field_data, npoints,
+                         ScalarFieldPhysical, to_spectral!, reality_residual, field_scalar_type,
                          LalescuSpline, LagrangeSpline
-using Statistics: var
-using ..SimulationDomain: FixedDomain, _real_type, new_scalar_field_physical, new_vector_field_spectral,
+
+using ..SimulationDomain: FixedDomain, _real_type, new_vector_field_spectral,
                           new_scalar_field_spectral, max_resolved_wavenumber, truncate_to_band!
 using ..State: random_solenoidal_velocity_spectral!, random_scalar_spectral!,
                PhaseParticles, ParticleTraversal, rebuild_traversal!, DNSState
-using ..Cache: DNSCache, velocity_physical, water_supersaturation_fluctuation_physical, check_deposits as check_field_deposits,
+using ..Cache: DNSCache, check_deposits as check_field_deposits,
                velocity_at_droplets_trail, velocity_at_ice_trail, velocity_at_tracers_trail
 using ..Forcing: AbstractForcing, NoForcing, DeferredForcing, StochasticOU, StochasticOUState, initial_forcing_state,
-                 kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _stated_variance, _takes_design
+                 kinetic_energy_in_box_units, band_energy_fraction, _uncovered_reason, _stated_state, _stated_variance
 using ..Generator: DNS, DNSGenerator
-using ..Propagator: advect!, DNSBuffers, _traversal_order, _carries_particles, _steps, _order_of_accuracy, AB
+using ..Propagator: advect!, _carries_particles, _steps, _order_of_accuracy, AB
 using ..Observables: max_speed, kinetic_energy, dissipation, scalar_variance, reynolds_box, reynolds_taylor
 
 export Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time, current_time, current_step,

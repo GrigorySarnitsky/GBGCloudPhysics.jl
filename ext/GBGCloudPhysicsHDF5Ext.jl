@@ -12,7 +12,7 @@ module GBGCloudPhysicsHDF5Ext
 using HDF5
 using Random: Xoshiro
 using GBGPeriodicFields: write_field, read_field, read_field!, write_points, read_points, write_scheme, read_scheme,
-                         adapt!, field_grid, field_tensor_order, npoints, PointSet, field_data
+                         adapt!, npoints, PointSet
 using GBGCloudPhysics.SimulationDomain: FixedDomain, TwoThirds, HouLi, PhaseShift, _real_type,
                                         new_vector_field_spectral, new_scalar_field_spectral
 import GBGCloudPhysics.SimulationDomain: write_domain, read_domain
@@ -23,7 +23,7 @@ import GBGCloudPhysics.State: write_state, read_state
 using GBGCloudPhysics.Forcing: AbstractForcing, DeferredForcing, NoForcing, Linear, ConstantPower, VarianceRescaling,
                                VarianceController, StochasticOU, StochasticOUState, initial_forcing_state
 import GBGCloudPhysics.Forcing: write_forcing, read_forcing
-using GBGCloudPhysics.Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, LangevinModel, DNS,
+using GBGCloudPhysics.Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, DNS,
                                  ConditionalRatesKDE, ConditionalRatesLinear
 using GBGCloudPhysics.Propagator: RosenbrockW34, IFHeun, IFEuler, IFLowStorageRK3, IFLowStorageRK4, AB, _steps
 using GBGCloudPhysics.Cache: DNSCache
@@ -619,10 +619,6 @@ end
 
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 # The run.
-
-_model_kind(::ParcelModel) = "parcel"
-_model_kind(::LangevinModel) = "Langevin"
-_model_kind(::DNS) = "DNS"
 
 function write_simulation(parent::HDF5.H5DataStore, name::AbstractString, sim::Simulation)
   g, a = _tagged_group(parent, name, "Simulation")

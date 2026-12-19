@@ -288,9 +288,6 @@ struct FixedDomain{G, L, TP, M, SK, UK, D, DS, SF}
 end
 
 
-_zeros(array_family, ::Type{S}, dims::Tuple) where {S} = fill!(array_family{S}(undef, dims...), zero(S))
-
-
 _unit_symbol(κ²) = one(κ²)
 
 

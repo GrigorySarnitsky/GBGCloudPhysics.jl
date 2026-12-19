@@ -47,7 +47,7 @@ using ..Processes: DiffusionalGrowth, growth_rate, continued_growth_rate, ∂s_g
 using ..SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
                           new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
 using ..State: ParcelState, PhaseSample, LangevinState, PhaseParticles, DNSState
-using ..Observables: mean_cubed_radius, vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
+using ..Observables: vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
                      mean_ice_supersaturation, supersaturation_invariant
 import ..Observables: mean_water_supersaturation
 import ..Cache: growth_rates, growth_jacobian

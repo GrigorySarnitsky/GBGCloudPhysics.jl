@@ -39,8 +39,7 @@ using Random
 using Random: AbstractRNG, default_rng
 using Statistics: mean
 
-using ..SimulationDomain: FixedDomain, max_retained_wavenumber, new_vector_field_spectral, new_vector_field_physical,
-                          new_scalar_field_spectral, new_scalar_field_physical, _real_type
+using ..SimulationDomain: FixedDomain, max_retained_wavenumber, new_vector_field_physical, new_scalar_field_physical, _real_type
 import ..Observables: mean_cubed_radius
 using ..Observables: kinetic_energy as measure_kinetic_energy, scalar_variance as measure_scalar_variance
 

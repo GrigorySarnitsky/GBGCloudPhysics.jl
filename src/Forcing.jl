@@ -904,8 +904,6 @@ function _uncovered_reason(forcing)
   return nothing
 end
 
-_model_covers(forcing) = _uncovered_reason(forcing) === nothing
-
 function _modelled_band(forcing, who)
   reason = _uncovered_reason(forcing)
   reason === nothing || throw(ArgumentError("$who: $reason"))
@@ -1483,16 +1481,6 @@ _stated_state(d::DeferredForcing{VarianceRescaling}) =
 # `ConstantPower`'s injection rate, a dissipation) states none, and `var_s_w` beside it is only the
 # level the field is seeded at.
 _stated_variance(f) = (stated = _stated_state(f); stated !== nothing && haskey(stated, :kinetic_energy) ? stated.kinetic_energy : nothing)
-
-# Whether a forcing takes its strength from the run's stationary state — true only for a deferred forcing
-# whose target was left out. Such a forcing is consistent with the derived viscosity by construction.
-_takes_design(::Any) = false
-_takes_design(d::DeferredForcing{ConstantPower}) = d.parameters.injection_rate === nothing
-_takes_design(d::DeferredForcing{VarianceController}) = d.parameters.target === nothing
-_takes_design(d::DeferredForcing{VarianceRescaling}) = d.parameters.target === nothing
-_takes_design(d::DeferredForcing{StochasticOU}) = d.parameters.forcing_variance === nothing
-_takes_design(d::DeferredForcing{Linear}) = d.parameters.rate === nothing
-
 
 # Domain-free keyword constructors: hold the keywords now and build the forcing once the domain
 # exists (via `DeferredForcing`), so a case can name its forcing before the grid is built —

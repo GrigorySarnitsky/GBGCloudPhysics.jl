@@ -51,12 +51,12 @@ with an Adams scheme on the velocity sampled along their paths:
 """
 module Propagator
 
-using Random: randn!, AbstractRNG, default_rng
+using Random: randn!, AbstractRNG
 using Statistics: mean
 using GBGPeriodicFields
 
 using ..SimulationDomain: FixedDomain, _retained_nyquist_fraction, DealiasingStrategy,
-                          new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
+                          new_vector_field_spectral, new_scalar_field_spectral
 using ..Observables: max_speed, vorticity_physical!, mean_water_supersaturation
 using ..State: ParcelState, PhaseSample, LangevinState,
                PhaseParticles, ParticleTrail, ParticleTraversal, _order, DNSState
