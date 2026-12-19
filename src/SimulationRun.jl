@@ -960,7 +960,7 @@ function _assemble(model::DNS, conditions::Conditions, state::DNSState, s_w_inv,
   traversal(::Nothing) = nothing
   traversal(particles::PhaseParticles) = model.traversal_mode === :none ? nothing :
     ParticleTraversal(domain, particles; automatic = model.traversal_mode === :automatic)
-  buffers = allocate_buffers(model.field_integration_scheme, state, cache, domain)
+  buffers = allocate_buffers(model.field_integration_scheme, state, domain)
   traversals = (droplets = traversal(w), ice = traversal(i), tracers = traversal(tr))
   restore! === nothing || restore!(cache)
   deposit!(cache, state, generator, buffers, clock.time; droplet_traversal = traversals.droplets,
@@ -1080,7 +1080,7 @@ function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing)
   traversal_keywords = (droplet_traversal = traversals.droplets, ice_traversal = traversals.ice,
                         tracer_traversal = traversals.tracers)
   if _carries_particles(state)
-    advect!(model.particle_integration_scheme, state, sim.generator, domain, sim.cache, Δt; traversal_keywords...)
+    advect!(model.particle_integration_scheme, state, domain, sim.cache, Δt)
     # The orders follow the particles to their new positions, so the deposit there and the next
     # step share one order, a function of the state alone: a run continued from this state visits
     # the particles in the same order.

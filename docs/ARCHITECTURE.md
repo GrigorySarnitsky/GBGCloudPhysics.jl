@@ -714,8 +714,7 @@ $t_n \to t_n + \Delta t$ (decision 57):
 4. At the end $\hat s' = \Sigma - \hat D$, $r = \sqrt{r^2}$, $h = h_n + u_\mathrm{vert}\Delta t$ and the mean
    the closed form. No stage reads the mean or $h$: the drive $A_1 g u_\mathrm{vert}$ acts on the mean
    through $h$ and never enters the field.
-5. After the field step, `advect!(scheme, state, generator, domain, cache, dt; droplet_traversal,
-   ice_traversal, tracer_traversal)` moves every set by `AB(k)` on its trail, the end of the same
+5. After the field step, `advect!(scheme, state, domain, cache, dt)` moves every set by `AB(k)` on its trail, the end of the same
    extrapolation; the traversals are rebuilt from the new positions; and the particle `deposit!`
    samples the advanced fields at the new positions, pushing the velocity and $s_\mathrm{w}$ onto the
    trails. Per step that is one interpolation of each per set, where carrying everything on the
@@ -3144,6 +3143,26 @@ phases.
     width that brings it down to the time error depends on the dealiasing) was measured on HT's
     tracer schemes; whether `CatmullRom` with `AB(3)` under `TwoThirds` sits at that floor here is
     not measured (§12). What moved: nothing; the suite and the docs build are the check.
+
+78. **No argument nothing reads, no code nothing calls.** *(2026-12-19; owner: "Why do we have
+    arguments that are never used? If our architecture deliberately differs from HT, we need to
+    update the signatures." and "Why do we have dead code? Any other instances?")* A sweep of the
+    lowered code of every method (an argument no method of its function reads, keyword methods
+    judged by their bodies) found two signatures carrying arguments of HT's design that ours does
+    not use. `advect!` took `generator` and the traversals because HT's `ABM` interpolates the
+    velocity at its predicted positions; `AB(k)` integrates the trails' samples and interpolates
+    nothing (decision 56), so the signature is now `advect!(scheme, state, domain, cache, dt)`,
+    which revises the departure decision 73 kept. The DNS `allocate_buffers` took a `cache` it never
+    read; it is now `allocate_buffers(scheme, state, domain)`. Kept, with their reasons: the
+    forcing protocol's `domain` in `initial_forcing_state` and `prepare_forcing!`, unread by every
+    forcing here and in HT, is HT's protocol for a forcing that needs the grid; the `t` of
+    `fluctuation_transition` and `noise_correction` is for the time-dependent mixing parameters of
+    §12. A sweep of every function and type not exported nor public for a use in `src/` or `ext/`
+    found five with no caller, each left when its caller went: `take_velocity_at_particles!` (HT's
+    `ABM` working storage, gone with decision 56), `_takes_design` (gone with decision 46's stage
+    4), `_model_covers` and `_zeros` (dead in HT, lifted with it), and the extension's
+    `_model_kind` (written with decision 60, never called); they are deleted, and 28 imported
+    names no file used. What moved: nothing. Check: the suite and the docs build.
 
 ## 14. References
 

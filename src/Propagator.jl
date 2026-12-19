@@ -950,7 +950,7 @@ end
 
 # `allocate_buffers(scheme, domain; scalar = false) -> FieldIntegratorBuffers` — the field form of the
 # package's generic (its docstring is the home, in `Propagator`): IFLowStorageRK3 and IFLowStorageRK4
-# allocate `stage1` and `nonlinear`. The DNS form, `allocate_buffers(scheme, state, cache, domain; …)`, is
+# allocate `stage1` and `nonlinear`. The DNS form, `allocate_buffers(scheme, state, domain)`, is
 # below. A scheme with no method here is a hard error; there is no over-allocating fallback.
 
 """
@@ -1387,9 +1387,7 @@ end
 
 
 """
-    advect!(scheme, state, generator, domain, cache, dt;
-            droplet_traversal = nothing, ice_traversal = nothing,
-            tracer_traversal = nothing) -> state
+    advect!(scheme, state, domain, cache, dt) -> state
 
 Advance the positions of every set of particles of a DNS by one step, in place, under the particle
 integration scheme `scheme`, whose docstring gives the update: the droplets, the ice particles and
@@ -1399,15 +1397,13 @@ the empty tracers all move by the same equation,
 The arguments are:
 - `scheme` — the particle integration scheme, an [`AbstractParticleIntegrator`](@ref).
 - `state` — the [`DNSState`](@ref GBGCloudPhysics.State.DNSState) whose particles move.
-- `generator` — the run's [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator); the step
-  interpolates nothing and does not read it.
 - `domain` — the [`FixedDomain`](@ref), which supplies the domain side the positions are wrapped into.
 - `cache` — the run's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache). The
   step reads the trails of the velocity at the particles, whose samples it integrates over.
 - `dt` — the step size ``\\Delta t``, positive.
-- `droplet_traversal`, `ice_traversal`, `tracer_traversal` — a
-  [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) for each set, accepted and
-  unused: the step gathers nothing, so any value gives the same result.
+
+The step interpolates nothing: the velocity it integrates is the samples the particle
+[`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) left on the trails.
 
 The step refuses to run, with an `ErrorException`, unless the fields have taken exactly one step
 past the particle positions and the trails' newest samples were taken at those positions: otherwise
@@ -1420,9 +1416,7 @@ closing the iteration adds the samples at the new positions.
 While the trails hold fewer samples than the scheme integrates over, the step is taken with
 `AB(j)` on the `j` samples present.
 """
-function advect!(scheme::AbstractParticleIntegrator, state::DNSState, generator::DNSGenerator, domain::FixedDomain,
-                 cache::DNSCache, dt::Real;
-                 droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)
+function advect!(scheme::AbstractParticleIntegrator, state::DNSState, domain::FixedDomain, cache::DNSCache, dt::Real)
   # A non-positive step would put the new sample at a repeated or earlier time, and the weights
   # divide by the differences of the times.
   (isfinite(dt) && dt > 0) ||
@@ -1785,14 +1779,14 @@ end
 
 
 """
-    allocate_buffers(scheme, state, cache, domain)
+    allocate_buffers(scheme, state, domain)
 
 This DNS form of `allocate_buffers` returns the [`DNSBuffers`](@ref) of a run — the per-step
 storage of the field scheme `scheme` (a particle scheme has none of its own), the
 [`PhaseBuffers`](@ref) of the droplets and the ice, and the two spectral fields of the
-condensation — sized to `state` (a [`DNSState`](@ref)) on `domain`. The `cache` is not read.
+condensation — sized to `state` (a [`DNSState`](@ref)) on `domain`.
 """
-function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, cache::DNSCache, domain::FixedDomain)
+function allocate_buffers(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState, domain::FixedDomain)
   field = allocate_buffers(scheme, domain; scalar = state.fluct_s_w_spectral !== nothing)
   phase(::Nothing) = nothing
   phase(particles::PhaseParticles) = state.fluct_s_w_spectral === nothing ? nothing : PhaseBuffers(particles)

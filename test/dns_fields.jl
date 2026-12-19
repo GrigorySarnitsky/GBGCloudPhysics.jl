@@ -64,7 +64,7 @@ function advect_in_prescribed_flow!(write!, scheme, state, generator, domain, ca
   t = t0
   for h in steps
     deposit_prescribed_velocity!(u -> write!(u, t + h), cache)
-    advect!(scheme, state, generator, domain, cache, h)
+    advect!(scheme, state, domain, cache, h)
     t += h
     deposit!(cache, state, generator, t)
   end
@@ -93,7 +93,7 @@ function particle_half_bytes(sim, dt)
     step!(IFLowStorageRK3(), state, sim.generator, sim.buffers, cache, dt)
     deposit!(cache, state, domain, sim.buffers.field)
     t += dt
-    bytes = @allocated (advect!(AB(3), state, sim.generator, domain, cache, dt; traversals...);
+    bytes = @allocated (advect!(AB(3), state, domain, cache, dt);
                         deposit!(cache, state, sim.generator, t; traversals...))
   end
   return bytes
