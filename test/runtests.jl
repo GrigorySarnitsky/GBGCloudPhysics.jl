@@ -23,6 +23,7 @@ using Test
   include("initial_data.jl")
   include("checkpoint.jl")
   include("aqua.jl")
+  include("unused_code.jl")
   # The regression witnesses, in order of the defects' discovery; each file is its own module.
   for witness in sort(filter(endswith(".jl"), readdir(joinpath(@__DIR__, "regressions"))))
     include(joinpath("regressions", witness))

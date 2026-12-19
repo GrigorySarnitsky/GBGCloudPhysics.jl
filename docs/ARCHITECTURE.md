@@ -880,7 +880,10 @@ state, cached value and observable (decision 27, `test/precision.jl`); the condi
 `Thermodynamics` and with `thermodynamic_parameters`; `Propagator` reaches the physics only through
 the whole-right-hand-side verbs; a parcel step allocates nothing; a checkpoint resumes every model to
 the last bit (`test/checkpoint.jl`); a run holds its own `Xoshiro`, and a seed reproduces it; every
-exported name is documented.
+exported name is documented; no code goes unused: every function and type the package defines is
+exported, public or called, every argument is read by some method of its function (by position, a
+keyword by name; the few kept unread listed with their reasons), and every imported name is used
+(`test/unused_code.jl`, decision 80).
 
 **Regression witnesses** — `test/regressions/`, one standalone file per confirmed defect, named by
 the date of its discovery, as HT keeps them: the executable form of a bug, asserting the correct
@@ -3189,6 +3192,20 @@ phases.
     supersaturation the particles sample (§12). What moved: the default; a run with `CatmullRom`
     named is as before. Check: the suite; the coupled-order test, which runs on the default, measures
     ratios 8.0 and 7.9 per halving (7.9 and 7.9 under `CatmullRom`), AB(1) 2.4 as before.
+
+80. **Unused code is a test failure.** *(2026-12-19; owner approved the recommendation that
+    closed decision 78: the dead code had come from callers removed with nothing to notice.)*
+    `test/unused_code.jl` fails on a function or type the package defines that is neither exported,
+    public nor named in `src/` or `ext/` outside its definition, docstrings and comment lines excluded; on
+    an argument no method of its function reads, judged by position (a keyword by name, a method
+    with keywords by its body, an unnamed argument not judged); and on a name an explicit `using`
+    list imports and its file never uses. The arguments kept unread are listed in the file with their
+    reasons (the forcing protocol's `domain`, `fluctuation_transition`'s `t`, the `element_type`
+    keywords read through their type parameter), and an entry that becomes read fails the test too.
+    The checks read the source and the lowered code; a call made only by name through `getfield` or
+    `@eval` would escape the first, and an argument read only by another method at the same
+    position the second. Mutation-tested: a planted uncalled function, an unread positional argument,
+    an unread keyword and an unused import each fail it. What moved: nothing.
 
 ## 14. References
 
