@@ -42,16 +42,16 @@ export FixedDomain,
 """
     DealiasingStrategy
 
-How the aliasing of the quadratic nonlinearity is controlled. A [`FixedDomain`](@ref) is built
+A dealiasing strategy says how the aliasing of the quadratic nonlinearity is controlled. A [`FixedDomain`](@ref) is built
 with one; it fixes the `domain.dealias` kernel and, through
 [`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl), the advective-CFL
 ceiling. They come in two families: a *mask* strategy
-acts on the assembled product alone, while a *shift* strategy also changes how that product is
+acts on the assembled quadratic product alone; a *shift* strategy also changes how it is
 evaluated. The concrete strategies are [`TwoThirds`](@ref) (the sharp ``2/3`` rule, a mask),
 [`HouLi`](@ref) (the smooth Hou–Li filter, a mask), and [`PhaseShift`](@ref) (the half-cell shift-average, a shift,
-truncated spherically at ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}``). The
-[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) constructor that builds a whole
-run from a few keywords defaults to `TwoThirds`.
+truncated spherically at ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}``, with
+``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side). The
+[`DNS`](@ref GBGCloudPhysics.Generator.DNS) model's keyword constructor defaults to `TwoThirds`.
 """
 abstract type DealiasingStrategy end
 
@@ -62,7 +62,7 @@ The sharp isotropic ``2/3``-rule truncation of Orszag (1971).
 Keep the modes
 ``\\kappa \\le \\kappa_{\\max} = \\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}`` and zero the rest, where
 ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` is the Nyquist wavenumber of ``N``
-points per side of length ``L``, and ``\\kappa_{\\max}`` the resolved-band limit, which a sharp cutoff makes the retained limit too. It dealiases
+points per side of length ``L``, and ``\\kappa_{\\max}`` the [resolved-band](@ref max_resolved_wavenumber) limit, which a sharp cutoff makes the [retained](@ref max_retained_wavenumber) limit too. It dealiases
 the quadratic nonlinearity exactly, with the narrowest retained band of the three and no taper to evaluate.
 
 # References
@@ -143,7 +143,8 @@ Rogallo (1981), assembles each quadratic nonlinear term on the grid and on a hal
 grid, averages the two, and truncates spherically at
 ``\\kappa_{\\max} = \\tfrac{\\sqrt{2}}{3}N\\cdot\\tfrac{2\\pi}{L} = \\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}``
 (with ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points
-per side of length ``L``).
+per side of length ``L``, and ``\\kappa_{\\max}`` the resolved-band limit, which a sharp cutoff makes the
+retained limit too).
 
 The half-cell average cancels the aliasing images that wrap in an odd number of axes — the spurious
 spectral replicas the under-resolved quadratic product folds back into the resolved band — and the
@@ -153,9 +154,9 @@ keeping the resolved band out to
 further than the [`TwoThirds`](@ref) rule's ``\\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}``
 (``\\approx 2.8\\times`` the modes in the retained sphere).
 
-Use it when the recovered bulk of that discarded top third — out to
+Use it when the recovered bulk of the top third of the band that the two-thirds rule discards — out to
 ``\\approx 0.94\\kappa_{\\mathrm{Ny}}``, never the Nyquist-adjacent remainder — is worth the price: a second nonlinear-term transform
-per stage (``2\\times`` the transforms) and the second evaluation's buffers (a field-scale
+per time-integration stage (``2\\times`` the transforms) and the second evaluation's buffers (a field-scale
 spectral-representation array per phase-shifted term). Because it retains energy out to
 ``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` it takes a proportionally smaller advective-CFL step
 than the ``2/3`` rule — handled automatically by
@@ -233,7 +234,8 @@ domain = FixedDomain(; grid_points_per_axis = 64, side_length = 0.192,
                        array_family = Array)
 
 wide = FixedDomain(; grid_points_per_axis = 64, side_length = 0.192,
-                     dealiasing = HouLi(), element_type = Float64, array_family = Array)
+                     dealiasing = HouLi(), element_type = Float64,
+                     array_family = Array)
 ```
 
 !!! note "Nothing here defaults"
@@ -396,7 +398,7 @@ cutoff, the limit of the *retained* band
 \\kappa_{\\max}^{\\mathrm{ret}} = f_{\\mathrm{ret}} \\frac{N}{2} \\frac{2\\pi}{L},
 ```
 
-with ``N`` the grid points per side, ``L`` the box side, ``f_{\\mathrm{ret}}`` the retained-Nyquist
+with ``N`` the grid points per side, ``L`` the domain side, ``f_{\\mathrm{ret}}`` the retained-Nyquist
 fraction of the [`DealiasingStrategy`](@ref) (``2/3`` for `TwoThirds`, ``1`` for `HouLi`,
 ``\\tfrac{2\\sqrt{2}}{3}`` for `PhaseShift`). For the sharp-cutoff strategies, `TwoThirds` and `PhaseShift`, the cutoff sits strictly
 below the grid Nyquist ``\\tfrac{N}{2}\\tfrac{2\\pi}{L}`` — they zero the modes above it each
@@ -408,9 +410,9 @@ Retained is not resolved: a mode can carry energy while its dynamics is dominate
 rather than by Navier–Stokes — [`max_resolved_wavenumber`](@ref) bounds the trusted band. The
 retained cutoff is the one for everything that must see every energetic mode: the advective-CFL
 step ([`recommended_cfl`](@ref GBGCloudPhysics.Propagator.recommended_cfl)), the
-random seed's warning on its spectrum's peak
+random initial velocity field's warning on its spectrum's peak
 ([`random_solenoidal_velocity_spectral!`](@ref GBGCloudPhysics.State.random_solenoidal_velocity_spectral!)),
-and each forcing's check of its band against it.
+and each forcing's check of the wavenumber band it drives against it.
 """
 function max_retained_wavenumber(domain::FixedDomain)
   N = field_physical_shape(domain.grid, Val(0))[1]
@@ -431,23 +433,23 @@ genuine Navier–Stokes — the *resolved*-band limit
 \\kappa_{\\max}^{\\mathrm{res}} = f_{\\mathrm{res}} \\frac{N}{2} \\frac{2\\pi}{L},
 ```
 
-with ``N`` the grid points per side, ``L`` the box side, ``f_{\\mathrm{res}}`` the resolved-Nyquist
+with ``N`` the grid points per side, ``L`` the domain side, ``f_{\\mathrm{res}}`` the resolved-Nyquist
 fraction of the [`DealiasingStrategy`](@ref) (``2/3`` for `TwoThirds`, ``4/5`` for `HouLi`,
 ``\\tfrac{2\\sqrt{2}}{3}`` for `PhaseShift`). This is the ``\\kappa_{\\max}`` of the resolution
 criterion ``\\kappa_{\\max}\\eta`` — with ``\\eta`` the Kolmogorov (dissipation) microscale — that a
 run is set up to meet.
 
-For the sharp-cutoff strategies, `TwoThirds` and `PhaseShift`, resolved and retained coincide: inside a sharp cutoff no mode is damped.
-Under `HouLi` they differ, because the filter applied every step of length ``\\Delta t`` acts as an
+For the sharp-cutoff strategies, `TwoThirds` and `PhaseShift`, resolved and retained coincide, since a sharp cutoff damps no mode.
+Under `HouLi` they differ, because the filter, applied every step ``\\Delta t``, acts as an
 extra damping rate
-``\\mathrm{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\mathrm{order}}/\\Delta t`` that overtakes
+``\\texttt{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\texttt{order}}/\\Delta t``, with
+`strength` and `order` the parameters of `HouLi` and ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side, that overtakes
 the viscous rate ``\\nu\\kappa^{2}`` near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the default
-`order = 36` — beyond that crossover the dynamics is filter-dominated and the energy there is
-numerical residue, not resolved turbulence.
+`order = 36` — beyond it the dynamics is filter-dominated, its energy numerical residue.
 
 The ``4/5`` value is a convention, but a robust one: the crossover scales as the
-``1/(\\mathrm{order} - 2)``-th power — the ``1/34``-th at the default — of
-``\\nu \\kappa_{\\mathrm{Ny}}^{2} \\Delta t/\\mathrm{strength}``, so it stays near ``0.8`` for
+``1/(\\texttt{order} - 2)``-th power — the ``1/34``-th at the default — of
+``\\nu \\kappa_{\\mathrm{Ny}}^{2} \\Delta t/\\texttt{strength}``, so it stays near ``0.8`` for
 any practical viscosity, timestep, and filter strength. The convention is pinned to the default
 order: a `HouLi` built with another `order` still reports ``\\tfrac{4}{5}``, which overstates the
 resolved range at a lower order (the crossover moves inward) and understates it at a higher one.
@@ -522,13 +524,13 @@ new_tensor_field_physical(domain::FixedDomain) =
 """
     truncate_to_band!(field, domain)
 
-Apply the run's dealias low-pass kernel `domain.dealias` — `domain` a [`FixedDomain`](@ref) — to
-`field` in place: a coefficientwise multiply that
-controls the aliasing of the quadratic nonlinearity. The kernel is whatever the run's
+Apply the dealias kernel `domain.dealias` — `domain` a [`FixedDomain`](@ref) — to
+`field` in place, controlling the quadratic nonlinearity's aliasing. The kernel is what the
 [`DealiasingStrategy`](@ref) built: the sharp ``2/3`` cutoff ([`TwoThirds`](@ref), exact dealiasing),
-the smooth [`HouLi`](@ref) filter (which only damps the aliasing), or the spherical
-``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` truncation ([`PhaseShift`](@ref)). The `field` may be a vector or
-scalar field in spectral representation. Returns `field`.
+the smooth [`HouLi`](@ref) filter (which only damps aliasing), or the spherical
+``\\tfrac{2\\sqrt{2}}{3}\\kappa_{\\mathrm{Ny}}`` truncation ([`PhaseShift`](@ref)), with
+``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side. The `field` is a vector or
+scalar field in spectral representation. It returns `field`.
 
 !!! note "This verb truncates; under PhaseShift that is half the dealiasing"
     For `TwoThirds` this call is the whole of it; for `HouLi` the taper damps the aliases rather than
@@ -595,7 +597,7 @@ element type and the dealiasing strategy with its settings — and never the tra
 wavenumbers or kernels, which the reader rebuilds. Available once the `HDF5` package is loaded;
 opening and closing the file is the caller's.
 
-Returns the created group. Read it back with [`read_domain`](@ref).
+It returns the created group. Read it back with [`read_domain`](@ref).
 """
 function write_domain end
 

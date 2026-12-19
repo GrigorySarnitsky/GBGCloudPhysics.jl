@@ -21,7 +21,7 @@ A direct numerical simulation is measured on its resolved velocity and supersatu
 - [`kinetic_energy_and_dissipation`](@ref), [`scalar_variance_and_dissipation`](@ref) — each pair
   from one pass over the field.
 - [`kinetic_energy_and_dissipation_below_scale`](@ref) — the kinetic energy and dissipation held in
-  scales below each box side ``l`` the grid offers.
+  scales below each subdomain side ``l`` the grid offers.
 - [`derivative_skewness`](@ref) — the velocity-derivative skewness, the classical marker of a
   developed cascade.
 - [`max_speed`](@ref) — the fastest flow speed on the grid, which sets the advective-CFL step (its
@@ -37,10 +37,7 @@ A direct numerical simulation is measured on its resolved velocity and supersatu
   Reynolds numbers and the Taylor and Kolmogorov scales from measured scalars, not a field.
 
 Each field observable returns the field's own real element type, so a `Float32` run measures in
-`Float32`. None dealiases first: the quadratic reductions are exactly alias-free when the
-dealiasing leaves the Nyquist modes empty (see `kinetic_energy` for the condition;
-[`HouLi`](@ref GBGCloudPhysics.SimulationDomain.HouLi) meets it only to machine precision), and the
-cubic skewness carries a slight aliasing residual, which its docstring states per strategy.
+`Float32`.
 """
 module Observables
 
@@ -263,9 +260,9 @@ the Leray-projected state a run advances), with the strain-rate tensor
 
 Two methods measure the same rate; take the one whose input is already in hand. The vorticity
 method, `dissipation(ω, viscosity)`, reduces the vorticity as the normalized inner product
-(Parseval) — use it where ``\\boldsymbol{\\omega}`` exists for its own sake, as the cached vorticity
+(Parseval's theorem) — use it where ``\\boldsymbol{\\omega}`` exists for its own sake, as the cached vorticity
 does. The velocity method, `dissipation(û, domain, viscosity)`, measures straight from the
-velocity, with no vorticity formed at all — use it to measure off the state, where a
+velocity, with no vorticity formed — use it to measure off the state, where a
 ``\\boldsymbol{\\omega}`` would be built only to be reduced away.
 
 # Arguments
@@ -313,9 +310,8 @@ Measure the turbulent kinetic energy ``k`` and the viscous dissipation rate ``\\
 together, from one pass over the velocity's spectral coefficients.
 
 The two values are [`kinetic_energy(û)`](@ref GBGCloudPhysics.Observables.kinetic_energy) and [`dissipation(û, domain,
-viscosity)`](@ref GBGCloudPhysics.Observables.dissipation) — each formula at its own home; the dissipation is identical to the last bit to its single
-call, the kinetic energy equal to within summation-order roundoff (a few ulp: the single reduces
-on a threaded tree, the pair serially) — but the pair costs one read of the coefficients and
+viscosity)`](@ref GBGCloudPhysics.Observables.dissipation) — each defined in its own docstring; the dissipation is identical to the last bit to its single
+call, the kinetic energy equal to within summation-order roundoff — but the pair costs one read of the coefficients and
 one blocking device-to-host readback instead of two. Reach for it wherever both are
 wanted at the same state, as for the eddy-turnover time ``k/\\varepsilon``.
 
@@ -327,7 +323,7 @@ wanted at the same state, as for the eddy-turnover time ``k/\\varepsilon``.
   squared-wavenumber weights.
 - `viscosity` — the kinematic viscosity ``\\nu`` scaling the dissipation.
 
-Returns a named tuple `(kinetic_energy, dissipation)`, each in the field's own real element type.
+It returns a named tuple `(kinetic_energy, dissipation)`, each in the field's own real element type.
 """
 function kinetic_energy_and_dissipation(û, domain::FixedDomain, viscosity::Real)
   whole, dirichlet = weighted_inner(û, (domain.unit_kernel, domain.squared_wavenumber_kernel))
@@ -338,7 +334,7 @@ end
 """
     kinetic_energy_and_dissipation_below_scale(û, domain, viscosity)
 
-The function measures the kinetic energy and the dissipation rate held in scales below a box side ``l``, for every side
+The function measures the kinetic energy and the dissipation rate held in scales below a subdomain side ``l``, for every side
 ``l = nL/N`` (``n = 1, \\dots, N``) of an ``N^{3}`` grid on a box of side ``L``.
 
 Cut from the flow a cubic box of side ``l``, remove the box's own mean velocity, and take the kinetic
@@ -398,7 +394,7 @@ reduction minus the retained part, so its relative precision is lower by the rat
   velocity lives on, which fixes ``N``, ``L`` and the windows.
 - `viscosity` — the kinematic viscosity ``\\nu`` scaling the dissipation.
 
-Returns a named tuple `(scales, kinetic_energy, dissipation)` of three host vectors of length ``N``,
+It returns a named tuple `(scales, kinetic_energy, dissipation)` of three host vectors of length ``N``,
 in the field's own real element type: the sides ``l``, then ``k(l)`` and ``\\varepsilon(l)`` at each.
 
 !!! warning "An occasional diagnostic, not a per-step one"
@@ -437,8 +433,8 @@ so no magnitude field is materialized.
 
 The second form reads the number back from an
 [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache), where the run writes it
-at the end of every time step — the same quantity, measured once per step and served without a reduction (or a device readback); it throws an `ErrorException` when that
-value is not current, like every cached read.
+at the end of every time step — the same quantity, served without a reduction (or a device readback); it throws an `ErrorException` when that
+value is not current, that is, when the state has changed since the step that stored it.
 
 !!! note "A grid maximum, not a continuum supremum"
     The reduction runs over grid points, so between them the flow can be faster than any sampled
@@ -447,15 +443,6 @@ value is not current, like every cached read.
     its margin. A CFL condition bounds the *stability* of the explicit advective term; it is not by
     itself a guarantee of accuracy.
 
-!!! note "Why this observable alone has a cached form"
-    The cache holds exactly what a time step already computes and leaves alive at its end, a set
-    fixed when the cache is built. The maximum speed qualifies because the run itself needs it: when
-    the timestep adapts to the CFL condition, the next one is chosen from it, so the
-    reduction happens whether or not anyone reads the value. Under a hand-fixed timestep ``\\Delta t`` nothing
-    consumes it and the pass is spent anyway, since that set does not vary with how the run is
-    driven. The observables [`kinetic_energy`](@ref) and [`dissipation`](@ref) have no cached form
-    because no part of a step leaves one alive at its end; caching either would mean adding a
-    reduction the run does not otherwise perform, which is the one thing the cache may not do.
 """
 function max_speed end
 
@@ -483,7 +470,7 @@ representation and transformed to physical.
 - `spectral_scratch` — a vector field in spectral representation the curl is formed in; consumed —
   its coefficients are undefined on return.
 
-Returns `ω`.
+It returns `ω`.
 
 The stored value is read back with
 [`vorticity_physical`](@ref GBGCloudPhysics.Cache.vorticity_physical), which serves that
@@ -544,7 +531,7 @@ coefficients: the scalar twin of [`kinetic_energy_and_dissipation`](@ref).
 
 The two values are [`scalar_variance(φ̂)`](@ref GBGCloudPhysics.Observables.scalar_variance)
 and [`scalar_dissipation(φ̂, domain, diffusivity)`](@ref GBGCloudPhysics.Observables.scalar_dissipation),
-each formula at its own home. The dissipation is identical to the last bit to its single call, and the
+each defined in its own docstring. The dissipation is identical to the last bit to its single call, and the
 variance equal to within summation-order roundoff, a few ulp. The pair costs one read of the
 coefficients and one blocking device-to-host readback instead of two. Their ratio
 ``\\langle\\varphi^{2}\\rangle/\\varepsilon_\\varphi`` is the scalar's own decay time, which set
@@ -556,7 +543,7 @@ against the eddy-turnover time ``k/\\varepsilon`` gives the mechanical-to-scalar
   squared-wavenumber weights.
 - `diffusivity` — the scalar diffusivity ``\\varkappa`` scaling the dissipation.
 
-Returns a named tuple `(scalar_variance, scalar_dissipation)`, each in the field's own real element type.
+It returns a named tuple `(scalar_variance, scalar_dissipation)`, each in the field's own real element type.
 """
 function scalar_variance_and_dissipation(φ̂, domain::FixedDomain, diffusivity::Real)
   whole, dirichlet = weighted_inner(φ̂, (domain.unit_kernel, domain.squared_wavenumber_kernel))
@@ -617,8 +604,7 @@ state is over.
 !!! note "This is the run's largest transient allocation"
     The rank-2 strain tensor is allocated per call rather than kept resident — an occasional
     diagnostic should not hold field-scale storage for a whole run — but while it lives it is the
-    biggest single memory episode a default configuration reaches, larger than the resident working
-    set. A run that samples it on an interval — as a gate on the skewness during a spin-up would —
+    most memory any call of a default run holds at once, more than the fields kept throughout. A run that samples it on an interval — as a gate on the skewness during a spin-up would —
     should size its memory for the diagnostic rather than for the steady state.
 
 # References
@@ -650,16 +636,16 @@ carried by wavenumber magnitudes in ``[\\kappa, \\kappa + \\mathrm{d}\\kappa]``,
 predicts the same density, so the two compare value for value. The `domain` (a
 [`FixedDomain`](@ref)) supplies the wavenumber multipliers and the shell width.
 
-Returns a named tuple `(; wavenumbers, energy)`: the shell-center wavenumber magnitudes ``\\kappa``
+It returns a named tuple `(; wavenumbers, energy)`: the shell-center wavenumber magnitudes ``\\kappa``
 and the density estimate at each (positional destructuring `κ, E = energy_spectrum(û, domain)` also
 works). Both come back as host `Vector`s whatever backend `û` lives on — the ``O(N)`` shell accumulators
 return with the reduction, so a caller needs no transfer of its own.
 
 Each value is the shell's energy — half the [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/) radial spectrum, which sums
 ``\\lvert\\hat{\\boldsymbol{u}}\\rvert^2`` — divided by the shell width
-``\\Delta\\kappa = 2\\pi/\\max_i L_i``, making Parseval the quadrature
-``k = \\sum_n E(\\kappa_n) \\Delta\\kappa`` (exact by construction). At low ``\\kappa`` the
-integer shells hold few lattice modes, so the density estimate is correspondingly lumpy there.
+``\\Delta\\kappa = 2\\pi/L`` (``L`` the domain side), making Parseval's theorem the quadrature over the shell
+centres ``\\kappa_m``, ``k = \\sum_m E(\\kappa_m) \\Delta\\kappa`` (exact by construction). At low ``\\kappa`` the
+integer shells hold few lattice modes, so the density estimate is lumpy there.
 """
 function energy_spectrum(û, domain::FixedDomain)
   shells, spec = radial_spectrum(û, domain.multipliers)
@@ -698,8 +684,8 @@ field once.
 
 The integrals above are the idealized continuous definition; they are evaluated as quadrature sums
 over the shells, the common shell width canceling in the ratio. The cancellation is exact; what is
-approximate is the *shell* itself: ``E_n`` is the exact sum over a shell's lattice modes, and
-identifying it with ``E(\\kappa_n)\\Delta\\kappa`` is a midpoint quadrature whose error is largest
+approximate is the *shell* itself: ``E_m`` is the exact sum over a shell's lattice modes, and
+identifying it with ``E(\\kappa_m)\\Delta\\kappa`` is a midpoint quadrature whose error is largest
 at the low shells, where the mode count departs most from the continuum ``4\\pi\\kappa^2``. Those
 are also the shells this ratio weights most, so read ``L_{11}`` as resolution-limited at coarse
 grids.
@@ -719,7 +705,7 @@ L_{\\mathrm{E}} &= \\frac{\\pi}{2} \\frac{\\int_0^\\infty E(\\kappa)/\\kappa\\,\
 
 the isotropic average of the one longitudinal and two transverse contributions.
 
-Returns a number in the spectrum's element type. A spectrum with no energy outside the
+It returns a number in the spectrum's element type. A spectrum with no energy outside the
 ``\\kappa = 0`` shell has no integral scale and throws an `ArgumentError`.
 """
 integral_length(û, domain::FixedDomain) = integral_length(energy_spectrum(û, domain))
@@ -747,8 +733,8 @@ end
     reynolds_box(side_length, dissipation, viscosity)
 
 The function computes the box Reynolds number ``\\mathrm{Re}_{\\mathrm{box}}`` from three scalars: the Reynolds number
-of an eddy the size of the box, with the inertial-range velocity ``(\\varepsilon L)^{1/3}`` of that eddy
-and the box side ``L``,
+of an eddy the size of the domain, with the inertial-range velocity ``(\\varepsilon L)^{1/3}`` of that eddy
+and the domain side ``L``,
 
 ```math
 \\mathrm{Re}_{\\mathrm{box}} = \\frac{(\\varepsilon L)^{1/3} L}{\\nu} = \\frac{\\varepsilon^{1/3} L^{4/3}}{\\nu} = \\frac{1}{\\tilde{\\nu}},
@@ -756,18 +742,18 @@ and the box side ``L``,
 
 with ``\\tilde{\\nu}`` the viscosity in box units (length unit ``L``, velocity unit
 ``(\\varepsilon L)^{1/3}``). Use it as the Reynolds number on which the
-kinetic energy in box units ``\\tilde{k}`` depends; [`reynolds_taylor`](@ref) gives the
+kinetic energy in box units, ``\\tilde{k} = k/(\\varepsilon L)^{2/3}``, depends; [`reynolds_taylor`](@ref) gives the
 Taylor-microscale Reynolds number of the same run. A run whose viscosity is set by
 ``\\kappa_{\\max}\\eta`` (``\\kappa_{\\max}`` the resolved-band limit) has ``\\mathrm{Re}_{\\mathrm{box}} = (L/\\eta)^{4/3}``, with ``\\eta`` the Kolmogorov length.
 
 # Arguments
-- `side_length` — the box side ``L``.
+- `side_length` — the domain side ``L``.
 - `dissipation` — the dissipation rate ``\\varepsilon``, such as a run's measured time mean.
 - `viscosity` — the kinematic viscosity ``\\nu``.
 
 The arguments run from the largest scale to the smallest.
 
-Returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
+It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
 `side_length` or `viscosity`, or a negative or non-finite `dissipation`, throws an `ArgumentError`.
 """
 function reynolds_box(side_length::Real, dissipation::Real, viscosity::Real)
@@ -792,7 +778,7 @@ scalars, with ``u' = \\sqrt{2k/3}`` the root-mean-square velocity of one compone
 
 It is the Reynolds number turbulence results are usually compared on. Its companion [`reynolds_box`](@ref) gives the
 box Reynolds number of the same run, and the two are tied by the kinetic energy in box units
-``\\tilde{k} = k/(\\varepsilon L)^{2/3}`` (``L`` the box side),
+``\\tilde{k} = k/(\\varepsilon L)^{2/3}`` (``L`` the domain side),
 ``\\mathrm{Re}_\\lambda = \\tilde{k}\\sqrt{(20/3)\\mathrm{Re}_{\\mathrm{box}}}``.
 
 # Arguments
@@ -802,7 +788,7 @@ box Reynolds number of the same run, and the two are tied by the kinetic energy 
 
 The arguments run from the largest scale to the smallest.
 
-Returns a number in the floating-point type the arguments promote to. A negative or non-finite
+It returns a number in the floating-point type the arguments promote to. A negative or non-finite
 `kinetic_energy`, or a non-positive or non-finite `dissipation` or `viscosity`, throws an
 `ArgumentError`.
 """
@@ -837,7 +823,7 @@ the Kolmogorov length, and the length in the Taylor-microscale Reynolds number
 
 The arguments run from the largest scale to the smallest.
 
-Returns a number in the floating-point type the arguments promote to. A negative or non-finite
+It returns a number in the floating-point type the arguments promote to. A negative or non-finite
 `kinetic_energy`, or a non-positive or non-finite `dissipation` or `viscosity`, throws an
 `ArgumentError`.
 """
@@ -860,7 +846,7 @@ cascade. A run states its resolution through it, as the product ``\\kappa_{\\max
 resolved-band limit ``\\kappa_{\\max}`` and this length. The arguments run from the largest scale to the
 smallest.
 
-Returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
+It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
 `dissipation` or `viscosity` throws an `ArgumentError`.
 """
 function kolmogorov_length(dissipation::Real, viscosity::Real)
@@ -880,7 +866,7 @@ the turnover time of an eddy of the Kolmogorov length ``\\eta`` ([`kolmogorov_le
 the inverse root-mean-square strain rate, ``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = 1/(2\\tau_\\eta^{2})``.
 The arguments run from the largest scale to the smallest.
 
-Returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
+It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
 `dissipation` or `viscosity` throws an `ArgumentError`.
 """
 function kolmogorov_time(dissipation::Real, viscosity::Real)
@@ -901,7 +887,7 @@ Reynolds number ``u_\\eta\\eta/\\nu`` is one, so that ``\\eta = u_\\eta\\tau_\\e
 ``\\tau_\\eta`` the Kolmogorov time ([`kolmogorov_time`](@ref)). The arguments run from the largest
 scale to the smallest.
 
-Returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
+It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
 `dissipation` or `viscosity` throws an `ArgumentError`.
 """
 function kolmogorov_velocity(dissipation::Real, viscosity::Real)

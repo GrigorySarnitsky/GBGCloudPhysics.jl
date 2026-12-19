@@ -94,7 +94,7 @@ export AbstractIntegrator, IFHeun, IFEuler, RosenbrockW34,
 """
     AbstractIntegrator
 
-Supertype of the time-stepping schemes. A Langevin scheme implements
+This is the supertype of the time-stepping schemes. A Langevin scheme implements
 [`step!`](@ref)`(scheme, state, generator, buffers, cache, t, dt; rng)`, advancing the ensemble
 `state` by one timestep in place; a parcel scheme implements
 [`step!`](@ref)`(scheme, state, generator, buffers, cache, dt)`, advancing the parcel state in
@@ -318,7 +318,7 @@ describe the state at `t`, not the one just produced, and reading them throws un
 them with [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!): a loop you write yourself is
 `step!` then `deposit!`.
 
-Returns `state`.
+It returns `state`.
 """
 function step! end
 
@@ -906,28 +906,18 @@ end
 """
     FieldIntegratorBuffers
 
-The preallocated per-step working storage the scheme writes into, sized so a step allocates no field-sized
-memory. Built per scheme by [`allocate_buffers(scheme, domain; scalar)`](@ref GBGCloudPhysics.Propagator.allocate_buffers), which allocates
+This is the preallocated per-step working storage the scheme writes into, sized so a step allocates no field-sized
+memory. It is built per scheme by [`allocate_buffers(scheme, domain; scalar)`](@ref GBGCloudPhysics.Propagator.allocate_buffers), which allocates
 exactly that scheme's working set: an array another scheme would use is left `nothing`, never
 allocated.
 
 Each such array is a *stage array*: storage a scheme computes one stage into and overwrites at the
 next, holding nothing a caller should read between steps.
 
-There are deliberately no physical-representation stage arrays here. The step recovers each stage's
-velocity, vorticity and scalar in physical representation into the cached values of the run's
-[`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache), its storage of one
-observable each, taken as working storage mid-iteration and refilled at the iteration's end by
-[`deposit!`](@ref); a cached field is therefore meaningful only between iterations.
-Likewise there is no integrating-factor stage array: the exact linear subflow is applied by the
-backend's fused exponential convolution
-(`exponential_convolve!`),
-evaluated per mode from the factor's parameters, so no
-kernel field is ever built or stored. The right-hand-side assembly working storage (the quadratic
-products, the phase-shift buffers, any steady forcing rate) lives with the generator, on the
-[`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator) — the buffers here
-are
-only the scheme's own spectral stage arrays.
+The buffers hold only the scheme's spectral stage arrays: the stages' fields in physical
+representation use the cached values of the run's
+[`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache), and the assembly's working storage
+lives on the [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator).
 
 # Fields
 - `stage1` — the Runge–Kutta accumulator of [`IFLowStorageRK3`](@ref) and [`IFLowStorageRK4`](@ref).
@@ -970,22 +960,23 @@ end
 """
     IFLowStorageRK3()
 
-Integrating-factor third-order low-storage Runge–Kutta of the Williamson (1980) 2N-array family. It
+This is the integrating-factor third-order low-storage Runge–Kutta of the Williamson (1980) 2N-array family. It
 is the general-purpose workhorse, third-order and stable on the imaginary axis (limit ``\\sqrt{3}``).
 
 The diffusive integrating factor ``\\mathcal{E}_D(\\delta t)`` over a substep interval ``\\delta t``
-(``D = \\nu`` for the velocity, the scalar diffusivity ``\\varkappa`` for the scalar) takes its
-parameters from the generator's
+(``D = \\nu`` for the velocity, ``D = \\varkappa``, the vapor diffusivity, for the supersaturation) takes its
+parameters from the [generator](@ref GBGCloudPhysics.Generator.DNSGenerator), the assembled equations of motion, through its
 [`velocity_integrating_factor`](@ref GBGCloudPhysics.Generator.velocity_integrating_factor) /
 [`supersaturation_integrating_factor`](@ref GBGCloudPhysics.Generator.supersaturation_integrating_factor) and
-is applied per mode by [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)' fused exponential convolution, never built as a field. With
+is applied per mode by [`GBGPeriodicFields`](https://grigorysarnitsky.github.io/GBGPeriodicFields.jl/)' fused exponential convolution,
+`exponential_convolve!`, never built as a field. With
 ``\\widehat{\\boldsymbol{N}}`` each field's right-hand side, the step carries a state ``\\hat q``
-and a single accumulator ``\\boldsymbol{h}`` through three stages ``i = 1,2,3``,
+and a single accumulator ``\\boldsymbol{h}`` through three stages ``i = 1,2,3`` of a step of length ``\\Delta t``,
 
 ```math
 \\begin{aligned}
-\\boldsymbol{h} &\\leftarrow A_i \\boldsymbol{h} + \\Delta t \\widehat{\\boldsymbol{N}}(\\hat q), \\\\
-\\hat q &\\leftarrow \\hat q + B_i \\boldsymbol{h}, \\\\
+\\boldsymbol{h} &\\leftarrow a_i \\boldsymbol{h} + \\Delta t \\widehat{\\boldsymbol{N}}(\\hat q), \\\\
+\\hat q &\\leftarrow \\hat q + b_i \\boldsymbol{h}, \\\\
 \\hat q &\\leftarrow \\mathcal{E}_D(d_i\\Delta t) \\hat q, \\\\
 \\boldsymbol{h} &\\leftarrow \\mathcal{E}_D(d_i\\Delta t) \\boldsymbol{h},
 \\end{aligned}
@@ -994,9 +985,9 @@ and a single accumulator ``\\boldsymbol{h}`` through three stages ``i = 1,2,3``,
 (the accumulator's transport by the integrating factor is skipped at the last stage, where nothing
 reads it again),
 
-with stage coefficients ``A_i = (0, -5/9, -153/128)``, ``B = (1/3, 15/16, 8/15)``, and node
+with stage coefficients ``a_i = (0, -5/9, -153/128)``, ``b_i = (1/3, 15/16, 8/15)``, and node
 increments ``d = (1/3, 5/12, 1/4)`` (abscissae ``c = (0, 1/3, 3/4)``). The velocity and scalar are
-advanced in lockstep (the same ``A,B,d``), each with its own diffusivity, and any forcing's post-step
+advanced in lockstep (the same ``a_i, b_i, d_i``), each with its own diffusivity, and any forcing's post-step
 projection ([`project_forcing!`](@ref GBGCloudPhysics.Forcing.project_forcing!)) is applied after the third stage.
 
 The cost is three nonlinear evaluations per step and — in Williamson's 2N-storage count, whose
@@ -1015,7 +1006,7 @@ order(::IFLowStorageRK3) = 3
 """
     IFLowStorageRK4()
 
-Integrating-factor fourth-order low-storage Runge–Kutta of Carpenter & Kennedy (1994,
+This is the integrating-factor fourth-order low-storage Runge–Kutta of Carpenter & Kennedy (1994,
 *Fourth-order 2N-storage Runge–Kutta schemes*, NASA TM-109112): five stages in the same
 Williamson 2N form — and therefore the same two arrays per field — as
 [`IFLowStorageRK3`](@ref), advancing the same shared stage loop with Carpenter & Kennedy's
@@ -1102,7 +1093,7 @@ The arguments are:
 A `Simulation` stores the observables of the initial state when it is built and calls this after
 every step. In a loop you write yourself, call it after each `step!`.
 
-Returns `cache`.
+It returns `cache`.
 """
 function deposit! end
 
@@ -1182,10 +1173,10 @@ end
 """
     recommended_cfl(scheme, domain)
 
-A conservative advective-CFL (Courant–Friedrichs–Lewy) ceiling ``C_{\\mathrm{CFL}}`` for the scheme
+The function returns a conservative advective-CFL (Courant–Friedrichs–Lewy) ceiling ``C_{\\mathrm{CFL}}`` for the scheme
 `scheme` on the [`FixedDomain`](@ref) `domain`, for a timestep
 ``\\Delta t = C_{\\mathrm{CFL}} \\Delta x / \\max_{\\boldsymbol{x}}\\lvert\\boldsymbol{u}\\rvert``,
-with ``\\Delta x = L/N`` the grid spacing, ``L`` the box side and ``N`` the grid points per
+with ``\\Delta x = L/N`` the grid spacing, ``L`` the domain side and ``N`` the grid points per
 axis.
 
 The advective eigenvalues of the dealiased system are imaginary, of magnitude up to
@@ -1284,14 +1275,16 @@ abstract type AbstractParticleIntegrator end
 """
     AB(k)
 
-The variable-step Adams–Bashforth scheme of order ``k`` integrates the trajectories, buying accuracy
+The variable-step Adams–Bashforth scheme of order ``k`` (``k`` the argument, the number of samples a step
+integrates over) integrates the trajectories, buying accuracy
 in time at no extra field evaluation and no extra interpolation per step; the pseudospectral code
-TurTLE uses it for its tracers, at ``k = 4`` (Lalescu et al. 2022). The argument `k` is the
-number of samples used, from `1` to `8`, the order beyond which the quadrature that computes the
+TurTLE uses it for its tracers, at ``k = 4`` (Lalescu et al. 2022). The argument `k`
+runs from `1` to `8`, the order beyond which the quadrature that computes the
 weights is no longer exact. `AB(1)` is forward Euler, too inaccurate for a run.
 
 The scheme reuses the Lagrangian samples the run has already deposited at earlier instants and
-interpolates nothing more. One step of [`advect!`](@ref) is
+interpolates nothing more. With ``\\boldsymbol{X}`` the particle positions, ``\\boldsymbol{u}`` the velocity field and ``t_n`` the newest sample's time,
+one step of [`advect!`](@ref) is
 
 ```math
 \\boldsymbol{X} \\leftarrow \\boldsymbol{X}
@@ -1311,14 +1304,14 @@ start would leave as a global error of second order; the DNS model's `shortened_
 those steps short enough that the scheme's own order survives.
 
 The interval of stability shrinks fast with ``k``. A displacement of the trajectory in a direction
-the flow compresses at the rate ``\\lambda`` is damped only while ``\\lambda\\Delta t`` stays below
+the flow compresses at the rate ``\\gamma`` is damped only while ``\\gamma\\Delta t`` stays below
 ``0.30`` for `AB(4)`, ``0.088`` for `AB(6)` and ``0.024`` for `AB(8)`, and a region of intense
 strain can exceed the last two at an ordinary timestep: above ``k = 4`` the scheme is unsafe.
 `AB(3)` is the scheme to pair with `IFLowStorageRK3` and the interpolant `CatmullRom`, `AB(4)`
 with `IFLowStorageRK4` and `LalescuSpline(6)`.
 
 !!! warning "The interpolant sets a floor no timestep can cross"
-    Interpolating the velocity perturbs the field the tracers follow, and that perturbation does not
+    Interpolating the velocity perturbs the field the particles follow, and that perturbation does not
     shrink with ``\\Delta t``: for a perturbation of size ``\\delta`` and a flow with Lipschitz
     constant ``\\Lambda`` over a span ``t``, Grönwall bounds the trajectory error by
     ``\\delta(\\mathrm{e}^{\\Lambda t} - 1)/\\Lambda`` however the time integration is done. Refining the step, or raising `k`, pays only until the time error reaches that floor.
@@ -1417,7 +1410,7 @@ The arguments are:
 - `state` — the [`DNSState`](@ref GBGCloudPhysics.State.DNSState) whose particles move.
 - `generator` — the run's [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator), which
   supplies the scheme that interpolates the velocity to the particles.
-- `domain` — the [`FixedDomain`](@ref), which supplies the box side the positions are wrapped into.
+- `domain` — the [`FixedDomain`](@ref), which supplies the domain side the positions are wrapped into.
 - `cache` — the run's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache). The
   step reads two things from it: the velocity field at the end of the step, which the field form of
   [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) has just left there, and the
@@ -1571,7 +1564,7 @@ The DNS form of the package's `step!`: advance the fields, the particle radii an
 [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4) — with the right-hand sides
 of `generator` (a [`DNSGenerator`](@ref)), the per-step storage `buffers` (a [`DNSBuffers`](@ref))
 and the run's cache; the droplets and the ice are scattered in the orders of their
-[`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal)s, if given. Returns `state`.
+[`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal)s, if given. It returns `state`.
 
 Through the step every droplet and ice particle is taken along the path its trail extrapolates:
 its velocity and the supersaturation over water it sees are the polynomials through the samples
@@ -1827,7 +1820,7 @@ The DNS form of the package's `deposit!`: close a step by recovering the velocit
 supersaturation of `state` (a [`DNSState`](@ref)) into `cache` in physical representation, with
 the fastest flow speed, and then the velocity at every particle as the newest sample of its set's
 trail, labelled with the time `t` — the field deposit of the resolved flow followed by the particle
-deposit, each set gathered in the order of its traversal, if given. Returns `cache`.
+deposit, each set gathered in the order of its traversal, if given. It returns `cache`.
 """
 function deposit!(cache::DNSCache, state::DNSState, generator::DNSGenerator, buffers::DNSBuffers, t::Real;
                   droplet_traversal = nothing, ice_traversal = nothing, tracer_traversal = nothing)

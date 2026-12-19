@@ -200,26 +200,26 @@ Fill `û` (a velocity field in spectral representation) with a random, divergenc
 ``\\boldsymbol{u}`` concentrated at large scales, dealiased and rescaled so the kinetic energy
 ``\\tfrac{1}{2}\\langle\\lvert\\boldsymbol{u}\\rvert^{2}\\rangle`` equals
 `kinetic_energy`. The Leray–Helmholtz projection ``\\mathbb{P}`` enforces
-``\\nabla\\cdot\\boldsymbol{u} = 0``. Returns `û`.
+``\\nabla\\cdot\\boldsymbol{u} = 0``. It returns `û`.
 
 # Arguments
 - `û` — the velocity field in spectral representation to fill.
 - `domain` — the [`FixedDomain`](@ref) the field is generated on.
 - `kinetic_energy` — the kinetic energy the seeded field is rescaled to.
-- `peak_shell = 2.0` — the wavenumber ``\\kappa_{\\mathrm{p}}`` at which the seed's spectrum peaks,
-  in units of the fundamental wavenumber ``2\\pi/L``: ``\\kappa_{\\mathrm{p}}`` is `peak_shell` times ``2\\pi/L``.
+- `peak_shell = 2.0` — the wavenumber ``\\kappa_{\\mathrm{p}}`` at which the seed's spectrum peaks:
+  `peak_shell` times the fundamental wavenumber ``2\\pi/L``, ``L`` the side length of the box.
 - `rng = default_rng()` — the random stream.
 
 The velocity is concentrated at large scales by a Gaussian envelope
 ``\\exp\\bigl(-\\lvert\\boldsymbol{\\kappa}\\rvert^{2}/(2\\kappa_{\\mathrm{p}}^{2})\\bigr)`` on the mode
-amplitudes, zeroed at ``\\boldsymbol{\\kappa} = \\boldsymbol{0}`` so the mean mode stays empty. The
-shell-summed energy spectrum is then ``\\propto \\kappa^{2}\\exp\\bigl(-\\kappa^{2}/\\kappa_{\\mathrm{p}}^{2}\\bigr)``,
-the ``\\kappa^{2}`` being the shell's mode count, and peaks at ``\\kappa_{\\mathrm{p}}``. Keep
-``\\kappa_{\\mathrm{p}}`` well below the dealias cutoff: a peak near or above it puts most of the pre-rescale
-seed into shells the dealiasing truncation zeroes, and the seeder warns when it reaches the cutoff.
+amplitudes, ``\\boldsymbol{\\kappa}`` the wavevector of a mode, zeroed at ``\\boldsymbol{\\kappa} = \\boldsymbol{0}``, the mean mode. The
+shell-summed energy spectrum is ``\\propto \\kappa^{2}\\exp\\bigl(-\\kappa^{2}/\\kappa_{\\mathrm{p}}^{2}\\bigr)``,
+with ``\\kappa = \\lvert\\boldsymbol{\\kappa}\\rvert`` the shell magnitude and ``\\kappa^{2}`` the shell's mode count, and peaks at ``\\kappa_{\\mathrm{p}}``. Keep
+``\\kappa_{\\mathrm{p}}`` below the dealias cutoff: a peak near it puts most of the pre-rescale
+seed into shells the dealiasing zeroes, and the seeder warns at the cutoff.
 
 The seed is a starting point for the warm-up, not an initial condition the package vouches for:
-the field a run begins measuring is the one its warm-up has brought to stationarity.
+the field a run begins measuring is the one its warm-up brought to stationarity.
 """
 function random_solenoidal_velocity_spectral!(û, domain::FixedDomain, kinetic_energy::Real;
                                      peak_shell::Real = DEFAULT_PEAK_SHELL,
@@ -258,25 +258,24 @@ end
 
 Fill `φ̂` (the scalar ``\\varphi`` in spectral representation) with a random, mean-zero scalar
 concentrated at large scales, dealiased and rescaled so the variance ``\\langle\\varphi^{2}\\rangle``
-equals `scalar_variance`. The mean vanishes by construction: the envelope is zeroed at
-``\\boldsymbol{\\kappa}=\\boldsymbol{0}``, and that mode's coefficient *is* the spatial mean
-``\\langle\\varphi\\rangle``. Returns `φ̂`.
+equals `scalar_variance`. The mean vanishes by construction: the envelope is zeroed at the
+wavevector ``\\boldsymbol{\\kappa}=\\boldsymbol{0}``, and that mode's coefficient *is* the spatial mean
+``\\langle\\varphi\\rangle``. It returns `φ̂`.
 
 # Arguments
 - `φ̂` — the scalar field in spectral representation to fill.
 - `domain` — the [`FixedDomain`](@ref) the field is generated on.
 - `scalar_variance` — the variance the seeded field is rescaled to.
-- `peak_shell = 2.0` — the wavenumber ``\\kappa_{\\mathrm{p}}`` at which the seed's spectrum peaks,
-  in units of the fundamental wavenumber ``2\\pi/L``: ``\\kappa_{\\mathrm{p}}`` is `peak_shell` times ``2\\pi/L``.
+- `peak_shell = 2.0` — the wavenumber ``\\kappa_{\\mathrm{p}}`` at which the seed's spectrum peaks:
+  `peak_shell` times the fundamental wavenumber ``2\\pi/L``, ``L`` the side length of the box.
 - `rng = default_rng()` — the random stream.
 
 The scalar is concentrated at large scales by a Gaussian envelope
 ``\\exp\\bigl(-\\lvert\\boldsymbol{\\kappa}\\rvert^{2}/(2\\kappa_{\\mathrm{p}}^{2})\\bigr)`` on the mode
-amplitudes, zeroed at the origin as above. Its shell-summed variance spectrum
+amplitudes, zeroed at the origin as above. Its shell-summed variance spectrum, ``\\kappa = \\lvert\\boldsymbol{\\kappa}\\rvert`` the shell magnitude,
 ``\\propto \\kappa^{2}\\exp\\bigl(-\\kappa^{2}/\\kappa_{\\mathrm{p}}^{2}\\bigr)`` then peaks at ``\\kappa_{\\mathrm{p}}``.
-Keep ``\\kappa_{\\mathrm{p}}`` well below the dealias cutoff: a peak near or above it puts most of the
-pre-rescale seed into shells the dealiasing truncation zeroes, and the seeder warns when it reaches
-the cutoff.
+Keep ``\\kappa_{\\mathrm{p}}`` below the dealias cutoff: a peak near it puts most of the
+pre-rescale seed into shells the dealiasing zeroes, and the seeder warns at the cutoff.
 
 The seed is a starting point for the warm-up, not an initial condition the package vouches for.
 """
@@ -341,9 +340,8 @@ the same type with `r = nothing` and `n = nothing`.
 
 # Fields
 - `positions`, `r`, `n` — as above.
-- `unwrapped_positions` — the opt-in unwrapped positions, a `PointSet` advanced at every particle
-  step by the same displacement as `positions` and never reduced to the box; `nothing` when not
-  kept. Read it through [`unwrapped_positions`](@ref).
+- `unwrapped_positions` — the opt-in unwrapped positions, a `PointSet` moved by the same
+  displacements as `positions` but never reduced to the box; `nothing` when not kept. Read it through [`unwrapped_positions`](@ref).
 
 A run builds its particles from a [`CondensedPhase`](@ref) or [`Tracers`](@ref) description
 through `PhaseParticles(domain, phase; unwrapped, rng)`: at the positions given, or uniformly at
@@ -383,7 +381,7 @@ Build the memory-locality order in which a field is gathered at a set of particl
 over the [`PhaseParticles`](@ref) `particles` on the grid of `domain` (a [`FixedDomain`](@ref)), with the working storage
 that lets it be rebuilt in place. Particles seeded at random, or mixed by the flow, visit the
 grid in no order at all, so each interpolation stencil is a cache miss; visiting them
-tile-by-tile turns the gather into a sweep, and `GBGPeriodicFields`' `interpolate!` accepts such an
+tile by tile (blocks of neighbouring grid cells) turns the gather into a sweep, and `GBGPeriodicFields`' `interpolate!` accepts such an
 order through its `traversal` keyword. The order only reorders the visits — it changes no value,
 so a run with and without it produces to the last bit-identical trajectories and samples.
 
@@ -782,7 +780,7 @@ const _TERMS_PER_PASS = 8
 """
     time_derivative!(out, trail; order = 1) -> out
 
-Differentiate in time the quantity a [`ParticleTrail`](@ref) holds, at the time of its newest
+Differentiate in time the quantity a [`ParticleTrail`](@ref) holds, at the time ``t_n`` of its newest
 sample: writing ``f(t)`` for the quantity at one particle along its trajectory, ``\\mathrm{d}^{m}f/\\mathrm{d}t^{m}``
 at ``t_n``, with ``m`` the order. For the run's velocity trail and ``m = 1`` this is the Lagrangian
 acceleration.
@@ -850,7 +848,8 @@ sample, into a newly allocated point-values object: the allocating form of
 [`time_derivative!`](@ref), whose docstring states what is computed and how accurately.
 
 # Arguments
-- `trail` — the `ParticleTrail` to differentiate; one that holds no sample is an `ArgumentError`.
+- `trail` — the `ParticleTrail` to differentiate; it must hold at least `order + 1` samples, or
+  the call is an `ArgumentError`.
 - `order = 1` — the order of the derivative; `0` returns a copy of the newest value.
 """
 function time_derivative(trail::ParticleTrail; order::Integer = 1)
@@ -1241,7 +1240,7 @@ representation, its particle sets by their positions (and unwrapped positions, w
 and concentrations, and the forcings' evolving states with them. Available once the `HDF5` package
 is loaded; opening and closing the file is the caller's.
 
-Returns the created group. Read it back with [`read_state`](@ref).
+It returns the created group. Read it back with [`read_state`](@ref).
 """
 function write_state end
 

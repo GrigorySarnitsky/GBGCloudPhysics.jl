@@ -243,7 +243,7 @@ The parcel-mean growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] of the droplet 
 over ice that follows from it. Each phase's rate is
 the growth scaling factor of its process times the constitutive
 [`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate) of its law, and is zero for a phase
-that has evaporated or sublimated completely (``r = 0``). Returns the named tuple
+that has evaporated or sublimated completely (``r = 0``). It returns the named tuple
 `(; droplets, ice)` of the two rates.
 
 The arguments are:
@@ -275,7 +275,7 @@ The growth ``\\mathrm{d}r^2 / \\mathrm{d}t`` [m²/s] at an intermediate stage of
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) whose radii may have been clipped to zero
 from a negative ``r^2`` that the stage proposed, and whose mean supersaturation is the closed form
 at its radii and height — for the step that began at `start`, for the [`ParcelGenerator`](@ref)
-`generator`. Returns `(; droplets, ice)`.
+`generator`. It returns `(; droplets, ice)`.
 
 The arguments are:
 - `generator` — the [`ParcelGenerator`](@ref).
@@ -302,7 +302,7 @@ end
 The Jacobian of the parcel's growth ([`growth_rates`](@ref)) with respect to
 ``(r_\\text{w}^2, r_\\text{i}^2)`` and the height ``h``, at `state` (a
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), for the [`ParcelGenerator`](@ref)
-`generator` — the derivatives a linearly-implicit scheme needs. Returns the named tuple
+`generator` — the derivatives a linearly-implicit scheme needs. It returns the named tuple
 `(; ww, wi, iw, ii, h_w, h_i)`: the four entries ``\\partial f_\\phi / \\partial r_\\psi^2`` and
 the two ``\\partial f_\\phi / \\partial h``, which a scheme multiplies by the updraft
 ``u_\\text{vert}`` for the explicit time derivative.
@@ -859,7 +859,7 @@ each at the supersaturation it sees — the parcel means `s_w`, `s_i` plus its o
 (``s_\\text{i}' = A_4 s_\\text{w}'`` for ice) — for the [`LangevinGenerator`](@ref) `generator`.
 The growth law is applied to every particle of each population, scaled by the growth scaling factor
 of its process, and gives zero for a particle that has evaporated or sublimated completely
-(``r = 0``). Returns `dstate`.
+(``r = 0``). It returns `dstate`.
 
 The arguments are:
 - `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s (their radius arrays).
@@ -1092,7 +1092,7 @@ The arguments are:
 - `generator` — the [`LangevinGenerator`](@ref) of the model.
 - `state` — the state the values belong to.
 
-Returns `nothing`.
+It returns `nothing`.
 """
 function growth_and_conditional_rates!(growth, rates, generator::LangevinGenerator, state::LangevinState)
   s_w = state.mean_s_w
@@ -1251,7 +1251,7 @@ linear relaxation is **not** included: a scheme advances it exactly with [`relax
 On the tracers the sink enters with its sample mean over the tracers removed: the tracers sample
 the air's fluctuation about the mean supersaturation, whose mean is zero, and the sink must not
 move it. On the [`StationaryLangevin`](@ref) model there is no such sink and this does nothing.
-Returns `dstate`.
+It returns `dstate`.
 
 The arguments are:
 - `dstate` — the arrays written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s (their fluctuation arrays).
@@ -1481,8 +1481,9 @@ supersaturation. The arguments are:
 linear parts, and [`finalize!`](@ref) after the step; the coupling through
 [`particle_growth_rates!`](@ref) and [`advance_supersaturation_depletion!`](@ref). The working storage of these evaluations is the generator's
 own; the physical quadratic products are formed in place over the cached fields' arrays, the
-negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}`` over the vorticity and the
-supersaturation flux over the velocity, so no product field in physical representation is
+negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}``, with ``\\boldsymbol{u}`` the velocity and
+``\\boldsymbol{\\omega}`` its vorticity, over the vorticity, and the supersaturation flux
+``\\boldsymbol{u} s_\\text{w}'`` of the fluctuation ``s_\\text{w}'`` over the velocity, so no product field in physical representation is
 allocated.
 
 !!! note "One optimization crosses two of these functions"
@@ -1503,7 +1504,7 @@ allocated.
 - `phase_shift` — the working storage and translation kernels of `PhaseShift` dealiasing, else
   `nothing`.
 - `velocity_linear_forcing_rate`, `supersaturation_linear_forcing_rate` — each field's steady
-  linear forcing rate ``A(\\boldsymbol{\\kappa})``, as its forcing's
+  linear forcing rate ``A(\\boldsymbol{\\kappa})`` of the wavevector ``\\boldsymbol{\\kappa}``, as its forcing's
   [`steady_linear_rate`](@ref GBGCloudPhysics.Forcing.steady_linear_rate) returned it, folded into
   the exact linear solve; `nothing` for a field forced any other way, and the second also without
   the supersaturation.
@@ -1596,7 +1597,7 @@ the generator was built.
 - `domain` — the [`FixedDomain`](@ref) on which the forcings advance their states.
 - `dt` — the timestep the forcings prepare for.
 
-Returns `generator`.
+It returns `generator`.
 """
 function prepare!(generator::DNSGenerator, state, domain::FixedDomain, dt::Real)
   generator.displaced_velocity_source = nothing     # a new step opens with the displaced working storage stale
@@ -1618,8 +1619,8 @@ Close a step of the generator: apply each of its forcings' post-step projections
 rescale of a [`VarianceRescaling`](@ref GBGCloudPhysics.Forcing.VarianceRescaling)) to the
 advanced state, velocity first, then the supersaturation fluctuation when the run carries it. A scheme calls this once
 after its final stage, so everything that follows the step — the diagnostics, the derived
-observables, the tracer advance — sees the forced end-of-step fields. The name is this protocol's
-step-closing function, unrelated to `Base.finalize`, Julia's garbage-collection finalizer vocabulary.
+observables, the tracer advance — sees the forced end-of-step fields. This `finalize!` is the
+protocol's step-closing function, unrelated to `Base.finalize`, Julia's garbage-collection finalizer.
 
 # Arguments
 - `generator` — the [`DNSGenerator`](@ref) whose forcings project.
@@ -1627,7 +1628,7 @@ step-closing function, unrelated to `Base.finalize`, Julia's garbage-collection 
   projections act on.
 - `domain` — the [`FixedDomain`](@ref) they act over.
 
-Returns `state`.
+It returns `state`.
 """
 function finalize!(generator::DNSGenerator, state, domain::FixedDomain)
   project_forcing!(generator.model.velocity_forcing, state.velocity_spectral, domain)
@@ -1663,7 +1664,8 @@ written, not one: `N̂` receives the result, and `ω_consumed` is consumed in pl
   evaluation on the half-cell-shifted grid consults it, and a mask strategy ([`TwoThirds`](@ref),
   [`HouLi`](@ref)) leaves it unused.
 - `u` — the stage velocity in physical representation, only read.
-- `ω_consumed` — the stage vorticity in physical representation, consumed (see the note below).
+- `ω_consumed` — the stage vorticity in physical representation; on return it is overwritten by the
+  negated Lamb vector (see the note below).
 - `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the term.
 
 In physical space the rotational form writes the convective term through the Lamb vector
@@ -1701,7 +1703,7 @@ The advective term's ``\\kappa = 0`` mode is zeroed exactly
 (``\\langle\\boldsymbol{\\omega}\\times\\boldsymbol{u}\\rangle = 0`` holds discretely only to
 roundoff, and the mean mode has no viscous damping); the forcing source, added after, may carry a mean.
 
-Returns `N̂`.
+It returns `N̂`.
 
 !!! note "The vorticity argument is read and then overwritten"
     The negated Lamb vector is formed in place over the vorticity's array — the backend's cross product may
@@ -1792,7 +1794,7 @@ scheme's explicit stage combination carries truncation error.
 A scheme applies the multiplier through the backend's fused exponential convolution
 (`exponential_convolve!`),
 which evaluates it per mode from the wavenumber arrays: nothing is built, stored, or swept for it.
-Returns the named tuple `(; coefficient, offset_scale, offset)` that function takes:
+It returns the named tuple `(; coefficient, offset_scale, offset)` that function takes:
 ``\\texttt{coefficient} = -\\nu\\delta t`` (the factor on ``\\lvert\\boldsymbol{\\kappa}\\rvert^{2}``),
 ``\\texttt{offset\\_scale} = \\delta t``, and ``\\texttt{offset} = A(\\boldsymbol{\\kappa})``, a radial
 kernel or a stored field, or `nothing` without a linear forcing.
@@ -1831,7 +1833,8 @@ the result, and `u_consumed` is consumed in place — the `_consumed` suffix mar
 - `generator` — the [`DNSGenerator`](@ref) whose forcing and assembly working storage are used.
 - `û`, `φ̂` — the stage velocity and supersaturation fluctuation in spectral representation, only read: [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)
   consults them, and a mask strategy leaves both unused.
-- `u_consumed` — the stage velocity in physical representation, consumed (see the note below).
+- `u_consumed` — the stage velocity in physical representation; on return it is overwritten by the
+  flux (see the note below).
 - `φ` — the stage supersaturation fluctuation in physical representation, only read.
 - `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the term.
 - `displaced_velocity_current = false` — the reuse promise for `PhaseShift`'s displaced velocity,
@@ -1872,7 +1875,7 @@ strategy: the divergence multiplier ``\\mathrm{i}\\boldsymbol{\\kappa}`` vanishe
 since the mean of ``\\varphi`` has no diffusive damping. The forcing source, added after, may carry
 a mean.
 
-Returns `N̂`.
+It returns `N̂`.
 
 !!! note "The assembly consumes the velocity argument"
     The flux ``\\boldsymbol{u}\\varphi`` is formed in place over the velocity's array (a pointwise
@@ -2177,7 +2180,7 @@ into `droplet_growth_rate` and `ice_growth_rate`, by the growth laws of the `gen
 at the supersaturation over water given per particle (`droplet_s_w`, `ice_s_w`; an ice particle
 grows at ``s_\\text{i} = A_4 (1 + s_\\text{w}) - 1``) and the squared radius given per particle
 (`droplet_r²`, `ice_r²` [m²], never negative). A particle of zero radius has nothing to grow on
-and its rate is zero. Every argument of an absent phase is `nothing`. Returns `nothing`.
+and its rate is zero. Every argument of an absent phase is `nothing`. It returns `nothing`.
 """
 function particle_growth_rates!(droplet_growth_rate, ice_growth_rate, generator::DNSGenerator;
                                 droplet_s_w, ice_s_w, droplet_r², ice_r²)
@@ -2234,7 +2237,7 @@ The arguments are:
 - `physical_working`, `spectral_working` — a scalar field in each representation on `domain`,
   overwritten: the first holds the scattered water ``\\Delta D`` on return, before its transform.
 
-Every argument of an absent phase is `nothing`. Returns `supersaturation_depletion`.
+Every argument of an absent phase is `nothing`. It returns `supersaturation_depletion`.
 """
 function advance_supersaturation_depletion!(supersaturation_depletion, generator::DNSGenerator, domain::FixedDomain, δt::Real;
                                             droplet_r²_before, droplet_r²_after, ice_r²_before, ice_r²_after,

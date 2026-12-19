@@ -486,7 +486,7 @@ end
 The second run records ``\\langle r_\\text{w}^3 \\rangle^{1/3}`` [m], the cube root of the droplets'
 mean cubed radius, at every instant, and stops itself after 1000 steps — 50 s at `dt = 0.05`.
 
-Returns `sim`.
+It returns `sim`.
 """
 function run!(callback, sim::Simulation; kwargs...)
   while true
@@ -687,14 +687,14 @@ viscosity `ν` [m²/s]: the kinetic energy ``k`` [m²/s²], the dissipation rate
 ``\\varepsilon`` [m²/s³], the energy ``k_{\\mathrm{band}}`` held in the forced band, and the two
 Reynolds numbers. It is what a direct numerical simulation sets its velocity up for, given one of
 `k` and `ε` (or the forcing's own target): the other is predicted. The prediction
-goes through the kinetic energy in box units — lengths in the box side ``L``, velocities in
+goes through the kinetic energy in box units — lengths in the domain side ``L``, velocities in
 ``(\\varepsilon L)^{1/3}`` — ``k = \\tilde{k} (\\varepsilon L)^{2/3}``
 ([`kinetic_energy_in_box_units`](@ref GBGCloudPhysics.Forcing.kinetic_energy_in_box_units)), and
 the band's share of it ([`band_energy_fraction`](@ref GBGCloudPhysics.Forcing.band_energy_fraction)),
 both at the box Reynolds number ``\\mathrm{Re}_{\\mathrm{box}} = \\varepsilon^{1/3}L^{4/3}/\\nu``;
 given ``k``, ``\\varepsilon`` is solved for by bisection in ``\\log\\varepsilon``.
 
-Returns a named tuple `(; kinetic_energy, dissipation, band_kinetic_energy, viscosity,
+It returns a named tuple `(; kinetic_energy, dissipation, band_kinetic_energy, viscosity,
 reynolds_box, reynolds_taylor, kinetic_energy_in_box_units, κ_max_η)` in `Float64`. It throws an
 `ArgumentError` for a forcing it does not cover, a state given twice or not at all, and a ``k`` no
 ``\\varepsilon`` within a factor ``10^6`` of ``k^{3/2}/L`` gives.
@@ -1133,7 +1133,7 @@ earlier samples of the velocity and of the supersaturation at the particles, whi
 extrapolate along. Nothing the reader can compute again is written. Available once the `HDF5`
 package is loaded; opening and closing the file is the caller's.
 
-Returns the created group. Continue the run with [`read_simulation`](@ref).
+It returns the created group. Continue the run with [`read_simulation`](@ref).
 """
 function write_simulation end
 

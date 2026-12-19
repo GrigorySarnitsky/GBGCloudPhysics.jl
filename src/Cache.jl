@@ -27,11 +27,9 @@ for a conditional rate throws an `ArgumentError`.
   conditional rates at every particle of each set.
 
 A direct numerical simulation stores the fields in physical representation and the velocity along
-the particle paths in an [`DNSCache`](@ref). There the version of the state is counted twice:
-the fields counter rises with each step, and the particles counter with each advance of the
-particles; a stored value is readable exactly while its epoch equals the counter its observable
-depends on.
-- [`DNSCache`](@ref) — the cache itself, holding the values, their epochs, and the two counters.
+the particle paths in a [`DNSCache`](@ref). Each value is stored with the version of the state it
+came from, and a read of a value that is no longer current is refused; `DNSCache` gives the rules.
+- [`DNSCache`](@ref) — the cache itself.
 - [`velocity_physical`](@ref), [`vorticity_physical`](@ref),
   [`water_supersaturation_fluctuation_physical`](@ref) — the checked reads of the stored fields (the
   velocity, the vorticity and the supersaturation fluctuation in physical representation).
@@ -44,9 +42,7 @@ depends on.
   — the checked reads of the supersaturation over water sampled along the trajectories of the
   droplets and of the ice particles, the same few samples.
 
-The stored fields are written by [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) at the end of
-every step, from the time-stepping scheme's working arrays; the trail of the velocity at the
-particles receives its new sample from the particle method of `deposit!`, after the particles move.
+The stored values are written by [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!).
 """
 module Cache
 
@@ -194,7 +190,7 @@ The growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the droplets and of 
 [`LangevinCache`](@ref) the two entries are arrays, the rate of every droplet and of every ice
 particle, or `nothing` for a phase the run does not have; from a [`ParcelCache`](@ref) they are the
 two numbers ``\\mathrm{d}r_\\text{w}^2/\\mathrm{d}t`` and ``\\mathrm{d}r_\\text{i}^2/\\mathrm{d}t``
-[m²/s] of the parcel-mean radii. Throws if the value is out of date, is part-way through being
+[m²/s] of the parcel-mean radii. It throws if the value is out of date, is part-way through being
 overwritten by the scheme, or was never stored. The arrays of a [`LangevinCache`](@ref) are
 read-only: the next step computes into those same arrays.
 """
@@ -231,7 +227,7 @@ The name says where the rate is evaluated, not whose rate it is. The supersatura
 particle's fluctuation is
 ``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle - \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``.
 
-Throws an `ArgumentError` on the stationary model, which has no closure, or for a set the run does
+It throws an `ArgumentError` on the stationary model, which has no closure, or for a set the run does
 not have, and an `ErrorException` if the value is out of date, is part-way through being
 overwritten, or was never stored. The returned array is read-only.
 """
@@ -338,7 +334,7 @@ end
 
 The Jacobian of the parcel model's growth with respect to the squared radii and the height, as the
 named tuple `(; ww, wi, iw, ii, h_w, h_i)`, stored in the [`ParcelCache`](@ref) `cache` at the end of
-the latest step for the next step's first stage. Throws if the value is stale or was never stored.
+the latest step for the next step's first stage. It throws if the value is stale or was never stored.
 """
 function growth_jacobian(cache::ParcelCache)
   _checked(cache, cache.jacobian_epoch, "growth Jacobian")
@@ -454,7 +450,7 @@ depends on.
 
 - `velocity_at_particles_epoch` — the particles epoch every trail's newest samples were taken at.
 
-- `fields_epoch` — the resolved fields' counter, advanced by every completed step. A field-derived
+- `fields_epoch` — the counter of the velocity and supersaturation fluctuation fields the run advances, raised by every completed step. A field-derived
   cached value is readable exactly when its epoch equals this.
 
 - `particles_epoch` — the particle positions' counter, advanced by every particle advance,
@@ -608,7 +604,7 @@ and the particle advance writes into it mid-iteration.
 Each is the checked read of the [`DNSCache`](@ref) `cache`: it serves the deposited
 samples or throws an `ErrorException`, like every cached read. The samples belong to the
 particles' time, so they are current exactly while the positions have not moved since the newest
-was taken. Throws an `ArgumentError` when the run carries no such particles.
+was taken. It throws an `ArgumentError` when the run carries no such particles.
 """
 velocity_at_droplets_trail(cache::DNSCache) = _checked_trail(cache, cache.velocity_at_droplets_trail, "droplets")
 
@@ -633,7 +629,7 @@ on the polynomial through these samples, extrapolated to the step's stages. For 
 the supersaturation over ice follows as ``s_\\text{i} = A_4 (1 + s_\\text{w}) - 1``.
 
 Each is the checked read of the [`DNSCache`](@ref) `cache`, on the terms of
-`velocity_at_droplets_trail`. Throws an `ArgumentError` when the run carries no such particles or
+`velocity_at_droplets_trail`. It throws an `ArgumentError` when the run carries no such particles or
 no supersaturation.
 """
 water_supersaturation_at_droplets_trail(cache::DNSCache) =
