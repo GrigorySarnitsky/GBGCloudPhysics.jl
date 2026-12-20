@@ -1,3 +1,34 @@
+<!-- gbg:managed begin v2.9.0 — rewritten by `gbg sync`; do not edit -->
+@.gbg/policy/00-index.md
+
+The rulebook above is the whole of it: the rules, the terms they use, and what GBGCloudPhysics has
+switched off with its reason. Nothing restates a rule outside it — a rule quoted in two files is a
+rule that will be reworded in one.
+
+Unasked, run `Pkg.test()` and nothing else; before every push the docs build runs too, through the
+push hook, and a failing build stops the push. What a rule finds is reported, never fixed silently:
+documentation may be fixed without asking, and anything else waits for an answer.
+
+The readers of a review are derived from the rules and the tool's catalogue of disciplines. A
+reader or a discipline this package needs and the tool lacks is requested of the tool, as a request
+file the owner has approved, never written here.
+
+A run an earlier session left open is continued before anything else, and the chat says so:
+`gbg run next` says what to launch or that the stage is ready to collect, and the run goes on to
+its close. It waits for the owner only when `gbg run next` says the tree moved since the launch.
+
+A version is released on the owner's word, with `gbg release <version>` run here, and no other way:
+it refuses unless the tree is clean and pushed, `CHANGELOG.md` has a `## <version> — <date>` entry,
+`Project.toml` names that version, no direct dependency of the package is taken from `[sources]`
+(its tests must run against the versions its users get), the tests, the docs build and the wiring
+check pass, and CI
+passed at the commit — start it first with `gh workflow run CI --ref <branch>` — then tags and
+pushes, and records a final release in the fleet's registry (`gbg release --register` records one
+whose recording failed). A package is recorded only after every fleet package it depends on, and
+its README and pages answer to `RULE.DOC.INSTALL`, which the release's own commit already meets. A
+tag is never moved or cut again.
+<!-- gbg:managed end -->
+
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.

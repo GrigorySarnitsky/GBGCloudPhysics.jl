@@ -1,9 +1,11 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 GBGCloudPhysics = "0b9f5974-e29c-4e73-a6be-bb200b0662d8"
+GBGCodingTools = "3aee1de0-bb62-4679-b1c5-a861fbcaaa51"
 
-# The docs environment takes the package itself from the parent directory; its dependencies come
-# from the registries like everyone else's, so `Pkg.instantiate()` alone builds it — locally and in
-# the docs workflow — with no develop/add step to make and revert.
 [sources]
 GBGCloudPhysics = {path = ".."}
+GBGCodingTools = {rev = "v2.9.0", url = "https://github.com/GrigorySarnitsky/GBGCodingTools.jl.git"}
+
+[compat]
+GBGCodingTools = "=2.9.0"

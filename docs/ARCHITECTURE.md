@@ -3233,24 +3233,22 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     that `supersaturation_rhs!` calls — and ``\varphi`` as the phase index (water or ice) and in
     ``\varphi_1``, which are other symbols. What moved: nothing. Check: the suite and the docs build.
 
-82. **The documentation meets the GBGCodingTools rulebook, ahead of the wiring.** *(2026-12-20;
-    owner: "The role of CT is to serve as the standard harness.")* The findings of GBGCodingTools
-    2.9.0 on this package's documentation are met before the tool is wired in, in commits of their
-    own: mathematics between double backticks everywhere (887 spans of this document had dollar
-    signs); bold kept for headings and run-in heads; hand spacing taken out of formulas but for the
-    thin spaces of SI typesetting; three or more arguments, or any keyword, as `# Arguments`
-    bullets, two or fewer in running prose; every stored field under `# Fields`; a name another
-    module documents linked at its first mention, and once; a work a docstring cites under its
-    `# References`, as in §14, with a DOI or, lacking one, its stable record; each sibling linked
-    to its site at its first mention; this page's AI banner. The log above was reformatted with its
-    content unchanged (owner). The parcel benchmark moved to `benchmark/` (owner).
-    `ParticleTraversal`'s field `scratch` keeps the name HT gives it, so the word left the
-    vocabulary list (owner: HT's established term, if it has one). Where a docstring named an
-    argument better than its method did, the method's argument was renamed, for example `p` →
-    `conditions` and `x` → `state` (owner). The wiring follows in a commit of its own, and after it
-    the package's own documentation lints and the rules `CLAUDE.md` and §3 restate go, the rulebook
-    covering them (owner: "old lints should go, as well as old entries in Claude.md"). What moved:
-    nothing numerical. Check: the tool's findings at zero, the suite and the docs build.
+82. **The package is wired to GBGCodingTools, its documentation brought to the rulebook first.**
+    *(2026-12-20; owner: "The role of CT is to serve as the standard harness.")* The findings of
+    GBGCodingTools 2.9.0 were met in a commit of their own: mathematics between double backticks
+    (887 dollar spans here); bold for headings only; hand spacing out of formulas but SI's thin
+    spaces; three or more arguments, or any keyword, as `# Arguments` bullets; stored fields under
+    `# Fields`; a name another module documents linked once, at its first mention; a cited work
+    under the docstring's `# References`, as in §14, by DOI or stable record; siblings linked to
+    their sites; this page's AI banner; the log above reformatted, its content unchanged (owner).
+    The parcel benchmark moved to `benchmark/` (owner); `ParticleTraversal`'s `scratch` keeps HT's
+    name (owner); arguments took their docstrings' names, `p` → `conditions`, `x` → `state` (owner).
+    The wiring followed: the rulebook in `.gbg/policy/`, imported by `CLAUDE.md`; the docs built by
+    `GBGCodingTools.makedocs`; the code rules and wiring check closing the suite, whose environment
+    moved to `test/Project.toml`; hooks and review skills in `.claude/`; the MIT `LICENSE`,
+    2025–2026 (owner). Next the package's own lints and the rules `CLAUDE.md` and §3 restate go
+    (owner: "old lints should go, as well as old entries in Claude.md"). What moved: nothing
+    numerical. Check: the tool's findings at zero, the suite and the docs build.
 
 ## 14. References
 

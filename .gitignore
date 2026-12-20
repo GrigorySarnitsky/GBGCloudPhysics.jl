@@ -1,3 +1,15 @@
+# gbg:managed begin v2.9.0 — rewritten by `gbg sync`; do not edit
+.gbg/scratch/
+docs/build/
+docs/src/gbg.md
+docs/Manifest.toml
+test/Manifest.toml
+benchmark/Manifest.toml
+.claude/settings.local.json
+*.cov
+inspiration/
+# gbg:managed end
+
 .ipynb_checkpoints/
 Manifest.toml
 docs/build/

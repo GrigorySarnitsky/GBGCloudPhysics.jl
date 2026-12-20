@@ -19,7 +19,10 @@ remove_jupyter_files()
 copy_rationale_pages()
 
 using Documenter
+using GBGCodingTools
 using GBGCloudPhysics
+const ROOT = normpath(joinpath(@__DIR__, ".."))
+const TOOLING = GBGCodingTools.Render.pages(GBGCodingTools.ConfigIO.read_config(ROOT), ROOT)
 
 # Every module of the package; the code taken from GBGHomogeneousTurbulence for the DNS sits in the
 # modules of its role, its docstrings swept word by word into this package's voice (a "slot" is a
@@ -206,7 +209,7 @@ end
 lint_install_instructions(joinpath(@__DIR__, "..", "Project.toml"),
                           [joinpath(@__DIR__, "src", "index.md"), joinpath(@__DIR__, "..", "README.md")])
 
-makedocs(
+GBGCodingTools.makedocs(ROOT;
   sitename  = "GBGCloudPhysics.jl",
   modules   = MODULES,
   checkdocs = :exports,                  # every exported name is documented, or the build fails
@@ -233,7 +236,10 @@ makedocs(
       "Propagator"       => "api/Propagator.md",
       "SimulationRun"    => "api/SimulationRun.md",
     ],
-    "Architecture" => "architecture.md",
+    "Design & Internals" => Any[
+      "Architecture"          => "architecture.md",
+      "Documentation tooling" => only(TOOLING),
+    ],
   ]
 )
 

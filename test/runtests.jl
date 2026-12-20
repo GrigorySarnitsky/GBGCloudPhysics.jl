@@ -29,3 +29,7 @@ using Test
     include(joinpath("regressions", witness))
   end
 end
+
+# The rulebook's code rules and the wiring check, run with the suite.
+using GBGCodingTools
+GBGCodingTools.Engine.Harness.test(dirname(@__DIR__); checks = (GBGCodingTools.Render.wiring,))

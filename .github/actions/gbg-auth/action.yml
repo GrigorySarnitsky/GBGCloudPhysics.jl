@@ -1,0 +1,13 @@
+# gbg:managed begin v2.9.0 — rewritten by `gbg sync`; do not edit
+name: GBG dependencies (no longer needed)
+description: Did nothing needed since the GBG packages became public; remove the step that names it.
+inputs:
+  token:
+    description: Not read.
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "gbg-auth is no longer needed; remove the step that names it"
+# gbg:managed end
