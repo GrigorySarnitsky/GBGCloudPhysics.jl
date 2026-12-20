@@ -250,17 +250,8 @@ adopted in decision 30; the build checks what it can):
   an `# Arguments` heading; one of two or fewer binds them in running prose ("The arguments are
   `a`, the first, and `b`, the second."); a method that takes another's arguments may say "As
   for" that function instead;
-- **no dead references on the user-facing surface**: no `§n`, no "decision n", no repo path — a
-  docstring is read at the REPL, where those point at nothing; pointers into this document belong
-  in `#` comments. `docs/make.jl` refuses a docstring that carries one;
-- **an example is code the site draws in a box, and the box scrolls rather than wraps** — a line
-  past the readable width is present but unread. The width follows from the theme (an article of
-  52rem, less its padding and the docstring section's, at 14px monospace) and is 88 characters;
-  design to 84. Align within a group of comparable names and never pad a group to an outlier;
-  bind a long constructor to a local rather than wrapping it; keep a trailing comment only where
-  it *translates* a value (`20e6` → `20 cm⁻³`) or labels an output, never as a second column of
-  restated code. One scenario has one spelling wherever it appears. `docs/make.jl` checks the
-  width and the spelling;
+- the documentation rules are the rulebook's, in `.gbg/policy/`, at the version of
+  [GBGCodingTools](https://grigorysarnitsky.github.io/GBGCodingTools.jl/) `docs/Project.toml` pins;
 - **the reader is a cloud physicist, not a contributor** — someone who knows thermodynamics,
   turbulence and ODE/SDE integration, has never opened this document, and wants to call the
   function. So a docstring speaks physics and numerical analysis and nothing else. The words this
@@ -269,7 +260,7 @@ adopted in decision 30; the build checks what it can):
   "register") say nothing a user can act on; neither does any statement about which module owns
   what, what sits below what, or why a function lives where it does. All of it is correct *here*
   and in `#` comments, and belongs in neither a docstring nor a documentation page. Say the physics
-  or the mechanics, not the design. `docs/make.jl` refuses a docstring carrying the coined words;
+  or the mechanics, not the design. The docs build refuses a docstring carrying the coined words;
 - a paragraph stays under 120 words; a citation is a linked *title* with journal, volume and pages,
   not a DOI as link text; the examples section is `# Examples`;
 - every exported name is documented (`checkdocs = :exports` fails the build otherwise) and the API
@@ -1002,7 +993,7 @@ phases.
 
 *Chronological, append-only, each entry dated (year-month) from its commit. Later entries supersede earlier
 "deferred" notes rather than contradicting them — a superseded claim gets a bracketed note, never a rewrite.
-On 2026-12-20 every entry was reformatted for the [GBGCodingTools](https://grigorysarnitsky.github.io/GBGCodingTools.jl/) rulebook, its content unchanged
+On 2026-12-20 every entry was reformatted for the GBGCodingTools rulebook, its content unchanged
 (decision 82): mathematics between double backticks, emphasis in italic, hand spacing taken out of
 formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word.*
 
@@ -3246,8 +3237,10 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     The wiring followed: the rulebook in `.gbg/policy/`, imported by `CLAUDE.md`; the docs built by
     `GBGCodingTools.makedocs`; the code rules and wiring check closing the suite, whose environment
     moved to `test/Project.toml`; hooks and review skills in `.claude/`; the MIT `LICENSE`,
-    2025–2026 (owner). Next the package's own lints and the rules `CLAUDE.md` and §3 restate go
-    (owner: "old lints should go, as well as old entries in Claude.md"). What moved: nothing
+    2025–2026 (owner). Then the package's own five lints and the rules `CLAUDE.md` and §3 restated
+    went (owner: "old lints should go, as well as old entries in Claude.md"), their word list a
+    pattern rule in `.gbg/config.jl`; the check of one spelling per scenario has no rule and went
+    with them. What moved: nothing
     numerical. Check: the tool's findings at zero, the suite and the docs build.
 
 ## 14. References
