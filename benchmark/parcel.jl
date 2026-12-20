@@ -2,7 +2,7 @@
 # and quote the two in the commit (docs/ARCHITECTURE.md §10, the coverage contract): the parcel is
 # run by the million, so a ms/run regression is a defect.
 #
-#     julia --project=. bench/parcel.jl
+#     julia --project=. benchmark/parcel.jl
 #
 # Reports, for the reference glaciation run: accepted steps, ms/run (best of 20), KiB/run, and the
 # glaciation time; then a tolerance sweep, to see whether the defaults sit where they should. A run

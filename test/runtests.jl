@@ -7,7 +7,7 @@ using Test
 # witnesses of confirmed defects — each the executable form of one bug, asserting the correct
 # behaviour it was observed to violate. There are no golden-master values: nothing in the suite
 # depends on the resolved environment or the RNG stream beyond seed reproducibility, so the whole
-# suite runs everywhere, CI included; bench/parcel.jl is the cost ledger. See docs/ARCHITECTURE.md
+# suite runs everywhere, CI included; benchmark/parcel.jl is the cost ledger. See docs/ARCHITECTURE.md
 # §10 for the strategy. Each test file is a module of its own and standalone-runnable.
 
 @testset "GBGCloudPhysics" begin

@@ -100,7 +100,7 @@ Schemes: parcel → `RosenbrockW34` under `StepController` (`reltol = 1e-6`, `ab
 - **Verify a doc edit by building** (`julia --project=docs docs/make.jl`), not by eyeballing the diff — the strict build is the source of truth for broken `@ref`s and undocumented exports.
 - Markdown tables must be top-level, never indented inside a list item (Documenter renders them as literal text otherwise).
 
-**Definition of done** for a new rung or process: it ships, where a closed form exists, an independent analytic oracle, and a cross-model check against the rung below (a new process: a cross-model reduction check; a new **scheme**: an order test in a measured asymptotic regime and an allocation guard, and for the parcel a benchmark against the previous commit with `julia --project=. bench/parcel.jl` — it is run by the million); the suite stays green (`Pkg.test()`; a confirmed defect is promoted to `test/regressions/` as a witness with its fix); and the docs are updated — `ARCHITECTURE.md` (a decision-log entry **and** the relevant section), the API page if it is a new module, and this file.
+**Definition of done** for a new rung or process: it ships, where a closed form exists, an independent analytic oracle, and a cross-model check against the rung below (a new process: a cross-model reduction check; a new **scheme**: an order test in a measured asymptotic regime and an allocation guard, and for the parcel a benchmark against the previous commit with `julia --project=. benchmark/parcel.jl` — it is run by the million); the suite stays green (`Pkg.test()`; a confirmed defect is promoted to `test/regressions/` as a witness with its fix); and the docs are updated — `ARCHITECTURE.md` (a decision-log entry **and** the relevant section), the API page if it is a new module, and this file.
 
 ## Reference material
 
@@ -111,7 +111,7 @@ mirrors.
 
 ## Working agreements
 
-- Routine changes go straight to `master` and are pushed at once (the repo is solo and unprotected; a PR is for work that wants review). Every push is preceded by a green local suite (`julia --project=. -e 'using Pkg; Pkg.test()'`) and a clean strict docs build (`julia --project=docs docs/make.jl`); a change to the parcel's loop, scheme or kernels is benchmarked with `bench/parcel.jl` and the before/after quoted in the commit.
+- Routine changes go straight to `master` and are pushed at once (the repo is solo and unprotected; a PR is for work that wants review). Every push is preceded by a green local suite (`julia --project=. -e 'using Pkg; Pkg.test()'`) and a clean strict docs build (`julia --project=docs docs/make.jl`); a change to the parcel's loop, scheme or kernels is benchmarked with `benchmark/parcel.jl` and the before/after quoted in the commit.
 - A commit that changes numerics states what moved and why in its message and in a decision-log entry; an oracle's tolerance or a witness's bound moves only for a recorded change of scheme or physics, never as tolerated drift.
 - `inspiration/` is study material only: read it for the physics and the sibling packages' craft, never copy from it, never cite it.
 

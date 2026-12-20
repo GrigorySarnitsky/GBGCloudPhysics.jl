@@ -626,7 +626,7 @@ embedded error, carried back to the radius as $e_r = e_{r^2}/(2r)$, and the tria
 phase, negative where a phase would pass zero. A rejection is undone by `copyto!(state,
 buffers.start)`. `error_norm` is $\mathrm{abstol} + |r|\,\mathrm{reltol}$ per phase, unit-covariant, and
 `StepController` the Hairer–Nørsett–Wanner controller (§14) with the initial step `initial_step`. A
-parcel step allocates nothing, which a test pins, and `bench/parcel.jl` measures every change to it:
+parcel step allocates nothing, which a test pins, and `benchmark/parcel.jl` measures every change to it:
 the parcel is run by the million.
 
 Complete evaporation is an **event**. `crosses(start, squared_radii)` tells a crossing, and
@@ -898,7 +898,7 @@ the other limits between models (§11) are taken up after the release (§12).
 oracle, and a cross-model check against the model below it; a new process ships a cross-model
 reduction check; a new **scheme** ships an order test (Cauchy self-convergence, with the step triple
 shown to lie in the asymptotic regime) and an allocation guard on its step, and a change to the
-parcel's loop or scheme is benchmarked against the previous commit with `bench/parcel.jl` (the parcel
+parcel's loop or scheme is benchmarked against the previous commit with `benchmark/parcel.jl` (the parcel
 is run by the million). A confirmed defect is promoted to `test/regressions/` as a witness. An
 oracle's tolerance or a witness's bound moves only for a recorded change of scheme or physics, never
 as tolerated drift.
