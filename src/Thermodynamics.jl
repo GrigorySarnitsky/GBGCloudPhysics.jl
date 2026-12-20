@@ -11,7 +11,7 @@ Everything here is a small function of pressure `p` [Pa], temperature `T` [K] an
 the supersaturation `s_w` over liquid water; nothing carries a state. A simulation evaluates them
 once at its reference pressure, temperature and supersaturation, in its
 [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), and thereafter works with those numbers;
-[`thermodynamic_parameters`](@ref) gives the whole set at a reference state at once. The names are
+`thermodynamic_parameters` gives the whole set at a reference state at once. The names are
 public but not exported: call them qualified, `GBGCloudPhysics.Thermodynamics.A_3_w(p, T)`, or import
 them by name, `using GBGCloudPhysics.Thermodynamics: A_3_w`.
 
@@ -46,10 +46,13 @@ const R_a = 287.05
 """
     R_v
 
-Specific gas constant ``R_\\text{v}`` [J/(kg K)] of water vapor, from [*Thermal Physics of the Atmosphere*](https://doi.org/10.1016/C2020-0-03048-3) by M. H. P. Ambaum:
+Specific gas constant ``R_\\text{v}`` [J/(kg K)] of water vapor, from Ambaum (2021):
 ```math
   R_\\text{v} = 461.52 \\, \\frac{\\text{J}}{\\text{kg} \\, \\text{K}}.
 ```
+
+# References
+- Ambaum, M. H. P. (2021). [*Thermal Physics of the Atmosphere*](https://doi.org/10.1016/C2020-0-03048-3), 2nd ed. Elsevier.
 """
 const R_v = 461.52
 
@@ -77,10 +80,13 @@ const g = 9.80665
 """
     ρ_w
 
-Liquid water density ``\\rho_\\text{w}`` [kg/m³], from [*Physics and chemistry of clouds*](https://doi.org/10.1017/CBO9780511976377) by D. Lamb and J. Verlinde:
+Liquid water density ``\\rho_\\text{w}`` [kg/m³], from Lamb & Verlinde (2011):
 ```math
   \\rho_\\text{w} = 1.00 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
+
+# References
+- Lamb, D. & Verlinde, J. (2011). [*Physics and Chemistry of Clouds*](https://doi.org/10.1017/CBO9780511976377). Cambridge University Press.
 """
 const ρ_w = 1000
 
@@ -88,10 +94,13 @@ const ρ_w = 1000
 """
     ρ_i
 
-Ice density ``\\rho_\\text{i}`` [kg/m³], from [*Physics and chemistry of clouds*](https://doi.org/10.1017/CBO9780511976377) by D. Lamb and J. Verlinde:
+Ice density ``\\rho_\\text{i}`` [kg/m³], from Lamb & Verlinde (2011):
 ```math
   \\rho_\\text{i} = 0.917 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
+
+# References
+- Lamb, D. & Verlinde, J. (2011). [*Physics and Chemistry of Clouds*](https://doi.org/10.1017/CBO9780511976377). Cambridge University Press.
 """
 const ρ_i = 917
 
@@ -111,10 +120,13 @@ Dry air density ``\\rho_\\text{a}`` [kg/m³] as a function of pressure `p` [Pa] 
     p_v_w(T)
 
 Saturation water vapor pressure ``p_{\\text{v}, \\text{w}}`` [Pa] over liquid water as a function of temperature `T` [K].
-Based on the WMO [*Guide to Instruments and Methods of Observation*](https://doi.org/10.59327/WMO/CIMO/1), Annex 4B:
+Based on the WMO's *Guide to Instruments and Methods of Observation* (WMO 2024), Annex 4B:
 ```math
 p_{\\text{v}, \\text{w}}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 17.62 \\frac{T - 273.15 \\, \\text{K}}{T - 30.03 \\, \\text{K}} \\biggr).
 ```
+
+# References
+- World Meteorological Organization (2024). [*Guide to Instruments and Methods of Observation (WMO-No. 8), Volume I – Measurement of Meteorological Variables*](https://doi.org/10.59327/WMO/CIMO/1). WMO.
 """
 p_v_w(T) = 611.2 * exp(17.62 * (T - 273.15) / (T - 30.03))
 
@@ -123,10 +135,13 @@ p_v_w(T) = 611.2 * exp(17.62 * (T - 273.15) / (T - 30.03))
     p_v_i(T)
 
 Saturation water vapor pressure ``p_{\\text{v}, \\text{i}}`` [Pa] over ice as a function of temperature `T` [K].
-Based on the WMO [*Guide to Instruments and Methods of Observation*](https://doi.org/10.59327/WMO/CIMO/1), Annex 4B:
+Based on the WMO's *Guide to Instruments and Methods of Observation* (WMO 2024), Annex 4B:
 ```math
 p_{\\text{v}, \\text{i}}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 22.46 \\frac{T - 273.15 \\, \\text{K}}{T - 0.53 \\, \\text{K}} \\biggr).
 ```
+
+# References
+- World Meteorological Organization (2024). [*Guide to Instruments and Methods of Observation (WMO-No. 8), Volume I – Measurement of Meteorological Variables*](https://doi.org/10.59327/WMO/CIMO/1). WMO.
 """
 p_v_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 
@@ -137,7 +152,7 @@ p_v_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 Latent heat of water evaporation ``L_\\text{w}`` [J/kg] as a function of temperature `T` [K],
 based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_v_w`](@ref) and [`R_v`](@ref):
 ```math
-L_\\text{w}(T) = R_\\text{v} \\frac{4\\,283.77 \\, \\text{K} \\, T^2}{(T - 30.03 \\, \\text{K})^2}.
+L_\\text{w}(T) = R_\\text{v} \\frac{4\\,283.77 \\, \\text{K} T^2}{(T - 30.03 \\, \\text{K})^2}.
 ```
 """
 L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
@@ -149,7 +164,7 @@ L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
 Latent heat of ice sublimation ``L_\\text{i}`` [J/kg] as a function of temperature `T` [K],
 based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_v_i`](@ref) and [`R_v`](@ref):
 ```math
-L_\\text{i}(T) = R_\\text{v} \\frac{6\\,123.05 \\, \\text{K} \\, T^2}{(T - 0.53 \\, \\text{K})^2}.
+L_\\text{i}(T) = R_\\text{v} \\frac{6\\,123.05 \\, \\text{K} T^2}{(T - 0.53 \\, \\text{K})^2}.
 ```
 """
 L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
@@ -159,10 +174,13 @@ L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
     ν(p, T)
 
 Kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use the parametrization of W. J. Massman, [*Molecular diffusivities of Hg vapor in air, O₂ and N₂ near STP and the kinematic viscosity and thermal diffusivity of air near STP*](https://doi.org/10.1016/S1352-2310(98)00204-0), *Atmos. Environ.* **33**, 453–457 (1999):
+We use the parametrization of Massman (1999):
 ```math
   \\nu(p, T) = 1.327 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
+
+# References
+- Massman, W. J. (1999). [*Molecular diffusivities of Hg vapor in air, O₂ and N₂ near STP and the kinematic viscosity and thermal diffusivity of air near STP*](https://doi.org/10.1016/S1352-2310(98)00204-0). *Atmos. Environ.* 33, 453–457.
 """
 ν(p, T) = 1.327e-5 * 101325 / p * (T / 273.15)^1.81
 
@@ -171,10 +189,13 @@ We use the parametrization of W. J. Massman, [*Molecular diffusivities of Hg vap
     ϰ_T(p, T)
 
 Thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use the parametrization of W. J. Massman, [*Molecular diffusivities of Hg vapor in air, O₂ and N₂ near STP and the kinematic viscosity and thermal diffusivity of air near STP*](https://doi.org/10.1016/S1352-2310(98)00204-0), *Atmos. Environ.* **33**, 453–457 (1999):
+We use the parametrization of Massman (1999):
 ```math
   \\varkappa_T(p, T) = 1.869 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
+
+# References
+- Massman, W. J. (1999). [*Molecular diffusivities of Hg vapor in air, O₂ and N₂ near STP and the kinematic viscosity and thermal diffusivity of air near STP*](https://doi.org/10.1016/S1352-2310(98)00204-0). *Atmos. Environ.* 33, 453–457.
 """
 ϰ_T(p, T) = 1.869e-5 * 101325 / p * (T / 273.15)^1.81
 
@@ -183,10 +204,13 @@ We use the parametrization of W. J. Massman, [*Molecular diffusivities of Hg vap
     ϰ_q_v(p, T)
 
 Water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-We use the parametrization of W. J. Massman, [*A review of the molecular diffusivities of H₂O, CO₂, CH₄, CO, O₃, SO₂, NH₃, N₂O, NO, and NO₂ in air, O₂ and N₂ near STP*](https://doi.org/10.1016/S1352-2310(97)00391-9), *Atmos. Environ.* **32**, 1111–1127 (1998):
+We use the parametrization of Massman (1998):
 ```math
   \\varkappa_{q_\\text{v}}(p, T) = 2.178 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
 ```
+
+# References
+- Massman, W. J. (1998). [*A review of the molecular diffusivities of H₂O, CO₂, CH₄, CO, O₃, SO₂, NH₃, N₂O, NO, and NO₂ in air, O₂ and N₂ near STP*](https://doi.org/10.1016/S1352-2310(97)00391-9). *Atmos. Environ.* 32, 1111–1127.
 """
 ϰ_q_v(p, T) = 2.178e-5 * 101325 / p * (T / 273.15)^1.81
 
@@ -223,6 +247,11 @@ Calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`p
 ```math
   A_{2, \\text{w}}(p, T, s_\\text{w}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} + (1 + s_\\text{w}) \\frac{L_\\text{w}^2(T)}{c_p R_\\text{v} T^2}.
 ```
+
+# Arguments
+- `p` — the pressure [Pa].
+- `T` — the temperature [K].
+- `s_w` — the supersaturation over liquid water.
 """
 A_2_w(p, T, s_w) = R_v / R_a * p / p_v_w(T) + (1 + s_w) * L_w(T) * L_w(T) / (c_p * R_v * T^2)
 
@@ -235,6 +264,11 @@ Calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`L
 ```math
   A_{2, \\text{i}}(p, T, s_\\text{w}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} + (1 + s_\\text{w}) \\frac{L_\\text{w}(T) L_\\text{i}(T)}{c_p R_\\text{v} T^2}.
 ```
+
+# Arguments
+- `p` — the pressure [Pa].
+- `T` — the temperature [K].
+- `s_w` — the supersaturation over liquid water.
 """
 A_2_i(p, T, s_w) = R_v / R_a * p / p_v_w(T) + (1 + s_w) * L_w(T) * L_i(T) / (c_p * R_v * T^2)
 
@@ -287,6 +321,11 @@ Calculated using [`R_v`](@ref), [`R_a`](@ref) and [`p_v_w`](@ref):
 ```math
   s_\\text{w}(q_\\text{v}, p, T) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} q_\\text{v} - 1.
 ```
+
+# Arguments
+- `q_v` — the water vapor mixing ratio [kg/kg].
+- `p` — the pressure [Pa].
+- `T` — the temperature [K].
 """
 s_w(q_v, p, T) = R_v / R_a * p / p_v_w(T) * q_v - 1
 
@@ -299,6 +338,11 @@ Calculated using [`R_v`](@ref), [`R_a`](@ref) and [`p_v_i`](@ref):
 ```math
   s_\\text{i}(q_\\text{v}, p, T) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{i}}(T)} q_\\text{v} - 1.
 ```
+
+# Arguments
+- `q_v` — the water vapor mixing ratio [kg/kg].
+- `p` — the pressure [Pa].
+- `T` — the temperature [K].
 """
 s_i(q_v, p, T) = R_v / R_a * p / p_v_i(T) * q_v - 1
 
@@ -310,6 +354,11 @@ Water vapor mixing ratio ``q_\\text{v}`` as a function of supersaturation with r
 ```math
   q_\\text{v}(s_\\text{w}, p, T) = (1 + s_\\text{w}) \\frac{R_\\text{a}}{R_\\text{v}} \\frac{p_{\\text{v}, \\text{w}}(T)}{p}.
 ```
+
+# Arguments
+- `s_w` — the supersaturation over liquid water.
+- `p` — the pressure [Pa].
+- `T` — the temperature [K].
 """
 q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_v_w(T) / p
 
@@ -319,11 +368,6 @@ q_v(s_w, p, T) = (1 + s_w) * R_a / R_v * p_v_w(T) / p
 
 Return a `NamedTuple` with thermodynamic parameters evaluated at the reference values of pressure `p_0` [Pa], temperature `T_0` [K] and supersaturation with respect to
 liquid water `s_w_0`. These reference values ``p_0``, ``T_0`` and ``s_{\\text{w}, 0}`` correspond to the domain-averaged values of the Oberbeck–Boussinesq approximation.
-
-The arguments are:
-- `p_0` — the reference pressure [Pa].
-- `T_0` — the reference temperature [K].
-- `s_w_0` — the reference supersaturation over water.
 
 All quantities are computed using the functions and constants defined in this module, `GBGCloudPhysics.Thermodynamics`.
 
@@ -347,6 +391,11 @@ and do not call it.
 
 Every number is returned in the floating-point element type of the arguments — `Float32` in,
 `Float32` out, the constants included.
+
+# Arguments
+- `p_0` — the reference pressure [Pa].
+- `T_0` — the reference temperature [K].
+- `s_w_0` — the reference supersaturation over water.
 
 # Examples
 ```julia

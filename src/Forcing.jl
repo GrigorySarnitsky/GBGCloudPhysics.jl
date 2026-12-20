@@ -71,7 +71,7 @@ One object serves construction:
   [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) is built.
 
 The velocity and the scalar are forced independently: the
-[`DNS`](@ref GBGCloudPhysics.Generator.DNS) model takes a separate `velocity_forcing` and
+`DNS` model takes a separate `velocity_forcing` and
 `supersaturation_forcing`, so a run can force one, both, or neither.
 
 """
@@ -137,7 +137,7 @@ integrating factor holds a rate fixed for the whole step, so a rate re-solved fr
 through `add_forcing_source!` instead; freezing it in the integrating factor would drop the scheme to
 first order.
 
-[`steady_linear_rate`](@ref) is handed neither the field nor the time, so the rate it returns cannot depend on the
+The function `steady_linear_rate` is handed neither the field nor the time, so the rate it returns cannot depend on the
 state: it is steady by construction.
 
 Each mutating function returns the argument it mutated: `add_forcing_source!` the right-hand side,
@@ -151,7 +151,7 @@ arguments they are given.
 !!! warning "One instance per forced field, for a strategy with mutable bookkeeping"
     A strategy that mutates its own fields as it runs must not drive both fields from one instance,
     or their bookkeeping is conflated;
-    the [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator) throws an
+    the `DNSGenerator` throws an
     `ArgumentError` rather than let that happen. Every strategy here may be shared: none carries
     anything from one call to the next, since what a strategy evolves lives in the run's state, one
     entry per field, and its working storage is overwritten before each use.
@@ -164,7 +164,7 @@ abstract type AbstractForcing end
 
 A `DeferredForcing` is a forcing named without a domain. A
 [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds it into the concrete
-`AbstractForcing` on the `DNS` model's
+`AbstractForcing` on the [`DNS`](@ref GBGCloudPhysics.Generator.DNS) model's
 [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain). The model's `velocity_forcing`
 and `supersaturation_forcing` accept either a ready-built `AbstractForcing` (from the `domain`-taking
 constructor) or a `DeferredForcing`.
@@ -617,7 +617,7 @@ transfer of a number from the GPU to the CPU.
   forcing itself — the form a physical-space code applies.
 
 # References
-- Lundgren, T. S. (2003). [*Linearly forced isotropic turbulence.*](https://web.stanford.edu/group/ctr/ResBriefs03/lundgren.pdf) *CTR Annual Research Briefs*, 461–473. *(No DOI.)*
+- Lundgren, T. S. (2003). [*Linearly forced isotropic turbulence*](https://web.stanford.edu/group/ctr/ResBriefs03/lundgren.pdf). *CTR Annual Research Briefs*, 461–473. *(No DOI.)*
 
 # Fields
 - `band` — the band-pass kernel, evaluated per mode where used rather than stored, as is the rate
@@ -695,7 +695,7 @@ rather than the integrating factor, where freezing it would cost the scheme its 
     if a run needs the forcing to take hold.
 
 # References
-- Lundgren, T. S. (2003). [*Linearly forced isotropic turbulence.*](https://web.stanford.edu/group/ctr/ResBriefs03/lundgren.pdf) *CTR Annual Research Briefs*, 461–473. *(No DOI.)*
+- Lundgren, T. S. (2003). [*Linearly forced isotropic turbulence*](https://web.stanford.edu/group/ctr/ResBriefs03/lundgren.pdf). *CTR Annual Research Briefs*, 461–473. *(No DOI.)*
 
 # Fields
 - `band` — the band-pass kernel, evaluated per mode where used and never stored.
@@ -752,8 +752,8 @@ in the band if the run depends on the controller taking hold.
   returns the deferred form, a [`DeferredForcing`](@ref).
 - `target` — the whole-field variance ``k_\\infty`` to hold, in the field's own convention: the
   kinetic energy for the velocity, ``\\langle\\varphi^{2}\\rangle`` for the scalar. The deferred
-  form may leave it out; the run then supplies its stationary ``k`` for the velocity and the `DNS`
-  model's `var_s_w` for the scalar.
+  form may leave it out; the run then supplies its stationary ``k`` for the velocity and the
+  [`DNS`](@ref GBGCloudPhysics.Generator.DNS) model's `var_s_w` for the scalar.
 - `gain = 1` — the dimensionless gain ``G``. A larger gain relaxes faster; Bassenne et al. report
   ``O(1-10)``, and the default sits at its gentle end so the controller perturbs the
   dynamics least. `0` is the bare marginal law above.
@@ -796,7 +796,7 @@ dynamical variable with an equation of motion of its own.
 - Berendsen, H. J. C., Postma, J. P. M., van Gunsteren, W. F., DiNola, A. & Haak, J. R. (1984). [*Molecular dynamics with coupling to an external bath*](https://doi.org/10.1063/1.448118). *J. Chem. Phys.* 81, 3684–3690.
 - Nosé, S. (1984). [*A unified formulation of the constant temperature molecular dynamics methods*](https://doi.org/10.1063/1.447334). *J. Chem. Phys.* 81(1), 511–519.
 - Hoover, W. G. (1985). [*Canonical dynamics: Equilibrium phase-space distributions*](https://doi.org/10.1103/PhysRevA.31.1695). *Phys. Rev. A* 31(3), 1695–1697.
-- Lundgren, T. S. (2003). [*Linearly forced isotropic turbulence.*](https://web.stanford.edu/group/ctr/ResBriefs03/lundgren.pdf) *CTR Annual Research Briefs*, 461–473. *(No DOI.)*
+- Lundgren, T. S. (2003). [*Linearly forced isotropic turbulence*](https://web.stanford.edu/group/ctr/ResBriefs03/lundgren.pdf). *CTR Annual Research Briefs*, 461–473. *(No DOI.)*
 
 # Fields
 - `band` — the band-pass kernel, evaluated per mode where used; the controller convolves against it and stores nothing.
@@ -1597,9 +1597,13 @@ Write the forcing `forcing` under `parent` (an open HDF5 file or group) as one H
 being rebuilt on read; a [`DeferredForcing`](@ref) by the keywords it was named with. What a
 strategy evolves is not a parameter: the process of a [`StochasticOU`](@ref) is part of the run's
 state and is written with it ([`write_state`](@ref GBGCloudPhysics.State.write_state)). It is
-available once the `HDF5` package is loaded; the caller opens and closes the file.
+available once the `HDF5` package is loaded; the caller opens and closes the file. It returns the
+created group; [`read_forcing`](@ref) reads it back.
 
-It returns the created group. Read it back with [`read_forcing`](@ref).
+# Arguments
+- `parent` — the open HDF5 file or group written into.
+- `name` — the name of the group.
+- `forcing` — the forcing written, built or deferred.
 """
 function write_forcing end
 
@@ -1611,6 +1615,12 @@ strategy through its keyword constructor on `domain` (a
 [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)), a deferred one as named. A
 group that `write_forcing` did not write, or that a newer version of the package wrote, is refused
 with an `ArgumentError`. It is available once the `HDF5` package is loaded.
+
+# Arguments
+- `parent` — the open HDF5 file or group read from.
+- `name` — the name of the group.
+- `domain` — the `FixedDomain` a built
+  strategy's band kernel is rebuilt on.
 """
 function read_forcing end
 

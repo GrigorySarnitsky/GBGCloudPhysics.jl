@@ -7,7 +7,7 @@ diffusional particle growth, and collection kernels once collisions are describe
 A growth law is assembled from a diffusional-growth term and two optional corrections — the
 curvature-and-solute (Köhler/Kelvin) equilibrium supersaturation and the condensation
 accommodation factor — each its own type, with `nothing` meaning that the correction is not included.
-[`growth_rate`](@ref) gives the rate for a single particle and is broadcast over a population; the
+The function `growth_rate` gives the rate for a single particle and is broadcast over a population; the
 same law is evaluated by every model of the package, from the parcel model to the Langevin models
 and to the direct numerical simulation to come.
 
@@ -43,14 +43,13 @@ equilibrium_supersaturation(::Nothing, r) = zero(r)
     KöhlerKelvin(κ, r_dry, r_σ)
 
 κ-Köhler model of the equilibrium supersaturation at a droplet surface, combining the solute
-(Köhler) and curvature (Kelvin) effects, after Petters and Kreidenweis (2007),
-[10.5194/acp-7-1961-2007](https://doi.org/10.5194/acp-7-1961-2007):
+(Köhler) and curvature (Kelvin) effects, after Petters & Kreidenweis (2007):
 ```math
   s_\\text{K}(r) = \\frac{r^3 - r_\\text{dry}^3}{r^3 - r_\\text{dry}^3 (1 - \\kappa)}
   \\exp\\biggl(\\frac{r_\\sigma}{r}\\biggr) - 1 .
 ```
 
-The arguments are:
+# Arguments
 - `κ` — the hygroscopicity parameter.
 - `r_dry` — the dry-particle radius [m].
 - `r_σ` — the Kelvin length [m].
@@ -62,6 +61,9 @@ The arguments are:
 - `r_dry`: dry aerosol radius ``r_\\text{dry}`` [m]; the droplet cannot evaporate below it.
 - `r_σ`: curvature length ``r_\\sigma = 2 \\sigma_\\text{w} / (R_\\text{v} \\rho_\\text{w} T_0)``
   [m], with ``\\sigma_\\text{w}`` the surface tension of water.
+
+# References
+- Petters, M. D. & Kreidenweis, S. M. (2007). [*A single parameter representation of hygroscopic growth and cloud condensation nucleus activity*](https://doi.org/10.5194/acp-7-1961-2007). *Atmos. Chem. Phys.* 7, 1961–1971.
 """
 struct KöhlerKelvin{T}
   κ     :: T
@@ -126,19 +128,22 @@ evaluate. With both corrections omitted the law is the uncorrected
 solute and accommodation effects to be negligible; ``A_3`` [m²/s] is the diffusional growth
 coefficient of the phase and ``s`` the supersaturation the particle sees.
 
-The arguments are:
-- `equilibrium_supersaturation` — `nothing` (the default) or a [`KöhlerKelvin`](@ref) model of the equilibrium
-  supersaturation ``s_\\text{K}(r)`` at the particle surface. `nothing` means
-  ``s_\\text{K} = 0``, so that the particle grows whenever the ambient supersaturation is positive.
-- `accommodation_factor` — `nothing` (the default) or an [`AccommodationCorrection`](@ref) giving the dimensionless
-  accommodation factor ``a_3(r) \\in (0, 1]``. `nothing` means ``a_3 = 1``, the continuum limit.
-
 The law describes how vapor diffuses to one particle, and nothing else. The two dimensionless
 factors with which a phase change can be rescaled — ``\\lambda_3``, multiplying the particle's growth
 rate, and ``\\lambda_2``, multiplying the supersaturation sink the growing particles exert, together
 setting the Damköhler numbers of the phase change — are not properties of the law: they are the
 `λ_3_w`, `λ_3_i`, `λ_2_w`, `λ_2_i` of the [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)
 that carry the law. See [`growth_rate`](@ref).
+
+# Arguments
+- `equilibrium_supersaturation` — `nothing` (the default) or a [`KöhlerKelvin`](@ref) model of the equilibrium
+  supersaturation ``s_\\text{K}(r)`` at the particle surface. `nothing` means
+  ``s_\\text{K} = 0``, so that the particle grows whenever the ambient supersaturation is positive.
+- `accommodation_factor` — `nothing` (the default) or an [`AccommodationCorrection`](@ref) giving the dimensionless
+  accommodation factor ``a_3(r) \\in (0, 1]``. `nothing` means ``a_3 = 1``, the continuum limit.
+
+# Fields
+- `equilibrium_supersaturation`, `accommodation_factor` — the two corrections, as given.
 """
 struct DiffusionalGrowth{E, A}
   equilibrium_supersaturation :: E
@@ -155,22 +160,22 @@ Rate of change of the squared radius, ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s], o
 radius `r` [m] in supersaturation `s`, for the diffusional growth `law` ([`DiffusionalGrowth`](@ref))
 with growth coefficient `A_3` [m²/s]:
 ```math
-  \\frac{\\mathrm{d}r^2}{\\mathrm{d}t} = 2 A_3\\, a_3(r)\\, \\bigl(s - s_\\text{K}(r)\\bigr), \\qquad r > 0,
+  \\frac{\\mathrm{d}r^2}{\\mathrm{d}t} = 2 A_3 a_3(r) \\bigl(s - s_\\text{K}(r)\\bigr), \\qquad r > 0,
 ```
 and zero at ``r = 0``: a particle that has evaporated or sublimated completely stays at zero, the
 law having no reactivation.
-
-The arguments are:
-- `law` — the [`DiffusionalGrowth`](@ref) law, with its corrections.
-- `A_3` — the growth coefficient ``A_3`` [m²/s] of the phase, from the thermodynamics.
-- `s` — the supersaturation the particle sees.
-- `r` — its radius [m].
 
 The expression is written for one particle and broadcast over a population,
 `growth_rate.(Ref(law), A_3, s, r)`; every model of the package evaluates this same rate. It is
 generic in the floating-point type, evaluated in the type of `r`, and allocates nothing. The
 multiplier ``\\lambda_3`` of the conditions is not applied here: each model multiplies it onto the
 rate when it forms its growth term.
+
+# Arguments
+- `law` — the `DiffusionalGrowth` law, with its corrections.
+- `A_3` — the growth coefficient ``A_3`` [m²/s] of the phase, from the thermodynamics.
+- `s` — the supersaturation the particle sees.
+- `r` — its radius [m].
 """
 growth_rate(law::DiffusionalGrowth, A_3, s, r) =
   r > 0 ? continued_growth_rate(law, A_3, s, r) : zero(promote_type(typeof(A_3), typeof(s), typeof(r)))

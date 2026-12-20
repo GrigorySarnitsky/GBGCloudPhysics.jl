@@ -5,14 +5,14 @@ The quantities a step computes on the way, kept until the next step, for any cal
 between steps.
 
 The state of a simulation holds only what is integrated; everything else a step produces is stored
-here at the end of that step: what the next step's first stage reads. A [`ParcelCache`](@ref) holds
+here at the end of that step: what the next step's first stage reads. A `ParcelCache` holds
 the parcel-mean growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the two phases and the
-Jacobian of the growth. A [`LangevinCache`](@ref) holds the growth rate of every particle and — for
+Jacobian of the growth. A `LangevinCache` holds the growth rate of every particle and — for
 the nonstationary Langevin model — the conditional condensation and deposition rates evaluated at
 every droplet, ice particle and tracer. The mean supersaturation is the state's, never stored here.
 
 Nothing is ever recomputed on a read: reading a value that was never stored, that belongs to an
-earlier iteration, or that the scheme is part-way through overwriting **throws an error** instead of
+earlier iteration, or that the scheme is part-way through overwriting *throws an error* instead of
 quietly returning a wrong number. A stationary Langevin run has no closure and no tracers: asking
 for a conditional rate throws an `ArgumentError`.
 
@@ -27,7 +27,7 @@ for a conditional rate throws an `ArgumentError`.
   conditional rates at every particle of each set.
 
 A direct numerical simulation stores the fields in physical representation and the velocity along
-the particle paths in a [`DNSCache`](@ref). Each value is stored with the version of the state it
+the particle paths in a `DNSCache`. Each value is stored with the version of the state it
 came from, and a read of a value that is no longer current is refused; `DNSCache` gives the rules.
 - [`DNSCache`](@ref) — the cache itself.
 - [`velocity_physical`](@ref), [`vorticity_physical`](@ref),
@@ -104,7 +104,7 @@ const SCRATCH = -1
 
 The observables of a Langevin model, stored between steps: every entry is sized from `state` (a
 [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)) and marked as never stored, so a read
-before the first `deposit!` throws. The observables at the initial state are stored when the run is
+before the first [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) throws. The observables at the initial state are stored when the run is
 built.
 
 Stored at the end of each step, at the new state, which is what the next step's first stage reads:
@@ -130,15 +130,16 @@ never stored. Nothing is recomputed on a read. The mean supersaturation is the s
     are meaningful only between steps. Treat every returned array as read-only.
 
 # Fields
-`epoch` counts the iterations; it is advanced by every completed step. Every other `*_epoch` field
-records the iteration at which its value was stored, and a value is readable exactly while the two
-agree.
 - `droplet_growth_rate`, `ice_growth_rate` — the growth rate of every droplet and every ice
-  particle, or `nothing` for a phase the run does not have; `growth_epoch` is their iteration.
-- `conditional_condensation_rate_at_droplets`, `…_at_ice`, `…_at_tracers`,
-  `conditional_deposition_rate_at_droplets`, `…_at_ice`, `…_at_tracers` — the conditional rates at
-  every particle of each set, or `nothing` for a set the run does not have and on the stationary
-  model; `rates_epoch` is their iteration.
+  particle, or `nothing` for a phase the run does not have.
+- `conditional_condensation_rate_at_droplets`, `conditional_condensation_rate_at_ice`,
+  `conditional_condensation_rate_at_tracers`, `conditional_deposition_rate_at_droplets`,
+  `conditional_deposition_rate_at_ice`, `conditional_deposition_rate_at_tracers` — the conditional
+  rates at every particle of each set, or `nothing` for a set the run does not have and on the
+  stationary model.
+- `growth_epoch`, `rates_epoch` — the iteration at which the growth rates, and the conditional
+  rates, were stored; a value is readable exactly while its iteration is `epoch`.
+- `epoch` — the count of iterations, advanced by every completed step.
 """
 mutable struct LangevinCache{W, I, RW, RI, RT}
   const droplet_growth_rate                       :: W
@@ -191,7 +192,7 @@ The growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the droplets and of 
 particle, or `nothing` for a phase the run does not have; from a [`ParcelCache`](@ref) they are the
 two numbers ``\\mathrm{d}r_\\text{w}^2/\\mathrm{d}t`` and ``\\mathrm{d}r_\\text{i}^2/\\mathrm{d}t``
 [m²/s] of the parcel-mean radii. It throws if the value is out of date, is part-way through being
-overwritten by the scheme, or was never stored. The arrays of a [`LangevinCache`](@ref) are
+overwritten by the scheme, or was never stored. The arrays of a `LangevinCache` are
 read-only: the next step computes into those same arrays.
 """
 function growth_rates(cache::LangevinCache)
@@ -302,11 +303,11 @@ is out of date or was never stored, and nothing is recomputed on a read. The mea
 the state's (`state.s_w`).
 
 # Fields
-- `droplet_growth_rate`, `ice_growth_rate` — the stored parcel-mean growth rates; `growth_epoch` is their iteration.
-- `jacobian` — the named tuple `growth_jacobian` returns (zeros until the first values are stored); `jacobian_epoch` is its iteration.
+- `droplet_growth_rate`, `ice_growth_rate` — the stored parcel-mean growth rates.
+- `jacobian` — the named tuple `growth_jacobian` returns (zeros until the first values are stored).
+- `growth_epoch`, `jacobian_epoch` — the iteration at which the growth rates, and the Jacobian,
+  were stored; a value is readable exactly while its iteration is `epoch`.
 - `epoch` — the current iteration, advanced by every completed step.
-  Every `*_epoch` field above records the iteration at which its value was stored, and a value is
-  readable exactly while the two agree.
 """
 mutable struct ParcelCache{T, J}
   droplet_growth_rate :: T

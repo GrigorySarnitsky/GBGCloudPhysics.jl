@@ -173,7 +173,7 @@ than the ``2/3`` rule — handled automatically by
 
 # References
 - Patterson, G. S. & Orszag, S. A. (1971). [*Spectral calculations of isotropic turbulence: efficient removal of aliasing interactions*](https://doi.org/10.1063/1.1693365). *Phys. Fluids* 14, 2538–2541.
-- Rogallo, R. S. (1981). [*Numerical experiments in homogeneous turbulence.*](https://ntrs.nasa.gov/citations/19810022965) NASA TM-81315. *(No DOI.)*
+- Rogallo, R. S. (1981). [*Numerical experiments in homogeneous turbulence*](https://ntrs.nasa.gov/citations/19810022965). NASA TM-81315. *(No DOI.)*
 """
 struct PhaseShift <: DealiasingStrategy end
 
@@ -243,7 +243,7 @@ wide = FixedDomain(; grid_points_per_axis = 64, side_length = 0.192,
 !!! note "Nothing here defaults"
     The grid, the box, the aliasing control, the precision and the storage backend are each a
     decision about the run; the keyword constructor
-    [`DNS`](@ref GBGCloudPhysics.Generator.DNS)`(; grid_points_per_axis, side_length, …)`
+    [`DNS(; grid_points_per_axis, side_length, …)`](@ref GBGCloudPhysics.Generator.DNS)
     still takes the grid and the box, and defaults the rest: `TwoThirds()`, `Float64` and `Array`.
 
 # Fields
@@ -441,7 +441,7 @@ For the sharp-cutoff strategies, `TwoThirds` and `PhaseShift`, resolved and reta
 Under `HouLi` they differ, because the filter, applied every time step of length ``\\Delta t``, acts as an
 extra damping rate
 ``\\texttt{strength} (\\kappa/\\kappa_{\\mathrm{Ny}})^{\\texttt{order}}/\\Delta t``, with
-`strength` and `order` the parameters of `HouLi` and ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side. This rate overtakes
+``\\texttt{strength}`` and ``\\texttt{order}`` the parameters of `HouLi` of those names and ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side. This rate overtakes
 the viscous rate ``\\nu\\kappa^{2}`` (``\\nu`` the kinematic viscosity, ``\\kappa`` the wavenumber
 magnitude) near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the default `order = 36`; beyond it the dynamics is
 the filter's, and the energy there numerical residue.
@@ -450,7 +450,7 @@ The ``4/5`` value is a convention, but a robust one: the crossover scales as the
 ``1/(\\texttt{order} - 2)``-th power — the ``1/34``-th at the default — of
 ``\\nu \\kappa_{\\mathrm{Ny}}^{2} \\Delta t/\\texttt{strength}``, so it stays near ``0.8`` for
 any practical viscosity, timestep, and filter strength. The convention is pinned to the default
-order: a `HouLi` built with another `order` still reports ``\\tfrac{4}{5}``, which overstates the
+order: a `HouLi` built with another ``\\texttt{order}`` still reports ``\\tfrac{4}{5}``, which overstates the
 resolved range at a lower order (the crossover moves inward) and understates it at a higher one.
 """
 function max_resolved_wavenumber(domain::FixedDomain)
@@ -594,9 +594,12 @@ Write the [`FixedDomain`](@ref) `domain` under `parent` (an open HDF5 file or gr
 group named `name`: its defining parameters — the grid points per axis, the side length, the
 element type and the dealiasing strategy with its settings — and never the transform plans,
 wavenumbers or kernels, which [`read_domain`](@ref) rebuilds. Available once the `HDF5` package is loaded;
-opening and closing the file is the caller's.
+opening and closing the file is the caller's. It returns the created group.
 
-It returns the created group. Read it back with [`read_domain`](@ref).
+# Arguments
+- `parent` — the open HDF5 file or group written into.
+- `name` — the name of the group.
+- `domain` — the `FixedDomain` written.
 """
 function write_domain end
 
@@ -608,6 +611,11 @@ Rebuild the [`FixedDomain`](@ref) that [`write_domain`](@ref) wrote under `paren
 the reader's to name, so a file written on one loads on any other. A group that `write_domain` did
 not write, or that a newer version of the package wrote, is refused with an `ArgumentError`.
 Available once the `HDF5` package is loaded.
+
+# Arguments
+- `parent` — the open HDF5 file or group read from.
+- `name` — the name of the group.
+- `array_family` — the storage backend the domain is built on, `Array` by default.
 """
 function read_domain end
 

@@ -86,17 +86,17 @@ is a constant of the motion, fixed by the initial supersaturation and the initia
 [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)) and computed with in the floating-point
 type of `s_w_inv`.
 
-The arguments are:
+# Arguments
 - `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}``.
 - `q_w`, `q_i` — the mixing ratios of liquid water and of ice.
 - `h` — the height [m] the parcel has risen since the run's start.
 - `conditions` — the run's conditions.
 """
-function mean_water_supersaturation(s_w_inv, q_w, q_i, h, p)
+function mean_water_supersaturation(s_w_inv, q_w, q_i, h, conditions)
   T = typeof(s_w_inv)
-  return (s_w_inv + T(p.A_1) * T(p.g) * T(h)
-          - T(p.λ_2_w) * T(p.A_2_w) * q_w
-          - T(p.λ_2_i) * T(p.A_2_i) * q_i)
+  return (s_w_inv + T(conditions.A_1) * T(conditions.g) * T(h)
+          - T(conditions.λ_2_w) * T(conditions.A_2_w) * q_w
+          - T(conditions.λ_2_i) * T(conditions.A_2_i) * q_i)
 end
 
 """
@@ -113,17 +113,17 @@ s_{\\text{w},\\text{inv}} = s_\\text{w} - A_1 g h
 the inverse of [`mean_water_supersaturation`](@ref): the constant of the motion a run fixes from its
 initial state, in the floating-point type of `s_w`.
 
-The arguments are:
+# Arguments
 - `s_w` — the mean supersaturation over water.
 - `q_w`, `q_i` — the mixing ratios of liquid water and of ice.
 - `h` — the height [m] the parcel has risen since the run's start.
 - `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
 """
-function supersaturation_invariant(s_w, q_w, q_i, h, p)
+function supersaturation_invariant(s_w, q_w, q_i, h, conditions)
   T = typeof(s_w)
-  return (s_w - T(p.A_1) * T(p.g) * T(h)
-          + T(p.λ_2_w) * T(p.A_2_w) * q_w
-          + T(p.λ_2_i) * T(p.A_2_i) * q_i)
+  return (s_w - T(conditions.A_1) * T(conditions.g) * T(h)
+          + T(conditions.λ_2_w) * T(conditions.A_2_w) * q_w
+          + T(conditions.λ_2_i) * T(conditions.A_2_i) * q_i)
 end
 
 """
@@ -149,11 +149,14 @@ q_\\text{w} = \\frac{4}{3} \\pi \\frac{\\rho_\\text{w}}{\\rho_0} n_\\text{w} \\l
 ```
 
 with the densities of liquid water ``\\rho_\\text{w}`` and of the air ``\\rho_0`` read off
-`conditions` (a [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)). `r_w` is one radius for
-every droplet, or the radii of a sample, whose cubes are averaged.
-The result is in the floating-point type of the radii.
+the conditions. The result is in the floating-point type of the radii.
+
+# Arguments
+- `n_w` — the number concentration of the droplets [m⁻³].
+- `r_w` — one radius [m] for every droplet, or the radii of a sample, whose cubes are averaged.
+- `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
 """
-liquid_water_mixing_ratio(n_w, r_w, p) = _mixing_ratio(n_w, r_w, p.ρ_w, p.ρ_0)
+liquid_water_mixing_ratio(n_w, r_w, conditions) = _mixing_ratio(n_w, r_w, conditions.ρ_w, conditions.ρ_0)
 
 """
     ice_water_mixing_ratio(n_i, r_i, conditions)
@@ -168,8 +171,13 @@ q_\\text{i} = \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} n_\\text{i} \\l
 
 with the density of ice ``\\rho_\\text{i}``. Ice particles are counted as spheres of that density,
 the same approximation their growth law makes.
+
+# Arguments
+- `n_i` — the number concentration of the ice particles [m⁻³].
+- `r_i` — one radius [m] for every ice particle, or the radii of a sample, whose cubes are averaged.
+- `conditions` — the run's [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions).
 """
-ice_water_mixing_ratio(n_i, r_i, p) = _mixing_ratio(n_i, r_i, p.ρ_i, p.ρ_0)
+ice_water_mixing_ratio(n_i, r_i, conditions) = _mixing_ratio(n_i, r_i, conditions.ρ_i, conditions.ρ_0)
 
 function _mixing_ratio(n, r, ρ, ρ_0)
   r³ = mean_cubed_radius(r)
@@ -403,7 +411,7 @@ in the field's own real element type: the sides ``l``, then ``k(l)`` and ``\\var
     energy; measure in `Float64` where those sides matter.
 
 # References
-- Pope, S. B. (2000). [*Turbulent Flows.*](https://doi.org/10.1017/CBO9780511840531) Cambridge University Press.
+- Pope, S. B. (2000). [*Turbulent Flows*](https://doi.org/10.1017/CBO9780511840531). Cambridge University Press.
 """
 function kinetic_energy_and_dissipation_below_scale(û, domain::FixedDomain, viscosity::Real)
   whole, dirichlet = weighted_inner(û, (domain.unit_kernel, domain.squared_wavenumber_kernel))

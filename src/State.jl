@@ -1,9 +1,9 @@
 """
     State
 
-The evolving state a model advances. There are two representations: [`ParcelState`](@ref), the
-parcel means, and [`LangevinState`](@ref), the particle ensemble of the Langevin models,
-assembled from one [`PhaseSample`](@ref) per condensed phase together with the optional sample of
+The evolving state a model advances. There are two representations: `ParcelState`, the
+parcel means, and `LangevinState`, the particle ensemble of the Langevin models,
+assembled from one `PhaseSample` per condensed phase together with the optional sample of
 the air, the empty tracers. The radii are held in the variable the physics is written in — the radius
 ``r`` [m] itself, not some numerically convenient function of it. Each state also holds the mean
 supersaturation over water, the height the parcel has risen and the updraft; the mean is never
@@ -67,6 +67,17 @@ stays there. The supersaturation is never stepped: after every step it is the cl
 supersaturation budget at the new radii and height. The concentrations do not change during a run.
 `copyto!(destination, source)` copies the evolving fields of one state into another with the same
 concentrations.
+
+# Arguments
+- `s_w` — the mean supersaturation over water.
+- `r_w`, `r_i` — the parcel-mean radii [m] of the droplets and of the ice.
+- `h` — the height [m] the parcel has risen since the run's start.
+- `n_w`, `n_i` — the number concentrations [m⁻³] of the droplets and of the ice.
+- `u_vert` — the updraft [m/s].
+
+# Fields
+- `s_w`, `r_w`, `r_i`, `h`, `n_w`, `n_i`, `u_vert` — the arguments, as given; the concentrations
+  `n_w` and `n_i` cannot be reassigned.
 """
 mutable struct ParcelState{T}
   s_w       :: T
@@ -96,6 +107,14 @@ phase the sample stands for, which does not change during a run. The air's sampl
 tracers of the nonstationary Langevin model, Lagrangian particles without a condensed phase that
 sample the distribution of the supersaturation fluctuations — has `r = nothing` and
 `n = nothing`.
+
+# Arguments
+- `r` — the radii [m] of the particles, or `nothing` for the tracers.
+- `fluct_s_w` — the supersaturation fluctuation each particle sees, an array of the same length.
+- `n` — the number concentration [m⁻³] of the phase, or `nothing` for the tracers.
+
+# Fields
+- `r`, `fluct_s_w`, `n` — the arguments, as given.
 """
 struct PhaseSample{R, S, C}
   r         :: R
@@ -116,6 +135,18 @@ costs nothing at runtime.
 
 The mean supersaturation is never stepped: after every step it is the closed form of the
 supersaturation budget at the new radii and height.
+
+# Arguments
+- `droplets`, `ice` — the samples of the two condensed phases, each a `PhaseSample` or `nothing`
+  for a phase the run does not have.
+- `tracers` — the air's sample, or `nothing` on the stationary model.
+- `mean_s_w` — the mean supersaturation over water.
+- `h` — the height [m] the parcel has risen since the run's start.
+- `u_vert` — the updraft [m/s].
+
+# Fields
+- `droplets`, `ice`, `tracers`, `mean_s_w`, `h`, `u_vert` — the arguments, as given; the three
+  samples cannot be reassigned.
 """
 mutable struct LangevinState{Tr, W, I, T}   # the tracers' type first: LangevinState{Nothing} is the stationary model's
   const droplets :: W
@@ -397,7 +428,7 @@ A caller's own gather takes it through the `traversal` keyword of
 # Arguments
 
 - `domain` — the `FixedDomain` whose grid the tiles are laid over.
-- `particles` — the [`PhaseParticles`](@ref) whose positions are ordered; the order is sized to
+- `particles` — the `PhaseParticles` whose positions are ordered; the order is sized to
   their count and built from their current positions.
 - `automatic = true` — whether a run rebuilds the order every iteration (`true`) or leaves the
   rebuilding to the caller, through [`rebuild_traversal!`](@ref) (`false`). A rebuild costs a small
@@ -412,8 +443,8 @@ A caller's own gather takes it through the `traversal` keyword of
 
 # Fields
 - `order` — the `PointTraversalOrder`: one `Int32` index per particle, a permutation of the visits.
-- the second field — the `PointTraversalOrderScratch` the in-place rebuild sorts in: the
-  per-particle tile keys and the per-tile counts and offsets.
+- `scratch` — the `PointTraversalOrderScratch` the in-place rebuild sorts in: the per-particle
+  tile keys and the per-tile counts and offsets.
 - `automatic` — whether a run rebuilds the order every iteration.
 """
 struct ParticleTraversal{O, S}
@@ -916,17 +947,22 @@ the height.
 The mean supersaturation is never stepped: after every step it is the closed form of the
 supersaturation budget at the new radii and height.
 
-# Fields
+# Arguments
 - `velocity_spectral`, `fluct_s_w_spectral` — the two fields in spectral representation, the second
   the fluctuation of the supersaturation over water.
 - `velocity_forcing_state`, `supersaturation_forcing_state` — the state a forcing carries from step to
   step, or `nothing` for a forcing without one.
 - `droplets`, `ice` — the droplets and the ice particles, each a [`PhaseParticles`](@ref) with
   radii, or `nothing` when the box holds none.
-- `tracers` — the empty tracers, a [`PhaseParticles`](@ref) with `r = nothing`, or `nothing`
+- `tracers` — the empty tracers, a `PhaseParticles` with `r = nothing`, or `nothing`
   when the run carries none.
 - `mean_s_w`, `h`, `u_vert` — the mean supersaturation over water, the height [m] and the updraft
   [m/s].
+
+# Fields
+- `velocity_spectral`, `fluct_s_w_spectral`, `velocity_forcing_state`,
+  `supersaturation_forcing_state`, `droplets`, `ice`, `tracers`, `mean_s_w`, `h`, `u_vert` — the
+  arguments, as given; all but the last three cannot be reassigned.
 """
 mutable struct DNSState{UH, PH, VF, SF, W, I, TR, T}
   const velocity_spectral             :: UH
@@ -958,11 +994,20 @@ end
 The air at the start of a run: its mean supersaturation over water `s_w`, its updraft velocity
 `u_vert` [m/s], the height `h` [m] it starts at, counted from the reference state at which the
 coefficients are evaluated, and — on the models that resolve them — its supersaturation
-fluctuations about the mean. `s_w` is an initial value that evolves, distinct from the reference
+fluctuations about the mean. The value `s_w` is an initial one that evolves, distinct from the reference
 `s_w_0` of [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) the equations are
 linearized about.
 
-The arguments are:
+At most one of `var_s_w` and `fluct_s_w` is given. A model refuses what it cannot hold: the parcel
+model refuses both and `number_of_tracers`, the stationary model `fluct_s_w` and
+`number_of_tracers`, a direct numerical simulation `var_s_w` and `number_of_tracers`.
+
+# Fields
+- `s_w`, `u_vert`, `h`, `var_s_w`, `fluct_s_w`, `number_of_tracers` — the arguments, the numbers
+  as `Float64`; `number_of_tracers` is the length of a sample `fluct_s_w` when only the sample is
+  given.
+
+# Arguments
 - `s_w` — the initial mean supersaturation over water; finite.
 - `u_vert` — the updraft velocity [m/s]; finite, `0` for none.
 - `h` — the starting height [m]; finite.
@@ -976,10 +1021,6 @@ The arguments are:
   `s_w`.
 - `number_of_tracers` — the size of the air's sample on the nonstationary Langevin model, at least
   2: how many empty tracers sample the fluctuations. Left out when `fluct_s_w` gives the sample.
-
-At most one of `var_s_w` and `fluct_s_w` is given. A model refuses what it cannot hold: the parcel
-model refuses both and `number_of_tracers`, the stationary model `fluct_s_w` and
-`number_of_tracers`, a direct numerical simulation `var_s_w` and `number_of_tracers`.
 
 # Examples
 ```julia
@@ -1036,7 +1077,16 @@ particle, equally weighted. The models that follow individual particles also tak
 air each particle sits: a direct numerical simulation its `positions`, a Langevin model the
 supersaturation fluctuation `fluct_s_w` it starts in; left out, a particle is placed at random.
 
-The arguments are:
+A model refuses what it cannot hold: the parcel model a vector of radii (one radius in their
+place would keep the water and change the sink), `fluct_s_w` and `positions`; the Langevin models
+`positions`; a direct numerical simulation `fluct_s_w`.
+
+# Fields
+- `n`, `r`, `fluct_s_w`, `positions` — the arguments, the numbers as `Float64`.
+- `number_of_particles` — the number of particles the phase states, by its `number_of_particles`
+  or by the radii, fluctuations or positions given; `nothing` when none states one.
+
+# Arguments
 - `n` — the number concentration [m⁻³]; positive and finite.
 - `r` — one radius [m] for every particle, or a vector of radii; non-negative and finite, a
   radius of `0` a particle that starts evaporated.
@@ -1048,10 +1098,6 @@ The arguments are:
   number of the radii, fluctuations or positions given. Left out, it is the number of particles in
   the box on a direct numerical simulation (``n V`` rounded), and refused on a Langevin model
   given one radius, which has no volume to count in.
-
-A model refuses what it cannot hold: the parcel model a vector of radii (one radius in their
-place would keep the water and change the sink), `fluct_s_w` and `positions`; the Langevin models
-`positions`; a direct numerical simulation `fluct_s_w`.
 
 # Examples
 ```julia
@@ -1103,6 +1149,14 @@ supersaturation along their paths without changing them. Exactly one of the two 
 `positions`, a `PointSet` in the box, or their number, `number_of_particles`, to draw them
 uniformly in the box.
 
+# Arguments
+- `positions` — the tracers' positions, a `PointSet` in the box.
+- `number_of_particles` — how many tracers are drawn uniformly in the box.
+
+# Fields
+- `positions` — the positions given, or `nothing`.
+- `number_of_particles` — the number of tracers, given or counted from the positions.
+
 # Examples
 ```julia
 Tracers(number_of_particles = 1000)
@@ -1147,6 +1201,14 @@ one entry, independently and with equal probability. Exactly one of the two keyw
 For the [`GasPhase`](@ref): the air's sample of the nonstationary model, `r` and `n` `nothing`:
 `number_of_tracers` values drawn at the air's `var_s_w` with their sample mean removed, or the
 air's given `fluct_s_w` itself.
+
+# Arguments
+- `phase` — the description of the droplets or of the ice.
+- `air` — the description of the air, for its sample.
+- `var_s_w` — the variance the particles' fluctuations are drawn at, Gaussian.
+- `fluct_s_w` — the air's sample, from which each particle's fluctuation is picked.
+- `rng` — the random number generator the draws are taken from.
+- `element_type` — the floating-point type of the sample's arrays.
 """
 function PhaseSample(phase::CondensedPhase; var_s_w = nothing, fluct_s_w = nothing, rng::AbstractRNG,
                      element_type::Type{T} = Float64) where {T}
@@ -1178,8 +1240,13 @@ A direct numerical simulation's particles of one phase on `domain`, built from i
 [`CondensedPhase`](@ref) or the [`Tracers`](@ref): their positions as given, or drawn uniformly in
 the box from `rng`; for a condensed phase its radius copied over the particles, or its radii
 themselves, and its concentration. The number of particles is the description's, or for a
-condensed phase that states none the number in the box, ``n V`` rounded. `unwrapped` keeps the
-unwrapped positions as well.
+condensed phase that states none the number in the box, ``n V`` rounded.
+
+# Arguments
+- `domain` — the [`FixedDomain`](@ref) the particles live in.
+- `phase` — the description, a `CondensedPhase` or the `Tracers`.
+- `unwrapped` — whether the unwrapped positions are kept as well.
+- `rng` — the random number generator the uniform positions are drawn from.
 """
 function PhaseParticles(domain::FixedDomain, phase::Union{CondensedPhase, Tracers}; unwrapped::Bool = false,
                         rng::AbstractRNG)
@@ -1233,9 +1300,13 @@ state holds, in its own element type; an absent phase, absent tracers or an abse
 supersaturation field is left out. A direct numerical simulation's fields are written in spectral
 representation, its particle sets by their positions (and unwrapped positions, when tracked), radii
 and concentrations, and the forcings' evolving states with them. Available once the `HDF5` package
-is loaded; opening and closing the file is the caller's.
+is loaded; opening and closing the file is the caller's. It returns the created group;
+[`read_state`](@ref) reads it back.
 
-It returns the created group. Read it back with [`read_state`](@ref).
+# Arguments
+- `parent` — the open HDF5 file or group written into.
+- `name` — the name of the group.
+- `state` — the state written.
 """
 function write_state end
 
@@ -1252,6 +1323,11 @@ read, or a domain that disagrees is refused with an `ArgumentError`. A state rea
 run as any state does, through `Simulation(model; conditions, state)`; a run restored whole is
 [`read_simulation`](@ref GBGCloudPhysics.SimulationRun.read_simulation)'s. Available once the
 `HDF5` package is loaded.
+
+# Arguments
+- `parent` — the open HDF5 file or group read from.
+- `name` — the name of the group.
+- `domain` — for a DNS state, the domain its fields and particles are allocated on.
 """
 function read_state end
 

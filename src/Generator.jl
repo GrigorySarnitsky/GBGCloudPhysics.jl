@@ -11,7 +11,7 @@ for these numbers and does only the arithmetic of its stages.
 
 The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
 [`LangevinGenerator`](@ref); both hold the physical constants and material properties in a
-[`Conditions`](@ref) struct.
+`Conditions` struct.
 
 - Growth and its derivatives: [`growth_rates`](@ref), [`stage_growth_rates`](@ref),
   [`growth_jacobian`](@ref), [`growth_rhs!`](@ref).
@@ -83,16 +83,6 @@ thermodynamic coefficients evaluated once at the reference state. Every number i
 state. Nothing stored here depends on the state, and nothing on the model; the concentrations and
 the updraft are the state's.
 
-The arguments are:
-- `p_0`, `T_0`, `s_w_0` — the reference pressure [Pa], temperature [K] and supersaturation over
-  water at which the coefficients are evaluated.
-- `droplet_growth`, `ice_growth` — the growth laws of the droplets and of the ice particles, each a
-  [`DiffusionalGrowth`](@ref GBGCloudPhysics.Processes.DiffusionalGrowth).
-- `λ_3_w`, `λ_3_i` — dimensionless multipliers of ``A_{3,\\text{w}}`` and ``A_{3,\\text{i}}`` in the
-  growth of the droplets and of the ice; 1 is the physical value.
-- `λ_2_w`, `λ_2_i` — dimensionless multipliers of ``A_{2,\\text{w}}`` and ``A_{2,\\text{i}}`` in the
-  supersaturation sink of the droplets and of the ice; 1 is the physical value.
-
 Two of the thermodynamic coefficients carry the phase change and are worth naming: ``A_3`` [m²/s]
 sets how fast a particle grows by vapor diffusion, and ``A_2`` the rate at which the growing
 particles deplete the supersaturation. The stored ``A_2`` and ``A_3`` are the thermodynamic ones;
@@ -103,6 +93,16 @@ multiplier, naming the argument and the value in the error. The keyword form tak
 state and defaults the rest to the physical laws and multipliers; the positional form takes every
 argument. One `Conditions` value describes one cloud for every model: pass the same value to the
 [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) of each.
+
+# Arguments
+- `p_0`, `T_0`, `s_w_0` — the reference pressure [Pa], temperature [K] and supersaturation over
+  water at which the coefficients are evaluated.
+- `droplet_growth`, `ice_growth` — the growth laws of the droplets and of the ice particles, each a
+  [`DiffusionalGrowth`](@ref GBGCloudPhysics.Processes.DiffusionalGrowth).
+- `λ_3_w`, `λ_3_i` — dimensionless multipliers of ``A_{3,\\text{w}}`` and ``A_{3,\\text{i}}`` in the
+  growth of the droplets and of the ice; 1 is the physical value.
+- `λ_2_w`, `λ_2_i` — dimensionless multipliers of ``A_{2,\\text{w}}`` and ``A_{2,\\text{i}}`` in the
+  supersaturation sink of the droplets and of the ice; 1 is the physical value.
 
 # Examples
 ```julia
@@ -197,10 +197,15 @@ states how the run is computed), it holds the one number the initial state fixes
 initial state), in the floating-point type of the run. A [`Simulation`](@ref
 GBGCloudPhysics.SimulationRun.Simulation) builds it.
 
+# Arguments
+- `conditions` — the `Conditions`.
+- `model` — the `ParcelModel`.
+- `s_w_inv` — the conserved supersaturation combination of the initial state.
+
 # Fields
-- `conditions`: the [`Conditions`](@ref).
-- `model`: the [`ParcelModel`](@ref).
-- `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``; the mean
+- `conditions` — the `Conditions`.
+- `model` — the `ParcelModel`.
+- `s_w_inv` — the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``; the mean
   supersaturation at any later state is the closed form from it
   ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 """
@@ -246,14 +251,13 @@ the growth scaling factor of its process times the constitutive
 that has evaporated or sublimated completely (``r = 0``). It returns the named tuple
 `(; droplets, ice)` of the two rates.
 
-The arguments are:
-- `generator` — the [`ParcelGenerator`](@ref).
-- `state` — the [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState) the growth is evaluated at.
-
 Diffusional growth is linear in ``r^2``, which is why the rate is given in that variable: it is the
 one the schemes advance and the one the parcel solution interpolates in. The radial velocity
 ``\\mathrm{d}r/\\mathrm{d}t = (\\mathrm{d}r^2/\\mathrm{d}t)/(2r)`` is never formed, being singular
 where a particle vanishes.
+
+The arguments are `generator`, the `ParcelGenerator`, and `state`, the `ParcelState` the growth is
+evaluated at.
 """
 function growth_rates(generator::ParcelGenerator, state::ParcelState{T}) where {T}
   p = _typed(generator.conditions, T)
@@ -277,16 +281,16 @@ from a negative ``r^2`` that the stage proposed, and whose mean supersaturation 
 at its radii and height — for the step that began at `start`, for the [`ParcelGenerator`](@ref)
 `generator`. It returns `(; droplets, ice)`.
 
-The arguments are:
-- `generator` — the [`ParcelGenerator`](@ref).
-- `stage` — the intermediate [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState), radii clipped to zero where the stage overshot.
-- `start` — the state the step began at; a phase present there keeps its law through the stage.
-
 A phase that is present at the start of the step keeps its growth law throughout the step, even
 where a stage has overshot zero: continuing ``r^2(t)`` linearly past the crossing keeps the step
 free of a kink, so that complete evaporation can be located as a simple sign change of ``r^2``. A
-phase already gone at the start (``r = 0`` in `start`) stays at zero. [`growth_rates`](@ref)
-applies the same law to a state, where a vanished phase is instead held at zero.
+phase already gone at the start (``r = 0`` in `start`) stays at zero. The function
+[`growth_rates`](@ref) applies the same law to a state, where a vanished phase is instead held at zero.
+
+# Arguments
+- `generator` — the `ParcelGenerator`.
+- `stage` — the intermediate `ParcelState`, radii clipped to zero where the stage overshot.
+- `start` — the state the step began at; a phase present there keeps its law through the stage.
 """
 function stage_growth_rates(generator::ParcelGenerator, stage::ParcelState{T}, start::ParcelState) where {T}
   p = _typed(generator.conditions, T)
@@ -308,7 +312,7 @@ the two ``\\partial f_\\phi / \\partial h``, which a scheme multiplies by the up
 ``u_\\text{vert}`` for the explicit time derivative.
 
 The coupling runs through the closed-form supersaturation: with
-``f_\\phi = k_\\phi\\, g_\\phi(s_\\phi, r_\\phi)`` and ``\\langle s_\\text{w} \\rangle`` a function of
+``f_\\phi = k_\\phi g_\\phi(s_\\phi, r_\\phi)`` and ``\\langle s_\\text{w} \\rangle`` a function of
 both cubed radii and of ``h`` (``\\partial \\langle s_\\text{w} \\rangle / \\partial h = A_1 g``),
 
 ```math
@@ -358,7 +362,8 @@ kernel smoothing of the statistics of the particles' condensation rates given th
 [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin).
 
 At every state the fluctuations of the tracers, the droplets and the ice are each accumulated into
-a `Histogram1D` of the `GBGStreamingStatistics` package over a common interval — the range of the
+a `Histogram1D` of the
+[`GBGStreamingStatistics`](https://grigorysarnitsky.github.io/GBGStreamingStatistics.jl/) package over a common interval — the range of the
 data, in `bins` bins — and the (fluctuation, condensation rate) pairs of the two condensed phases
 each into a `Histogram2D`, a particle's condensation rate being what its own growth law takes from
 the vapour. The marginal densities and the conditional mean rates are then evaluated from those
@@ -369,7 +374,7 @@ interpolated linearly to the individual particles.
 The estimate at a given state is a [`KDEConditionalRates`](@ref), which keeps the histograms, so
 any further quantity — a standard error included — can still be evaluated from them.
 
-The arguments are:
+# Arguments
 - `bins = 256` — the number of bins of each fluctuation histogram; the bin width is about a fifth
   of the normal-reference bandwidth at ``10^4`` particles, so that the histogram loses almost
   nothing relative to the raw sample.
@@ -384,6 +389,9 @@ The arguments are:
     each, 2.8 ms with ``10^4`` of each. A step of the nonstationary model then takes about 4 ms
     with ``10^3`` of each, 5 ms with ``10^3`` droplets and ice particles and ``10^4`` tracers,
     and 8 ms with ``10^4`` of each (one core of an AMD Ryzen 7 9800X3D).
+
+# Fields
+- `bins`, `query_points` — the arguments, as given.
 """
 struct ConditionalRatesKDE
   bins         :: Int
@@ -426,7 +434,7 @@ is described by one radius: a population given by its radii is refused, since on
 their place would keep the water and change the sink. The model follows no individual particle,
 so a phase's `number_of_particles` is not read.
 
-The arguments are:
+# Arguments
 - `integration_scheme` — the scheme, by default the linearly implicit
   [`RosenbrockW34`](@ref GBGCloudPhysics.Propagator.RosenbrockW34) under embedded-error step-size
   control.
@@ -434,7 +442,14 @@ The arguments are:
   the scheme's embedded error estimate against; positive.
 - `element_type` — the floating-point type the run is carried out in, `Float64` or `Float32`.
 
+# Fields
+- `integration_scheme`, `reltol`, `abstol`, `element_type` — the arguments, the tolerances as
+  `Float64`.
+
 # Examples
+
+The run's callback is written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
+
 ```julia
 conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 air        = GasPhase(s_w = 0.0)
@@ -482,7 +497,7 @@ are the phases' own, `number_of_particles` of each
 they need not be the physical particle numbers, which enter only through the concentrations: they
 set how well the size distributions are sampled.
 
-The arguments are:
+# Arguments
 - `var_s_w` — the variance ``\\sigma_{s_\\text{w}}^2`` of the supersaturation fluctuations;
   non-negative, zero being the well-mixed limit in which every particle sees the mean.
 - `τ_s_w` — their Lagrangian autocorrelation time ``\\tau_{s_\\text{w}}`` [s]; positive.
@@ -492,7 +507,13 @@ The arguments are:
   [`IFEuler`](@ref GBGCloudPhysics.Propagator.IFEuler).
 - `element_type` — the floating-point type the run is carried out in, `Float64` or `Float32`.
 
+# Fields
+- `var_s_w`, `τ_s_w`, `dt`, `integration_scheme`, `element_type` — the arguments, the numbers as
+  `Float64`.
+
 # Examples
+
+The run's callback is written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
 
 ```julia
 using GBGCloudPhysics, Statistics
@@ -632,7 +653,7 @@ are the air's ([`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), `var_s_w` or `
 `number_of_tracers`, at least two for a variance); the sample sizes of the droplets and the ice
 are the phases' own, as on the stationary model.
 
-The arguments are:
+# Arguments
 - `τ_s_w` — the Lagrangian autocorrelation time ``\\tau_{s_\\text{w}}`` [s] of the fluctuations; positive.
 - `τ_ε_s_w` — the dissipation time ``\\tau_{\\varepsilon_{s_\\text{w}}}`` [s] of their variance;
   positive, `Inf` for no dissipation.
@@ -644,9 +665,15 @@ The arguments are:
   their linear (Gaussian-closure) approximation, in which each conditional rate is proportional
   to ``s_\\text{w}'`` — cheaper, and exact when those distributions are jointly Gaussian. The two
   lead to different equations, so neither is a default.
-- `dt`, `integration_scheme`, `element_type` — as on [`StationaryLangevin`](@ref).
+- `dt`, `integration_scheme`, `element_type` — as on `StationaryLangevin`.
+
+# Fields
+- `τ_s_w`, `τ_ε_s_w`, `closure`, `dt`, `integration_scheme`, `element_type` — the arguments, the
+  numbers as `Float64`.
 
 # Examples
+
+The run's callback is written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
 
 ```julia
 using GBGCloudPhysics, Statistics
@@ -764,7 +791,7 @@ The fluctuating conditional condensation and deposition rates are
 \\langle C_\\phi' \\mid s_\\text{w}' \\rangle
 	= \\frac{f_\\phi(s_\\text{w}', t)}{f(s_\\text{w}', t)} \\langle C_\\phi \\mid s_\\text{w}', t \\rangle - \\langle C_\\phi \\rangle,
 \\qquad
-C_\\phi = 2 \\pi \\frac{\\rho_\\phi}{\\rho_0} n_\\phi\\, r \\frac{\\mathrm{d} r^2}{\\mathrm{d} t},
+C_\\phi = 2 \\pi \\frac{\\rho_\\phi}{\\rho_0} n_\\phi r \\frac{\\mathrm{d} r^2}{\\mathrm{d} t},
 ```
 
 for the droplets ``\\phi = \\text{w}`` and the ice ``\\phi = \\text{i}``, with ``C_\\phi`` the condensation rate of one
@@ -806,11 +833,16 @@ ice that the initial state fixes
 the run's floating-point type. A [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation)
 builds it.
 
+# Arguments
+- `conditions` — the `Conditions`.
+- `model` — the `StationaryLangevin` or `NonstationaryLangevin` model.
+- `s_w_inv` — the conserved supersaturation combination of the initial state.
+
 # Fields
-- `conditions`: the [`Conditions`](@ref).
-- `model`: the model value, whose parameters the verbs read, converted to the run's type where
-  they meet the state.
-- `s_w_inv`: the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``; the mean
+- `conditions` — the `Conditions`.
+- `model` — the model value, whose parameters are read where they are used, converted to the
+  run's type where they meet the state.
+- `s_w_inv` — the conserved supersaturation combination ``s_{\\text{w},\\text{inv}}``; the mean
   supersaturation at any later state is the closed form from it
   ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 """
@@ -861,24 +893,24 @@ The growth law is applied to every particle of each population, scaled by the gr
 of its process, and gives zero for a particle that has evaporated or sublimated completely
 (``r = 0``). It returns `dstate`.
 
-The arguments are:
-- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s (their radius arrays).
-- `generator` — the [`LangevinGenerator`](@ref).
-- `state` — the ensemble the rates are evaluated at.
-- `s_w`, `s_i` — the parcel-mean supersaturations over water and ice at that state.
-
 The rate is given in ``r^2``, the variable diffusional growth is linear in and the one the Langevin
 schemes advance; it is also what is stored as `growth_rates(cache)`. This is the growth part of the
 right-hand side alone, and it takes the mean supersaturations as given; [`rhs!`](@ref) computes the
 whole right-hand side and reconstructs the means itself.
+
+# Arguments
+- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s (their radius arrays).
+- `generator` — the `LangevinGenerator`.
+- `state` — the ensemble the rates are evaluated at.
+- `s_w`, `s_i` — the parcel-mean supersaturations over water and ice at that state.
 """
-function growth_rhs!(d, generator::LangevinGenerator, x::LangevinState, s_w, s_i)
-  p = _typed(generator.conditions, typeof(x.mean_s_w))
-  x.droplets === nothing ||
-    (d.droplets.r .= dr²dt.(Ref(p.droplet_growth), p.λ_3_w, p.A_3_w, s_w .+ x.droplets.fluct_s_w,      x.droplets.r))
-  x.ice === nothing ||
-    (d.ice.r      .= dr²dt.(Ref(p.ice_growth),     p.λ_3_i, p.A_3_i, s_i .+ p.A_4 .* x.ice.fluct_s_w, x.ice.r))
-  return d
+function growth_rhs!(dstate, generator::LangevinGenerator, state::LangevinState, s_w, s_i)
+  p = _typed(generator.conditions, typeof(state.mean_s_w))
+  state.droplets === nothing ||
+    (dstate.droplets.r .= dr²dt.(Ref(p.droplet_growth), p.λ_3_w, p.A_3_w, s_w .+ state.droplets.fluct_s_w,      state.droplets.r))
+  state.ice === nothing ||
+    (dstate.ice.r      .= dr²dt.(Ref(p.ice_growth),     p.λ_3_i, p.A_3_i, s_i .+ p.A_4 .* state.ice.fluct_s_w, state.ice.r))
+  return dstate
 end
 
 """
@@ -931,31 +963,31 @@ arrays. The mean supersaturation over water is the state's own, the one over ice
 it, and the closure is estimated from the ensemble once; both parts of the right-hand side use
 them.
 
-The arguments are:
-- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s: the radius arrays for the growth, the fluctuation arrays for the sink (present only where the model carries tracer particles).
-- `generator` — the [`LangevinGenerator`](@ref).
-- `state` — the state the right-hand side is evaluated at.
-
 The sink on a particle's fluctuation is
 ``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle - \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``,
 the rates evaluated at its own fluctuation, the same expression [`fluctuation_sink!`](@ref) applies
 to stored rates; on the tracers it enters with its sample mean over the tracers removed. Returns
 `nothing`; `dstate` must not alias `state`.
+
+# Arguments
+- `dstate` — the derivatives written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s: the radius arrays for the growth, the fluctuation arrays for the sink (present only where the model carries tracer particles).
+- `generator` — the `LangevinGenerator`.
+- `state` — the state the right-hand side is evaluated at.
 """
-function rhs!(d, generator::LangevinGenerator, x::LangevinState)
-  s_w = x.mean_s_w
+function rhs!(dstate, generator::LangevinGenerator, state::LangevinState)
+  s_w = state.mean_s_w
   s_i = mean_ice_supersaturation(s_w, generator.conditions.A_4)
-  growth_rhs!(d, generator, x, s_w, s_i)
-  if d.tracers !== nothing
-    closure = estimate_closure(generator, x, s_w, s_i)
-    a_w, a_i = _sink_coefficients(generator, eltype(x.tracers.fluct_s_w))
-    x.droplets === nothing || (d.droplets.fluct_s_w .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), x.droplets.fluct_s_w),
-                                                             conditional_deposition_rate.(Ref(closure), x.droplets.fluct_s_w)))
-    x.ice === nothing      || (d.ice.fluct_s_w      .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), x.ice.fluct_s_w),
-                                                             conditional_deposition_rate.(Ref(closure), x.ice.fluct_s_w)))
-    d.tracers.fluct_s_w .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), x.tracers.fluct_s_w),
-                                  conditional_deposition_rate.(Ref(closure), x.tracers.fluct_s_w))
-    d.tracers.fluct_s_w .-= mean(d.tracers.fluct_s_w)              # the sink moves no mean: ⟨s'⟩ = 0
+  growth_rhs!(dstate, generator, state, s_w, s_i)
+  if dstate.tracers !== nothing
+    closure = estimate_closure(generator, state, s_w, s_i)
+    a_w, a_i = _sink_coefficients(generator, eltype(state.tracers.fluct_s_w))
+    state.droplets === nothing || (dstate.droplets.fluct_s_w .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), state.droplets.fluct_s_w),
+                                                             conditional_deposition_rate.(Ref(closure), state.droplets.fluct_s_w)))
+    state.ice === nothing      || (dstate.ice.fluct_s_w      .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), state.ice.fluct_s_w),
+                                                             conditional_deposition_rate.(Ref(closure), state.ice.fluct_s_w)))
+    dstate.tracers.fluct_s_w .= _sink.(a_w, a_i, conditional_condensation_rate.(Ref(closure), state.tracers.fluct_s_w),
+                                  conditional_deposition_rate.(Ref(closure), state.tracers.fluct_s_w))
+    dstate.tracers.fluct_s_w .-= mean(dstate.tracers.fluct_s_w)              # the sink moves no mean: ⟨s'⟩ = 0
   end
   return nothing
 end
@@ -974,17 +1006,11 @@ end
 
 The exact Ornstein–Uhlenbeck transition of a supersaturation fluctuation over the step from `t` to
 `t + dt` [s] that starts at `state`, for the [`LangevinGenerator`](@ref) `generator`: the named tuple `(; decay, noise)` with
-``\\texttt{decay} = \\mathrm{e}^{\\lambda\\,\\Delta t}``, the factor by which the linear relaxation
+``\\texttt{decay} = \\mathrm{e}^{\\lambda \\Delta t}``, the factor by which the linear relaxation
 alone multiplies a fluctuation (``\\lambda`` being [`relaxation_rate`](@ref)), and
 ``\\texttt{noise}`` the standard deviation of the matching Gaussian increment. A scheme advances a
-fluctuation as ``s \\leftarrow \\texttt{decay}\\,(s + \\Delta t\\, G) + \\texttt{noise}\\,\\xi``
+fluctuation as ``s \\leftarrow \\texttt{decay} (s + \\Delta t G) + \\texttt{noise} \\xi``
 with ``\\xi \\sim \\mathcal{N}(0, 1)``.
-
-The arguments are:
-- `generator` — the [`LangevinGenerator`](@ref).
-- `state` — the [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) at the step's start; on the nonstationary model its tracers give the variance ``\\langle s_\\text{w}'^2 \\rangle`` of the fluctuations (the sample variance, `Statistics.var`).
-- `t` — the step's start [s]; the transition does not depend on it.
-- `dt` — the step [s], in the same floating-point type as the state.
 
 The increment's scale is fixed by the variance the transition must carry across the step:
 
@@ -992,9 +1018,9 @@ The increment's scale is fixed by the variance the transition must carry across 
   — the stationary Ornstein–Uhlenbeck transition, exact in distribution for any step;
 - on the [`NonstationaryLangevin`](@ref) model, ``\\texttt{noise}^2 = \\langle s_\\text{w}'^2 \\rangle \\bigl(\\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}} - \\texttt{decay}^2\\bigr)``
   with ``\\langle s_\\text{w}'^2 \\rangle`` the tracers' variance at the start of the step — the scale that makes the
-  step's mean-field variance recursion ``\\langle s_\\text{w}'^2 \\rangle \\to \\langle s_\\text{w}'^2 \\rangle\\, \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}``
-  (the variance equation of [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin)
-  without particles) **exact for any step**. Freezing the continuous-time amplitude
+  step's mean-field variance recursion ``\\langle s_\\text{w}'^2 \\rangle \\to \\langle s_\\text{w}'^2 \\rangle \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}``
+  (the variance equation of `NonstationaryLangevin`
+  without particles) *exact for any step*. Freezing the continuous-time amplitude
   [`noise_amplitude`](@ref) over the step instead — ``\\texttt{noise}^2 = b^2 (\\texttt{decay}^2 - 1)/(2\\lambda)``
   — is first order: the variance drifts by ``2 T \\Delta t / (\\tau_{s_\\text{w}} \\tau_{\\varepsilon_{s_\\text{w}}})``
   over a run of length ``T`` (measured, and derived). The two
@@ -1002,18 +1028,24 @@ The increment's scale is fixed by the variance the transition must carry across 
 
 The sink ``G`` from the conditional rates is not part of the transition; a scheme integrates it
 explicitly.
+
+# Arguments
+- `generator` — the `LangevinGenerator`.
+- `state` — the [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) at the step's start; on the nonstationary model its tracers give the variance ``\\langle s_\\text{w}'^2 \\rangle`` of the fluctuations (the sample variance, `Statistics.var`).
+- `t` — the step's start [s]; the transition does not depend on it.
+- `dt` — the step [s], in the same floating-point type as the state.
 """
 function fluctuation_transition end
 
-function fluctuation_transition(generator::StationaryGenerator, x::LangevinState, t, dt)
+function fluctuation_transition(generator::StationaryGenerator, state::LangevinState, t, dt)
   λ = relaxation_rate(generator)
   b = noise_amplitude(generator, nothing)
   decay = exp(λ * dt)
   return (decay = decay, noise = b * sqrt((decay^2 - 1) / (2λ)))     # = σ √(1 − decay²)
 end
 
-function fluctuation_transition(generator::LangevinGenerator, x::LangevinState, t, dt)
-  tracer_variance = var(x.tracers.fluct_s_w)
+function fluctuation_transition(generator::LangevinGenerator, state::LangevinState, t, dt)
+  tracer_variance = var(state.tracers.fluct_s_w)
   decay = exp(relaxation_rate(generator) * dt)
   carried = exp(-2 * dt / _τ_ε_s_w(generator))               # the variance's own decay over the step
   return (decay = decay, noise = sqrt(tracer_variance * max(carried - decay^2, zero(carried))))
@@ -1024,8 +1056,7 @@ end
 
 The factor ``c`` by which the corrector of [`IFHeun`](@ref GBGCloudPhysics.Propagator.IFHeun)
 multiplies the Gaussian increment of the step from `t` to `t + dt` [s] that starts at `state`, for
-the [`LangevinGenerator`](@ref) `generator`; `drift` is the sink ``G`` at `state`, the named tuple
-`(; droplets, ice, tracers)` of arrays (`nothing` on the stationary model).
+the [`LangevinGenerator`](@ref) `generator`.
 
 On the [`StationaryLangevin`](@ref) model ``c = 1``. On the [`NonstationaryLangevin`](@ref) model the
 increment's scale ([`fluctuation_transition`](@ref)) is the tracers' variance ``V_n`` at the step's
@@ -1035,25 +1066,33 @@ restores the second order:
 
 ```math
 c = \\sqrt{1 + \\kappa/2}, \\qquad
-\\kappa = \\frac{\\mathrm{E}[V^{*}]}{V_n\\, \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}} - 1, \\qquad
-\\mathrm{E}[V^{*}] = \\operatorname{var}\\bigl(\\texttt{decay}\\,(s' + \\Delta t\\, G)\\bigr) + \\texttt{noise}^2,
+\\kappa = \\frac{\\mathrm{E}[V^{*}]}{V_n \\mathrm{e}^{-2\\Delta t/\\tau_{\\varepsilon_{s_\\text{w}}}}} - 1, \\qquad
+\\mathrm{E}[V^{*}] = \\operatorname{var}\\bigl(\\texttt{decay} (s' + \\Delta t G)\\bigr) + \\texttt{noise}^2,
 ```
 
 ``\\mathrm{E}[V^{*}]`` the predictor's expected variance over the tracers given the step's start, which
 does not depend on the step's increments. Without a sink ``\\kappa = 0`` and ``c = 1``, so the
 sink-free variance stays exact; ``c = 1`` also when ``V_n = 0``.
+
+# Arguments
+- `generator` — the `LangevinGenerator`.
+- `state` — the state the step starts at.
+- `drift` — the sink ``G`` at `state`, the named tuple `(; droplets, ice, tracers)` of arrays, or
+  `nothing` on the stationary model.
+- `t` — the time [s] the step starts at.
+- `dt` — the step [s].
 """
 function noise_correction end
 
-noise_correction(generator::StationaryGenerator, x::LangevinState, G, t, dt) = one(dt)
+noise_correction(generator::StationaryGenerator, state::LangevinState, drift, t, dt) = one(dt)
 
-function noise_correction(generator::LangevinGenerator, x::LangevinState, G, t, dt)
-  s, g = x.tracers.fluct_s_w, G.tracers
+function noise_correction(generator::LangevinGenerator, state::LangevinState, drift, t, dt)
+  s, g = state.tracers.fluct_s_w, drift.tracers
   V_n = var(s)
   iszero(V_n) && return one(V_n)
-  decay, noise = fluctuation_transition(generator, x, t, dt)
+  decay, noise = fluctuation_transition(generator, state, t, dt)
   carried = exp(-2 * dt / _τ_ε_s_w(generator))
-  # var(decay (s + Δt G)) over the tracers, in two passes and no temporary.
+  # var(decay (s + Δt drift)) over the tracers, in two passes and no temporary.
   m = zero(V_n)
   @inbounds for k in eachindex(s, g)
     m += decay * (s[k] + dt * g[k])
@@ -1084,15 +1123,15 @@ supersaturation and the fluctuation each particle sees; and on the nonstationary
 ``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle``, ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``
 [s⁻¹] at every droplet, ice particle and tracer, from the closure estimated at `state` once.
 
-The arguments are:
+It returns `nothing`.
+
+# Arguments
 - `growth` — the named tuple `(; droplets, ice)` of arrays, one rate per particle; an absent
   phase's entry is `nothing`.
 - `rates` — the named tuple `(; condensation, deposition)`, each `(; droplets, ice, tracers)` of
   arrays, an absent set's entry `nothing`; `nothing` on the stationary model, which has no closure.
 - `generator` — the [`LangevinGenerator`](@ref) of the model.
 - `state` — the state the values belong to.
-
-It returns `nothing`.
 """
 function growth_and_conditional_rates!(growth, rates, generator::LangevinGenerator, state::LangevinState)
   s_w = state.mean_s_w
@@ -1143,7 +1182,8 @@ error.
 - `droplets_joint`, `ice_joint` — the `GBGStreamingStatistics.Histogram2D` of the
   (fluctuation, condensation rate) pairs of each phase's particles.
 - `h_tracers`, `h_w`, `h_i` — the normal-reference bandwidths of the three fluctuation histograms.
-- `grid` — the query grid; `C_w`, `C_i` — the rates tabulated on it.
+- `grid` — the query grid.
+- `C_w`, `C_i` — the rates tabulated on it.
 
 A phase the ensemble does not have has no histograms and no bandwidth (`nothing`), and its rate is
 zero on the whole grid.
@@ -1170,7 +1210,7 @@ what [`estimate_closure`](@ref) returns under [`ConditionalRatesLinear`](@ref): 
 ``\\langle C_\\phi' s_\\text{w}' \\rangle / \\langle s_\\text{w}'^2 \\rangle`` of the two phases' particles'
 own condensation rates (see [`NonstationaryLangevin`](@ref)) on their fluctuations, with the tracers'
 variance in the denominator, so that
-``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle \\approx \\texttt{slope}_\\phi\\, s_\\text{w}'``.
+``\\langle C_\\phi' \\mid s_\\text{w}' \\rangle \\approx \\texttt{slope}_\\phi s_\\text{w}'``.
 
 # Fields
 - `slope_w`, `slope_i` — the regression slopes of the condensation and deposition rates.
@@ -1191,10 +1231,11 @@ supersaturations `s_w`, `s_i`: a [`KDEConditionalRates`](@ref) under
 whose fluctuations have no such sink. The estimate is made afresh at every stage of a step, and
 [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) stores its rates at the state at the end of the step.
 
-The arguments are:
-- `generator` — the [`LangevinGenerator`](@ref); its closure selects the estimator.
+# Arguments
+- `generator` — the `LangevinGenerator`; its closure selects the estimator.
 - `state` — the ensemble the estimate is drawn from.
-- `s_w`, `s_i` — the parcel-mean supersaturations at that state."""
+- `s_w`, `s_i` — the parcel-mean supersaturations at that state.
+"""
 function estimate_closure end
 
 estimate_closure(::StationaryGenerator, x::LangevinState, s_w, s_i) = nothing
@@ -1223,11 +1264,11 @@ particle's fluctuation is
 ``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s \\rangle - \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s \\rangle``
 ([`fluctuation_sink!`](@ref)); its drift is that sink plus its linear relaxation.
 """
-conditional_condensation_rate(c::KDEConditionalRates, s) = _interpolate(c.grid, c.C_w, s)
-conditional_condensation_rate(c::LinearConditionalRates, s) = c.slope_w * s
+conditional_condensation_rate(closure::KDEConditionalRates, s) = _interpolate(closure.grid, closure.C_w, s)
+conditional_condensation_rate(closure::LinearConditionalRates, s) = closure.slope_w * s
 @doc (@doc conditional_condensation_rate)
-conditional_deposition_rate(c::KDEConditionalRates, s) = _interpolate(c.grid, c.C_i, s)
-conditional_deposition_rate(c::LinearConditionalRates, s) = c.slope_i * s
+conditional_deposition_rate(closure::KDEConditionalRates, s) = _interpolate(closure.grid, closure.C_i, s)
+conditional_deposition_rate(closure::LinearConditionalRates, s) = closure.slope_i * s
 
 # Linear interpolation of a table on the uniform query grid; zero outside the grid, where the
 # ensemble had no data to estimate from (the current code's f ≤ 1e-2 guard, reached geometrically).
@@ -1247,20 +1288,21 @@ Write into the fluctuation arrays of `dstate` the sink the conditional rates exe
 droplet, ice particle and tracer, for the [`LangevinGenerator`](@ref) `generator`,
 ``-\\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle - \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``,
 from the rates given at each particle — the rates a step reads off its cache at its start. The
-linear relaxation is **not** included: a scheme advances it exactly with [`relaxation_rate`](@ref).
+linear relaxation is *not* included: a scheme advances it exactly with [`relaxation_rate`](@ref).
 On the tracers the sink enters with its sample mean over the tracers removed: the tracers sample
 the air's fluctuation about the mean supersaturation, whose mean is zero, and the sink must not
 move it. On the [`StationaryLangevin`](@ref) model there is no such sink and this does nothing.
 It returns `dstate`.
 
-The arguments are:
+# Arguments
 - `dstate` — the arrays written into, the named tuple `(; droplets, ice, tracers)` of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s (their fluctuation arrays).
-- `generator` — the [`LangevinGenerator`](@ref).
+- `generator` — the `LangevinGenerator`.
 - `condensation_rates`, `deposition_rates` — the conditional condensation and deposition rates at
   every particle, each the named tuple `(; droplets, ice, tracers)` of arrays laid out as `dstate`
   (`nothing` for a set the run does not have), as
   [`conditional_condensation_rate_at_droplets`](@ref GBGCloudPhysics.Cache.conditional_condensation_rate_at_droplets)
-  and its siblings return them."""
+  and its siblings return them.
+"""
 function fluctuation_sink! end
 
 fluctuation_sink!(d, ::StationaryGenerator, condensation_rates, deposition_rates) = d
@@ -1466,16 +1508,9 @@ supersaturation fluctuation, with the kinematic viscosity ``\\nu`` and the diffu
 ``\\varkappa`` of `conditions` (a [`Conditions`](@ref), which also hold the thermodynamic
 coefficients, the growth laws and their multipliers) and the forcings of `model` (a
 [`DNS`](@ref), its forcings built on `domain`), and the condensation coupling of the particles to the
-supersaturation. The arguments are:
-- `conditions`, `model`, `domain` — as above;
-- `droplets`, `ice` — the state's [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles) of
-  each condensed phase, or `nothing` for a phase the box does not hold; their concentrations and
-  counts give the multiplicities;
-- `s_w_inv` — the conserved supersaturation combination fixed by the initial state
-  ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)), or
-  `nothing` on a run of the velocity alone, whose supersaturation forcing is then not used.
+supersaturation.
 
-`Simulation` builds one. A scheme reads the flow through [`prepare!`](@ref) once per step,
+[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds one. A scheme reads the flow through [`prepare!`](@ref) once per step,
 [`velocity_rhs!`](@ref) and [`supersaturation_rhs!`](@ref) at each stage,
 [`velocity_integrating_factor`](@ref) and [`supersaturation_integrating_factor`](@ref) for the exact
 linear parts, and [`finalize!`](@ref) after the step; the coupling through
@@ -1486,6 +1521,15 @@ quadratic products in physical representation are formed in place over the array
 none is allocated: the negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}`` (``\\boldsymbol{u}`` the
 velocity, ``\\boldsymbol{\\omega}`` its vorticity) over the vorticity, and the supersaturation flux
 ``\\boldsymbol{u} s_\\text{w}'`` of the fluctuation ``s_\\text{w}'`` over the velocity.
+
+# Arguments
+- `conditions`, `model`, `domain` — as above;
+- `droplets`, `ice` — the state's [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles) of
+  each condensed phase, or `nothing` for a phase the box does not hold; their concentrations and
+  counts give the multiplicities;
+- `s_w_inv` — the conserved supersaturation combination fixed by the initial state
+  ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)), or
+  `nothing` on a run of the velocity alone, whose supersaturation forcing is then not used.
 
 !!! note "One optimization crosses two of these functions"
     Under [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift) dealiasing,
@@ -1513,6 +1557,7 @@ velocity, ``\\boldsymbol{\\omega}`` its vorticity) over the vorticity, and the s
   (`PhaseShift` only).
 - `velocity_forcing_state`, `supersaturation_forcing_state` — each forcing's evolving state for
   the step `prepare!` opened, taken from the run's state; `nothing` for a forcing that evolves none.
+
 """
 mutable struct DNSGenerator{C <: Conditions, M, S, MW, MI, I, PS, PB, RK, SR}
   const conditions                          :: C
@@ -2013,36 +2058,6 @@ condensation to the field. Nothing is assumed about the fluctuations: their stat
 outcome of the run. The second form builds the domain on a cube of side `side_length` [m] with
 `grid_points_per_axis` points along each axis and passes the other keywords on.
 
-The arguments are:
-- `velocity_forcing`, `supersaturation_forcing` — how the velocity and the supersaturation
-  fluctuation are forced, each a forcing of the [`Forcing`](@ref GBGCloudPhysics.Forcing) module,
-  built or in its keyword form; `NoForcing()` for none. A keyword form that leaves its strength
-  out takes it from the levels below.
-- `k`, `ε` — the stationary state the velocity forcing holds: the kinetic energy ``k`` [m²/s²] or
-  the dissipation rate ``\\varepsilon`` [m²/s³], at most one, or neither when the forcing states its
-  own target; the other is predicted
-  ([`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state)).
-- `var_s_w` — the variance of the supersaturation fluctuations the supersaturation forcing holds
-  when it is left without a target, and the level the field is seeded at.
-- `field_integration_scheme`, `cfl`, `max_dt` — the fields' scheme,
-  [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) or
-  [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4); the advective Courant
-  number of the step; a ceiling on the step [s].
-- `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with,
-  [`AB`](@ref GBGCloudPhysics.Propagator.AB)`(j)`, and the spline scheme every gather and scatter
-  at the particles uses. `AB(3)` with `LalescuSpline(6)` is the pair for `IFLowStorageRK3`,
-  `AB(4)` with `LalescuSpline(8)` the pair for `IFLowStorageRK4`: under `TwoThirds` dealiasing,
-  the narrowest Lalescu splines whose interpolation error falls to the time error at the run's
-  own step.
-  Their stencils are 6 and 8 points per axis, against 4 for `CatmullRom`, and the work at the
-  particles grows with the stencil's volume.
-- `shortened_first_steps` — whether the first steps are shortened while the particles' trails fill
-  (below).
-- `traversal_mode` — `:automatic` (the particles visited in the order of their cells, rebuilt
-  from their positions each time they move, so a continued run repeats the original to the last
-  bit), `:manual` (built once, rebuilt by the caller, which gives that up) or `:none`.
-- `unwrapped` — whether the run also keeps the particles' unwrapped positions.
-
 The particle scheme `AB(j)` integrates over the last ``j`` samples of each particle's trail, and at the
 start it has fewer: the first step is forward Euler, whose error over a full step would cut the
 coupled run's order to two. Under `shortened_first_steps` the first step is
@@ -2083,7 +2098,7 @@ forced to the stated ``k`` or ``\\varepsilon``; the supersaturation ``s_\\text{w
 ```
 
 with ``\\mathfrak{F}^{(s)}`` the supersaturation forcing and the condensation rate
-``C_\\phi(\\boldsymbol{x}) = \\tfrac{4}{3}\\pi (\\rho_\\phi/\\rho_0)\\, m_\\phi \\sum_\\alpha G(\\boldsymbol{x} - \\boldsymbol{x}_\\alpha)\\, \\mathrm{d}r_\\alpha^3/\\mathrm{d}t``
+``C_\\phi(\\boldsymbol{x}) = \\tfrac{4}{3}\\pi (\\rho_\\phi/\\rho_0) m_\\phi \\sum_\\alpha G(\\boldsymbol{x} - \\boldsymbol{x}_\\alpha)\\, \\mathrm{d}r_\\alpha^3/\\mathrm{d}t``
 of each phase ``\\phi`` scattered from its particles ``\\alpha``, at ``\\boldsymbol{x}_\\alpha``, onto the
 grid by ``G``, the stencil that reads the field at a particle divided by the cell volume, ``m_\\phi`` the
 physical particles each stands for. Each particle's radius grows by the growth law of the conditions
@@ -2093,6 +2108,47 @@ The field carries the fluctuation ``s_\\text{w}'``
 about the mean, which is the state's: the mean obeys the budget of the parcel, in closed form at the
 particles' radii and the height the box has risen, and the fluctuation the same equation with the
 uniform drive and the mean condensation removed.
+
+# Arguments
+- `velocity_forcing`, `supersaturation_forcing` — how the velocity and the supersaturation
+  fluctuation are forced, each a forcing of the [`Forcing`](@ref GBGCloudPhysics.Forcing) module,
+  built or in its keyword form; `NoForcing()` for none. A keyword form that leaves its strength
+  out takes it from the levels below.
+- `k`, `ε` — the stationary state the velocity forcing holds: the kinetic energy ``k`` [m²/s²] or
+  the dissipation rate ``\\varepsilon`` [m²/s³], at most one, or neither when the forcing states its
+  own target; the other is predicted
+  ([`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state)).
+- `var_s_w` — the variance of the supersaturation fluctuations the supersaturation forcing holds
+  when it is left without a target, and the level the field is seeded at.
+- `field_integration_scheme`, `cfl`, `max_dt` — the fields' scheme,
+  [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) or
+  [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4); the advective Courant
+  number of the step; a ceiling on the step [s].
+- `particle_integration_scheme`, `interpolation_scheme` — the scheme the particles move with,
+  [`AB(j)`](@ref GBGCloudPhysics.Propagator.AB), and the spline scheme every gather and scatter
+  at the particles uses. `AB(3)` with `LalescuSpline(6)` is the pair for `IFLowStorageRK3`,
+  `AB(4)` with `LalescuSpline(8)` the pair for `IFLowStorageRK4`: under
+  [`TwoThirds`](@ref GBGCloudPhysics.SimulationDomain.TwoThirds) dealiasing,
+  the narrowest Lalescu splines whose interpolation error falls to the time error at the run's
+  own step.
+  Their stencils are 6 and 8 points per axis, against 4 for `CatmullRom`, and the work at the
+  particles grows with the stencil's volume.
+- `shortened_first_steps` — whether the first steps are shortened while the particles' trails fill
+  (below).
+- `traversal_mode` — `:automatic` (the particles visited in the order of their cells, rebuilt
+  from their positions each time they move, so a continued run repeats the original to the last
+  bit), `:manual` (built once, rebuilt by the caller, which gives that up) or `:none`.
+- `unwrapped` — whether the run also keeps the particles' unwrapped positions.
+- `grid_points_per_axis`, `side_length`, `dealiasing`, `element_type`, `array_family` — in the
+  second form, the keywords of the `FixedDomain` built for the model.
+- `kwargs...` — in the second form, the model's keywords above, passed on as a
+  [keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments).
+
+# Fields
+- `domain`, `velocity_forcing`, `supersaturation_forcing`, `k`, `ε`, `var_s_w`,
+  `field_integration_scheme`, `cfl`, `max_dt`, `particle_integration_scheme`,
+  `shortened_first_steps`, `interpolation_scheme`, `traversal_mode`, `unwrapped` — the arguments,
+  the numbers as `Float64`.
 
 # Examples
 ```julia
@@ -2181,6 +2237,12 @@ at the supersaturation over water given per particle (`droplet_s_w`, `ice_s_w`; 
 grows at ``s_\\text{i} = A_4 (1 + s_\\text{w}) - 1``) and the squared radius given per particle
 (`droplet_r²`, `ice_r²` [m²], never negative). A particle of zero radius has nothing to grow on
 and its rate is zero. Every argument of an absent phase is `nothing`. It returns `nothing`.
+
+# Arguments
+- `droplet_growth_rate`, `ice_growth_rate` — one value per particle, overwritten with the rates.
+- `generator` — the `DNSGenerator`, whose conditions give the laws.
+- `droplet_s_w`, `ice_s_w` — the supersaturation over water at each particle.
+- `droplet_r²`, `ice_r²` — the squared radius [m²] of each particle.
 """
 function particle_growth_rates!(droplet_growth_rate, ice_growth_rate, generator::DNSGenerator;
                                 droplet_s_w, ice_s_w, droplet_r², ice_r²)
@@ -2207,7 +2269,7 @@ to `…_r²_after` [m²]. The depletion is the supersaturation fluctuation the c
 diffused and linearly forced as the fluctuation itself is:
 
 ```math
-\\frac{\\mathrm{d}\\hat D}{\\mathrm{d}t} = L\\,\\hat D + \\hat C, \\qquad
+\\frac{\\mathrm{d}\\hat D}{\\mathrm{d}t} = L \\hat D + \\hat C, \\qquad
 L = A(\\boldsymbol{\\kappa}) - \\varkappa\\lvert\\boldsymbol{\\kappa}\\rvert^2,
 ```
 
@@ -2215,29 +2277,36 @@ with ``\\varkappa`` the diffusivity, ``A`` the rate of a linear supersaturation 
 without one) and ``\\hat C`` the rate at which the particles take water, in units of
 supersaturation. Over the interval the rate is taken constant, at the value that gives the water
 ``\\Delta\\hat D`` the particles took: each particle's
-``\\lambda_2 A_2 \\tfrac{4}{3}\\pi (\\rho/\\rho_0)\\, m\\, (r_\\text{after}^3 - r_\\text{before}^3)``,
+``\\lambda_2 A_2 \\tfrac{4}{3}\\pi (\\rho/\\rho_0) m (r_\\text{after}^3 - r_\\text{before}^3)``,
 with ``\\rho = \\rho_\\text{w}`` or ``\\rho_\\text{i}`` and ``m`` the phase's multiplicity (the physical particles each particle followed stands for), divided by
 the cell volume and scattered onto the grid at `…_positions` by the generator's interpolation
 scheme, the adjoint of the interpolation that reads the field at a particle. The linear part is
 then integrated exactly:
 
 ```math
-\\hat D \\leftarrow e^{z}\\,\\hat D + \\varphi_1(z)\\,\\Delta\\hat D, \\qquad
-\\varphi_1(z) = \\frac{e^z - 1}{z}, \\qquad z = L\\,\\delta t;
+\\hat D \\leftarrow e^{z} \\hat D + \\varphi_1(z) \\Delta\\hat D, \\qquad
+\\varphi_1(z) = \\frac{e^z - 1}{z}, \\qquad z = L \\delta t;
 ```
 
 where ``z \\to 0`` this is ``\\hat D + \\Delta\\hat D``, and where ``z \\ll -1`` the water just taken
 is diffused, not held. The scattered field is transformed, dealiased, and its mean dropped: the
 mean supersaturation is held apart, in closed form.
 
-The arguments are:
-- `…_weights` — one value per particle (`ScalarPointValues`), overwritten with what each particle
-  scatters.
-- `…_traversal` — the order the particles are visited in, or `nothing`.
+Every argument of an absent phase is `nothing`. It returns `supersaturation_depletion`.
+
+# Arguments
+- `supersaturation_depletion` — the depletion ``\\hat D``, advanced in place.
+- `generator` — the `DNSGenerator`, whose conditions, forcing and interpolation scheme are used.
+- `domain` — the [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) the fields live on.
+- `δt` — the interval [s].
+- `droplet_r²_before`, `droplet_r²_after`, `ice_r²_before`, `ice_r²_after` — each particle's
+  squared radius [m²] at the interval's start and end.
+- `droplet_positions`, `ice_positions` — the positions the water is scattered at.
+- `droplet_weights`, `ice_weights` — one value per particle (`ScalarPointValues`), overwritten
+  with what each particle scatters.
+- `droplet_traversal`, `ice_traversal` — the order the particles are visited in, or `nothing`.
 - `physical_working`, `spectral_working` — a scalar field in each representation on `domain`,
   overwritten: the first holds the scattered water ``\\Delta D`` on return, before its transform.
-
-Every argument of an absent phase is `nothing`. It returns `supersaturation_depletion`.
 """
 function advance_supersaturation_depletion!(supersaturation_depletion, generator::DNSGenerator, domain::FixedDomain, δt::Real;
                                             droplet_r²_before, droplet_r²_after, ice_r²_before, ice_r²_after,

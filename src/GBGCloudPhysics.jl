@@ -10,24 +10,25 @@ supersaturations and the scaling factors are dimensionless fractions, so `s_w = 
 `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` a spread of 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is −15 °C,
 `n = 20e6` is 20 cm⁻³ and `r = 5e-6` is a droplet of 5 μm radius.
 
-A cloud is set up in two parts. The `Conditions` are the reference pressure, temperature and
+A cloud is set up in two parts. The [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) are the reference pressure, temperature and
 supersaturation at which the thermodynamic coefficients are evaluated, with the growth laws of the
 droplets and the ice and their multipliers. The descriptions are the cloud at the start: the air,
-`GasPhase`, with its mean supersaturation and updraft velocity, and the droplet and ice
-populations, `CondensedPhase`, with their number concentrations and radii.
+[`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), with its mean supersaturation and updraft velocity, and the droplet and ice
+populations, [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase), with their number concentrations and radii.
 
-The model is the level of description and how it is computed — `ParcelModel`, the well-mixed
-parcel, in which every particle sees the parcel-mean supersaturation; `StationaryLangevin` and
-`NonstationaryLangevin`, which add turbulent supersaturation fluctuations along each particle's
+The model is the level of description and how it is computed — [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelModel), the well-mixed
+parcel, in which every particle sees the parcel-mean supersaturation; [`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin) and
+[`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin), which add turbulent supersaturation fluctuations along each particle's
 trajectory, the latter letting the variance of those fluctuations evolve with the phase change;
-and `DNS`, the direct numerical simulation of the underlying turbulent flow with the particles
+and [`DNS`](@ref GBGCloudPhysics.Generator.DNS), the direct numerical simulation of the underlying turbulent flow with the particles
 followed through it. Large-eddy simulation is to come. The same conditions and descriptions run
 under every model.
 
-`Simulation(model; conditions, air, droplets, ice)` builds a run of a model, and `run!` drives it
-with a callback that is handed the run once at the start and after every step: it reads the state
-and the observables, keeps what it wants, and decides when the run stops. `advance!` takes a single
-step.
+A run of a model is built by
+[`Simulation(model; conditions, air, droplets, ice)`](@ref GBGCloudPhysics.SimulationRun.Simulation) and driven by
+[`run!`](@ref GBGCloudPhysics.SimulationRun.run!) with a callback that is handed the run once at the start and after every
+step: it reads the state and the observables, keeps what it wants, and decides when the run stops.
+A single step is taken by [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!).
 
 The modules:
 

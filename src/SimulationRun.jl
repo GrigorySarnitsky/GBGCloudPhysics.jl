@@ -1,16 +1,16 @@
 """
     SimulationRun
 
-Setting a run up and driving it in time. A [`Simulation`](@ref) holds everything the next step
+Setting a run up and driving it in time. A `Simulation` holds everything the next step
 needs — the right-hand sides with the model they belong to, the state, the observables at the
 current state, the scheme's workspace, the step policy, the random stream, and the clock — and
-[`advance!`](@ref) takes one step of it.
+`advance!` takes one step of it.
 
-[`run!`](@ref) drives the loop: it calls the callback you give it once at the initial instant and
+The loop is driven by `run!`: it calls the callback you give it once at the initial instant and
 again after every step, and continues for as long as that callback returns `true`, so when a run
-stops is decided from what it shows rather than by a preset option. [`GlaciationCriterion`](@ref) is
-the test of glaciation such a callback reads, on every model, and [`every_steps`](@ref),
-[`every_time`](@ref) the tests of a cadence. What a run produces is what its callback collects: the
+stops is decided from what it shows rather than by a preset option. The type `GlaciationCriterion`
+is the test of glaciation such a callback reads, on every model, and `every_steps`, `every_time`
+the tests of a cadence. What a run produces is what its callback collects: the
 state through `sim.state`, the observables through their accessors on `sim.cache`.
 
 - [`Simulation`](@ref) — assemble a run from a model, the conditions and the descriptions of the cloud.
@@ -76,7 +76,13 @@ the initial state are computed as the run is built, so a callback called before 
 already finds them; the clock starts at zero. Advance the result with [`advance!`](@ref) or
 [`run!`](@ref).
 
-The arguments are:
+A model refuses what it cannot hold rather than drop it: the parcel model a phase given by its
+radii, positions, fluctuations or the air's `var_s_w`; the Langevin models positions; a direct
+numerical simulation fluctuations at the particles, the air's `var_s_w`, its level being the
+model's, and the air's `number_of_tracers`, its tracers being a [`Tracers`](@ref GBGCloudPhysics.State.Tracers). Read the state through `sim.state` and the observables through `sim.cache`, each with
+its accessor, and the clock through [`current_time`](@ref) / [`current_step`](@ref).
+
+# Arguments
 - `model` — the level of description, with its numerical settings.
 - `conditions` — the reference state, the coefficients evaluated there, and the growth laws.
 - `air`, `droplets`, `ice` — a [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase) and two
@@ -84,7 +90,7 @@ The arguments are:
   absent phase is `nothing`. `air` is required unless `state` is given, except on a direct
   numerical simulation, where a run without it carries the velocity alone.
 - `tracers` — on a direct numerical simulation, particles without a condensed phase that the
-  flow carries, a [`Tracers`](@ref GBGCloudPhysics.State.Tracers), or `nothing`.
+  flow carries, a `Tracers`, or `nothing`.
 - `state` — the state of an earlier run, to continue it. The parcel and the Langevin models take it
   with no description beside it; a direct numerical simulation takes the descriptions beside it,
   each replacing that part of the state or adding it. A state is refused that holds a phase
@@ -94,12 +100,6 @@ The arguments are:
   and the Langevin noise are drawn from and which the run advances; by default a fresh one seeded
   from one draw of `Random.default_rng()`, so `Random.seed!` before the run reproduces it. The
   parcel model draws nothing and takes none.
-
-A model refuses what it cannot hold rather than drop it: the parcel model a phase given by its
-radii, positions, fluctuations or the air's `var_s_w`; the Langevin models positions; a direct
-numerical simulation fluctuations at the particles, the air's `var_s_w`, its level being the
-model's, and the air's `number_of_tracers`, its tracers being a `Tracers`. Read the state through `sim.state` and the observables through `sim.cache`, each with
-its accessor, and the clock through [`current_time`](@ref) / [`current_step`](@ref).
 
 # Fields
 - `generator` — the right-hand sides, holding the model and the conditions.
@@ -134,8 +134,11 @@ model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
 langevin = Simulation(model; conditions, cloud...)
 ```
 
-The parcel model reads one radius and the concentration of each phase; `number_of_particles` is
-a Langevin model's sample size, which the parcel model, holding no sample, does not read.
+The descriptions are passed as a
+[keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments) of the named
+tuple `cloud`, one keyword per entry. The parcel model reads one radius and the concentration of
+each phase; `number_of_particles` is a Langevin model's sample size, which the parcel model,
+holding no sample, does not read.
 """
 struct Simulation{G, S, C, B, P, R, D, X}
   generator   :: G
@@ -360,10 +363,6 @@ instant at which a phase evaporates completely is located and stepped to; the ob
 recomputed; and the next step size is proposed. One call may therefore cost several attempts (ten
 thousand rejections in a row is an error: the tolerances are unreasonable).
 
-The arguments are:
-- `sim` — the [`Simulation`](@ref).
-- `dt` — a step [s] to take as given; `nothing` uses the run's own (the proposed step on the parcel, the fixed step on a Langevin run, the step the Courant number allows on a direct numerical simulation).
-
 A `dt` given here is taken as it stands — no error estimate, and the step-size control's history
 untouched, as a convergence study wants; a step given by hand onto an instant is how a run lands
 exactly on it. On a direct numerical simulation under `shortened_first_steps`, a `dt` is refused
@@ -372,6 +371,10 @@ is an error, raised after the observables are recomputed, so that they stand at 
 instant.
 
 The observables are readable when this returns; the callback of [`run!`](@ref) reads them there.
+
+# Arguments
+- `sim` — the [`Simulation`](@ref).
+- `dt` — a step [s] to take as given; `nothing` uses the run's own (the proposed step on the parcel, the fixed step on a Langevin run, the step the Courant number allows on a direct numerical simulation).
 """
 function advance! end
 
@@ -439,7 +442,7 @@ end
 
 
 """
-    run!(callback, sim; dt = nothing)
+    run!(callback, sim; kwargs...)
     run!(sim; kwargs...) do sim … end
 
 Advance `sim` until the callback stops it. Once at the initial instant, before any step is taken,
@@ -449,25 +452,30 @@ state and the observables, records whatever it wants, and returns `true` for the
 [`advance!`](@ref) taken, with the keywords forwarded. A run of ``n`` steps therefore makes
 ``n + 1`` calls, the last of them after the final step.
 
-The two signatures are one call. A `do` block written after `run!` **is** the `callback`, handed
+The two signatures are one call. A
+[`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments)
+written after `run!` *is* the `callback`, handed
 over as the first argument: the name after `do` is its own argument, and the value the run reads is
 the one its last line returns. Writing that `return` out costs nothing and says which function it
 belongs to: it leaves the block and hands the value to `run!`, never the function the block was
 written inside.
 
-The arguments are:
-- `callback` — called as `callback(sim)` once at the initial instant and after every step, returning `true` to continue.
-- `sim` — the [`Simulation`](@ref).
-- `dt` — forwarded to every [`advance!`](@ref): a fixed step [s] in place of the run's own.
-
 A run stops when the callback says so, not on a preset schedule: a time budget compares
 [`current_time`](@ref) against a target ``T``, and the run stops at the first instant at or past
 ``T``, at most one step beyond it; a step budget compares [`current_step`](@ref); glaciation is
 tested by [`GlaciationCriterion`](@ref); a budget and a criterion combine in one callback with `&&`.
-[`every_steps`](@ref) and [`every_time`](@ref) give the callback a cadence for what it collects.
+The functions [`every_steps`](@ref) and [`every_time`](@ref) give the callback a cadence for what
+it collects.
+
+# Arguments
+- `callback` — called as `callback(sim)` once at the initial instant and after every step, returning `true` to continue.
+- `sim` — the [`Simulation`](@ref).
+- `kwargs...` — the keywords forwarded to every `advance!`, passed as a
+  [keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments): `dt`, a
+  fixed step [s] in place of the run's own.
 
 # Examples
-With `conditions` and `cloud` as in [`Simulation`](@ref):
+With `conditions` and `cloud` as in `Simulation`:
 ```julia
 sim = Simulation(ParcelModel(); conditions, cloud...)
 glaciated = GlaciationCriterion(; ice_fraction = 1)
@@ -505,7 +513,7 @@ end
 """
     GlaciationCriterion(; ice_fraction)
 
-The test of **glaciation**: `glaciated = GlaciationCriterion(; ice_fraction = 1)` builds it, and
+The test of *glaciation*: `glaciated = GlaciationCriterion(; ice_fraction = 1)` builds it, and
 `glaciated(sim)` returns `true` once the cloud of the run `sim` is glaciated — when no liquid water
 is left, or when the ice holds at least the fraction `ice_fraction` of the condensed water,
 
@@ -514,7 +522,8 @@ is left, or when the ice holds at least the fraction `ice_fraction` of the conde
 ```
 
 with ``\\mathrm{LWC}``, ``\\mathrm{IWC}`` [kg/m³] the liquid and ice water contents. A run to
-glaciation is `run!(sim) do sim; !glaciated(sim) end`. The liquid water running out with ice
+glaciation is `run!(sim) do sim; !glaciated(sim) end`, the callback written as a
+[`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments). The liquid water running out with ice
 present is glaciation; with the ice gone first, or no ice at all, it is the complete evaporation of
 the cloud, at which the test returns `true` as well, so a run under it always ends.
 
@@ -526,8 +535,12 @@ converges.
 
 The test is refused on a run without droplets, where it would hold from the start.
 
+# Arguments
+- `ice_fraction` — the fraction of the condensed water the ice must hold, in ``(0, 1]``.
+
 # Examples
-With `conditions` and `cloud` as in [`Simulation`](@ref):
+With `conditions` and `cloud` as in [`Simulation`](@ref), the descriptions passed as a
+[keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments):
 ```julia
 sim = Simulation(ParcelModel(); conditions, cloud...)
 glaciated = GlaciationCriterion(; ice_fraction = 1)
@@ -573,7 +586,7 @@ do something periodically, such as storing a snapshot or rebuilding the particle
 under `traversal_mode = :manual`. The argument `n` is the period in steps, a positive integer; the
 returned function `fires(sim)` is `true` when [`current_step(sim)`](@ref current_step) is a
 multiple of `n`, including at step `0`, the starting state. For a cadence in simulated time use
-[`every_time`](@ref).
+[`every_time`](@ref). The example's callback is written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
 
 # Examples
 ```julia
@@ -602,7 +615,8 @@ instant at or past each multiple ``0, \\Delta T, 2\\Delta T, \\ldots`` of the pe
 starting state first, so the instants it fires at lie within one step past the multiples, never
 before them. A step that passes two multiples fires once, and the next firing is at the next
 multiple ahead. The test keeps its own record of the next multiple, so it serves one run: make a
-fresh one per run. For a cadence in steps use [`every_steps`](@ref).
+fresh one per run. For a cadence in steps use [`every_steps`](@ref). The example's callback is
+written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
 
 # Examples
 ```julia
@@ -702,6 +716,14 @@ resolution ``\\kappa_\\text{max}\\eta``: the largest resolved wavenumber times t
 ``\\eta = (\\nu^3/\\varepsilon)^{1/4}``. It throws an
 `ArgumentError` for a forcing it does not cover, a state given twice or not at all, and a ``k`` no
 ``\\varepsilon`` within a factor ``10^6`` of ``k^{3/2}/L`` gives.
+
+# Arguments
+- `domain` — the [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) the flow is
+  forced on.
+- `velocity_forcing` — the velocity's forcing, built or deferred.
+- `k` — the kinetic energy [m²/s²] the flow is to hold, or `nothing`.
+- `ε` — the dissipation rate [m²/s³] the flow is to hold, or `nothing`.
+- `ν` — the kinematic viscosity [m²/s].
 
 !!! warning "A prediction, not a measurement"
     The values rest on a model of ``\\tilde{k}`` and ``k_{\\mathrm{band}}/k`` that does not yet
@@ -1124,10 +1146,7 @@ _finite_radii(particles::PhaseParticles) = all(isfinite, particles.r)
     write_simulation(parent, name, sim)
 
 Write everything needed to continue `sim` (a [`Simulation`](@ref)) exactly under `parent` (an open
-HDF5 file or group) as one HDF5 group named `name`. The arguments are:
-- `parent` — the open HDF5 file or group to write under;
-- `name` — the name of the group written;
-- `sim` — the run.
+HDF5 file or group) as one HDF5 group named `name`.
 
 The group holds the model with its schemes and settings (a direct numerical simulation's domain and
 built forcings included), the conditions as they were given, the state, the conserved
@@ -1138,6 +1157,11 @@ extrapolate along. Nothing the reader can compute again is written. Available on
 package is loaded; opening and closing the file is the caller's.
 
 It returns the created group. Continue the run with [`read_simulation`](@ref).
+
+# Arguments
+- `parent` — the open HDF5 file or group to write under;
+- `name` — the name of the group written;
+- `sim` — the run.
 """
 function write_simulation end
 
@@ -1153,15 +1177,20 @@ planned by FFTW's `ESTIMATE` heuristic (the domain's default, which a restored d
 simulation visits its particles is rebuilt from their positions, as the model's
 `traversal_mode` states.
 
-`array_family` is the storage backend a direct numerical simulation is restored on, named by the
-reader so that a file written on one backend loads on another; the parcel and the Langevin models
-run on the CPU and take `Array` alone. A group that `write_simulation` did not write, or that a
+A group that `write_simulation` did not write, or that a
 newer version of the package wrote, is refused with an `ArgumentError`. Available once the `HDF5`
 package is loaded.
 
 A restored run continues the run it was written from. To start a new run from its state, with the
 clock at zero and the conserved combination taken afresh from the state, give the state to
 `Simulation(model; conditions, state)` instead.
+
+# Arguments
+- `parent` — the open HDF5 file or group read from.
+- `name` — the name of the group.
+- `array_family` — the storage backend a direct numerical simulation is restored on, named by the
+  reader so that a file written on one backend loads on another; the parcel and the Langevin
+  models run on the CPU and take `Array` alone.
 """
 function read_simulation end
 
