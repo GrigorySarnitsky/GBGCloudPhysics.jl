@@ -17,7 +17,7 @@ The parcel model uses a [`ParcelGenerator`](@ref) and the Langevin models a
   [`growth_jacobian`](@ref), [`growth_rhs!`](@ref).
 - The Langevin right-hand side and the dynamics of the fluctuations: [`rhs!`](@ref),
   [`fluctuation_transition`](@ref), [`relaxation_rate`](@ref), [`noise_amplitude`](@ref),
-  [`fluctuation_sink!`](@ref), [`conditional_condensation_rate`](@ref),
+  [`noise_correction`](@ref), [`fluctuation_sink!`](@ref), [`conditional_condensation_rate`](@ref),
   [`conditional_deposition_rate`](@ref).
 - The models: [`ParcelModel`](@ref), [`StationaryLangevin`](@ref), [`NonstationaryLangevin`](@ref).
 - The turbulent closures and the estimates they produce: [`ConditionalRatesKDE`](@ref), [`ConditionalRatesLinear`](@ref), [`estimate_closure`](@ref),

@@ -1,23 +1,24 @@
 """
     SimulationRun
 
-Setting a run up and driving it in time. A `Simulation` holds everything the next step
-needs — the right-hand sides with the model they belong to, the state, the observables at the
-current state, the scheme's workspace, the step policy, the random stream, and the clock — and
-`advance!` takes one step of it.
+This module sets a run up and drives it in time. A `Simulation` holds everything the next step
+needs — the right-hand sides with their model, the state, the observables (what a step stores for
+the next, such as the growth rates), the scheme's workspace, the step policy, the random stream
+and the clock — and `advance!` takes one step of it.
 
-The loop is driven by `run!`: it calls the callback you give it once at the initial instant and
-again after every step, and continues for as long as that callback returns `true`, so when a run
-stops is decided from what it shows rather than by a preset option. The type `GlaciationCriterion`
-is the test of glaciation such a callback reads, on every model, and `every_steps`, `every_time`
-the tests of a cadence. What a run produces is what its callback collects: the
-state through `sim.state`, the observables through their accessors on `sim.cache`.
+The loop `run!` calls the callback you give it at the initial instant and after every step, for as long as
+the callback returns `true`, so a run stops on what it shows rather than on a preset option. What
+a run produces is what its callback collects: the state through `sim.state`, the observables
+through their accessors on `sim.cache`.
 
-- [`Simulation`](@ref) — assemble a run from a model, the conditions and the descriptions of the cloud.
+- [`Simulation`](@ref) — assemble a run from a model, the conditions and the descriptions of the
+  cloud (a `GasPhase` and a `CondensedPhase` per phase).
 - [`advance!`](@ref), [`run!`](@ref) — one step; and the loop that observes and advances until the callback stops it.
-- [`GlaciationCriterion`](@ref) — the test of glaciation, for a callback that stops a run there.
+- [`GlaciationCriterion`](@ref) — the test of glaciation on every model, for a callback that stops a run there.
 - [`every_steps`](@ref), [`every_time`](@ref) — the cadence at which a callback acts.
 - [`current_time`](@ref), [`current_step`](@ref) — the clock.
+- [`predicted_stationary_state`](@ref) — the kinetic energy and dissipation a velocity forcing holds.
+- [`write_simulation`](@ref), [`read_simulation`](@ref) — a run in an HDF5 file, to be continued.
 """
 module SimulationRun
 

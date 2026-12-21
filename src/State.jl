@@ -1,27 +1,27 @@
 """
     State
 
-The evolving state a model advances. There are two representations: `ParcelState`, the
-parcel means, and `LangevinState`, the particle ensemble of the Langevin models,
-assembled from one `PhaseSample` per condensed phase together with the optional sample of
-the air, the empty tracers. The radii are held in the variable the physics is written in — the radius
-``r`` [m] itself, not some numerically convenient function of it. Each state also holds the mean
-supersaturation over water, the height the parcel has risen and the updraft; the mean is never
-stepped, but completed after every step by the closed form of the supersaturation budget at the
-new radii and height
+This module holds the descriptions a run starts from and the evolving state a model advances:
+`ParcelState`, the parcel means; `LangevinState`, the particle ensemble of the Langevin models, one
+`PhaseSample` per condensed phase and optionally the empty tracers (air samples holding no water); and `DNSState`. The radii are held as the radius ``r`` [m] itself. Each state also holds the mean
+supersaturation over water, the height risen and the updraft; the mean is not stepped but completed
+after every step by the closed form of the supersaturation budget
 ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 
+- [`GasPhase`](@ref), [`CondensedPhase`](@ref), [`Tracers`](@ref) — the descriptions of the air, a
+  condensed phase and the tracers at the start.
 - [`ParcelState`](@ref) — the parcel: the mean supersaturation, two radii, the height, the updraft.
 - [`LangevinState`](@ref) — the particle ensemble of a Langevin model.
 - [`PhaseSample`](@ref) — one phase's sample: radii and supersaturation fluctuations, or for the
-  air's empty tracers (nonstationary Langevin model) the fluctuations alone.
+  tracers the fluctuations alone.
+- [`write_state`](@ref), [`read_state`](@ref) — a state in an HDF5 file.
 
 A direct numerical simulation advances resolved fields and the particles carried through them:
 - [`DNSState`](@ref) — the fields, the forcings' states and the three sets of particles together.
 - [`random_solenoidal_velocity_spectral!`](@ref), [`random_scalar_spectral!`](@ref) — the random
   initial conditions (a divergence-free velocity, a mean-zero scalar) that seed it.
 - [`PhaseParticles`](@ref) — one set of particles: the droplets, the ice particles or the empty
-  tracers, their positions (a `PointSet`), their radii, and opt-in unwrapped positions read by
+  tracers, their positions (a `PointSet`, a set of points in the box), their radii, and opt-in unwrapped positions read by
   [`unwrapped_positions`](@ref).
 - [`interpolate_at_particles!`](@ref) — read a field at the particle positions;
   [`new_vector_point_values`](@ref) and [`new_scalar_point_values`](@ref) allocate the arrays it fills.
@@ -29,8 +29,8 @@ A direct numerical simulation advances resolved fields and the particles carried
   time; [`time_derivative!`](@ref) and [`time_derivative`](@ref) differentiate it in time along the
   trajectories. The run keeps one for the velocity at each set, read through
   [`velocity_at_droplets_trail`](@ref GBGCloudPhysics.Cache.velocity_at_droplets_trail) and its siblings.
-- [`ParticleTraversal`](@ref) — the memory-locality order the gathers visit the particles in, which
-  changes no value; [`rebuild_traversal!`](@ref) refreshes it from the current positions.
+- [`ParticleTraversal`](@ref) — the memory-locality order in which a field is read at the
+  particles, changing no value; [`rebuild_traversal!`](@ref) refreshes it.
 """
 module State
 

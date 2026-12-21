@@ -23,7 +23,8 @@ frame, a cube:
   (a zeroed field of the named kind and representation, on the domain's backend and element type).
 - [`truncate_to_band!`](@ref) — apply the dealias kernel to a field in spectral representation, in place.
 
-The domain's element type and storage backend are those of every field built on it.
+Every field built on the domain takes its element type and storage backend. Its HDF5 form is written
+by [`write_domain`](@ref) and read by [`read_domain`](@ref).
 """
 module SimulationDomain
 
