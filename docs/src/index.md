@@ -5,9 +5,10 @@ coexisting water droplets and ice particles — developed in Gothenburg.
 
 **Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
 number concentrations in m⁻³, velocities in m/s, times in seconds, mixing ratios in kg/kg; the
-supersaturations and the scaling factors are dimensionless fractions, so `s_w = 0` is saturation,
-`s_w = 0.01` is 1 % and `var_s_w = 0.02^2` a spread of 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is −15 °C,
-`n = 20e6` is 20 cm⁻³ and `r = 5e-6` is a droplet of 5 μm radius.
+supersaturations and the multipliers of the conditions are dimensionless fractions, so `s_w = 0`
+(over water) is saturation, `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` (its variance) a spread of
+2 %; `p_0 = 700e2` (reference pressure) is 700 hPa, `T_0 = 258.15` (reference temperature) is
+−15 °C, `n = 20e6` (concentration) is 20 cm⁻³ and `r = 5e-6` is a 5 μm radius.
 
 The package grew from our code used in
 
@@ -111,7 +112,7 @@ end
 
 growing[1], growing[end]                          # at the start, and at 100 s
 sim.state.droplets.r                              # every droplet's radius there [m]
-glaciated = GlaciationCriterion(ice_fraction = 0.99)
+glaciated = GlaciationCriterion(ice_fraction = 0.99)  # no liquid left, or 99 % of it ice
 run!(sim) do sim; !glaciated(sim) end             # resume it, to glaciation
 ```
 
@@ -125,8 +126,9 @@ first instant at or past the time it is given, at most one step beyond it; [`eve
 A direct numerical simulation resolves the turbulence itself, on a grid in a periodic box. The
 model [`DNS`](@ref GBGCloudPhysics.Generator.DNS) takes the grid and the box, the forcing that sustains the flow and the level it holds —
 here the turbulent kinetic energy `k` — while the spread and the timescale of the supersaturation
-fluctuations, which the stochastic models assume, are outcomes: the function reads the variance of
-the supersaturation field off the state, and the supersaturation each droplet and ice particle
+fluctuations, which the stochastic models assume, are outcomes: the function reads the variance
+(`scalar_variance`) of the supersaturation fluctuation, held in spectral form as
+`fluct_s_w_spectral`, off the state, and the supersaturation each droplet and ice particle
 sees off the cache. A population given a `number_of_particles` is
 represented by that many particles; given none, by every particle in the box, the concentration
 times the volume, as below. The run is long on a laptop — a 16³ grid on a 2 cm box runs in seconds.
@@ -151,7 +153,7 @@ variance[end]                                     # the fluctuations' variance
 
 ## Main components
 
-Listed in order of dependence — each module uses the ones before it. The example above ran the other
+The modules are listed in order of dependence: each uses the ones before it. The example above ran the other
 way round, from the conditions and the descriptions to the model and the run, so the names it used
 appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions` and the models in
 `Generator`, `Simulation` and `run!` at the end.
@@ -177,17 +179,18 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   scalar variance, the energy spectrum and the scales of the turbulence.
 - [`State`](api/State.md): the descriptions a run starts from — the air (`GasPhase`), a droplet or
   ice population (`CondensedPhase`) given by one radius or the radii one per particle, and the
-  empty [`Tracers`](@ref GBGCloudPhysics.State.Tracers) of a direct numerical simulation — and the variables a model integrates, with
+  empty [`Tracers`](@ref GBGCloudPhysics.State.Tracers) (water-free air samples) of a direct numerical simulation — and the variables a model integrates, with
   the number concentrations of the phases — the parcel's two mean radii ([`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), or a sampled ensemble
   ([`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)) of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s, each particle's radius and the supersaturation
-  fluctuation it sees, the air's sample of particles carrying no condensed phase having no radius; or, for the direct numerical simulation, the [`DNSState`](@ref GBGCloudPhysics.State.DNSState) — the velocity and
+  fluctuation it sees, the air sampled by particles that carry no condensed phase and so have no radius; or, for the direct numerical simulation, the [`DNSState`](@ref GBGCloudPhysics.State.DNSState) — the velocity and
   supersaturation fields with their random seeding, and the droplets, ice particles and empty
   tracers carried through them, one [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles) each, with the [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) of a quantity
   sampled along their paths.
 - [`Cache`](api/Cache.md): [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache), [`LangevinCache`](@ref GBGCloudPhysics.Cache.LangevinCache) and the direct numerical
   simulation's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache) — the observables computed at the latest iteration, kept for the
-  next one and for your callback to read: the growth rates and, on the nonstationary model, the
-  conditional condensation and deposition rates at every particle, or the fields in physical
+  next one and for your callback to read: the growth rates and, on the nonstationary model (whose
+  fluctuations' variance evolves), the conditional condensation and deposition rates (the mean rates
+  given a particle's supersaturation fluctuation) at every particle, or the fields in physical
   representation and the velocity along the particle paths. [`growth_rates`](@ref GBGCloudPhysics.Cache.growth_rates),
   [`conditional_condensation_rate_at_droplets`](@ref GBGCloudPhysics.Cache.conditional_condensation_rate_at_droplets), [`velocity_physical`](@ref GBGCloudPhysics.Cache.velocity_physical) and [`velocity_at_tracers_trail`](@ref GBGCloudPhysics.Cache.velocity_at_tracers_trail)
   read them; the mean supersaturation is the state's.
@@ -195,7 +198,8 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   a field's variance — [`VarianceController`](@ref GBGCloudPhysics.Forcing.VarianceController), [`ConstantPower`](@ref GBGCloudPhysics.Forcing.ConstantPower), [`Linear`](@ref GBGCloudPhysics.Forcing.Linear), [`VarianceRescaling`](@ref GBGCloudPhysics.Forcing.VarianceRescaling),
   [`StochasticOU`](@ref GBGCloudPhysics.Forcing.StochasticOU) and [`NoForcing`](@ref GBGCloudPhysics.Forcing.NoForcing).
 - [`Generator`](api/Generator.md): the `Conditions` — the reference state, the thermodynamic
-  coefficients evaluated there, the growth laws and their multipliers; the models, each a level of
+  coefficients evaluated there, the growth laws and their multipliers (which scale each phase's growth
+  and its sink on the vapor); the models, each a level of
   description with how it is computed — [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelModel), the well-mixed parcel, one droplet radius
   and one ice radius growing in the parcel-mean supersaturations; [`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin) and
   [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin), which add turbulent supersaturation fluctuations by following an

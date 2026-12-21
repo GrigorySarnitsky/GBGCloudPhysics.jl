@@ -6,13 +6,14 @@ parcel of moist air, growing and evaporating as they compete for the same water 
 
 **Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
 number concentrations in m⁻³, velocities in m/s, times in seconds, mixing ratios in kg/kg; the
-supersaturations and the scaling factors are dimensionless fractions, so `s_w = 0` is saturation,
-`s_w = 0.01` is 1 % and `var_s_w = 0.02^2` a spread of 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is −15 °C,
-`n = 20e6` is 20 cm⁻³ and `r = 5e-6` is a droplet of 5 μm radius.
+supersaturations and the multipliers of the conditions are dimensionless fractions, so `s_w = 0`
+(over water) is saturation, `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` (its variance) a spread of
+2 %; `p_0 = 700e2` (reference pressure) is 700 hPa, `T_0 = 258.15` (reference temperature) is
+−15 °C, `n = 20e6` (concentration) is 20 cm⁻³ and `r = 5e-6` is a 5 μm radius.
 
 A cloud is set up in two parts. The [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) are the reference pressure, temperature and
 supersaturation at which the thermodynamic coefficients are evaluated, with the growth laws of the
-droplets and the ice and their multipliers. The descriptions are the cloud at the start: the air,
+droplets and the ice and their multipliers, scaling growth and the vapor sink. The descriptions are the cloud at the start: the air,
 [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), with its mean supersaturation and updraft velocity, and the droplet and ice
 populations, [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase), with their number concentrations and radii.
 
@@ -27,18 +28,19 @@ under every model.
 A run of a model is built by
 [`Simulation(model; conditions, air, droplets, ice)`](@ref GBGCloudPhysics.SimulationRun.Simulation) and driven by
 [`run!`](@ref GBGCloudPhysics.SimulationRun.run!) with a callback that is handed the run once at the start and after every
-step: it reads the state and the observables, keeps what it wants, and decides when the run stops.
+step: it reads the state (what the model advances) and the observables (values stored
+between steps), keeps what it wants, and decides when the run stops.
 A single step is taken by [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!).
 
 The modules:
 
-- [`Thermodynamics`](@ref GBGCloudPhysics.Thermodynamics) — physical constants and the thermodynamic relations of moist air, evaluated at a reference state;
+- [`Thermodynamics`](@ref GBGCloudPhysics.Thermodynamics) — the constants and thermodynamic relations of moist air;
 - [`Processes`](@ref GBGCloudPhysics.Processes) — the particle growth laws, with optional curvature, solute and accommodation corrections;
 - [`SimulationDomain`](@ref GBGCloudPhysics.SimulationDomain) — the periodic grid a direct numerical simulation lives on;
 - [`Observables`](@ref GBGCloudPhysics.Observables) — quantities computed from a state, such as the mean supersaturations, the mean cubed radius and the energy of a resolved flow;
-- [`State`](@ref GBGCloudPhysics.State) — the descriptions a run starts from, and the evolving variables: the parcel means, the sampled ensemble, or the resolved fields and the particles carried through them;
+- [`State`](@ref GBGCloudPhysics.State) — the descriptions a run starts from, and the evolving variables: the parcel means, the Langevin models' particles and their fluctuations, or the resolved fields and the particles carried through them;
 - [`Cache`](@ref GBGCloudPhysics.Cache) — the observables at the current state, stored for the time stepping and for you to read between steps;
-- [`Forcing`](@ref GBGCloudPhysics.Forcing) — the strategies that hold a resolved flow's energy or a field's variance;
+- [`Forcing`](@ref GBGCloudPhysics.Forcing) — the sources that hold a resolved flow's energy or the supersaturation fluctuation's variance;
 - [`Generator`](@ref GBGCloudPhysics.Generator) — the conditions, the models, and the right-hand sides: growth rates, the supersaturation sink, the turbulent closure, and the resolved flow with its coupling to the particles;
 - [`Propagator`](@ref GBGCloudPhysics.Propagator) — the integration schemes and the step-size control;
 - [`SimulationRun`](@ref GBGCloudPhysics.SimulationRun) — assembling a run and driving it in time.
