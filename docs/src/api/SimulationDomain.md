@@ -35,7 +35,7 @@ GBGCloudPhysics.SimulationDomain.new_tensor_field_physical
 
 ## HDF5 files
 
-Available once the `HDF5` package is loaded.
+These functions are available once the `HDF5` package is loaded.
 
 ```@docs
 GBGCloudPhysics.SimulationDomain.write_domain

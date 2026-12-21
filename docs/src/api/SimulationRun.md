@@ -25,7 +25,7 @@ GBGCloudPhysics.SimulationRun.predicted_stationary_state
 
 ## Checkpoints
 
-Available once the `HDF5` package is loaded: `using HDF5` beside `using GBGCloudPhysics`.
+These functions are available once the `HDF5` package is loaded: `using HDF5` beside `using GBGCloudPhysics`.
 
 ```@docs
 GBGCloudPhysics.SimulationRun.write_simulation

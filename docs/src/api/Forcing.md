@@ -32,7 +32,7 @@ GBGCloudPhysics.Forcing.project_forcing!
 
 ## HDF5 files
 
-Available once the `HDF5` package is loaded.
+These functions are available once the `HDF5` package is loaded.
 
 ```@docs
 GBGCloudPhysics.Forcing.write_forcing

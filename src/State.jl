@@ -64,7 +64,9 @@ place.
 The radius itself is what is stored — the quantity every observable and every growth law is
 already written in. A radius reaches exactly zero when its particles evaporate completely, and
 stays there. The supersaturation is never stepped: after every step it is the closed form of the
-supersaturation budget at the new radii and height. The concentrations do not change during a run.
+supersaturation budget
+([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)) at
+the new radii and height. The concentrations do not change during a run.
 `copyto!(destination, source)` copies the evolving fields of one state into another with the same
 concentrations.
 
@@ -127,14 +129,16 @@ end
 
 The state of a Langevin model: the [`PhaseSample`](@ref)s of the `droplets` and of the `ice`, the
 air's sample `tracers` (a `PhaseSample` with `r = n = nothing`) — or `nothing` for the stationary
-model, which carries no tracers — the mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` `mean_s_w`, the
+model, which holds the fluctuations' variance fixed and needs no tracers — the mean supersaturation over water ``\\langle s_\\text{w} \\rangle`` `mean_s_w`, the
 height ``h`` [m] the parcel has risen since the run's start, and the updraft ``u_\\text{vert}``
 [m/s] lifting it. A step advances the samples' arrays in place and writes the mean and the height;
 the samples themselves are never replaced. An absent field has type `Nothing`, so a tracer-free run
 costs nothing at runtime.
 
 The mean supersaturation is never stepped: after every step it is the closed form of the
-supersaturation budget at the new radii and height.
+supersaturation budget
+([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)) at
+the new radii and height.
 
 # Arguments
 - `droplets`, `ice` — the samples of the two condensed phases, each a `PhaseSample` or `nothing`
@@ -437,9 +441,9 @@ A caller's own gather takes it through the `traversal` keyword of
 
 !!! note "One order serves every interpolation of the step"
     `GBGPeriodicFields` accepts any same-length order for a point set of the same count, so the one
-    order built from a set's positions is also passed to the step's scatter of the condensed water at
-    positions extrapolated within the step; those sit within a step's displacement of the particles,
-    well inside the tiles the order groups.
+    order built from a set's positions also serves the step's spreading of the condensed water onto
+    the grid, at points within a step's displacement of the particles, well inside the tiles the
+    order groups.
 
 # Fields
 - `order` — the `PointTraversalOrder`: one `Int32` index per particle, a permutation of the visits.
@@ -504,9 +508,8 @@ trajectories.
 
 # Arguments
 - `out` — the point-value buffer written: a
-  `VectorPointValues` for the
-  velocity, a `ScalarPointValues`
-  for a scalar field such as the supersaturation fluctuation.
+  `VectorPointValues` (a vector per particle) for the velocity, a `ScalarPointValues` (a number per
+  particle) for a scalar field such as the supersaturation fluctuation.
 - `field` — the field in physical representation.
 - `particles` — the [`PhaseParticles`](@ref) whose positions are used.
 - `interpolation_scheme` — the `GBGPeriodicFields` grid-to-point scheme: `CatmullRom`, the narrow
@@ -548,7 +551,7 @@ end
     new_vector_point_values(particles)
 
 Allocate a `VectorPointValues` of
-shape `(N, 3)`, with `N` the number of particles in the [`PhaseParticles`](@ref) `particles`, as
+shape `(N, 3)`, with ``N`` the number of particles in the [`PhaseParticles`](@ref) `particles`, as
 the `out` of [`interpolate_at_particles!`](@ref) when sampling the velocity at them.
 """
 new_vector_point_values(particles::PhaseParticles) = VectorPointValues(similar(point_positions(particles.positions)))
@@ -940,12 +943,14 @@ of each forcing, the three sets of particles (droplets, ice particles, tracers),
 ``\\langle s_\\text{w} \\rangle``, the height ``h`` [m] the box has risen since the run's start,
 and the updraft ``u_\\text{vert}`` [m/s] lifting it. The supersaturation at a point is the mean
 plus the fluctuation there; the fluctuation's mean (its zero mode) is zero. The velocity and the
-fluctuation in physical representation are recovered into the run's cache at the end of every
-step, never held here. A step advances the fields and the radii in place and writes the mean and
+fluctuation in physical representation are recovered into the run's cache (`sim.cache`, the values
+stored for the next step) at the end of every step, never held here. A step advances the fields and the radii in place and writes the mean and
 the height.
 
 The mean supersaturation is never stepped: after every step it is the closed form of the
-supersaturation budget at the new radii and height.
+supersaturation budget
+([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)) at
+the new radii and height.
 
 # Arguments
 - `velocity_spectral`, `fluct_s_w_spectral` — the two fields in spectral representation, the second
@@ -993,14 +998,15 @@ end
 
 The air at the start of a run: its mean supersaturation over water `s_w`, its updraft velocity
 `u_vert` [m/s], the height `h` [m] it starts at, counted from the reference state at which the
-coefficients are evaluated, and — on the models that resolve them — its supersaturation
+supersaturation equation's coefficients are evaluated, and — on the models that resolve them — its supersaturation
 fluctuations about the mean. The value `s_w` is an initial one that evolves, distinct from the reference
 `s_w_0` of [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) the equations are
 linearized about.
 
 At most one of `var_s_w` and `fluct_s_w` is given. A model refuses what it cannot hold: the parcel
-model refuses both and `number_of_tracers`, the stationary model `fluct_s_w` and
-`number_of_tracers`, a direct numerical simulation `var_s_w` and `number_of_tracers`.
+model refuses both and `number_of_tracers`, the stationary model (whose variance is fixed) refuses
+`fluct_s_w` and `number_of_tracers`, a direct numerical simulation refuses `var_s_w` and
+`number_of_tracers`.
 
 # Fields
 - `s_w`, `u_vert`, `h`, `var_s_w`, `fluct_s_w`, `number_of_tracers` — the arguments, the numbers
@@ -1016,11 +1022,12 @@ model refuses both and `number_of_tracers`, the stationary model `fluct_s_w` and
   model, whose variance is the model's, accepts it only equal to the model's.
 - `fluct_s_w` — the fluctuations themselves, instead of `var_s_w`: on the nonstationary Langevin
   model a vector, the air's sample, which is how a start that is not Gaussian is given; on a
-  direct numerical simulation a `ScalarFieldPhysical` on the model's grid, which the run truncates
+  direct numerical simulation a `ScalarFieldPhysical` (a field of grid-point values) on the model's
+  grid, which the run truncates
   to the wavenumbers its dealiasing retains. Its mean must be zero to round-off, the mean being
   `s_w`.
 - `number_of_tracers` — the size of the air's sample on the nonstationary Langevin model, at least
-  2: how many empty tracers sample the fluctuations. Left out when `fluct_s_w` gives the sample.
+  2: how many empty tracers (water-free air samples) sample the fluctuations. Left out when `fluct_s_w` gives the sample.
 
 # Examples
 ```julia
@@ -1096,7 +1103,7 @@ place would keep the water and change the sink), `fluct_s_w` and `positions`; th
   simulation; `nothing` for uniform in the box.
 - `number_of_particles` — how many particles the run represents the phase by; equal to the
   number of the radii, fluctuations or positions given. Left out, it is the number of particles in
-  the box on a direct numerical simulation (``n V`` rounded), and refused on a Langevin model
+  the box on a direct numerical simulation (``n V`` rounded, the concentration times the box's volume), and refused on a Langevin model
   given one radius, which has no volume to count in.
 
 # Examples
@@ -1299,7 +1306,7 @@ Write `state` — a [`ParcelState`](@ref), a [`LangevinState`](@ref) or a [`DNSS
 state holds, in its own element type; an absent phase, absent tracers or an absent
 supersaturation field is left out. A direct numerical simulation's fields are written in spectral
 representation, its particle sets by their positions (and unwrapped positions, when tracked), radii
-and concentrations, and the forcings' evolving states with them. Available once the `HDF5` package
+and concentrations, and the forcings' evolving states with them. It is available once the `HDF5` package
 is loaded; opening and closing the file is the caller's. It returns the created group;
 [`read_state`](@ref) reads it back.
 

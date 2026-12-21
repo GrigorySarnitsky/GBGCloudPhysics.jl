@@ -594,7 +594,7 @@ end
 Write the [`FixedDomain`](@ref) `domain` under `parent` (an open HDF5 file or group) as one HDF5
 group named `name`: its defining parameters — the grid points per axis, the side length, the
 element type and the dealiasing strategy with its settings — and never the transform plans,
-wavenumbers or kernels, which [`read_domain`](@ref) rebuilds. Available once the `HDF5` package is loaded;
+wavenumbers or kernels, which [`read_domain`](@ref) rebuilds. It is available once the `HDF5` package is loaded;
 opening and closing the file is the caller's. It returns the created group.
 
 # Arguments
@@ -611,7 +611,7 @@ Rebuild the [`FixedDomain`](@ref) that [`write_domain`](@ref) wrote under `paren
 `name`, through the ordinary constructor, on the storage backend `array_family`: the backend is
 the reader's to name, so a file written on one loads on any other. A group that `write_domain` did
 not write, or that a newer version of the package wrote, is refused with an `ArgumentError`.
-Available once the `HDF5` package is loaded.
+It is available once the `HDF5` package is loaded.
 
 # Arguments
 - `parent` — the open HDF5 file or group read from.

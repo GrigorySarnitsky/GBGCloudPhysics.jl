@@ -1156,11 +1156,11 @@ HDF5 file or group) as one HDF5 group named `name`, and return that group.
 
 The group holds the model with its schemes and settings (a direct numerical simulation's domain and
 built forcings included), the conditions as they were given, the state, the conserved
-supersaturation combination ``s_{\\text{w},\\text{inv}}`` (the mean with the condensed water's
-depletion added back and the lift removed), the clock, the step controller's
+supersaturation combination ``s_{\\text{w},\\text{inv}}`` (the mean with the water's depletion
+added back, the lift removed), the clock, the step controller's
 memory on the parcel model, the run's random stream, and on a direct numerical simulation the
 earlier samples of the velocity and of the supersaturation at the particles, which the next steps
-extrapolate along. Nothing the reader can compute again is written. Available once the `HDF5`
+extrapolate along. Nothing the reader can compute again is written. It is available once the `HDF5`
 package is loaded; opening and closing the file is the caller's.
 
 Continue the run with [`read_simulation`](@ref).
@@ -1185,7 +1185,7 @@ simulation visits its particles is rebuilt from their positions, as the model's
 `traversal_mode` states.
 
 A group that `write_simulation` did not write, or that a
-newer version of the package wrote, is refused with an `ArgumentError`. Available once the `HDF5`
+newer version of the package wrote, is refused with an `ArgumentError`. It is available once the `HDF5`
 package is loaded.
 
 A restored run continues the run it was written from. To start a new run from its state, with the
