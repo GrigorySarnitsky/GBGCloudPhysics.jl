@@ -118,8 +118,8 @@ slow_ice   = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_3_i = 0.5)
   [`A_2_w`](@ref GBGCloudPhysics.Thermodynamics.A_2_w), [`A_2_i`](@ref GBGCloudPhysics.Thermodynamics.A_2_i),
   [`A_3_w`](@ref GBGCloudPhysics.Thermodynamics.A_3_w), [`A_3_i`](@ref GBGCloudPhysics.Thermodynamics.A_3_i),
   [`A_4`](@ref GBGCloudPhysics.Thermodynamics.A_4)).
-- `ρ_0`, `ν`, `ϰ` — the density [kg/m³], kinematic viscosity [m²/s] and vapor diffusivity [m²/s] of
-  the air at the reference state.
+- `ρ_0`, `ν`, `ϰ` — the density [kg/m³], kinematic viscosity [m²/s] and supersaturation diffusivity
+  [m²/s] of the air at the reference state.
 - `ρ_w`, `ρ_i`, `g` — the densities of liquid water and of ice [kg/m³] and the gravitational
   acceleration [m/s²].
 """
@@ -1175,7 +1175,7 @@ ensemble — what [`estimate_closure`](@ref) returns under [`ConditionalRatesKDE
 ``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle``, ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle`` are
 tabulated on the query `grid` in `C_w`, `C_i`; [`conditional_condensation_rate`](@ref) and
 [`conditional_deposition_rate`](@ref) interpolate them linearly to a particle's fluctuation, and give
-zero outside the grid, where the ensemble has no data. The
+zero outside the grid and in the tails, where the tracers' density is below 0.01. The
 histograms the tabulation was computed from are kept as well, with their bandwidths, so that
 further quantities can still be evaluated from them with the readout functions of the
 `GBGStreamingStatistics` package, which is where the histogram types come from. For instance
@@ -2055,7 +2055,8 @@ end
         interpolation_scheme = LalescuSpline(6), traversal_mode = :automatic,
         unwrapped = false)
     DNS(; grid_points_per_axis, side_length, dealiasing = TwoThirds(),
-        element_type = Float64, array_family = Array, kwargs...)
+        element_type = Float64, array_family = Array, fft_flags = nothing,
+        fft_timelimit = Inf, kwargs...)
 
 Direct numerical simulation of the cloud parcel: the turbulent velocity and the supersaturation
 field are resolved on the grid of `domain` (a
@@ -2146,8 +2147,8 @@ uniform drive and the mean condensation removed.
   from their positions each time they move, so a continued run repeats the original to the last
   bit), `:manual` (built once, rebuilt by the caller, which gives that up) or `:none`.
 - `unwrapped` — whether the run also keeps the particles' unwrapped positions.
-- `grid_points_per_axis`, `side_length`, `dealiasing`, `element_type`, `array_family` — in the
-  second form, the keywords of the `FixedDomain` built for the model.
+- `grid_points_per_axis`, `side_length`, `dealiasing`, `element_type`, `array_family`, `fft_flags`,
+  `fft_timelimit` — in the second form, the keywords of the `FixedDomain` built for the model.
 - `kwargs...` — in the second form, the model's keywords above, passed on as a
   [keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments).
 

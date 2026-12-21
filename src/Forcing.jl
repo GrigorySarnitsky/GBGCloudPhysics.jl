@@ -51,8 +51,7 @@ Six strategies are provided; each but `NoForcing` acts on a *band*, an annulus o
 
 - [`NoForcing`](@ref) — leave the field undriven.
 - [`Linear`](@ref) — a fixed linear rate on the band.
-- [`ConstantPower`](@ref) — a band amplitude re-solved each stage to hold the injection rate; the
-  velocity default.
+- [`ConstantPower`](@ref) — a band amplitude re-solved each stage to hold the injection rate.
 - [`VarianceController`](@ref) — drive the field's variance to a target by feedback.
 - [`VarianceRescaling`](@ref) — hold the band's or the whole field's variance (`over`) by
   deterministic rescaling, at first order.

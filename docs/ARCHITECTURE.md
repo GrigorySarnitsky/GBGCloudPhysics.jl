@@ -88,7 +88,7 @@ water and of heat, written in ``s_\mathrm{w}``. The equations are autonomous in 
 the time appears nowhere.
 
 **Assumptions every model shares.**
-- The coefficients ``A_1, \dots, A_4``, ``\rho_0``, the viscosity ``\nu`` and the vapor diffusivity
+- The coefficients ``A_1, \dots, A_4``, ``\rho_0``, the viscosity ``\nu`` and the supersaturation diffusivity
   ``\varkappa`` are evaluated once at the reference state ``(p_0, T_0, s_{\mathrm{w},0})`` and not
   re-evaluated along the ascent; the changes of temperature and pressure enter linearly, through
   ``A_1 g u_\mathrm{vert}`` and ``A_2``. This is the linearized Oberbeck–Boussinesq treatment, valid

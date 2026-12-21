@@ -9,7 +9,7 @@ curvature-and-solute (Köhler/Kelvin) equilibrium supersaturation and the conden
 accommodation factor — each its own type, with `nothing` meaning that the correction is not included.
 The function `growth_rate` gives the rate for a single particle and is broadcast over a population; the
 same law is evaluated by every model of the package, from the parcel model to the Langevin models
-and to the direct numerical simulation to come.
+and to the direct numerical simulation.
 
 - [`DiffusionalGrowth`](@ref) — the growth law and its corrections.
 - [`KöhlerKelvin`](@ref) — the curvature-and-solute equilibrium correction.
