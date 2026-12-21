@@ -106,22 +106,6 @@ through [`current_time`](@ref) / [`current_step`](@ref).
   from one draw of `Random.default_rng()`, so `Random.seed!` before the run reproduces it. The
   parcel model draws nothing and takes none.
 
-# Fields
-- `generator` — the right-hand sides, holding the model and the conditions.
-- `state` — the state, advanced in place.
-- `cache`, `buffers` — the observables at the current state, and the scheme's working storage.
-- `clock` — the elapsed time and the step count.
-- `step_policy` — how the next step is chosen: a
-  [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) on the parcel, a
-  [`FixedStep`](@ref GBGCloudPhysics.Propagator.FixedStep) on a Langevin model, a
-  [`CFLStep`](@ref GBGCloudPhysics.Propagator.CFLStep) on a direct numerical simulation.
-- `rng` — the run's random stream; `nothing` on the parcel.
-- `domain` — the box and grid of a direct numerical simulation, the model's; `nothing` otherwise.
-- `traversals` — on a direct numerical simulation, the
-  [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) of each set of particles,
-  `(; droplets, ice, tracers)`, an entry `nothing` for a set without one (the model's
-  `traversal_mode = :none`, or the set absent); `nothing` otherwise.
-
 # Examples
 A mixed-phase cloud at 700 hPa and −15 °C, saturated over water:
 ```julia
@@ -144,6 +128,22 @@ The descriptions are passed as a
 tuple `cloud`, one keyword per entry. The parcel model reads one radius and the concentration of
 each phase; `number_of_particles` is a Langevin model's sample size, which the parcel model,
 holding no sample, does not read.
+
+# Fields
+- `generator` — the right-hand sides, holding the model and the conditions.
+- `state` — the state, advanced in place.
+- `cache`, `buffers` — the observables at the current state, and the scheme's working storage.
+- `clock` — the elapsed time and the step count.
+- `step_policy` — how the next step is chosen: a
+  [`StepController`](@ref GBGCloudPhysics.Propagator.StepController) on the parcel, a
+  [`FixedStep`](@ref GBGCloudPhysics.Propagator.FixedStep) on a Langevin model, a
+  [`CFLStep`](@ref GBGCloudPhysics.Propagator.CFLStep) on a direct numerical simulation.
+- `rng` — the run's random stream; `nothing` on the parcel.
+- `domain` — the box and grid of a direct numerical simulation, the model's; `nothing` otherwise.
+- `traversals` — on a direct numerical simulation, the
+  [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) of each set of particles,
+  `(; droplets, ice, tracers)`, an entry `nothing` for a set without one (the model's
+  `traversal_mode = :none`, or the set absent); `nothing` otherwise.
 """
 struct Simulation{G, S, C, B, P, R, D, X}
   generator   :: G

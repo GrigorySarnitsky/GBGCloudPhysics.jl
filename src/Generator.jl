@@ -442,10 +442,6 @@ so a phase's `number_of_particles` is not read.
   the scheme's embedded error estimate against; positive.
 - `element_type` — the floating-point type the run is carried out in, `Float64` or `Float32`.
 
-# Fields
-- `integration_scheme`, `reltol`, `abstol`, `element_type` — the arguments, the tolerances as
-  `Float64`.
-
 # Examples
 
 The run's callback is written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
@@ -463,6 +459,10 @@ current_time(sim)                                 # the glaciation time [s]
 
 precise = ParcelModel(reltol = 1e-8, abstol = 1e-14)
 ```
+
+# Fields
+- `integration_scheme`, `reltol`, `abstol`, `element_type` — the arguments, the tolerances as
+  `Float64`.
 """
 struct ParcelModel{S, T}
   integration_scheme :: S
@@ -506,10 +506,6 @@ set how well the size distributions are sampled.
   [`IFHeun`](@ref GBGCloudPhysics.Propagator.IFHeun) or
   [`IFEuler`](@ref GBGCloudPhysics.Propagator.IFEuler).
 - `element_type` — the floating-point type the run is carried out in, `Float64` or `Float32`.
-
-# Fields
-- `var_s_w`, `τ_s_w`, `dt`, `integration_scheme`, `element_type` — the arguments, the numbers as
-  `Float64`.
 
 # Examples
 
@@ -628,6 +624,10 @@ Here ``W(t)`` is a Wiener process with independent realizations for each particl
 ```
 
 Both ``\\sigma_{s_\\text{w}}^2`` and ``\\tau_{s_\\text{w}}`` are parameters of the model, constant in time.
+
+# Fields
+- `var_s_w`, `τ_s_w`, `dt`, `integration_scheme`, `element_type` — the arguments, the numbers as
+  `Float64`.
 """
 struct StationaryLangevin{S, T}
   var_s_w            :: Float64
@@ -668,10 +668,6 @@ are the phases' own, as on the stationary model.
   to ``s_\\text{w}'`` — cheaper, and exact when those distributions are jointly Gaussian. The two
   lead to different equations, so neither is a default.
 - `dt`, `integration_scheme`, `element_type` — as on `StationaryLangevin`.
-
-# Fields
-- `τ_s_w`, `τ_ε_s_w`, `closure`, `dt`, `integration_scheme`, `element_type` — the arguments, the
-  numbers as `Float64`.
 
 # Examples
 
@@ -804,6 +800,10 @@ water from the vapour. For the uncorrected law ``\\mathrm{d} r^2/\\mathrm{d} t =
 ``C_\\text{w} = 4 \\pi (\\rho_\\text{w}/\\rho_0) \\lambda_{3,\\text{w}} A_{3, \\text{w}} n_\\text{w} r s_\\text{w}``.
 
 Here ``f_\\text{w}(s_\\text{w}')``, ``f_\\text{i}(s_\\text{w}')`` and ``f(s_\\text{w}')`` are probability density functions of supersaturation fluctuations among water droplets, ice particles and empty tracers respectively, estimated from the particle ensemble. The model's `closure = ConditionalRatesLinear()` replaces these by their linear (Gaussian-closure) approximation.
+
+# Fields
+- `τ_s_w`, `τ_ε_s_w`, `closure`, `dt`, `integration_scheme`, `element_type` — the arguments, the
+  numbers as `Float64`.
 """
 struct NonstationaryLangevin{C, S, T}
   τ_s_w              :: Float64
@@ -2158,18 +2158,18 @@ uniform drive and the mean condensation removed.
 - `kwargs...` — in the second form, the model's keywords above, passed on as a
   [keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments).
 
-# Fields
-- `domain`, `velocity_forcing`, `supersaturation_forcing`, `k`, `ε`, `var_s_w`,
-  `field_integration_scheme`, `cfl`, `max_dt`, `particle_integration_scheme`,
-  `shortened_first_steps`, `interpolation_scheme`, `traversal_mode`, `unwrapped` — the arguments,
-  the numbers as `Float64`.
-
 # Examples
 ```julia
 dns = DNS(; grid_points_per_axis = 64, side_length = 0.128,
           velocity_forcing = VarianceController(), k = 4e-3,
           supersaturation_forcing = VarianceController(), var_s_w = 0.02^2)
 ```
+
+# Fields
+- `domain`, `velocity_forcing`, `supersaturation_forcing`, `k`, `ε`, `var_s_w`,
+  `field_integration_scheme`, `cfl`, `max_dt`, `particle_integration_scheme`,
+  `shortened_first_steps`, `interpolation_scheme`, `traversal_mode`, `unwrapped` — the arguments,
+  the numbers as `Float64`.
 """
 struct DNS{D, VF, SF, FS, PS, I}
   domain                      :: D

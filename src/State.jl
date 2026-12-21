@@ -1008,11 +1008,6 @@ model refuses both and `number_of_tracers`, the stationary model (whose variance
 `fluct_s_w` and `number_of_tracers`, a direct numerical simulation refuses `var_s_w` and
 `number_of_tracers`.
 
-# Fields
-- `s_w`, `u_vert`, `h`, `var_s_w`, `fluct_s_w`, `number_of_tracers` — the arguments, the numbers
-  as `Float64`; `number_of_tracers` is the length of a sample `fluct_s_w` when only the sample is
-  given.
-
 # Arguments
 - `s_w` — the initial mean supersaturation over water; finite.
 - `u_vert` — the updraft velocity [m/s]; finite, `0` for none.
@@ -1037,6 +1032,11 @@ GasPhase(s_w = -0.01, u_vert = 1.0)               # 1 % subsaturated, rising at 
 # the air's sample on the nonstationary Langevin model: 1000 tracers at a 2 % spread
 GasPhase(s_w = 0.0, var_s_w = 0.02^2, number_of_tracers = 1000)
 ```
+
+# Fields
+- `s_w`, `u_vert`, `h`, `var_s_w`, `fluct_s_w`, `number_of_tracers` — the arguments, the numbers
+  as `Float64`; `number_of_tracers` is the length of a sample `fluct_s_w` when only the sample is
+  given.
 """
 struct GasPhase{V, F, N}
   s_w               :: Float64
@@ -1088,11 +1088,6 @@ A model refuses what it cannot hold: the parcel model a vector of radii (one rad
 place would keep the water and change the sink), `fluct_s_w` and `positions`; the Langevin models
 `positions`; a direct numerical simulation `fluct_s_w`.
 
-# Fields
-- `n`, `r`, `fluct_s_w`, `positions` — the arguments, the numbers as `Float64`.
-- `number_of_particles` — the number of particles the phase states, by its `number_of_particles`
-  or by the radii, fluctuations or positions given; `nothing` when none states one.
-
 # Arguments
 - `n` — the number concentration [m⁻³]; positive and finite.
 - `r` — one radius [m] for every particle, or a vector of radii; non-negative and finite, a
@@ -1112,6 +1107,11 @@ CondensedPhase(n = 20e6, r = 5e-6)                # 20 cm⁻³ of 5 μm
 CondensedPhase(n = 20e6, r = 5e-6, number_of_particles = 1000)   # sampled 1000 times
 CondensedPhase(n = 20e6, r = 4e-6 .+ 2e-6 .* rand(1000))         # the radii themselves
 ```
+
+# Fields
+- `n`, `r`, `fluct_s_w`, `positions` — the arguments, the numbers as `Float64`.
+- `number_of_particles` — the number of particles the phase states, by its `number_of_particles`
+  or by the radii, fluctuations or positions given; `nothing` when none states one.
 """
 struct CondensedPhase{R, F, P, N}
   n                   :: Float64
@@ -1160,14 +1160,14 @@ uniformly in the box.
 - `positions` — the tracers' positions, a `PointSet` in the box.
 - `number_of_particles` — how many tracers are drawn uniformly in the box.
 
-# Fields
-- `positions` — the positions given, or `nothing`.
-- `number_of_particles` — the number of tracers, given or counted from the positions.
-
 # Examples
 ```julia
 Tracers(number_of_particles = 1000)
 ```
+
+# Fields
+- `positions` — the positions given, or `nothing`.
+- `number_of_particles` — the number of tracers, given or counted from the positions.
 """
 struct Tracers{P}
   positions           :: P

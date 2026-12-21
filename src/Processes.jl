@@ -55,6 +55,9 @@ The κ-Köhler model of the equilibrium supersaturation at a droplet surface, co
 - `r_dry` — the dry-particle radius [m].
 - `r_σ` — the Kelvin length [m].
 
+# References
+- Petters, M. D. & Kreidenweis, S. M. (2007). [*A single parameter representation of hygroscopic growth and cloud condensation nucleus activity*](https://doi.org/10.5194/acp-7-1961-2007). *Atmos. Chem. Phys.* 7, 1961–1971.
+
 # Fields
 - `κ`: hygroscopicity ``\\kappa`` — how strongly the dissolved aerosol depresses the equilibrium
   humidity (``\\approx 1.3`` for NaCl, ``\\approx 0.6`` for ammonium sulfate, ``\\approx 0.01`` for
@@ -63,9 +66,6 @@ The κ-Köhler model of the equilibrium supersaturation at a droplet surface, co
 - `r_σ`: curvature length ``r_\\sigma = 2 \\sigma_\\text{w} / (R_\\text{v} \\rho_\\text{w} T_0)``
   [m], ``\\sigma_\\text{w}`` the surface tension of water, the others
   [`R_v`](@ref GBGCloudPhysics.Thermodynamics.R_v), [`ρ_w`](@ref GBGCloudPhysics.Thermodynamics.ρ_w) and the reference temperature `T_0`.
-
-# References
-- Petters, M. D. & Kreidenweis, S. M. (2007). [*A single parameter representation of hygroscopic growth and cloud condensation nucleus activity*](https://doi.org/10.5194/acp-7-1961-2007). *Atmos. Chem. Phys.* 7, 1961–1971.
 """
 struct KöhlerKelvin{T}
   κ     :: T
