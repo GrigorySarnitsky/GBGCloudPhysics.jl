@@ -72,16 +72,20 @@ A run of `model` — a [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelMode
 [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin) or a
 [`DNS`](@ref GBGCloudPhysics.Generator.DNS) — under `conditions` (a
 [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)), ready to be advanced. A run is started
-from descriptions of the cloud, or continued from the state of an earlier run. The observables at
+from descriptions of the cloud (`air`, `droplets`, `ice` below), or continued from the state of an
+earlier run. The observables at
 the initial state are computed as the run is built, so a callback called before the first step
 already finds them; the clock starts at zero. Advance the result with [`advance!`](@ref) or
 [`run!`](@ref).
 
-A model refuses what it cannot hold rather than drop it: the parcel model a phase given by its
-radii, positions, fluctuations or the air's `var_s_w`; the Langevin models positions; a direct
-numerical simulation fluctuations at the particles, the air's `var_s_w`, its level being the
-model's, and the air's `number_of_tracers`, its tracers being a [`Tracers`](@ref GBGCloudPhysics.State.Tracers). Read the state through `sim.state` and the observables through `sim.cache`, each with
-its accessor, and the clock through [`current_time`](@ref) / [`current_step`](@ref).
+A model refuses what it cannot hold rather than drop it. The parcel model refuses a phase given
+by its radii, positions, fluctuations or the air's supersaturation variance `var_s_w`; the Langevin
+models refuse positions; a direct numerical simulation refuses fluctuations at the particles, the
+air's `var_s_w` (the model holds the variance) and the air's tracer count `number_of_tracers` (its
+tracers are a [`Tracers`](@ref GBGCloudPhysics.State.Tracers)). Read the state through
+`sim.state`, the observables (the values a step stores for the next, see
+[`Cache`](@ref GBGCloudPhysics.Cache)) through `sim.cache` with their accessors, and the clock
+through [`current_time`](@ref) / [`current_step`](@ref).
 
 # Arguments
 - `model` — the level of description, with its numerical settings.
@@ -115,8 +119,8 @@ its accessor, and the clock through [`current_time`](@ref) / [`current_step`](@r
 - `domain` — the box and grid of a direct numerical simulation, the model's; `nothing` otherwise.
 - `traversals` — on a direct numerical simulation, the
   [`ParticleTraversal`](@ref GBGCloudPhysics.State.ParticleTraversal) of each set of particles,
-  `(; droplets, ice, tracers)`, an entry `nothing` for a set without one (`traversal_mode = :none`,
-  or the set absent); `nothing` otherwise.
+  `(; droplets, ice, tracers)`, an entry `nothing` for a set without one (the model's
+  `traversal_mode = :none`, or the set absent); `nothing` otherwise.
 
 # Examples
 A mixed-phase cloud at 700 hPa and −15 °C, saturated over water:
@@ -358,7 +362,7 @@ current_step(sim::Simulation) = sim.clock.step
 
 Advance `sim` by one step in place and return it. On a Langevin run the step is a single step of
 `dt` (the run's fixed step unless one is given), after which the observables are recomputed at the
-new state. On the parcel it is the next accepted step of the step-size control: the proposed step
+new state (what the next step starts from). On the parcel it is the next accepted step of the step-size control: the proposed step
 is tried, then rejected and shortened until its embedded error estimate meets the tolerances; the
 instant at which a phase evaporates completely is located and stepped to; the observables are
 recomputed; and the next step size is proposed. One call may therefore cost several attempts (ten
@@ -367,7 +371,7 @@ thousand rejections in a row is an error: the tolerances are unreasonable).
 A `dt` given here is taken as it stands — no error estimate, and the step-size control's history
 untouched, as a convergence study wants; a step given by hand onto an instant is how a run lands
 exactly on it. On a direct numerical simulation under `shortened_first_steps`, a `dt` is refused
-while the particles' trails fill. A step that leaves a non-finite state
+while the particles' trails (the earlier samples each step extrapolates from) fill. A step that leaves a non-finite state
 is an error, raised after the observables are recomputed, so that they stand at the last finite
 instant.
 
@@ -446,7 +450,7 @@ end
     run!(callback, sim; kwargs...)
     run!(sim; kwargs...) do sim … end
 
-Advance `sim` until the callback stops it. Once at the initial instant, before any step is taken,
+Advance `sim` until the callback stops it, and return `sim`. Once at the initial instant, before any step is taken,
 and again after every step, the run is handed to the `callback` as `callback(sim)`: it reads the
 state and the observables, records whatever it wants, and returns `true` for the run to continue or
 `false` for it to stop (any other return throws an `ArgumentError`). Only then is the next
@@ -495,8 +499,6 @@ end
 
 The second run records ``\\langle r_\\text{w}^3 \\rangle^{1/3}`` [m], the cube root of the droplets'
 mean cubed radius, at every instant, and stops itself after 1000 steps — 50 s at `dt = 0.05`.
-
-It returns `sim`.
 """
 function run!(callback, sim::Simulation; kwargs...)
   while true
@@ -584,12 +586,13 @@ run!(::GlaciationCriterion, ::Simulation; kwargs...) =
 
 A test on a run that is `true` on every `n`-th step: the cadence a [`run!`](@ref) callback uses to
 do something periodically, such as storing a snapshot or rebuilding the particles' traversal order
-under `traversal_mode = :manual`. The argument `n` is the period in steps, a positive integer; the
+under the DNS model's `traversal_mode = :manual`. The argument `n` is the period in steps, a positive integer; the
 returned function `fires(sim)` is `true` when [`current_step(sim)`](@ref current_step) is a
 multiple of `n`, including at step `0`, the starting state. For a cadence in simulated time use
 [`every_time`](@ref). The example's callback is written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
 
 # Examples
+With `sim` a [`Simulation`](@ref):
 ```julia
 sample = every_steps(50)
 radii = Vector{Float64}[]
@@ -620,6 +623,7 @@ fresh one per run. For a cadence in steps use [`every_steps`](@ref). The example
 written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
 
 # Examples
+With `sim` a [`Simulation`](@ref):
 ```julia
 sample = every_time(1.0)
 t, s_w = Float64[], Float64[]
@@ -721,7 +725,8 @@ resolution ``\\kappa_\\text{max}\\eta``: the largest resolved wavenumber times t
 # Arguments
 - `domain` — the [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain) the flow is
   forced on.
-- `velocity_forcing` — the velocity's forcing, built or deferred.
+- `velocity_forcing` — the velocity's forcing, built on `domain` or a
+  [`DeferredForcing`](@ref GBGCloudPhysics.Forcing.DeferredForcing) still to be built.
 - `k` — the kinetic energy [m²/s²] the flow is to hold, or `nothing`.
 - `ε` — the dissipation rate [m²/s³] the flow is to hold, or `nothing`.
 - `ν` — the kinematic viscosity [m²/s].
@@ -1147,17 +1152,18 @@ _finite_radii(particles::PhaseParticles) = all(isfinite, particles.r)
     write_simulation(parent, name, sim)
 
 Write everything needed to continue `sim` (a [`Simulation`](@ref)) exactly under `parent` (an open
-HDF5 file or group) as one HDF5 group named `name`.
+HDF5 file or group) as one HDF5 group named `name`, and return that group.
 
 The group holds the model with its schemes and settings (a direct numerical simulation's domain and
 built forcings included), the conditions as they were given, the state, the conserved
-supersaturation combination ``s_{\\text{w},\\text{inv}}`` of the run, the clock, the step controller's
+supersaturation combination ``s_{\\text{w},\\text{inv}}`` (the mean with the condensed water's
+depletion added back and the lift removed), the clock, the step controller's
 memory on the parcel model, the run's random stream, and on a direct numerical simulation the
 earlier samples of the velocity and of the supersaturation at the particles, which the next steps
 extrapolate along. Nothing the reader can compute again is written. Available once the `HDF5`
 package is loaded; opening and closing the file is the caller's.
 
-It returns the created group. Continue the run with [`read_simulation`](@ref).
+Continue the run with [`read_simulation`](@ref).
 
 # Arguments
 - `parent` — the open HDF5 file or group to write under;
