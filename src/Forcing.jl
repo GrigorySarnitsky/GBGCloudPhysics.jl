@@ -145,7 +145,7 @@ Each mutating function returns the argument it mutated: `add_forcing_source!` th
 `project_forcing!` the field. The function `prepare_forcing!` returns
 `nothing`, having advanced the state it was handed in place.
 
-The four run inside the time loop, which is allocation-free at field scale, so a strategy allocates
+The four run inside the time loop, which allocates no array the size of a field, so a strategy allocates
 whatever working storage it needs once, when it is built, and its methods touch only that working storage and the
 arguments they are given.
 
@@ -252,7 +252,7 @@ _fill(parameters, keyword, value) = merge(parameters, NamedTuple{(keyword,)}((va
 """
     steady_linear_rate(forcing, domain)
 
-The function returns the per-mode rate ``A(\\boldsymbol{\\kappa})`` of a strategy `forcing` whose forcing
+The function returns the rate ``A(\\boldsymbol{\\kappa})`` at each mode's wavevector of a strategy `forcing` whose forcing
 is linear in the field and constant in time, ``f = A \\cdot \\texttt{field}``, on the
 [`FixedDomain`](@ref) `domain`, and `nothing`, the default, for every other strategy. The scheme folds the rate into the diffusive integrating factor
 ``\\mathcal{E}(\\boldsymbol{\\kappa})`` (see [`velocity_integrating_factor`](@ref GBGCloudPhysics.Generator.velocity_integrating_factor)),
@@ -595,7 +595,7 @@ end
 This is linear (negative-damping) forcing ``f = A \\cdot \\texttt{field}`` in a low-wavenumber band (a band-limited
 variant of the forcing of Lundgren (2003), which acts at every wavenumber), built on the [`FixedDomain`](@ref) `domain`. The rate is folded into the
 integrating factor, so the forced band modes grow at net rate
-``A - D\\lvert\\boldsymbol{\\kappa}\\rvert^{2}`` (``D`` the field's diffusivity).
+``A - D\\lvert\\boldsymbol{\\kappa}\\rvert^{2}`` (``D`` the field's diffusivity), at each mode's wavevector.
 
 It is the only strategy taking that route — exactness there is a statement about a *steady* ``A`` —
 which makes it the cheapest forcing here: no sum over the field at each stage, and no blocking

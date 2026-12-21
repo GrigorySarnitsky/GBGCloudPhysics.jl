@@ -63,7 +63,7 @@ abstract type DealiasingStrategy end
 
 The sharp isotropic ``2/3``-rule truncation of Orszag (1971).
 It keeps the modes of wavenumber magnitude
-``\\kappa \\le \\kappa_{\\max} = \\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}`` and zero the rest, where
+``\\kappa \\le \\kappa_{\\max} = \\tfrac{2}{3}\\kappa_{\\mathrm{Ny}}`` and zeroes the rest, where
 ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` is the Nyquist wavenumber of ``N``
 points per side of length ``L``, and ``\\kappa_{\\max}`` the [resolved-band](@ref max_resolved_wavenumber) limit, which a sharp cutoff makes the [retained](@ref max_retained_wavenumber) limit too. It dealiases
 the quadratic nonlinearity exactly, with the narrowest retained band of the three and no taper to evaluate.
@@ -220,16 +220,15 @@ Every argument is a keyword; the five naming the box are required:
 - `element_type` — the real element type of every field, `Float64` or `Float32` (GPU-friendly);
   the run's element type.
 - `array_family` — the storage backend: `Array` (CPU) or `CuArray` / `ROCArray` (GPU).
-- `fft_flags = nothing`, `fft_timelimit = Inf` — the FFT planner request, forwarded to
-  `FieldTransformPlans`.
+- `fft_flags = nothing`, `fft_timelimit = Inf` — the FFT planner's flag and its time limit [s],
+  forwarded to the transform plans (`FieldTransformPlans`).
   On the CPU the default is FFTW's instant `ESTIMATE` heuristic, which can
-  mis-plan single-precision transforms (the planner warning on `FieldTransformPlans` gives
-  figures); for a long CPU run pass `FFTW.MEASURE`, whose plan search is paid once. The GPU FFT libraries take no planner flag, so on a
+  mis-plan single-precision transforms (several times slower than a timed plan); for a long CPU run pass `FFTW.MEASURE`, whose plan search is paid once. The GPU FFT libraries take no planner flag, so on a
   GPU backend the setting is inert.
 
 # Examples
 
-A 19.2 cm box with 3 mm cells, and one that keeps a wider band on the same grid:
+The first builds a 19.2 cm box with 3 mm cells; the second keeps a wider band on the same grid:
 
 ```julia
 domain = FixedDomain(; grid_points_per_axis = 64, side_length = 0.192,
@@ -271,9 +270,9 @@ objects, documented there.
 - `array_family` — the array family (`Array` /
   `CuArray` / `ROCArray`) the run's arrays live in — a type,
   not an array.
-- `dealias`, `dealiasing` — the dealias kernel (a compressed
-  `SpectralKernel`, evaluated per
-  mode) and the [`DealiasingStrategy`](@ref) that built it.
+- `dealias`, `dealiasing` — the dealias kernel (a `SpectralKernel`,
+  evaluated per mode when used, never
+  stored as an array) and the [`DealiasingStrategy`](@ref) that built it.
 """
 struct FixedDomain{G, L, TP, M, SK, UK, D, DS, SF}
   grid::G
@@ -445,7 +444,7 @@ extra damping rate
 ``\\texttt{strength}`` and ``\\texttt{order}`` the parameters of `HouLi` of those names and ``\\kappa_{\\mathrm{Ny}} = \\tfrac{N}{2}\\cdot\\tfrac{2\\pi}{L}`` the Nyquist wavenumber of ``N`` points per side. This rate overtakes
 the viscous rate ``\\nu\\kappa^{2}`` (``\\nu`` the kinematic viscosity, ``\\kappa`` the wavenumber
 magnitude) near ``0.8 \\kappa_{\\mathrm{Ny}}`` at the default `order = 36`; beyond it the dynamics is
-the filter's, and the energy there numerical residue.
+the filter's, and the energy there is numerical residue.
 
 The ``4/5`` value is a convention, but a robust one: the crossover scales as the
 ``1/(\\texttt{order} - 2)``-th power — the ``1/34``-th at the default — of
