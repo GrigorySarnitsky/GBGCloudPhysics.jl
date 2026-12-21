@@ -1,20 +1,20 @@
 """
     Propagator
 
-The interchangeable time-stepping schemes. Every scheme advances its state in place through
+This module holds the interchangeable time-stepping schemes. Every scheme advances its state in place through
 `step!`: a Langevin scheme a particle ensemble, the parcel scheme the parcel state, keeping
 the start so that a step its error estimate rejects can be undone.
 
 Every scheme advances the growth in ``r^2``, the variable diffusional growth is linear in: the
-uncorrected law's rate ``2 A_3 s`` does not depend on the radius at all, and complete evaporation is
+uncorrected law's rate ``2 A_3 s``, twice the growth coefficient times the supersaturation, does not depend on the radius at all, and complete evaporation is
 a transversal crossing of zero rather than an approach at unbounded speed. The state itself is the
 radius; a scheme squares it on entry and takes the root on exit.
 
 The Langevin schemes are of the *exponential* family: the linear relaxation of the
 supersaturation fluctuations — an Ornstein–Uhlenbeck process — is advanced *exactly*, through its
 flow map ``\\mathrm{e}^{\\lambda \\Delta t}`` and the matching exact Gaussian increment, with no
-stability restriction; the growth of the squared radii and the conditional-rate sink are advanced
-explicitly, by a Runge–Kutta stage combination. The parcel scheme is *linearly implicit*, each
+stability restriction; the growth of the squared radii and the conditional-rate sink (the condensation's depletion given
+each fluctuation) are advanced explicitly, by a Runge–Kutta stage combination. The parcel scheme is *linearly implicit*, each
 stage solving a ``2\\times2`` system with the Jacobian of the growth — which in ``r^2`` is the phase
 relaxation alone for the uncorrected law, and carries the genuine stiffness of the Kelvin term near
 activation once a curvature correction is composed in.
@@ -35,8 +35,8 @@ activation once a curvature correction is composed in.
   parcel, the Langevin models and the DNS.
 - [`error_norm`](@ref), [`initial_step`](@ref) — the embedded-error step
   control of the parcel: the tolerance-weighted error norm, the PI controller, and the first step.
-- [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) — store the observables at the new state,
-  which a step leaves for you to do.
+- [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) — store the observables (what the next step starts from) at
+  the new state, which a step leaves for you to do.
 
 A direct numerical simulation advances its fields with an integrating-factor scheme — the
 diffusive part exactly, the nonlinear term by a Runge–Kutta stage combination — and its particles
@@ -98,7 +98,7 @@ This is the supertype of the time-stepping schemes. A Langevin scheme implements
 [`step!(scheme, state, generator, buffers, cache, t, dt; rng)`](@ref step!), advancing the ensemble
 `state` by one timestep in place; a parcel scheme implements
 `step!(scheme, state, generator, buffers, cache, dt)`, advancing the parcel state in
-place and returning its error estimate. Every scheme implements [`allocate_buffers(scheme, state)`](@ref allocate_buffers),
+place and returning its error estimate and the raw squared radii. Every scheme implements [`allocate_buffers(scheme, state)`](@ref allocate_buffers),
 building exactly the workspace arrays it writes into.
 """
 abstract type AbstractIntegrator end
@@ -106,13 +106,13 @@ abstract type AbstractIntegrator end
 """
     IFHeun()
 
-The two-stage integrating-factor (exponential) Heun scheme — the default. With ``\\lambda < 0`` the fluctuations'
+This is the two-stage integrating-factor (exponential) Heun scheme, the default. With ``\\lambda < 0`` the fluctuations'
 relaxation rate ([`relaxation_rate`](@ref GBGCloudPhysics.Generator.relaxation_rate)),
 ``\\alpha = \\mathrm{e}^{\\lambda \\Delta t}`` its exact flow map over the step, ``b`` the noise
 amplitude ([`noise_amplitude`](@ref GBGCloudPhysics.Generator.noise_amplitude)), ``F`` the growth
 rate ``\\mathrm{d}r^2/\\mathrm{d}t`` of a particle's squared radius and ``G`` the conditional-rate
-sink on its fluctuation (zero in the stationary model), one step of a particle's
-``(r^2, s_\\text{w}')`` is
+sink on its fluctuation (zero in the stationary model, of fixed variance), one step of a particle's
+``(r^2, s_\\text{w}')``, the fluctuation written without its subscript, is
 
 ```math
 \\begin{aligned}
@@ -125,11 +125,11 @@ s_{n+1} &= s^{*} + \\tfrac{\\Delta t}{2}\\bigl(G^{*} - \\alpha G_n\\bigr) + (\\g
 
 with ``F_n``, ``G_n`` evaluated at the start of the step (already computed and stored in the cache by
 the previous step), ``F^{*}``, ``G^{*}`` the whole right-hand side at the predictor, evaluated afresh
-at the predictor's radii and its height ``h + u_\\text{vert} \\Delta t``, and one Gaussian increment ``\\eta = c \\xi``,
+at the predictor's radii and its height ``h + u_\\text{vert} \\Delta t`` (the height plus the updraft's lift), and one Gaussian increment ``\\eta = c \\xi``,
 ``\\xi \\sim \\mathcal{N}(0, 1)``, shared by the predictor and the corrector, which scales it by
 ``\\gamma_n`` ([`noise_correction`](@ref GBGCloudPhysics.Generator.noise_correction) at the step's
 start: 1 on the stationary model; on the nonstationary model the factor that keeps the variance
-second order while the sink drains it within the step). On the tracers of the
+second order while the sink drains it within the step). On the tracers (water-free air samples) of the
 nonstationary model the increments are drawn with their sample mean over the tracers removed, as
 the sink is, so that the tracers' mean fluctuation stays exactly zero.
 
@@ -147,13 +147,13 @@ step late on average.
 Both channels are then exact in their own exactly-integrable part. The increment is the exact
 Ornstein–Uhlenbeck transition over ``\\Delta t``: in the stationary model, where ``G \\equiv 0``, the
 fluctuation update is exact in distribution for *any* step. The growth is exact for the uncorrected
-law at constant supersaturation, where ``F`` is constant and ``r^2`` is linear in ``t``, for any step
+law (no curvature, solute or accommodation correction) at constant supersaturation, where ``F`` is constant and ``r^2`` is linear in ``t``, for any step
 as well; what remains is the truncation error of the coupling — the variation of the supersaturation
 a particle sees within the step — which is what the corrector is second order in. The mean
 supersaturation of the predictor and of the new state is the closed form at their radii and height,
 which the step writes into each; it is never stepped.
 
-Two evaluations of the growth law (and of the closure) per step; the workspace is one predictor
+A step evaluates the growth law (and the closure) twice; the workspace is one predictor
 array per state array, one array of increments per fluctuation array and one growth-rate array per
 condensed phase.
 """
@@ -162,20 +162,20 @@ struct IFHeun <: AbstractIntegrator end
 """
     IFEuler()
 
-The one-stage integrating-factor (exponential) Euler scheme: the predictor of [`IFHeun`](@ref) taken as the
-update, ``r_{n+1}^2 = r_n^2 + \\Delta t F_n`` and ``s_{n+1} = \\alpha (s_n + \\Delta t G_n) + \\eta``
-— first order in the explicit part, exact in the fluctuations' relaxation and noise. One
-evaluation of the growth law per step, and no predictor array in the workspace (only the arrays the
-Gaussian increments are drawn into); the scheme to compare the default against, and adequate when
-the growth is slow on the scale of the step.
+This is the one-stage integrating-factor (exponential) Euler scheme: it takes the predictor of
+[`IFHeun`](@ref) as the update, ``r_{n+1}^2 = r_n^2 + \\Delta t F_n`` and ``s_{n+1} = \\alpha (s_n + \\Delta t G_n) + \\eta``
+— first order in the explicit part, exact in the fluctuations' relaxation and noise. A step
+evaluates the growth law once and needs no predictor array (only the arrays the Gaussian
+increments are drawn into); it is the scheme to compare the default against, and adequate when the
+growth is slow on the scale of the step.
 """
 struct IFEuler <: AbstractIntegrator end
 
 
 """
-    LangevinBuffers
+    LangevinBuffers(predictor, noise, rhs, sink)
 
-The preallocated workspace a scheme writes into, built per scheme by
+This is the preallocated workspace a scheme writes into, built per scheme by
 [`allocate_buffers(scheme, state)`](@ref allocate_buffers) so that a step allocates nothing at the ensemble's
 scale: exactly the arrays that scheme needs, with an array only another scheme would use left
 `nothing`.
@@ -183,7 +183,7 @@ scale: exactly the arrays that scheme needs, with an array only another scheme w
 These are the arrays the scheme computes into: one stage is written into an array and the next stage
 overwrites it, so the workspace holds nothing you should read between steps.
 
-# Fields
+# Arguments
 - `predictor` — the predictor state ``(r^{*}, s^{*})``, an
   [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState) of arrays shaped like the state;
   [`IFHeun`](@ref) only, else `nothing`.
@@ -195,6 +195,9 @@ overwrites it, so the workspace holds nothing you should read between steps.
 - `sink` — on the nonstationary model, the named tuple `(; droplets, ice, tracers)` of arrays the
   sink on the fluctuations is written into: at the step's start, from the conditional rates the
   cache holds, and under `IFHeun` again at the predictor; `nothing` on the stationary model.
+
+# Fields
+- `predictor`, `noise`, `rhs`, `sink` — the arguments, as given.
 """
 struct LangevinBuffers{P, N, R, G}
   predictor :: P
@@ -204,13 +207,14 @@ struct LangevinBuffers{P, N, R, G}
 end
 
 """
-    allocate_buffers(scheme, state) -> LangevinBuffers
+    allocate_buffers(scheme, state)
 
-Allocate the workspace `scheme` (an [`AbstractIntegrator`](@ref)) needs for `state`. Each scheme
+Allocate and return the workspace `scheme` (an [`AbstractIntegrator`](@ref)) needs for `state`: a
+[`LangevinBuffers`](@ref) for the Langevin schemes, a [`ParcelBuffers`](@ref) for the parcel's. Each scheme
 builds *exactly* the arrays it writes into, and the two Langevin schemes need different ones:
 handing the workspace of [`IFHeun`](@ref) to [`IFEuler`](@ref), or the other way
 round, makes [`step!`](@ref) throw an `ArgumentError`. The parcel scheme [`RosenbrockW34`](@ref)
-writes into no arrays at all: its workspace is the [`ParcelBuffers`](@ref), three parcel states. Asking
+writes into no arrays at all: its workspace is the `ParcelBuffers`, three parcel states. Asking
 for the workspace of a scheme that has no method here is an error.
 """
 function allocate_buffers end
@@ -302,13 +306,13 @@ step, forms the sink from the latter with
 [`fluctuation_sink!`](@ref GBGCloudPhysics.Generator.fluctuation_sink!), and recomputes neither; the fluctuations' transition over the step is
 [`fluctuation_transition`](@ref GBGCloudPhysics.Generator.fluctuation_transition) at the step's
 start, and later stages are evaluated afresh from `generator`. The step lifts the height by
-``u_\\text{vert} \\Delta t`` and completes the mean supersaturation of the predictor and of the
-new state by the closed form at their radii and height. Once the step completes, the values in `cache`
-describe the state at `t`, not the one just produced, and reading them throws until you recompute
-them with [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!): a loop you write yourself is
-`step!` then `deposit!`.
+``u_\\text{vert} \\Delta t``, the updraft times the step, and completes the mean supersaturation of the predictor and of the
+new state by the closed form at their radii and height. Once the step completes, reading `cache`
+throws until [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) stores them at the new
+state: a loop you write is `step!` then `deposit!`.
 
-It returns `state`.
+It returns `state`. The parcel's `step!(scheme, state, generator, buffers, cache, dt)` returns the
+radii's error estimates [m] and the raw squared radii.
 
 # Arguments
 - `scheme` — the scheme to step with, `IFHeun()` or `IFEuler()`.
@@ -430,7 +434,7 @@ end
 """
     RosenbrockW34()
 
-The Rosenbrock-W method ROS34PW1a of Rang & Angermann (2005) — four stages, order 3, with an embedded order-2 estimate for
+This is the Rosenbrock-W method ROS34PW1a of Rang & Angermann (2005) — four stages, order 3, with an embedded order-2 estimate for
 step control — the scheme of the parcel model. It is linearly implicit: with ``\\boldsymbol{f}`` the
 growth ([`growth_rates`](@ref GBGCloudPhysics.Cache.growth_rates)), ``\\boldsymbol{J}`` its
 Jacobian at the start of the step and ``\\partial_t \\boldsymbol{f} = u_\\text{vert} \\partial_h \\boldsymbol{f}``
@@ -454,11 +458,11 @@ licenses the finite-difference ``r``-derivative of a corrected growth law.
 In ``r^2`` the uncorrected law contributes nothing to ``\\boldsymbol{J}``, which is then the phase
 relaxation alone (``\\sim 10^{-2}\\,\\text{s}^{-1}``): the implicit treatment costs a ``2\\times2``
 solve it does not presently need, and is kept for the stiffness the Kelvin term brings near
-activation, which is physical and survives any change of variable. The coefficients are those of
-OrdinaryDiffEq.jl's `ROS34PW1a`.
+activation, which is physical and survives any change of variable. Every other constant in the
+display is the tableau of OrdinaryDiffEq.jl's `ROS34PW1a`.
 
-Two evaluations of the growth law per step beyond the one already stored at the start of the step
-(stage 3 re-uses it, its abscissa being zero); no workspace arrays.
+A step evaluates the growth law twice beyond the one stored at its start (stage 3 re-uses it, its
+abscissa being zero) and needs no workspace arrays.
 
 # References
 - Rang, J. & Angermann, L. (2005). [*New Rosenbrock W-methods of order 3 for partial differential algebraic equations of index 1*](https://doi.org/10.1007/s10543-005-0035-y). *BIT Numer. Math.* 45, 761–787.
@@ -468,7 +472,7 @@ struct RosenbrockW34 <: AbstractIntegrator end
 """
     order(scheme)
 
-The order of accuracy a scheme declares. A parcel scheme's tunes its embedded-error step control
+This is the order of accuracy a scheme declares. A parcel scheme's tunes its embedded-error step control
 ([`StepController`](@ref), [`initial_step`](@ref)); a field scheme's of the direct numerical
 simulation, `3` for [`IFLowStorageRK3`](@ref) and `4` for [`IFLowStorageRK4`](@ref), bounds the
 order its coupled particles can reach, and with it the length of the first steps. Every scheme
@@ -479,17 +483,20 @@ function order end
 order(::RosenbrockW34) = 3
 
 """
-    ParcelBuffers
+    ParcelBuffers(start, stage, landed)
 
-The workspace of the parcel scheme [`RosenbrockW34`](@ref), built by
+This is the workspace of the parcel scheme [`RosenbrockW34`](@ref), built by
 [`allocate_buffers(scheme, state)`](@ref allocate_buffers): three parcel states of the run's concentrations, so
 that a step builds no state of its own.
 
-# Fields
+# Arguments
 - `start` — the state the latest step began at, which [`step!`](@ref) keeps: a rejected step is
   undone by `copyto!(state, buffers.start)`.
 - `stage` — the state of the step's intermediate stages.
 - `landed` — the trial a search for complete evaporation ([`land_on_crossing`](@ref)) commits.
+
+# Fields
+- `start`, `stage`, `landed` — the arguments, as given.
 """
 struct ParcelBuffers{S <: ParcelState}
   start  :: S
@@ -628,8 +635,8 @@ end
 """
     crosses(start, squared_radii)
 
-Did a parcel step from `start` (a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) carry a
-phase through complete evaporation? `squared_radii` is the working-variable tuple
+It returns `true` when a parcel step from `start`, a [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState),
+carried a phase through complete evaporation. The argument `squared_radii` is the tuple of raw squared radii
 [`step!`](@ref) returns; a phase crosses when it was present at the start (``r > 0``) and its ``r^2`` came out at or
 below zero. A phase already at zero never re-crosses.
 """
@@ -718,14 +725,14 @@ end
 """
     error_norm(error, state, state_new, abstol, reltol)
 
-The tolerance-weighted norm of a scheme's embedded `error` estimate (the tuple [`step!`](@ref)
-returns) between the parcel states `state` and `state_new`,
+It returns the tolerance-weighted norm of a scheme's embedded `error` estimate (the first value the parcel
+[`step!`](@ref) returns) between the parcel states `state` and `state_new`,
 
 ```math
 \\mathrm{err} = \\sqrt{\\frac{1}{2} \\sum_{\\phi} \\Bigl(\\frac{e_\\phi}{\\texttt{abstol} + \\max(\\lvert u_\\phi\\rvert, \\lvert u_\\phi^{\\mathrm{new}}\\rvert) \\texttt{reltol}}\\Bigr)^2},
 ```
 
-the Hairer–Nørsett–Wanner norm over the two radii [m]: a step is accepted when it is at most 1.
+the Hairer–Nørsett–Wanner norm over both phases' radii [m] and errors: a step is accepted when it is at most 1.
 
 With the defaults (`reltol = 1e-6`, `abstol = 1e-12` m) the relative tolerance governs a droplet of
 a few microns — one part in ``10^6`` of its radius — while the absolute floor takes over below
@@ -747,7 +754,7 @@ end
 """
     StepController(reltol, abstol)
 
-The proportional–integral step controller of the parcel run, its step policy: from a step's error
+This is the proportional–integral step controller of the parcel run, its step policy: from a step's error
 estimate ``\\mathrm{err}`` ([`error_norm`](@ref)) it proposes the next step by
 ``\\Delta t_{n+1} = \\Delta t_n / q``, ``q = \\max\\bigl(1/q_{\\max}, \\min(1/q_{\\min}, \\mathrm{err}^{\\beta_1} \\mathrm{err}_{\\text{old}}^{-\\beta_2} / \\gamma)\\bigr)``
 with ``\\beta_1 = 7/(10 p)``, ``\\beta_2 = 2/(5 p)`` for a scheme of order ``p`` ([`order`](@ref)), the safety factor
@@ -813,7 +820,7 @@ reject_step!(c::StepController, dt) = dt / min(inv(c.qmin), c.q11 / c.gamma)
 """
     FixedStep(dt)
 
-The step policy of the Langevin models: every step is `dt` [s], the model's.
+This is the step policy of the Langevin models: every step is `dt` [s], the model's.
 
 # Fields
 - `dt` — the step [s], as a `Float64`.
@@ -825,8 +832,8 @@ end
 """
     CFLStep(cfl, max_dt)
 
-The step policy of a direct numerical simulation: the advective step ``C \\Delta x / \\max\\lvert\\boldsymbol{u}\\rvert``
-at the Courant number `cfl`, bounded by the longest mode's diffusive time, by the growth of the
+This is the step policy of a direct numerical simulation: the advective step ``C \\Delta x / \\max\\lvert\\boldsymbol{u}\\rvert``
+at the Courant number `cfl`, the grid spacing and the flow's fastest speed, bounded by the longest mode's diffusive time, by the growth of the
 particles, and by the ceiling `max_dt` [s]. In still air the particles' bound sets the step and is
 not enough in a dense cloud, so there `max_dt` is the user's to set (see
 [`DNS`](@ref GBGCloudPhysics.Generator.DNS)).
@@ -843,7 +850,7 @@ end
 """
     initial_step(generator, state, cache; abstol, reltol, order = 3, dt_max = Inf)
 
-The first step of a parcel run, by the estimate of Hairer, Nørsett & Wanner (1993, *Solving Ordinary
+The function returns the first step of a parcel run, by the estimate of Hairer, Nørsett & Wanner (1993, *Solving Ordinary
 Differential Equations I*, §II.4): a trial step ``\\Delta t_0 = 0.01 d_0 / d_1`` from the
 tolerance-weighted norms ``d_0`` of the state and ``d_1`` of its growth rate, an explicit Euler probe
 to estimate the second derivative ``d_2``, and ``\\Delta t = \\min\\bigl(100 \\Delta t_0,\\ (0.01/\\max(d_1, d_2))^{1/(p+1)},\\ \\texttt{dt\\_max}\\bigr)``
@@ -914,7 +921,7 @@ end
 
 
 """
-    FieldIntegratorBuffers
+    FieldIntegratorBuffers(stage1, nonlinear, scalar)
 
 This is the preallocated per-step working storage the scheme writes into, sized so a step allocates no field-sized
 memory. It is built by [`allocate_buffers(scheme, domain; scalar)`](@ref GBGCloudPhysics.Propagator.allocate_buffers),
@@ -926,13 +933,15 @@ next, holding nothing a caller should read between steps.
 The buffers hold only spectral stage arrays: the stages' fields in physical representation are
 computed into the run's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache).
 
-# Fields
+# Arguments
 - `stage1` — the Runge–Kutta accumulator of [`IFLowStorageRK3`](@ref) and [`IFLowStorageRK4`](@ref).
 - `nonlinear` — the assembled right-hand side.
 - `scalar` — a `ScalarBuffers` holding the same two arrays, `stage1` and `nonlinear`, for the
   supersaturation fluctuation ``s_\\text{w}'`` when `scalar = true`; `nothing` otherwise, on a run
   of the velocity alone.
 
+# Fields
+- `stage1`, `nonlinear`, `scalar` — the arguments, as given.
 """
 struct FieldIntegratorBuffers{VS, NL, SB}
   stage1::VS
@@ -1268,7 +1277,7 @@ one step, the Lagrangian counterpart of the field side's
 value (`AB(3)`), given to a run as the `particle_integration_scheme` of its
 [`DNS`](@ref GBGCloudPhysics.Generator.DNS) model and passed to [`advect!`](@ref). The one
 family is [`AB`](@ref), which reuses the Lagrangian samples the run already deposits and
-interpolates once per step: every set of particles, the empty tracers included, moves by it.
+interpolates once per step: every set of particles, the tracers (water-free air samples) included, moves by it.
 """
 abstract type AbstractParticleIntegrator end
 
@@ -1413,8 +1422,8 @@ past the particle positions and the trails' newest samples were taken at those p
 it would move the particles with a velocity from the wrong time. A `dt` that is not positive and
 finite, a cache built without particles, and one whose trails do not keep the number of samples
 `scheme` works from, are each an `ArgumentError`. The step advances the cache's particles epoch,
-the version of the positions, so a read of a trail throws as stale until the particle `deposit!`
-closing the iteration adds the samples at the new positions.
+the version of the positions, so a read of a trail throws as stale until
+`deposit!`, closing the iteration, adds the samples at the new positions.
 
 While the trails hold fewer samples than the scheme integrates over, the step is taken with
 `AB(j)` on the `j` samples present.
@@ -1506,12 +1515,12 @@ This is the per-step storage of one phase's particles in a DNS step, one value p
 - `accumulator` — the Runge–Kutta accumulator of the squared radius [m²].
 - `squared_radii`, `previous_squared_radii` — the squared radius [m²] at the current stage of the
   field scheme and at the stage before, never negative.
-- `s_w` — the supersaturation over water extrapolated along the particle's trail to the stage's
-  time.
-- `growth_rate` — the growth rate there [m²/s], a `ScalarPointValues`, which also holds what each
-  particle scatters.
-- `deposit_positions` — the positions the water taken between two stages is scattered at, a
-  `PointSet`: the midpoints of the particle's positions extrapolated to the two stages.
+- `s_w` — the supersaturation over water extrapolated along the particle's trail (its last few
+  samples) to the stage's time.
+- `growth_rate` — the growth rate there [m²/s], a `ScalarPointValues`, which also holds the water
+  each particle spreads.
+- `deposit_positions` — the positions the water taken between two stages is spread at, a
+  `PointSet` (points in the box): the midpoints of the particle's positions extrapolated to the two stages.
 
 # Fields
 - `accumulator`, `squared_radii`, `previous_squared_radii`, `s_w`, `growth_rate`,
