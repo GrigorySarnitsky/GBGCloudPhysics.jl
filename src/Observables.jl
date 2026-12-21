@@ -16,7 +16,7 @@ thermodynamic conditions.
 
 A direct numerical simulation is measured on its resolved velocity and supersaturation fields:
 - [`kinetic_energy`](@ref), [`scalar_variance`](@ref) — the turbulent kinetic energy and the scalar
-  variance.
+  variance, in a cloud run that of the supersaturation fluctuation.
 - [`dissipation`](@ref), [`scalar_dissipation`](@ref) — their dissipation rates.
 - [`kinetic_energy_and_dissipation`](@ref), [`scalar_variance_and_dissipation`](@ref) — each pair
   from one pass over the field.
@@ -69,7 +69,7 @@ mean_cubed_radius(r::AbstractVector) = mapreduce(x -> x^3, +, r) / length(r)
 """
     mean_water_supersaturation(s_w_inv, q_w, q_i, h, conditions)
 
-The parcel-mean supersaturation over water at the height `h` [m], reconstructed from the conserved
+The function returns the parcel-mean supersaturation over water at the height `h` [m], reconstructed from the conserved
 combination `s_w_inv` and the mixing ratios `q_w`, `q_i` [kg/kg] of liquid water and ice:
 
 ```math
@@ -77,14 +77,14 @@ combination `s_w_inv` and the mixing ratios `q_w`, `q_i` [kg/kg] of liquid water
   - \\lambda_{2,\\text{w}} A_{2,\\text{w}} q_\\text{w} - \\lambda_{2,\\text{i}} A_{2,\\text{i}} q_\\text{i} .
 ```
 
-This is the supersaturation equation integrated in closed form: lifting the parcel by ``h`` (the
-displacement from the height at which the run starts, ``h = u_\\text{vert} t`` in a steady
-updraft) cools it and raises the supersaturation by ``A_1 g h``, and condensation and deposition
+This is the supersaturation equation integrated in closed form: lifting the parcel by ``h`` (its rise
+since the run's start, ``h = u_\\text{vert} t`` for an updraft speed steady in time) cools it and raises the supersaturation by ``A_1 g h``, and condensation and deposition
 deplete the vapor in proportion to the water and ice condensed. What remains, ``s_{\\text{w},\\text{inv}}``,
-is a constant of the motion, fixed by the initial supersaturation and the initial condensate
-([`supersaturation_invariant`](@ref)). The coefficients are read off `conditions` (a
-[`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)) and computed with in the floating-point
-type of `s_w_inv`.
+is constant, fixed by the initial state
+([`supersaturation_invariant`](@ref)). The coefficients — [`A_1`](@ref GBGCloudPhysics.Thermodynamics.A_1) of the lift,
+[`A_2_w`](@ref GBGCloudPhysics.Thermodynamics.A_2_w) and [`A_2_i`](@ref GBGCloudPhysics.Thermodynamics.A_2_i) of the depletion, and its multipliers `λ_2_w`, `λ_2_i` —
+are read off `conditions` (a [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)) and computed in the floating-point type
+of `s_w_inv`.
 
 # Arguments
 - `s_w_inv` — the conserved combination ``s_{\\text{w},\\text{inv}}``.
@@ -102,7 +102,7 @@ end
 """
     supersaturation_invariant(s_w, q_w, q_i, h, conditions)
 
-The conserved combination of the mean supersaturation over water `s_w` at the height `h` [m] and
+The function returns the conserved combination of the mean supersaturation over water `s_w` at the height `h` [m] and
 the mixing ratios `q_w`, `q_i` [kg/kg] of liquid water and ice,
 
 ```math
@@ -129,7 +129,7 @@ end
 """
     mean_ice_supersaturation(s_w, A_4)
 
-The parcel-mean supersaturation over ice ``\\langle s_\\text{i} \\rangle = A_4 (\\langle s_\\text{w} \\rangle + 1) - 1``
+The function returns the parcel-mean supersaturation over ice ``\\langle s_\\text{i} \\rangle = A_4 (\\langle s_\\text{w} \\rangle + 1) - 1``
 from the mean supersaturation over water `s_w`: with a single supersaturation variable the two are
 related by ``A_4`` ([`A_4`](@ref GBGCloudPhysics.Thermodynamics.A_4)), the ratio of the saturation
 vapor pressures over water and over ice, here a bare number (`conditions.A_4`), taken in the
@@ -140,7 +140,7 @@ mean_ice_supersaturation(s_w, A_4) = oftype(s_w, A_4) * (s_w + 1) - 1
 """
     liquid_water_mixing_ratio(n_w, r_w, conditions)
 
-The liquid water mixing ratio ``q_\\text{w}`` [kg/kg] — the mass of liquid water the cloud carries
+The function returns the liquid water mixing ratio ``q_\\text{w}`` [kg/kg] — the mass of liquid water the cloud carries
 per mass of air — of droplets at the number concentration `n_w` [m⁻³] with the radius or radii
 `r_w` [m]:
 
@@ -161,7 +161,7 @@ liquid_water_mixing_ratio(n_w, r_w, conditions) = _mixing_ratio(n_w, r_w, condit
 """
     ice_water_mixing_ratio(n_i, r_i, conditions)
 
-The ice water mixing ratio ``q_\\text{i}`` [kg/kg] of ice particles at the number concentration
+The function returns the ice water mixing ratio ``q_\\text{i}`` [kg/kg] of ice particles at the number concentration
 `n_i` [m⁻³] with the radius or radii `r_i` [m] — [`liquid_water_mixing_ratio`](@ref) for the other
 phase,
 
@@ -188,7 +188,7 @@ end
 """
     water_content(q, ρ_0)
 
-The water content [kg/m³] — the mass of a condensed phase per volume of air — of the phase whose
+The function returns the water content [kg/m³] — the mass of a condensed phase per volume of air — of the phase whose
 mixing ratio is `q` [kg/kg], in air of density `ρ_0` [kg/m³] (`conditions.ρ_0`): ``\\rho_0 q``. It
 is the liquid water content LWC of the liquid water mixing ratio
 ([`liquid_water_mixing_ratio`](@ref)) and the ice water content IWC of the ice one. Divide by a
@@ -199,7 +199,7 @@ water_content(q, ρ_0) = oftype(q, ρ_0) * q
 """
     ice_fraction(q_w, q_i)
 
-The share of the cloud's condensed water that is ice,
+The function returns the share of the cloud's condensed water that is ice,
 
 ```math
 f_\\text{i} = \\frac{q_\\text{i}}{q_\\text{w} + q_\\text{i}},
@@ -229,8 +229,8 @@ ice_fraction(q_w, q_i) = q_i / (q_w + q_i)
 The function measures the turbulent kinetic energy
 ``\\texttt{kinetic\\_energy} \\equiv k = \\tfrac{1}{2}\\langle\\lvert\\boldsymbol{u}\\rvert^{2}\\rangle``
 of the velocity field ``\\boldsymbol{u}`` (the `u` argument) as
-``\\tfrac{1}{2}\\langle\\boldsymbol{u},\\boldsymbol{u}\\rangle`` with the normalized inner product,
-so by Parseval's theorem it accepts the velocity in either representation — the field
+``\\tfrac{1}{2}\\langle\\boldsymbol{u},\\boldsymbol{u}\\rangle`` with the normalized inner product (the
+product averaged over the box), so by Parseval's theorem it accepts the velocity in either representation — the field
 ``\\boldsymbol{u}`` or its spectral coefficients ``\\hat{\\boldsymbol{u}}`` — to the same value. On
 `VectorPointValues`, the
 velocity at a set of points such as the tracked particles, it averages over them.
@@ -493,7 +493,7 @@ end
     scalar_variance(φ̂)
 
 The function measures the scalar variance ``\\langle\\varphi^{2}\\rangle`` of the scalar field `φ`
-(for a mean-zero ``\\varphi``) as ``\\langle\\varphi,\\varphi\\rangle`` with the normalized inner product,
+(for a mean-zero ``\\varphi``, such as the supersaturation fluctuation) as ``\\langle\\varphi,\\varphi\\rangle`` with the normalized inner product,
 so by Parseval's theorem it accepts `φ` in either representation. On
 `ScalarPointValues`, the
 scalar at a set of points, the mean runs over them.
@@ -756,7 +756,6 @@ Taylor-microscale Reynolds number of the same run. A run whose viscosity is set 
 - `dissipation` — the dissipation rate ``\\varepsilon``, such as a run's measured time mean.
 - `viscosity` — the kinematic viscosity ``\\nu``.
 
-The arguments run from the largest scale to the smallest.
 
 It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
 `side_length` or `viscosity`, or a negative or non-finite `dissipation`, throws an `ArgumentError`.
@@ -791,7 +790,6 @@ box Reynolds number of the same run, and the two are tied by the kinetic energy 
 - `dissipation` — the dissipation rate ``\\varepsilon``.
 - `viscosity` — the kinematic viscosity ``\\nu``.
 
-The arguments run from the largest scale to the smallest.
 
 It returns a number in the floating-point type the arguments promote to. A negative or non-finite
 `kinetic_energy`, or a non-positive or non-finite `dissipation` or `viscosity`, throws an
@@ -826,7 +824,6 @@ the Kolmogorov length, and the length in the Taylor-microscale Reynolds number
 - `dissipation` — the dissipation rate ``\\varepsilon``.
 - `viscosity` — the kinematic viscosity ``\\nu``.
 
-The arguments run from the largest scale to the smallest.
 
 It returns a number in the floating-point type the arguments promote to. A negative or non-finite
 `kinetic_energy`, or a non-positive or non-finite `dissipation` or `viscosity`, throws an
@@ -848,8 +845,7 @@ The function computes the Kolmogorov length ``\\eta = (\\nu^3/\\varepsilon)^{1/4
 `dissipation` (``\\varepsilon``, such as a run's measured time mean or the stationary value it was set up
 for) and the kinematic viscosity `viscosity` (``\\nu``): the scale at which viscosity terminates the
 cascade. A run states its resolution through it, as the product ``\\kappa_{\\max}\\eta`` of the
-resolved-band limit ``\\kappa_{\\max}`` and this length. The arguments run from the largest scale to the
-smallest.
+resolved-band limit ``\\kappa_{\\max}`` and this length.
 
 It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
 `dissipation` or `viscosity` throws an `ArgumentError`.
@@ -869,7 +865,6 @@ The function computes the Kolmogorov time ``\\tau_\\eta = (\\nu/\\varepsilon)^{1
 dissipation rate `dissipation` (``\\varepsilon``) and the kinematic viscosity `viscosity` (``\\nu``):
 the turnover time of an eddy of the Kolmogorov length ``\\eta`` ([`kolmogorov_length`](@ref)), and
 the inverse root-mean-square strain rate, ``\\langle\\boldsymbol{S}:\\boldsymbol{S}\\rangle = 1/(2\\tau_\\eta^{2})`` with ``\\boldsymbol{S}`` the strain-rate tensor.
-The arguments run from the largest scale to the smallest.
 
 It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
 `dissipation` or `viscosity` throws an `ArgumentError`.
@@ -889,8 +884,7 @@ The function computes the Kolmogorov velocity ``u_\\eta = (\\varepsilon\\nu)^{1/
 dissipation rate `dissipation` (``\\varepsilon``) and the kinematic viscosity `viscosity` (``\\nu``):
 the velocity of an eddy of the Kolmogorov length ``\\eta`` ([`kolmogorov_length`](@ref)), whose
 Reynolds number ``u_\\eta\\eta/\\nu`` is one, so that ``\\eta = u_\\eta\\tau_\\eta`` with
-``\\tau_\\eta`` the Kolmogorov time ([`kolmogorov_time`](@ref)). The arguments run from the largest
-scale to the smallest.
+``\\tau_\\eta`` the Kolmogorov time ([`kolmogorov_time`](@ref)).
 
 It returns a number in the floating-point type the arguments promote to. A non-positive or non-finite
 `dissipation` or `viscosity` throws an `ArgumentError`.
