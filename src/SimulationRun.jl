@@ -12,7 +12,8 @@ a run produces is what its callback collects: the state through `sim.state`, the
 through their accessors on `sim.cache`.
 
 - [`Simulation`](@ref) — assemble a run from a model, the conditions and the descriptions of the
-  cloud (a `GasPhase` and a `CondensedPhase` per phase).
+  cloud (a [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase) and a
+  [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase) per phase).
 - [`advance!`](@ref), [`run!`](@ref) — one step; and the loop that observes and advances until the callback stops it.
 - [`GlaciationCriterion`](@ref) — the test of glaciation on every model, for a callback that stops a run there.
 - [`every_steps`](@ref), [`every_time`](@ref) — the cadence at which a callback acts.

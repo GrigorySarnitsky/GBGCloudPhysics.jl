@@ -127,7 +127,7 @@ A direct numerical simulation resolves the turbulence itself, on a grid in a per
 model [`DNS`](@ref GBGCloudPhysics.Generator.DNS) takes the grid and the box, the forcing that sustains the flow and the level it holds —
 here the turbulent kinetic energy `k` — while the spread and the timescale of the supersaturation
 fluctuations, which the stochastic models assume, are outcomes: the function reads the variance
-(`scalar_variance`) of the supersaturation fluctuation, held in spectral form as
+([`scalar_variance`](@ref GBGCloudPhysics.Observables.scalar_variance)) of the supersaturation fluctuation, held in spectral form as
 `fluct_s_w_spectral`, off the state, and the supersaturation each droplet and ice particle
 sees off the cache. A population given a `number_of_particles` is
 represented by that many particles; given none, by every particle in the box, the concentration
