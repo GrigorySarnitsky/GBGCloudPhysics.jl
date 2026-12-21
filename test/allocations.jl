@@ -79,15 +79,15 @@ const M = 1000                        # particles in each set
 cloud() = (droplets = CondensedPhase(; n = 20e6, r = 5e-6, number_of_particles = M),
            ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = M))
 # The kernel closure's estimate allocates, and the audit holds it to its measured size instead of zero.
-# Measured on 2026-12-21 at M = 1000 with GBGStreamingStatistics 0.1.1: 368 376 to 371 560 bytes per
-# estimate, in about 3000 small allocations: fresh histograms and grid tables each estimate (the
+# Measured on 2026-12-21 at M = 1000 with GBGStreamingStatistics 0.1.2: 345 096 to 345 496 bytes per
+# estimate, in about 1700 small allocations: fresh histograms and grid tables each estimate (the
 # fluctuation box moves with the ensemble), the readouts of GBGStreamingStatistics returning new arrays,
 # and their local fits small arrays at every query point. Their cost, measured the same day on 0.1.0
-# (7.7 kB more per estimate): garbage collection 0–0.4 % of a step, allocating and writing the same bytes
+# (31 kB more per estimate): garbage collection 0–0.4 % of a step, allocating and writing the same bytes
 # 0.04 ms of the estimate's 1.78 ms; removing them needs in-place readouts that the statistics package
 # does not offer, for a few per cent of the step. The bound lies above the largest estimate measured and
 # below the smallest plus one more particle array (8 kB at M = 1000).
-const KDE_ESTIMATE_BYTES = 374_000
+const KDE_ESTIMATE_BYTES = 348_000
 # A row's bound: the true zero, or on the kernel closure its number of closure estimates at that bound.
 kernel_closure(model) = model isa NonstationaryLangevin && model.closure isa ConditionalRatesKDE
 budget(model, estimates) = kernel_closure(model) && estimates > 0 ? estimates * KDE_ESTIMATE_BYTES : TRUE_ZERO
