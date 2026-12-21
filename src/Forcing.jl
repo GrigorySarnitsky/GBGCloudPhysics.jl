@@ -755,7 +755,7 @@ in the band if the run depends on the controller taking hold.
   kinetic energy for the velocity, ``\\langle\\varphi^{2}\\rangle`` for the scalar. The deferred
   form may leave it out; the run then supplies its stationary ``k`` for the velocity and the
   [`DNS`](@ref GBGCloudPhysics.Generator.DNS) model's `var_s_w` for the scalar.
-- `gain = 1` — the dimensionless gain ``G``. A larger gain relaxes faster; Bassenne et al. report
+- `gain = 1` — the dimensionless gain ``G``. A larger gain relaxes faster; Bassenne et al. (2016) report
   ``O(1-10)``, and the default sits at its gentle end so the controller perturbs the
   dynamics least. `0` is the bare marginal law above.
 - `turnover_time = nothing` — the large-eddy turnover time ``t_\\ell = 2k_\\infty/(3\\varepsilon_\\infty)``,
@@ -778,7 +778,7 @@ in the band if the run depends on the controller taking hold.
   finite band reaching past the dealias cutoff draws a warning: the dealiasing keeps those modes
   empty, so the forcing adds nothing there. `highest_shell = Inf` forces every retained mode but the
   mean, on any grid: the band-free linear forcing of Lundgren (2003) that physical-space codes apply, where
-  ``k_{\\mathrm{band}} = k``, as Bassenne et al. designed it.
+  ``k_{\\mathrm{band}} = k``, as Bassenne et al. (2016) designed it.
 
 This controller is the turbulence counterpart of the Berendsen thermostat of molecular dynamics
 (Berendsen et al. 1984), which relaxes the temperature by the same law. It shares that thermostat's

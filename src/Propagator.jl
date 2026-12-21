@@ -24,7 +24,7 @@ activation once a curvature correction is composed in.
   (the default, second order in the explicit part) and the one-stage Euler (first order, one
   evaluation per step; the comparison scheme).
 - [`RosenbrockW34`](@ref) — the parcel scheme: the Rosenbrock-W method ROS34PW1a of Rang &
-  Angermann, order 3 with an embedded order-2 error estimate.
+  Angermann (2005), order 3 with an embedded order-2 error estimate.
 - [`LangevinBuffers`](@ref), [`ParcelBuffers`](@ref), [`allocate_buffers`](@ref) — the
   preallocated workspace a step writes into.
 - [`step!`](@ref) — advance the state one timestep; [`order`](@ref) — the order a
