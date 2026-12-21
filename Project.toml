@@ -17,7 +17,7 @@ GBGCloudPhysicsHDF5Ext = "HDF5"
 
 [compat]
 GBGPeriodicFields = "0.1.0"
-GBGStreamingStatistics = "0.1.0"
+GBGStreamingStatistics = "0.1.1"
 HDF5 = "0.17"
 Random = "1"
 Statistics = "1"
