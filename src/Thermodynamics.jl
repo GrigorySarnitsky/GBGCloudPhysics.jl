@@ -4,11 +4,13 @@
 The thermodynamics of moist air on which the mixed-phase cloud models are built: the physical
 constants, the saturation vapor pressures and latent heats over liquid water and over ice, the
 transport coefficients of air, the coefficients ``A_1`` to ``A_4`` in which the supersaturation and
-particle-growth equations are written, and the conversions between the water vapor mixing ratio and
+particle-growth equations are written (see
+[`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin) and
+[`DiffusionalGrowth`](@ref GBGCloudPhysics.Processes.DiffusionalGrowth)), and the conversions between the water vapor mixing ratio and
 the supersaturations.
 
 Everything here is a small function of pressure `p` [Pa], temperature `T` [K] and, where it enters,
-the supersaturation `s_w` over liquid water; nothing carries a state. A simulation evaluates them
+the supersaturation `s_w` over liquid water; nothing here keeps a value between calls. A simulation evaluates them
 once at its reference pressure, temperature and supersaturation, in its
 [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), and thereafter works with those numbers;
 `thermodynamic_parameters` gives the whole set at a reference state at once. The names are
@@ -22,7 +24,7 @@ them by name, `using GBGCloudPhysics.Thermodynamics: A_3_w`.
 - [`A_1`](@ref), [`A_2_w`](@ref), [`A_2_i`](@ref) — the coefficients of the supersaturation equation: the production by the updraft, and the depletion by condensation onto droplets and deposition onto ice.
 - [`A_3_w`](@ref), [`A_3_i`](@ref), [`A_4`](@ref) — the coefficients of droplet and ice particle growth, and the ratio of the two saturation vapor pressures, which converts the supersaturation over water into the one over ice.
 - [`s_w`](@ref), [`s_i`](@ref), [`q_v`](@ref) — the conversions between the water vapor mixing ratio and the supersaturations over liquid water and over ice.
-- [`thermodynamic_parameters`](@ref) — every constant and coefficient of this module evaluated at a reference state, as one named tuple in its element type.
+- [`thermodynamic_parameters`](@ref) — every constant and coefficient of this module evaluated at a reference state, as one named tuple, every number in the floating-point type of the arguments.
 """
 module Thermodynamics
 
@@ -36,7 +38,7 @@ public R_a, R_v, c_p, g, ρ_w, ρ_i,
 """
     R_a
 
-Specific gas constant ``R_\\text{a}`` [J/(kg K)] of dry air, as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
+This is the specific gas constant ``R_\\text{a}`` [J/(kg K)] of dry air, as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
 ```math
   R_\\text{a} = 287.05 \\, \\frac{\\text{J}}{\\text{kg} \\, \\text{K}}.
 ```
@@ -46,7 +48,7 @@ const R_a = 287.05
 """
     R_v
 
-Specific gas constant ``R_\\text{v}`` [J/(kg K)] of water vapor, from Ambaum (2021):
+This is the specific gas constant ``R_\\text{v}`` [J/(kg K)] of water vapor, from Ambaum (2021):
 ```math
   R_\\text{v} = 461.52 \\, \\frac{\\text{J}}{\\text{kg} \\, \\text{K}}.
 ```
@@ -60,7 +62,7 @@ const R_v = 461.52
 """
     c_p
 
-Specific heat capacity ``c_p`` [J/(kg K)] of dry air at constant pressure, calculated from [`R_a`](@ref) and assuming diatomic ideal gas:
+This is the specific heat capacity ``c_p`` [J/(kg K)] of dry air at constant pressure, calculated from [`R_a`](@ref) for a diatomic ideal gas:
 ```math
   c_p = \\frac{7}{2} R_\\text{a}.
 ```
@@ -70,7 +72,7 @@ const c_p = 7/2 * R_a
 """
     g
 
-Standard value of gravitational acceleration ``g`` [m/s²], as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
+This is the standard gravitational acceleration ``g`` [m/s²], as specified by ISO standard atmosphere, [ISO 2533:1975](https://www.iso.org/standard/7472.html):
 ```math
   g = 9.806\\,65 \\, \\frac{\\text{m}}{\\text{s}^2}.
 ```
@@ -80,7 +82,7 @@ const g = 9.80665
 """
     ρ_w
 
-Liquid water density ``\\rho_\\text{w}`` [kg/m³], from Lamb & Verlinde (2011):
+This is the liquid water density ``\\rho_\\text{w}`` [kg/m³], from Lamb & Verlinde (2011):
 ```math
   \\rho_\\text{w} = 1.00 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
@@ -94,7 +96,7 @@ const ρ_w = 1000
 """
     ρ_i
 
-Ice density ``\\rho_\\text{i}`` [kg/m³], from Lamb & Verlinde (2011):
+This is the ice density ``\\rho_\\text{i}`` [kg/m³], from Lamb & Verlinde (2011):
 ```math
   \\rho_\\text{i} = 0.917 \\times 10^3 \\, \\frac{\\text{kg}}{\\text{m}^3}.
 ```
@@ -108,7 +110,7 @@ const ρ_i = 917
 """
     ρ_a(p, T)
 
-Dry air density ``\\rho_\\text{a}`` [kg/m³] as a function of pressure `p` [Pa] and temperature `T` [K]. Calculated with the ideal gas law and [`R_a`](@ref):
+The function returns the dry air density ``\\rho_\\text{a}`` [kg/m³] as a function of pressure `p` [Pa] and temperature `T` [K]. It is calculated with the ideal gas law and [`R_a`](@ref):
 ```math
 \\rho_\\text{a}(p, T) = \\frac{p}{R_\\text{a} T}.
 ```
@@ -119,8 +121,8 @@ Dry air density ``\\rho_\\text{a}`` [kg/m³] as a function of pressure `p` [Pa] 
 """
     p_v_w(T)
 
-Saturation water vapor pressure ``p_{\\text{v}, \\text{w}}`` [Pa] over liquid water as a function of temperature `T` [K].
-Based on the WMO's *Guide to Instruments and Methods of Observation* (WMO 2024), Annex 4B:
+The function returns the saturation water vapor pressure ``p_{\\text{v}, \\text{w}}`` [Pa] over liquid water as a function of temperature `T` [K].
+It is based on the WMO's *Guide to Instruments and Methods of Observation* (WMO 2024), Annex 4B:
 ```math
 p_{\\text{v}, \\text{w}}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 17.62 \\frac{T - 273.15 \\, \\text{K}}{T - 30.03 \\, \\text{K}} \\biggr).
 ```
@@ -134,8 +136,8 @@ p_v_w(T) = 611.2 * exp(17.62 * (T - 273.15) / (T - 30.03))
 """
     p_v_i(T)
 
-Saturation water vapor pressure ``p_{\\text{v}, \\text{i}}`` [Pa] over ice as a function of temperature `T` [K].
-Based on the WMO's *Guide to Instruments and Methods of Observation* (WMO 2024), Annex 4B:
+The function returns the saturation water vapor pressure ``p_{\\text{v}, \\text{i}}`` [Pa] over ice as a function of temperature `T` [K].
+It is based on the WMO's *Guide to Instruments and Methods of Observation* (WMO 2024), Annex 4B:
 ```math
 p_{\\text{v}, \\text{i}}(T) = 611.2 \\, \\text{Pa} \\exp\\biggl( 22.46 \\frac{T - 273.15 \\, \\text{K}}{T - 0.53 \\, \\text{K}} \\biggr).
 ```
@@ -149,7 +151,7 @@ p_v_i(T) = 611.2 * exp(22.46 * (T - 273.15) / (T -  0.53))
 """
     L_w(T)
 
-Latent heat of water evaporation ``L_\\text{w}`` [J/kg] as a function of temperature `T` [K],
+The function returns the latent heat of water evaporation ``L_\\text{w}`` [J/kg] as a function of temperature `T` [K],
 based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_v_w`](@ref) and [`R_v`](@ref):
 ```math
 L_\\text{w}(T) = R_\\text{v} \\frac{4\\,283.77 \\, \\text{K} T^2}{(T - 30.03 \\, \\text{K})^2}.
@@ -161,7 +163,7 @@ L_w(T) = R_v * 4283.77 * T^2 / (T - 30.03)^2
 """
     L_i(T)
 
-Latent heat of ice sublimation ``L_\\text{i}`` [J/kg] as a function of temperature `T` [K],
+The function returns the latent heat of ice sublimation ``L_\\text{i}`` [J/kg] as a function of temperature `T` [K],
 based on the [Clausius–Clapeyron relation,](https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation) [`p_v_i`](@ref) and [`R_v`](@ref):
 ```math
 L_\\text{i}(T) = R_\\text{v} \\frac{6\\,123.05 \\, \\text{K} T^2}{(T - 0.53 \\, \\text{K})^2}.
@@ -173,7 +175,7 @@ L_i(T) = R_v * 6123.05 * T^2 / (T -  0.53)^2
 """
     ν(p, T)
 
-Kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+The function returns the kinematic viscosity of air ``\\nu`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 We use the parametrization of Massman (1999):
 ```math
   \\nu(p, T) = 1.327 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
@@ -188,7 +190,7 @@ We use the parametrization of Massman (1999):
 """
     ϰ_T(p, T)
 
-Thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+The function returns the thermal diffusivity ``\\varkappa_T`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 We use the parametrization of Massman (1999):
 ```math
   \\varkappa_T(p, T) = 1.869 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
@@ -203,7 +205,7 @@ We use the parametrization of Massman (1999):
 """
     ϰ_q_v(p, T)
 
-Water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+The function returns the water vapor diffusivity in air ``\\varkappa_{q_\\text{v}}`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
 We use the parametrization of Massman (1998):
 ```math
   \\varkappa_{q_\\text{v}}(p, T) = 2.178 \\times 10^{-5} \\, \\frac{\\text{m}^2}{\\text{s}} \\frac{101\\,325\\,\\text{Pa}}{p} \\biggl(\\frac{T}{273.15\\,\\text{K}} \\biggr)^{\\!1.81}.
@@ -218,8 +220,8 @@ We use the parametrization of Massman (1998):
 """
     ϰ(p, T)
 
-Supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
-Calculated as the geometric mean of [`ϰ_T`](@ref) and [`ϰ_q_v`](@ref):
+The function returns the supersaturation diffusivity in air ``\\varkappa`` [m²/s] as a function of pressure `p` [Pa] and temperature `T` [K].
+It is calculated as the geometric mean of [`ϰ_T`](@ref) and [`ϰ_q_v`](@ref):
 ```math
   \\varkappa(p, T) = \\sqrt{\\varkappa_T(p, T) \\varkappa_{q_\\text{v}}(p, T)}.
 ```
@@ -230,8 +232,8 @@ Calculated as the geometric mean of [`ϰ_T`](@ref) and [`ϰ_q_v`](@ref):
 """
     A_1(T, s_w)
 
-Thermodynamic coefficient ``A_1`` [s²/m²] of the supersaturation equation as a function of temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
-Calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref):
+The function returns the thermodynamic coefficient ``A_1`` [s²/m²] of the supersaturation equation as a function of temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
+It is calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref):
 ```math
   A_1(T, s_{\\text{w}}) = (1 + s_\\text{w}) \\biggl(\\frac{L_\\text{w}(T)}{c_p R_\\text{v} T^2} - \\frac{1}{R_\\text{a} T} \\biggr).
 ```
@@ -242,8 +244,8 @@ A_1(T, s_w) = (1 + s_w) * (L_w(T) / (c_p * R_v * T^2) - 1 / (R_a * T))
 """
     A_2_w(p, T, s_w)
 
-Thermodynamic coefficient ``A_{2, \\text{w}}`` of the supersaturation equation as a function of pressure `p` [Pa], temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
-Calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`p_v_w`](@ref):
+The function returns the thermodynamic coefficient ``A_{2, \\text{w}}`` (dimensionless) of the supersaturation equation as a function of pressure `p` [Pa], temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
+It is calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`p_v_w`](@ref):
 ```math
   A_{2, \\text{w}}(p, T, s_\\text{w}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} + (1 + s_\\text{w}) \\frac{L_\\text{w}^2(T)}{c_p R_\\text{v} T^2}.
 ```
@@ -259,8 +261,8 @@ A_2_w(p, T, s_w) = R_v / R_a * p / p_v_w(T) + (1 + s_w) * L_w(T) * L_w(T) / (c_p
 """
     A_2_i(p, T, s_w)
 
-Thermodynamic coefficient ``A_{2, \\text{i}}`` of the supersaturation equation as a function of pressure `p` [Pa], temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
-Calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`L_i`](@ref), [`p_v_w`](@ref):
+The function returns the thermodynamic coefficient ``A_{2, \\text{i}}`` (dimensionless) of the supersaturation equation as a function of pressure `p` [Pa], temperature `T` [K] and supersaturation `s_w` with respect to liquid water.
+It is calculated using [`R_a`](@ref), [`R_v`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`L_i`](@ref), [`p_v_w`](@ref):
 ```math
   A_{2, \\text{i}}(p, T, s_\\text{w}) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} + (1 + s_\\text{w}) \\frac{L_\\text{w}(T) L_\\text{i}(T)}{c_p R_\\text{v} T^2}.
 ```
@@ -276,8 +278,8 @@ A_2_i(p, T, s_w) = R_v / R_a * p / p_v_w(T) + (1 + s_w) * L_w(T) * L_i(T) / (c_p
 """
     A_3_w(p, T)
 
-Thermodynamic coefficient ``A_{3, \\text{w}}`` [m²/s] of droplet growth as a function of pressure `p` [Pa] and temperature `T` [K].
-Calculated using [`R_a`](@ref), [`R_v`](@ref), [`ρ_w`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`p_v_w`](@ref), [`ϰ_T`](@ref), [`ϰ_q_v`](@ref):
+The function returns the thermodynamic coefficient ``A_{3, \\text{w}}`` [m²/s] of droplet growth as a function of pressure `p` [Pa] and temperature `T` [K].
+It is calculated using [`R_a`](@ref), [`R_v`](@ref), [`ρ_w`](@ref), [`c_p`](@ref), [`L_w`](@ref), [`p_v_w`](@ref), [`ϰ_T`](@ref), [`ϰ_q_v`](@ref):
 ```math
   A_{3, \\text{w}}(p, T) = \\biggl(
     \\frac{R_\\text{a}}{R_\\text{v}} \\frac{\\rho_\\text{w} L_\\text{w}^2(T)}{\\varkappa_T(p, T) c_p p T} + \\frac{\\rho_\\text{w} R_\\text{v} T}{\\varkappa_{q_\\text{v}}(p, T) p_{\\text{v}, \\text{w}}(T)}
@@ -290,8 +292,8 @@ A_3_w(p, T) = 1 / ( R_a / R_v * ρ_w * L_w(T)^2 / (ϰ_T(p, T) * c_p * p * T) + �
 """
     A_3_i(p, T)
 
-Thermodynamic coefficient ``A_{3, \\text{i}}`` [m²/s] of ice particle growth as a function of pressure `p` [Pa] and temperature `T` [K].
-Calculated using [`R_a`](@ref), [`R_v`](@ref), [`ρ_i`](@ref), [`c_p`](@ref), [`L_i`](@ref), [`p_v_i`](@ref), [`ϰ_T`](@ref), [`ϰ_q_v`](@ref):
+The function returns the thermodynamic coefficient ``A_{3, \\text{i}}`` [m²/s] of ice particle growth as a function of pressure `p` [Pa] and temperature `T` [K].
+It is calculated using [`R_a`](@ref), [`R_v`](@ref), [`ρ_i`](@ref), [`c_p`](@ref), [`L_i`](@ref), [`p_v_i`](@ref), [`ϰ_T`](@ref), [`ϰ_q_v`](@ref):
 
 ```math
   A_{3, \\text{i}}(p, T) = \\biggl(
@@ -305,7 +307,7 @@ A_3_i(p, T) = 1 / ( R_a / R_v * ρ_i * L_i(T)^2 / (ϰ_T(p, T) * c_p * p * T) + �
 """
     A_4(T)
 
-Thermodynamic coefficient ``A_4`` as a function of temperature `T` [K], defined as the ratio of the saturation water vapor pressures [`p_v_w`](@ref) and [`p_v_i`](@ref):
+The function returns the thermodynamic coefficient ``A_4`` as a function of temperature `T` [K], defined as the ratio of the saturation water vapor pressures [`p_v_w`](@ref) and [`p_v_i`](@ref):
 ```math
   A_4(T) = \\frac{p_{\\text{v}, \\text{w}}(T)}{p_{\\text{v}, \\text{i}}(T)}.
 ```
@@ -316,8 +318,8 @@ A_4(T) = p_v_w(T) / p_v_i(T)
 """
     s_w(q_v, p, T)
 
-Supersaturation ``s_\\text{w}`` of water vapor with respect to liquid water as a function of water vapor mixing ratio `q_v`, pressure `p` [Pa] and temperature `T` [K].
-Calculated using [`R_v`](@ref), [`R_a`](@ref) and [`p_v_w`](@ref):
+The function returns the supersaturation ``s_\\text{w}`` of water vapor with respect to liquid water as a function of water vapor mixing ratio `q_v`, pressure `p` [Pa] and temperature `T` [K].
+It is calculated using [`R_v`](@ref), [`R_a`](@ref) and [`p_v_w`](@ref):
 ```math
   s_\\text{w}(q_\\text{v}, p, T) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{w}}(T)} q_\\text{v} - 1.
 ```
@@ -333,8 +335,8 @@ s_w(q_v, p, T) = R_v / R_a * p / p_v_w(T) * q_v - 1
 """
     s_i(q_v, p, T)
 
-Supersaturation ``s_\\text{i}`` of water vapor with respect to ice as a function of water vapor mixing ratio `q_v`, pressure `p` [Pa] and temperature `T` [K].
-Calculated using [`R_v`](@ref), [`R_a`](@ref) and [`p_v_i`](@ref):
+The function returns the supersaturation ``s_\\text{i}`` of water vapor with respect to ice as a function of water vapor mixing ratio `q_v`, pressure `p` [Pa] and temperature `T` [K].
+It is calculated using [`R_v`](@ref), [`R_a`](@ref) and [`p_v_i`](@ref):
 ```math
   s_\\text{i}(q_\\text{v}, p, T) = \\frac{R_\\text{v}}{R_\\text{a}} \\frac{p}{p_{\\text{v}, \\text{i}}(T)} q_\\text{v} - 1.
 ```
@@ -350,7 +352,7 @@ s_i(q_v, p, T) = R_v / R_a * p / p_v_i(T) * q_v - 1
 """
     q_v(s_w, p, T)
 
-Water vapor mixing ratio ``q_\\text{v}`` as a function of supersaturation with respect to liquid water `s_w`, pressure `p` [Pa] and temperature `T` [K]. Calculated using [`R_a`](@ref), [`R_v`](@ref) and [`p_v_w`](@ref):
+The function returns the water vapor mixing ratio ``q_\\text{v}`` as a function of supersaturation with respect to liquid water `s_w`, pressure `p` [Pa] and temperature `T` [K]. It is calculated using [`R_a`](@ref), [`R_v`](@ref) and [`p_v_w`](@ref):
 ```math
   q_\\text{v}(s_\\text{w}, p, T) = (1 + s_\\text{w}) \\frac{R_\\text{a}}{R_\\text{v}} \\frac{p_{\\text{v}, \\text{w}}(T)}{p}.
 ```

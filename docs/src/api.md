@@ -1,15 +1,16 @@
 # API overview
 
-The package is an umbrella module (`GBGCloudPhysics`) that re-exports a set of submodules. The
-include order reflects the dependency layering: `Thermodynamics` → `Processes` →
-`SimulationDomain` → `Observables` → `State` → `Cache` → `Forcing` → `Generator` → `Propagator` →
-`SimulationRun`. Every public name is re-exported except the constants and
-relations of `Thermodynamics`, which are reached qualified — `GBGCloudPhysics.Thermodynamics.p_v_w`
-— so that short names like [`g`](@ref GBGCloudPhysics.Thermodynamics.g) and [`ν`](@ref GBGCloudPhysics.Thermodynamics.ν) do not enter your namespace; [`thermodynamic_parameters`](@ref GBGCloudPhysics.Thermodynamics.thermodynamic_parameters) is
-the exception, re-exported with the rest.
+The package is an umbrella module (`GBGCloudPhysics`) that re-exports a set of submodules, each
+using only those before it: `Thermodynamics` (moist air) → `Processes` (growth laws) →
+`SimulationDomain` (the simulation box) → `Observables` (measurements) → `State` (what evolves) →
+`Cache` (stored values) → `Forcing` (turbulence sources) → `Generator` (models and equations) →
+`Propagator` (time steppers) → `SimulationRun` (running).
 
-What each module is for is summarised on the [Home page](index.md); the pages below are its
-reference.
+Every public name is re-exported except
+the constants and relations of `Thermodynamics`, which are reached qualified — the saturation vapor
+pressure over water, `GBGCloudPhysics.Thermodynamics.p_v_w` — so that short names like
+[`g`](@ref GBGCloudPhysics.Thermodynamics.g) and [`ν`](@ref GBGCloudPhysics.Thermodynamics.ν) do not enter your namespace; [`thermodynamic_parameters`](@ref GBGCloudPhysics.Thermodynamics.thermodynamic_parameters) is
+the exception, re-exported with the rest.
 
 ```@contents
 Pages = [
