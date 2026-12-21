@@ -1,8 +1,8 @@
 """
     Cache
 
-The quantities a step computes on the way, kept until the next step, for any callback that runs
-between steps.
+This module keeps the quantities a step computes on the way until the next step, for any callback
+that runs between steps.
 
 The state of a simulation holds only what is integrated; everything else a step produces is stored
 here at the end of that step: what the next step's first stage reads. A `ParcelCache` holds
@@ -13,8 +13,9 @@ every droplet, ice particle and tracer. The mean supersaturation is the state's,
 
 Nothing is ever recomputed on a read: reading a value that was never stored, that belongs to an
 earlier iteration, or that the scheme is part-way through overwriting *throws an error* instead of
-quietly returning a wrong number. A stationary Langevin run has no closure and no tracers: asking
-for a conditional rate throws an `ArgumentError`.
+quietly returning a wrong number. A stationary Langevin run has no closure (the estimate of the
+conditional rates) and no tracers (samples of the air, without water): asking for a conditional rate
+throws an `ArgumentError`.
 
 - [`ParcelCache`](@ref) — the parcel model's stored observables: the parcel-mean growth rates, and
   the Jacobian the linearly implicit scheme needs at its first stage.
@@ -71,7 +72,7 @@ export LangevinCache, ParcelCache, growth_rates, growth_jacobian,
 
 The growth rate ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s]. `growth_rates(cache)` returns the rates
 stored at the end of the latest step; `growth_rates(generator, state)` computes them at the given
-parcel state. The same quantity either way.
+parcel state. Both return the same quantity.
 """
 function growth_rates end
 
@@ -79,8 +80,8 @@ function growth_rates end
     growth_jacobian(cache)
     growth_jacobian(generator, state)
 
-The Jacobian of the parcel model's growth with respect to the squared radii and the height.
-`growth_jacobian(cache)` returns the value a [`ParcelCache`](@ref) stored at the end of the latest
+These return the Jacobian of the parcel model's growth with respect to the squared radii and the
+height. `growth_jacobian(cache)` returns the value a [`ParcelCache`](@ref) stored at the end of the latest
 step; `growth_jacobian(generator, state)` computes it at the given parcel state.
 """
 function growth_jacobian end
@@ -107,22 +108,24 @@ The observables of a Langevin model, stored between steps: every entry is sized 
 before the first [`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) throws. The observables at the initial state are stored when the run is
 built.
 
-Stored at the end of each step, at the new state, which is what the next step's first stage reads:
+The cache stores, at the end of each step and at the new state, what the next step's first stage reads:
 
 - the growth rates ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of every droplet and every ice particle;
 - on the nonstationary Langevin model, the conditional condensation rate
   ``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle`` and the conditional deposition rate
-  ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle`` [s⁻¹], each evaluated at the own fluctuation
+  ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle`` [s⁻¹], the mean fluctuations of the condensation
+  and deposition rates given the supersaturation fluctuation, each evaluated at the fluctuation
   ``s_\\text{w}'`` of every droplet, ice particle and tracer, from the closure estimated at that
-  state. The rates are stored as estimated, without the coefficients ``\\lambda_2 A_2`` with which
-  they enter the supersaturation sink; the rate of a phase the run does not have is zero.
+  state. The rates are stored without the coefficients ``\\lambda_2 A_2`` (each phase's multiplier
+  and supersaturation coefficient, from the conditions) with which they enter the supersaturation
+  sink; the rate of a phase the run does not have is zero.
 
 Read through the accessors — [`growth_rates`](@ref),
 [`conditional_condensation_rate_at_droplets`](@ref) and its five siblings — each of which returns
-the stored arrays or throws an `ErrorException` naming the quantity and saying whether it is stale
-(it belongs to an earlier iteration), is part-way through being overwritten by the scheme, or was
-never stored. Nothing is recomputed on a read. The mean supersaturation is the state's
-(`state.mean_s_w`), and the means of the radii are the state's radii's.
+the stored arrays or throws an `ErrorException` saying whether the quantity is stale (from an
+earlier iteration), is part-way through being overwritten, or was never stored. The mean
+supersaturation is the state's
+(`state.mean_s_w`), and the means of the radii are read off the state's radii.
 
 !!! note "The stored arrays are the scheme's own first stage"
     The growth rates are what the scheme advances the radii by at the start of the next step, and
@@ -294,12 +297,12 @@ The observables of the parcel model, stored between steps: allocated for the `st
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)) with every entry marked as never stored,
 and filled with the observables at the initial state when the run is built.
 
-Stored at the end of each step, at the new state: the parcel-mean growth rates
+At the end of each step it stores, at the new state, the parcel-mean growth rates
 ``\\mathrm{d}r^2/\\mathrm{d}t`` [m²/s] of the two phases — the right-hand side at the stored instant,
 reused as the first stage of the next step — and the Jacobian with respect to the squared radii and
 the height, which the linearly implicit scheme forms at its first stage. Read through
 [`growth_rates`](@ref) and [`growth_jacobian`](@ref); each returns the stored value or throws if it
-is out of date or was never stored, and nothing is recomputed on a read. The mean supersaturation is
+is out of date or was never stored. The mean supersaturation is
 the state's (`state.s_w`).
 
 # Fields
@@ -333,9 +336,10 @@ end
 """
     growth_jacobian(cache)
 
-The Jacobian of the parcel model's growth with respect to the squared radii and the height, as the
-named tuple `(; ww, wi, iw, ii, h_w, h_i)`, stored in the [`ParcelCache`](@ref) `cache` at the end of
-the latest step for the next step's first stage. It throws if the value is stale or was never stored.
+It returns the Jacobian of the parcel's growth rates stored in the [`ParcelCache`](@ref) `cache` at
+the end of the latest step, `(; ww, wi, iw, ii, h_w, h_i)`: `wi` is the droplets' rate
+differentiated by the ice's squared radius, `h_w` by the height, and so on. It throws if the value
+is stale or was never stored.
 """
 function growth_jacobian(cache::ParcelCache)
   _checked(cache, cache.jacobian_epoch, "growth Jacobian")
@@ -379,8 +383,8 @@ end
                      droplets = nothing, ice = nothing, tracers = nothing,
                      particle_integration_scheme = nothing)
 
-The storage into which each iteration of a direct numerical simulation writes, at its end, what
-the next step and a callback between steps read: the velocity ``\\boldsymbol{u}`` and vorticity
+This is the storage into which each iteration of a direct numerical simulation writes, at its end,
+what the next step and a callback read: the velocity ``\\boldsymbol{u}`` and vorticity
 ``\\boldsymbol{\\omega}`` in physical representation, the supersaturation fluctuation
 ``s_\\text{w}'`` in physical representation when the run carries the supersaturation, the fastest flow speed on the grid (the
 [`max_speed`](@ref GBGCloudPhysics.Observables.max_speed) number the next timestep choice
@@ -398,7 +402,7 @@ Build it on a [`FixedDomain`](@ref) `domain`. [`Simulation`](@ref GBGCloudPhysic
 and fills one for you.
 
 # Arguments
-- `domain` — the `FixedDomain` the run lives on; it sizes every field cached value.
+- `domain` — the `FixedDomain` the run lives on; it sizes every cached field.
 - `fluct_s_w = false` — pass `true` when the run carries the supersaturation, which adds the cached
   supersaturation fluctuation and the trails of the supersaturation at the droplets and the ice.
 - `droplets`, `ice`, `tracers` — the [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles)
@@ -431,7 +435,7 @@ cached value was filled. A cached value is readable exactly while that record eq
 - `fluct_s_w_physical` — the cached supersaturation fluctuation in physical representation, or
   `nothing` for a run without the supersaturation.
 
-- `max_speed` — the cached fastest flow speed (a host number in the field's own element type).
+- `max_speed` — the cached fastest flow speed (a plain number in CPU memory, in the field's own element type).
 
 - `velocity_at_droplets_trail`, `velocity_at_ice_trail`, `velocity_at_tracers_trail` — the
   [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) of the velocity sampled
