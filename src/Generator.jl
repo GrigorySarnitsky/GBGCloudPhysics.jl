@@ -1139,12 +1139,19 @@ function growth_and_conditional_rates!(growth, rates, generator::LangevinGenerat
   growth_rhs!((droplets = _growth_into(growth.droplets), ice = _growth_into(growth.ice), tracers = nothing), generator, state, s_w, s_i)
   rates === nothing && return nothing
   closure = estimate_closure(generator, state, s_w, s_i)
-  for set in (:droplets, :ice, :tracers)
-    particles = getproperty(state, set)
-    particles === nothing && continue
-    getproperty(rates.condensation, set) .= conditional_condensation_rate.(Ref(closure), particles.fluct_s_w)
-    getproperty(rates.deposition, set)   .= conditional_deposition_rate.(Ref(closure), particles.fluct_s_w)
-  end
+  # Each set by its own field, not by a name looped over: a name known only at run time leaves the
+  # set's type unknown to the compiler, and the boxed value allocated on every deposit.
+  _conditional_rates_at!(rates.condensation.droplets, rates.deposition.droplets, closure, state.droplets)
+  _conditional_rates_at!(rates.condensation.ice, rates.deposition.ice, closure, state.ice)
+  _conditional_rates_at!(rates.condensation.tracers, rates.deposition.tracers, closure, state.tracers)
+  return nothing
+end
+
+# The two conditional rates of one closure estimate at every particle of a set; an absent set has none.
+_conditional_rates_at!(condensation, deposition, closure, ::Nothing) = nothing
+function _conditional_rates_at!(condensation, deposition, closure, particles::PhaseSample)
+  condensation .= conditional_condensation_rate.(Ref(closure), particles.fluct_s_w)
+  deposition   .= conditional_deposition_rate.(Ref(closure), particles.fluct_s_w)
   return nothing
 end
 
