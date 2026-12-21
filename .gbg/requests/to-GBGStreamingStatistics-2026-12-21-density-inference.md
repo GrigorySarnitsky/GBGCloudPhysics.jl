@@ -1,7 +1,10 @@
 # To GBGStreamingStatistics: `density` is not inferred
 
 Status: approved by the owner on 2026-12-21, sent to the GBGStreamingStatistics session the same day;
-open. Found by GBGCloudPhysics' allocation audit (`test/allocations.jl`, RULE.TEST.ALLOC_ZERO) at
+fixed there the same day at `ede6195` on `master` (`density` and its standard errors inferred in
+every form, checked by its new `test/inference.jl`), not yet released: v0.1.0 does not carry it.
+Open until GBGCloudPhysics moves to the release that does and lowers `KDE_ESTIMATE_BYTES` to the
+new measurement; then this file is deleted. Found by GBGCloudPhysics' allocation audit (`test/allocations.jl`, RULE.TEST.ALLOC_ZERO) at
 GBGStreamingStatistics v0.1.0 (the registry's release); the body of
 `density(summary::Histogram1D, xs::AbstractVector; …)` is identical at the head of `master`, `1991059`.
 
