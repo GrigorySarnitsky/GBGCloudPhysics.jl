@@ -1287,11 +1287,11 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     ``r_\mathrm{min} = 10^{-8}\,\mathrm{m}`` is ``2.6 \times 10^{4}\,\mathrm{s^{-1}}`` — while the same
     problem written in ``y = r^2`` has
 
-    ```math
-    \frac{\partial}{\partial y}\frac{\mathrm{d}y}{\mathrm{d}t}
-      = -4\pi \frac{\rho_\mathrm{w}}{\rho_0} A_{2,\mathrm{w}} A_{3,\mathrm{w}} n_\mathrm{w} r
-      = -\frac{1}{\tau_\mathrm{phase}} \approx -3.4 \times 10^{-2}\,\mathrm{s^{-1}},
-    ```
+   ```math
+   \frac{\partial}{\partial y}\frac{\mathrm{d}y}{\mathrm{d}t}
+     = -4\pi \frac{\rho_\mathrm{w}}{\rho_0} A_{2,\mathrm{w}} A_{3,\mathrm{w}} n_\mathrm{w} r
+     = -\frac{1}{\tau_\mathrm{phase}} \approx -3.4 \times 10^{-2}\,\mathrm{s^{-1}},
+   ```
 
     *decreasing* as a droplet shrinks. Six orders of magnitude of stiffness, none of it physical:
     for the bare law ``\mathrm{d}r^2/\mathrm{d}t = 2 A_3 s`` does not depend on the radius at all, so
@@ -1501,9 +1501,9 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     ``(\Delta t, r^2(\Delta t) \le 0)``, to a bracket width of ``10^{-12} \Delta t``, the bisection's
     tolerance. Its first chord is the closed-form crossing of the bare law at frozen supersaturation,
 
-    ```math
-    \tau^{*} = -\frac{r_n^2}{(\mathrm{d}r^2/\mathrm{d}t)_n},
-    ```
+   ```math
+   \tau^{*} = -\frac{r_n^2}{(\mathrm{d}r^2/\mathrm{d}t)_n},
+   ```
 
     exact there because ``r^2`` is linear in ``t`` and the scheme integrates a constant right-hand side
     exactly. With the supersaturation varying over the step the
@@ -1607,9 +1607,9 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     ``+0.33\,\%``, ``+0.17\,\%`` at ``\Delta t = 0.8, 0.4, 0.2, 0.1, 0.05\,\mathrm{s}`` — a ratio of ``2.0``
     per halving, *first order* — with the coefficient derived by hand,
 
-    ```math
-    \frac{v(T)}{v_0 \mathrm{e}^{-2T/\tau_\varepsilon}} - 1 \approx \frac{2 T \Delta t}{\tau \tau_\varepsilon},
-    ```
+   ```math
+   \frac{v(T)}{v_0 \mathrm{e}^{-2T/\tau_\varepsilon}} - 1 \approx \frac{2 T \Delta t}{\tau \tau_\varepsilon},
+   ```
 
     (``0.0133`` predicted, ``0.0134`` measured at ``\Delta t = 0.4``). A Monte Carlo of ``10^5`` tracers
     confirms it: ``+1.3\,\% \pm 0.45\,\%`` at ``\Delta t = 0.5``, noise-level at ``0.05``. Over the
@@ -1619,9 +1619,9 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     **The change.** `fluctuation_transition` on the nonstationary closures now sets the increment's
     scale from the variance the step must carry,
 
-    ```math
-    \texttt{noise}^2 = \langle s'^2\rangle \bigl(\mathrm{e}^{-2\Delta t/\tau_\varepsilon} - \mathrm{e}^{2\lambda\Delta t}\bigr),
-    ```
+   ```math
+   \texttt{noise}^2 = \langle s'^2\rangle \bigl(\mathrm{e}^{-2\Delta t/\tau_\varepsilon} - \mathrm{e}^{2\lambda\Delta t}\bigr),
+   ```
 
     which makes the mean-field recursion exact for any step — the same principle as decision 17's
     exact relaxation, applied to the one coefficient that was still explicit. It agrees with the
@@ -2155,13 +2155,13 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     and the figures are stated in: how much water the cloud holds in each phase. The three records
     now carry `LWC`, `IWC` and `ice_fraction` beside their radii,
 
-    ```math
-    \mathrm{LWC} = \tfrac{4}{3}\pi \rho_\mathrm{w} \langle n_\mathrm{w}\rangle \langle r_\mathrm{w}^3\rangle,
-    \qquad
-    \mathrm{IWC} = \tfrac{4}{3}\pi \rho_\mathrm{i} \langle n_\mathrm{i}\rangle \langle r_\mathrm{i}^3\rangle,
-    \qquad
-    f_\mathrm{i} = \frac{\mathrm{IWC}}{\mathrm{LWC} + \mathrm{IWC}},
-    ```
+   ```math
+   \mathrm{LWC} = \tfrac{4}{3}\pi \rho_\mathrm{w} \langle n_\mathrm{w}\rangle \langle r_\mathrm{w}^3\rangle,
+   \qquad
+   \mathrm{IWC} = \tfrac{4}{3}\pi \rho_\mathrm{i} \langle n_\mathrm{i}\rangle \langle r_\mathrm{i}^3\rangle,
+   \qquad
+   f_\mathrm{i} = \frac{\mathrm{IWC}}{\mathrm{LWC} + \mathrm{IWC}},
+   ```
 
     in kilograms per cubic metre, SI as everything else is, where the figures of the papers are
     drawn in grams per cubic metre. Ice is counted as spheres of density ``\rho_\mathrm{i}``, the
@@ -2179,11 +2179,11 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     **The oracle is the package's own conservation law.** The combination the supersaturation
     equation conserves counts exactly this water, so at every recorded instant of every model
 
-    ```math
-    \langle s_\mathrm{w}\rangle + A_{2,\mathrm{w}} \frac{\mathrm{LWC}}{\rho_0}
-      + A_{2,\mathrm{i}} \frac{\mathrm{IWC}}{\rho_0}
-      = s_{\mathrm{w},\mathrm{inv}} + A_1 g u_\mathrm{vert} t,
-    ```
+   ```math
+   \langle s_\mathrm{w}\rangle + A_{2,\mathrm{w}} \frac{\mathrm{LWC}}{\rho_0}
+     + A_{2,\mathrm{i}} \frac{\mathrm{IWC}}{\rho_0}
+     = s_{\mathrm{w},\mathrm{inv}} + A_1 g u_\mathrm{vert} t,
+   ```
 
     which `test/water_content.jl` checks to ``10^{-12}`` on the parcel and the Langevin models and to
     ``10^{-6}`` on the DNS, alongside the two contents against numbers formed by hand from the
