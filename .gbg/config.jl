@@ -9,6 +9,14 @@ Config(
     docs_build = ["julia", "--project=docs", "docs/make.jl"],
     test = ["julia", "--project", "-e", "using Pkg; Pkg.test()"],
     copies = ["docs/src/architecture.md" => "docs/ARCHITECTURE.md"],
+    switches = [
+        Switch(target = Symbol("RULE.DOC.SHAPE"),
+               files = ["docs/src/notation.md"],
+               reason = "The notation page is tables, not prose: the check counts a whole Markdown table \
+                         as one paragraph, so every table of symbols exceeds the 120-word cap, while the \
+                         rule caps a paragraph of prose and the rubric reads a table row as standing alone. \
+                         Owner-decided 2026-12-22."),
+    ],
     rules = [
         PatternRule(id = :in_house_vocabulary,
                     statement = "A docstring carries no word this package coined for its own structure and no metaphor borrowed from software: its reader is a cloud physicist who has never read ARCHITECTURE.md.",

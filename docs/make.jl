@@ -44,6 +44,7 @@ GBGCodingTools.makedocs(ROOT;
   format    = Documenter.HTML(size_threshold = 500 * 2^10),
   pages    = [
     "Home" => "index.md",
+    "Notation" => "notation.md",
     "API"  => Any[
       "Overview"         => "api.md",
       "GBGCloudPhysics"  => "api/GBGCloudPhysics.md",

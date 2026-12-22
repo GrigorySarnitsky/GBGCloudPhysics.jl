@@ -1,7 +1,10 @@
 <!-- gbg:managed begin v2.9.0 — rewritten by `gbg sync`; do not edit -->
 # What GBGCloudPhysics has switched off
 
-Nothing. Every rule of the rulebook applies here as written.
+Each entry names a rule this package does not hold itself to, and why. A rule listed
+here is read as the entry states it.
+
+- `RULE.DOC.SHAPE` — The notation page is tables, not prose: the check counts a whole Markdown table as one paragraph, so every table of symbols exceeds the 120-word cap, while the rule caps a paragraph of prose and the rubric reads a table row as standing alone. Owner-decided 2026-12-22. (`docs/src/notation.md`)
 
 Rules this package adds for itself, which are nobody else's:
 
