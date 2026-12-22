@@ -189,11 +189,16 @@ This simulation takes long on a laptop. To try the model out, use a grid of 16³
 
 ## Main components
 
-The modules are listed in order of dependence: each uses the ones before it. The examples above went the other
-way round, from the conditions and the initial state to the model and the run, so the names it used
-appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions` and the models in
-`Generator`, `Simulation` and `run!` at the end.
+The components are modules. `SimulationRun`, through which a user runs a simulation, comes
+first; the other modules follow in dependency order, none using one below it, as in the
+[API overview](api.md).
 
+- [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run
+  from a model, the conditions and the initial state, or continues one from a state; [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!) and
+  `run!`, the time loop and its callback;
+  [`GlaciationCriterion`](@ref GBGCloudPhysics.SimulationRun.GlaciationCriterion), the test of glaciation; `every_steps` and `every_time`, the cadence a
+  callback acts at; [`current_time`](@ref GBGCloudPhysics.SimulationRun.current_time) and [`current_step`](@ref GBGCloudPhysics.SimulationRun.current_step); [`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state), the
+  stationary state a forcing of the direct numerical simulation holds.
 - [`Thermodynamics`](api/Thermodynamics.md): the moist-air thermodynamics the models are written in —
   the physical constants, the saturation vapor pressures and latent heats over liquid water and over
   ice, the transport coefficients of air, the coefficients ``A_1`` to ``A_4`` of the supersaturation
@@ -206,16 +211,18 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
 - [`SimulationDomain`](api/SimulationDomain.md): the periodic cube, [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain), a direct
   numerical simulation lives on — the grid, the transforms, the dealiasing strategies
   ([`TwoThirds`](@ref GBGCloudPhysics.SimulationDomain.TwoThirds), [`HouLi`](@ref GBGCloudPhysics.SimulationDomain.HouLi), [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)) and the field allocators.
-- [`Observables`](api/Observables.md): the quantities computed from a state rather than integrated —
-  [`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation), the parcel-mean supersaturation over water,
-  reconstructed from a conserved combination ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)) of supersaturation and
-  condensed water, and [`mean_ice_supersaturation`](@ref GBGCloudPhysics.Observables.mean_ice_supersaturation), the one over ice; and the
-  water in each phase: [`liquid_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.liquid_water_mixing_ratio), [`ice_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.ice_water_mixing_ratio), the
-  [`water_content`](@ref GBGCloudPhysics.Observables.water_content) per volume of air and the [`ice_fraction`](@ref GBGCloudPhysics.Observables.ice_fraction) they give; and, on the resolved fields, the kinetic energy, the dissipation, the
-  scalar variance, the energy spectrum and the scales of the turbulence.
+- [`Observables`](api/Observables.md): the quantities calculated from the state of a simulation. A
+  model solves evolution equations in time for some variables, such as the particle radii; an
+  observable has no evolution equation of its own and follows from those variables by a formula. The
+  mean supersaturation over water, [`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation), follows from the condensed
+  water and the height the air has risen, because a combination of the three is conserved ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant));
+  [`mean_ice_supersaturation`](@ref GBGCloudPhysics.Observables.mean_ice_supersaturation) gives the mean supersaturation over ice. The water in each phase is
+  given by [`liquid_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.liquid_water_mixing_ratio), [`ice_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.ice_water_mixing_ratio), [`water_content`](@ref GBGCloudPhysics.Observables.water_content) (per volume of
+  air) and [`ice_fraction`](@ref GBGCloudPhysics.Observables.ice_fraction). For a direct numerical simulation there are also the kinetic energy, the
+  dissipation, the scalar variance, the energy spectrum and the scales of the turbulence.
 - [`State`](api/State.md): the initial state of a run — the air (`GasPhase`), a droplet or
   ice population (`CondensedPhase`) given by one radius or the radii one per particle, and the
-  empty [`Tracers`](@ref GBGCloudPhysics.State.Tracers) (water-free air samples) of a direct numerical simulation — and the variables a model integrates, with
+  empty [`Tracers`](@ref GBGCloudPhysics.State.Tracers) (water-free air samples) of a direct numerical simulation — and the variables whose evolution equations a model solves in time, with
   the number concentrations of the phases — the parcel's two mean radii ([`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), or a sampled ensemble
   ([`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)) of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s, each particle's radius and the supersaturation
   fluctuation it sees, the air sampled by particles that carry no condensed phase and so have no radius; or, for the direct numerical simulation, the [`DNSState`](@ref GBGCloudPhysics.State.DNSState) — the velocity and
@@ -256,19 +263,13 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   the direct numerical simulation, the integrating-factor schemes of the fields ([`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3),
   …), on whose stages the radii ride, and the Adams–Bashforth scheme of the particle paths
   ([`AB`](@ref GBGCloudPhysics.Propagator.AB)).
-- [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run
-  from a model, the conditions and the initial state, or continues one from a state; [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!) and
-  `run!`, the time loop and its callback;
-  [`GlaciationCriterion`](@ref GBGCloudPhysics.SimulationRun.GlaciationCriterion), the test of glaciation; `every_steps` and `every_time`, the cadence a
-  callback acts at; [`current_time`](@ref GBGCloudPhysics.SimulationRun.current_time) and [`current_step`](@ref GBGCloudPhysics.SimulationRun.current_step); [`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state), the
-  stationary state a forcing of the direct numerical simulation holds.
 
 ## Documentation structure
 
 ### General documentation
 
 ```@contents
-Pages = ["index.md", "architecture.md"]
+Pages = ["index.md", "notation.md", "architecture.md"]
 ```
 
 ### API reference
@@ -277,6 +278,7 @@ Pages = ["index.md", "architecture.md"]
 Pages = [
   "api.md",
   "api/GBGCloudPhysics.md",
+  "api/SimulationRun.md",
   "api/Thermodynamics.md",
   "api/Processes.md",
   "api/SimulationDomain.md",
@@ -285,6 +287,5 @@ Pages = [
   "api/Cache.md",
   "api/Forcing.md",
   "api/Generator.md",
-  "api/Propagator.md",
-  "api/SimulationRun.md"]
+  "api/Propagator.md"]
 ```

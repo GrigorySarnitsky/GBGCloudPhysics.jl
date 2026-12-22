@@ -38,6 +38,7 @@ A single step is taken by [`advance!`](@ref GBGCloudPhysics.SimulationRun.advanc
 
 The modules:
 
+- [`SimulationRun`](@ref GBGCloudPhysics.SimulationRun) — assembling a run and driving it in time.
 - [`Thermodynamics`](@ref GBGCloudPhysics.Thermodynamics) — the constants and thermodynamic relations of moist air;
 - [`Processes`](@ref GBGCloudPhysics.Processes) — the particle growth laws, with optional curvature, solute and accommodation corrections;
 - [`SimulationDomain`](@ref GBGCloudPhysics.SimulationDomain) — the periodic grid a direct numerical simulation lives on;
@@ -47,7 +48,6 @@ The modules:
 - [`Forcing`](@ref GBGCloudPhysics.Forcing) — the sources that hold a resolved flow's energy or the supersaturation fluctuation's variance;
 - [`Generator`](@ref GBGCloudPhysics.Generator) — the conditions, the models, and the right-hand sides: growth rates, the supersaturation sink, the turbulent closure, and the resolved flow with its coupling to the particles;
 - [`Propagator`](@ref GBGCloudPhysics.Propagator) — the integration schemes and the step-size control;
-- [`SimulationRun`](@ref GBGCloudPhysics.SimulationRun) — assembling a run and driving it in time.
 
 The `GBG` part in the name comes from the city of Göteborg (Gothenburg, Sweden), where the primary
 development took place.

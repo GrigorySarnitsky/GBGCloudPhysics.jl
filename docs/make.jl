@@ -48,6 +48,7 @@ GBGCodingTools.makedocs(ROOT;
     "API"  => Any[
       "Overview"         => "api.md",
       "GBGCloudPhysics"  => "api/GBGCloudPhysics.md",
+      "SimulationRun"    => "api/SimulationRun.md",
       "Thermodynamics"   => "api/Thermodynamics.md",
       "Processes"        => "api/Processes.md",
       "SimulationDomain" => "api/SimulationDomain.md",
@@ -57,7 +58,6 @@ GBGCodingTools.makedocs(ROOT;
       "Forcing"          => "api/Forcing.md",
       "Generator"        => "api/Generator.md",
       "Propagator"       => "api/Propagator.md",
-      "SimulationRun"    => "api/SimulationRun.md",
     ],
     "Design & Internals" => Any[
       "Architecture"          => "architecture.md",
