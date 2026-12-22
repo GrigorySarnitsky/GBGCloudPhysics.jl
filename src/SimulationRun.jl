@@ -92,7 +92,7 @@ through [`current_time`](@ref) / [`current_step`](@ref).
 - `model` — the level of description, with its numerical settings.
 - `conditions` — the reference state, the coefficients evaluated there, and the growth laws.
 - `air`, `droplets`, `ice` — a [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase) and two
-  [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)s: the cloud at the start; an
+  [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)s: the initial state; an
   absent phase is `nothing`. `air` is required unless `state` is given, except on a direct
   numerical simulation, where a run without it carries the velocity alone.
 - `tracers` — on a direct numerical simulation, particles without a condensed phase that the

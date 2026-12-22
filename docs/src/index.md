@@ -47,112 +47,150 @@ using GBGCloudPhysics
 
 ## Running a simulation
 
-A cloud is set up in two parts, and run by a third. The first part is the [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): the reference pressure,
-temperature and supersaturation at which the thermodynamic coefficients are evaluated, and the
-droplets' and the ice's growth laws. The second part is the descriptions of the cloud at the start: the air
-([`GasPhase`](@ref GBGCloudPhysics.State.GasPhase)) with its mean supersaturation and updraft, and the droplet and ice populations
-([`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)) with their number concentrations and radii. The third part is the model, the level of
-description and how it is computed: a well-mixed parcel, in which every particle sees the same
-air; turbulent supersaturation fluctuations followed along particle paths; or the turbulence
-resolved in a periodic box. The same conditions and descriptions run under every model.
+A cloud simulation is set up from three parts: the conditions, the initial state and the model.
 
-In the cloud below the air starts saturated over water, so the ice grows at the droplets' expense,
-and the parcel model runs it to glaciation: the instant the mean droplet
-radius reaches zero, located and stopped on. The parcel follows one mean droplet and one mean ice particle,
-so it reads no `number_of_particles`; the models following particles take that many of each.
+The first part is the conditions, [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): the reference pressure, temperature and
+supersaturation at which the thermodynamic coefficients are evaluated, and the laws of droplet and
+ice growth.
+
+The second part is the initial state: the air, [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), with its mean supersaturation and
+updraft velocity, and the droplets and the ice particles, each population a
+[`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase) with its number concentration and radii.
+
+The third part is the model, which decides how the turbulence around the particles is represented:
+
+- the parcel model, [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelModel), leaves the turbulence out: the air is well mixed, and
+  every particle sees the same supersaturation;
+- the stochastic models, [`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin) and [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin), give each
+  particle a supersaturation of its own, whose turbulent fluctuations follow a stochastic
+  differential equation; their variance is constant in the first model and evolves in the second;
+- the direct numerical simulation, [`DNS`](@ref GBGCloudPhysics.Generator.DNS), resolves the turbulent velocity and
+  supersaturation fields on a grid in a periodic box and carries the particles through them.
+
+The same conditions, droplets and ice can be given to every model, so the models can be compared
+with one another. The air can differ: `NonstationaryLangevin` also needs the initial variance of its
+supersaturation fluctuations, `var_s_w`, and the number of air samples, `number_of_tracers`. The
+examples below run one mixed-phase case with the parcel model, `StationaryLangevin` and `DNS`.
+
+### The parcel model
+
+The simulation starts at 700 hPa and −15 °C with air saturated over water. Such air is
+supersaturated over ice, so the ice particles grow, the supersaturation over water falls below
+zero, and the droplets evaporate. The simulation ends at glaciation, when no liquid water is left.
 
 ```julia
 using GBGCloudPhysics
 
-# a mixed-phase cloud at 700 hPa and −15 °C, saturated over water
 conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
-cloud = (air      = GasPhase(s_w = 0.0),                  # initial value; no updraft
-         droplets = CondensedPhase(n = 20e6,  r = 5e-6,   # 20 cm⁻³ of 5 μm
-                                   number_of_particles = 1000),
-         ice      = CondensedPhase(n = 0.1e6, r = 1e-6,   # 0.1 cm⁻³ of 1 μm
-                                   number_of_particles = 1000))
+initial_state = (
+  air      = GasPhase(s_w = 0.0),                                         # saturated over water, no updraft
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6, number_of_particles = 1000),  # 20 cm⁻³ of 5 μm
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 1000))  # 0.1 cm⁻³ of 1 μm
 
-parcel = Simulation(ParcelModel(); conditions, cloud...)
+sim = Simulation(ParcelModel(); conditions, initial_state...)
 glaciated = GlaciationCriterion(ice_fraction = 1)
-run!(parcel) do sim; !glaciated(sim) end          # to glaciation
-current_time(parcel)                              # the glaciation time [s]
-parcel.state.r_i                                  # the ice radius there [m]
+run!(sim) do sim
+  return !glaciated(sim)                          # continue until glaciation
+end
+
+current_time(sim)                                 # the glaciation time [s]
+sim.state.r_i                                     # the ice radius at glaciation [m]
 ```
 
-[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds the run and [`run!`](@ref GBGCloudPhysics.SimulationRun.run!) drives it: it hands the run to the function written after
-`do`, a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments), once at the start and again after every step, and stops when that function returns `false` —
-here when `glaciated`, the test of glaciation, holds. The descriptions reach `Simulation` as a
-[keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments) of the
-named tuple `cloud`, one keyword per entry. The run's state is `parcel.state`, and the
-clock `current_time(parcel)`.
+[`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) assembles the simulation from the three parts; `initial_state...` passes
+the entries of the named tuple [as the keywords](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments)
+`air`, `droplets` and `ice`. The simulation is then advanced in time by [`run!`](@ref GBGCloudPhysics.SimulationRun.run!).
+It calls the function written [after `do`](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments)
+once at the start and again after every step, and stops when that function returns `false`.
 
-The same `conditions` and `cloud` also drive a stochastic model, which follows the sampled droplets
-and ice particles through turbulent supersaturation fluctuations. The model states what it assumes
-of them — their variance `var_s_w` and Lagrangian autocorrelation time `τ_s_w` — and the step `dt`
-it is integrated with. What a run produces is what its function keeps: it reads the state
-(`sim.state`) and the observables computed there (`sim.cache`) at the instants it chooses, and
-decides when the run ends. In a `do` block the name after `do` is the argument, and the
-returned value, `true` or `false`, continues or stops the run. The run below keeps, at every step, the fraction of the droplets
-that are growing, and ends at 100 s.
+The parcel model follows one mean droplet radius and one mean ice radius, so it does not use
+`number_of_particles`. The stochastic models do: it is the number of droplets, or of ice particles,
+that they sample.
+
+### A stochastic model
+
+A stochastic model needs the statistics of the supersaturation fluctuations: here their variance
+`var_s_w` and their Lagrangian autocorrelation time `τ_s_w`, in seconds. It also needs the time step
+`dt`. The conditions and the initial state are those of the parcel model above.
 
 ```julia
 model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
-sim = Simulation(model; conditions, cloud...)
-growing = Float64[]                               # one fraction per step
+sim = Simulation(model; conditions, initial_state...)
 
-run!(sim) do sim                                  # the block is that function
-  rates = growth_rates(sim.cache).droplets        # d r²/dt of every droplet
+growing = Float64[]                               # the fraction of droplets that grow, at every step
+run!(sim) do sim
+  rates = growth_rates(sim.cache).droplets        # d r²/dt of every droplet [m²/s]
   push!(growing, count(>(0), rates) / length(rates))
-  return current_time(sim) < 100.0                # its value: false stops the run
+  return current_time(sim) < 100.0                # stop at 100 s
 end
 
-growing[1], growing[end]                          # at the start, and at 100 s
-sim.state.droplets.r                              # every droplet's radius there [m]
-glaciated = GlaciationCriterion(ice_fraction = 0.99)  # no liquid, or ice ≥ 99 % of the water
-run!(sim) do sim; !glaciated(sim) end             # resume it, to glaciation
+growing[1], growing[end]                          # at the start and at 100 s
+sim.state.droplets.r                              # the radius of every droplet at 100 s [m]
 ```
 
-The mean supersaturation falls below zero as the ice grows at the droplets' expense, yet about half
-the droplets are growing at first and one in eight still is at 100 s: turbulent fluctuations keep
-them in locally supersaturated air. The parcel model, in which every droplet sees the same air, has
-no such fraction — it is what the stochastic model adds. Glaciation is tested there at 0.99 ice:
-the last sampled droplet's evaporation moves with the sample size; the ice fraction converges. A run stopped on its clock stops at the
-first instant at or past its time; [`every_steps`](@ref GBGCloudPhysics.SimulationRun.every_steps) and
-[`every_time`](@ref GBGCloudPhysics.SimulationRun.every_time) give the function a cadence for what it keeps; `?run!` covers the rest.
+The function given to `run!` also decides what is kept from the run. It reads the variables the
+model advances from `sim.state`, and the quantities computed from them, such as the growth rates,
+from `sim.cache`. To store something less often than at every step, use
+[`every_steps`](@ref GBGCloudPhysics.SimulationRun.every_steps) or [`every_time`](@ref GBGCloudPhysics.SimulationRun.every_time).
 
-A direct numerical simulation resolves the turbulence itself, on a grid in a periodic box. The
-model [`DNS`](@ref GBGCloudPhysics.Generator.DNS) takes the grid and the box, the forcing that sustains the flow and the level it holds —
-here the turbulent kinetic energy `k` — while the spread and the timescale of the supersaturation
-fluctuations, which the stochastic models assume, are outcomes: the function reads the variance
-([`scalar_variance`](@ref GBGCloudPhysics.Observables.scalar_variance)) of the supersaturation fluctuation, held in spectral form as
-`fluct_s_w_spectral`, off the state, and the supersaturation each droplet and ice particle
-sees off the cache. A population given a `number_of_particles` is
-represented by that many particles; given none, by every particle in the box, the concentration
-times the volume, as below. The run is long on a laptop — a 16³ grid on a 2 cm box runs in seconds.
+About half of the droplets grow at the start, and one in eight still grows at 100 s, although the
+mean supersaturation is negative by then: turbulent fluctuations keep those droplets in
+supersaturated air. The parcel model cannot show this, because all its droplets see the same air.
+
+Calling `run!` again continues the simulation, here to glaciation:
 
 ```julia
-dns = DNS(grid_points_per_axis = 192, side_length = 0.512,   # 2.7 mm cells
-          velocity_forcing = VarianceController(), k = 6.3e-3,  # k [m²/s²]
-          supersaturation_forcing = NoForcing())
-
-every = (droplets = CondensedPhase(n = 20e6,  r = 5e-6),   # every particle
-         ice      = CondensedPhase(n = 0.1e6, r = 1e-6))   # in the box
-sim = Simulation(dns; conditions, cloud..., every...)
-each_second, variance = every_time(1.0), Float64[]
-
+glaciated = GlaciationCriterion(ice_fraction = 0.99)
 run!(sim) do sim
-  each_second(sim) && push!(variance, scalar_variance(sim.state.fluct_s_w_spectral))
+  return !glaciated(sim)
+end
+```
+
+The criterion is now met when ice makes up 99 % of the condensed water. The time at which the very
+last droplet evaporates depends on how many droplets are sampled; the ice fraction converges as that
+number grows.
+
+### A direct numerical simulation
+
+A direct numerical simulation needs the grid, the side length of the box and the forcing that
+sustains the turbulence, here at the turbulent kinetic energy `k`. The variance and the
+autocorrelation time of the supersaturation fluctuations, which a stochastic model has to be given,
+are results of the simulation.
+
+```julia
+model = DNS(grid_points_per_axis = 192, side_length = 0.512,      # 2.7 mm grid spacing
+            velocity_forcing = VarianceController(), k = 6.3e-3,  # k [m²/s²]
+            supersaturation_forcing = NoForcing())
+
+all_particles = (
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6),
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6))
+sim = Simulation(model; conditions, initial_state..., all_particles...)
+
+every_second = every_time(1.0)
+variance = Float64[]                              # of the supersaturation fluctuations, once a second
+run!(sim) do sim
+  if every_second(sim)
+    push!(variance, scalar_variance(sim.state.fluct_s_w_spectral))
+  end
   return current_time(sim) < 100.0
 end
+
 sim.state.mean_s_w                                # the mean supersaturation at 100 s
-variance[end]                                     # the fluctuations' variance
 ```
+
+Here `all_particles` replaces the droplets and the ice of `initial_state`. Without
+`number_of_particles`, the simulation follows every particle in the box, the number concentration
+times the volume. With it, the given number of particles represents the whole population.
+
+This simulation takes long on a laptop. To try the model out, use a grid of 16³ points in a box of
+2 cm, which runs in seconds.
 
 ## Main components
 
-The modules are listed in order of dependence: each uses the ones before it. The example above ran the other
-way round, from the conditions and the descriptions to the model and the run, so the names it used
+The modules are listed in order of dependence: each uses the ones before it. The examples above went the other
+way round, from the conditions and the initial state to the model and the run, so the names it used
 appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions` and the models in
 `Generator`, `Simulation` and `run!` at the end.
 
@@ -172,10 +210,10 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   [`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation), the parcel-mean supersaturation over water,
   reconstructed from a conserved combination ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)) of supersaturation and
   condensed water, and [`mean_ice_supersaturation`](@ref GBGCloudPhysics.Observables.mean_ice_supersaturation), the one over ice; and the
-  water the cloud holds in each phase: [`liquid_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.liquid_water_mixing_ratio), [`ice_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.ice_water_mixing_ratio), the
+  water in each phase: [`liquid_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.liquid_water_mixing_ratio), [`ice_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.ice_water_mixing_ratio), the
   [`water_content`](@ref GBGCloudPhysics.Observables.water_content) per volume of air and the [`ice_fraction`](@ref GBGCloudPhysics.Observables.ice_fraction) they give; and, on the resolved fields, the kinetic energy, the dissipation, the
   scalar variance, the energy spectrum and the scales of the turbulence.
-- [`State`](api/State.md): the descriptions a run starts from — the air (`GasPhase`), a droplet or
+- [`State`](api/State.md): the initial state of a run — the air (`GasPhase`), a droplet or
   ice population (`CondensedPhase`) given by one radius or the radii one per particle, and the
   empty [`Tracers`](@ref GBGCloudPhysics.State.Tracers) (water-free air samples) of a direct numerical simulation — and the variables a model integrates, with
   the number concentrations of the phases — the parcel's two mean radii ([`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), or a sampled ensemble
@@ -219,7 +257,7 @@ appear here in reverse: `GasPhase` and `CondensedPhase` in `State`, `Conditions`
   …), on whose stages the radii ride, and the Adams–Bashforth scheme of the particle paths
   ([`AB`](@ref GBGCloudPhysics.Propagator.AB)).
 - [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run
-  from a model, the conditions and the descriptions, or continues one from a state; [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!) and
+  from a model, the conditions and the initial state, or continues one from a state; [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!) and
   `run!`, the time loop and its callback;
   [`GlaciationCriterion`](@ref GBGCloudPhysics.SimulationRun.GlaciationCriterion), the test of glaciation; `every_steps` and `every_time`, the cadence a
   callback acts at; [`current_time`](@ref GBGCloudPhysics.SimulationRun.current_time) and [`current_step`](@ref GBGCloudPhysics.SimulationRun.current_step); [`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state), the

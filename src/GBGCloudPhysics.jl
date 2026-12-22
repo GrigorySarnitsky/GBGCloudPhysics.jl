@@ -6,19 +6,28 @@ parcel of moist air, growing and evaporating as they compete for the same water 
 
 **Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres and so on.
 
-A cloud is set up in two parts. The first part is the [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): the reference pressure, temperature and
-supersaturation at which the thermodynamic coefficients are evaluated, and the growth laws of the
-droplets and the ice with their multipliers, scaling growth and the vapor sink. The second part is the descriptions of the cloud at the start: the air,
-[`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), with its mean supersaturation and updraft velocity, and the droplet and ice
-populations, [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase), with their number concentrations and radii.
+A cloud simulation is set up from three parts: the conditions, the initial state and the model.
 
-The model is the level of description and how it is computed — [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelModel), the well-mixed
-parcel, in which every particle sees the parcel-mean supersaturation; [`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin) and
-[`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin), which add turbulent supersaturation fluctuations along each particle's
-trajectory, the latter letting the variance of those fluctuations evolve with the phase change;
-and [`DNS`](@ref GBGCloudPhysics.Generator.DNS), the direct numerical simulation of the underlying turbulent flow with the particles
-followed through it. Large-eddy simulation is to come. The same conditions and descriptions run
-under every model.
+The first part is the conditions, [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): the reference pressure, temperature and
+supersaturation at which the thermodynamic coefficients are evaluated, and the laws of droplet and
+ice growth with their multipliers, scaling growth and the vapor sink.
+
+The second part is the initial state: the air, [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), with its mean supersaturation and
+updraft velocity, and the droplets and the ice particles, each population a
+[`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase) with its number concentration and radii.
+
+The third part is the model, which decides how the turbulence around the particles is represented:
+
+- the parcel model, [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelModel), leaves the turbulence out: every particle sees the
+  parcel-mean supersaturation;
+- the stochastic models, [`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin) and [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin), add turbulent
+  supersaturation fluctuations along each particle's trajectory, their variance constant in the
+  first and evolving in the second;
+- the direct numerical simulation, [`DNS`](@ref GBGCloudPhysics.Generator.DNS), resolves the turbulent flow and carries the
+  particles through it.
+
+Large-eddy simulation is to come. The same conditions, droplets and ice
+can be given to every model; the nonstationary one also needs the initial fluctuations of the air.
 
 A run of a model is built by
 [`Simulation(model; conditions, air, droplets, ice)`](@ref GBGCloudPhysics.SimulationRun.Simulation) and driven by
@@ -33,7 +42,7 @@ The modules:
 - [`Processes`](@ref GBGCloudPhysics.Processes) — the particle growth laws, with optional curvature, solute and accommodation corrections;
 - [`SimulationDomain`](@ref GBGCloudPhysics.SimulationDomain) — the periodic grid a direct numerical simulation lives on;
 - [`Observables`](@ref GBGCloudPhysics.Observables) — quantities computed from a state, such as the mean supersaturations, the mean cubed radius and the energy of a resolved flow;
-- [`State`](@ref GBGCloudPhysics.State) — the descriptions a run starts from, and the evolving variables: the parcel means, the Langevin models' particles and their fluctuations, or the resolved fields and the particles carried through them;
+- [`State`](@ref GBGCloudPhysics.State) — the initial state of a run, and the evolving variables: the parcel means, the Langevin models' particles and their fluctuations, or the resolved fields and the particles carried through them;
 - [`Cache`](@ref GBGCloudPhysics.Cache) — the observables at the current state, stored for the time stepping and for you to read between steps;
 - [`Forcing`](@ref GBGCloudPhysics.Forcing) — the sources that hold a resolved flow's energy or the supersaturation fluctuation's variance;
 - [`Generator`](@ref GBGCloudPhysics.Generator) — the conditions, the models, and the right-hand sides: growth rates, the supersaturation sink, the turbulent closure, and the resolved flow with its coupling to the particles;
