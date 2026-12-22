@@ -78,8 +78,8 @@ conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 # air saturated over water, without updraft; droplets: 20 cm⁻³ of 5 μm; ice: 100 L⁻¹ of 1 μm
 initial_state = (
   air      = GasPhase(s_w = 0.0),
-  droplets = CondensedPhase(n = 20e6,  r = 5e-6, number_of_particles = 1000),
-  ice      = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 1000))
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6),
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6))
 
 sim = Simulation(ParcelModel(); conditions, initial_state...)
 glaciated = GlaciationCriterion(ice_fraction = 1)
