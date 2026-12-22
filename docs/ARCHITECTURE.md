@@ -3243,10 +3243,11 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
 
 ## 14. References
 
-The works this package implements or pins to (cited short in the text above; full references here).
+The works cited above.
 
-- G. Sarnitsky et al., [*Phys. Rev. Fluids* 10, 053803](https://doi.org/10.1103/PhysRevFluids.10.053803)
-  (2025) — the parcel and Langevin models this package implements.
+- G. Sarnitsky et al., [*Does small-scale turbulence matter for ice growth in mixed-phase
+  clouds?*](https://doi.org/10.1103/PhysRevFluids.10.053803), *Phys. Rev. Fluids* 10, 053803 (2025) — the
+  parcel and Langevin models this package implements.
 - A. Wang et al., [*A model intercomparison study of mixed-phase clouds in a laboratory
   chamber*](https://doi.org/10.1029/2025MS005648), *JAMES* 18, e2025MS005648 (2026) —
   the models' validation.
@@ -3273,8 +3274,8 @@ The works this package implements or pins to (cited short in the text above; ful
   Problems*](https://doi.org/10.1007/978-3-540-78862-1), 2nd ed., Springer (1993), §II.4 — the embedded-error norm, the step controller's form,
   and the initial-step estimate (`StepController`, `initial_step`, §8).
 - G. Sarnitsky, [*GBGHomogeneousTurbulence.jl*](https://grigorysarnitsky.github.io/GBGHomogeneousTurbulence.jl/)
-  (2026), software, no DOI — the sibling DNS package whose carving (state, generator, observables, cache, propagator, the
-  observation-first run layer) this package adopted (decisions 15–19).
+  (2026), software, no DOI — the sibling DNS package whose
+  roles this package adopted (decisions 15–19).
 - A. E. Simon, L. François & M. Massot, [*High-order multistep coupling: convergence, stability and
   PDE application*](https://doi.org/10.5802/crmeca.333), *C. R. Mécanique* 353, 1159–1184
   (2025) — the order of a coupling whose variables are extrapolated over the step (the DNS step,
