@@ -1,4 +1,4 @@
-<!-- gbg:managed begin v2.9.0 — rewritten by `gbg sync`; do not edit -->
+<!-- gbg:managed begin v2.9.1 — rewritten by `gbg sync`; do not edit -->
 # LaTeX idiom — `RULE.TEX.*`
 
 What renders, and how mathematics is written so that it renders the same way everywhere. 19 rules, written from the rule values themselves,

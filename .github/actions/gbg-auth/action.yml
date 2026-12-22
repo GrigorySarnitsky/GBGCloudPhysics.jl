@@ -1,4 +1,4 @@
-# gbg:managed begin v2.9.0 — rewritten by `gbg sync`; do not edit
+# gbg:managed begin v2.9.1 — rewritten by `gbg sync`; do not edit
 name: GBG dependencies (no longer needed)
 description: Did nothing needed since the GBG packages became public; remove the step that names it.
 inputs:

@@ -1,4 +1,4 @@
-<!-- gbg:managed begin v2.9.0 — rewritten by `gbg sync`; do not edit -->
+<!-- gbg:managed begin v2.9.1 — rewritten by `gbg sync`; do not edit -->
 # The rulebook
 
 One text for every package that pins GBGCodingTools, at the version this package pins. Every rule has

@@ -5,7 +5,7 @@ GBGCodingTools = "3aee1de0-bb62-4679-b1c5-a861fbcaaa51"
 
 [sources]
 GBGCloudPhysics = {path = ".."}
-GBGCodingTools = {rev = "v2.9.0", url = "https://github.com/GrigorySarnitsky/GBGCodingTools.jl.git"}
+GBGCodingTools = {rev = "v2.9.1", url = "https://github.com/GrigorySarnitsky/GBGCodingTools.jl.git"}
 
 [compat]
-GBGCodingTools = "=2.9.0"
+GBGCodingTools = "=2.9.1"

@@ -8,10 +8,10 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 GBGCodingTools = "3aee1de0-bb62-4679-b1c5-a861fbcaaa51"
 
 [sources]
-GBGCodingTools = {rev = "v2.9.0", url = "https://github.com/GrigorySarnitsky/GBGCodingTools.jl.git"}
+GBGCodingTools = {rev = "v2.9.1", url = "https://github.com/GrigorySarnitsky/GBGCodingTools.jl.git"}
 
 [compat]
 Aqua = "0.8"
 HDF5 = "0.17"
 Test = "1"
-GBGCodingTools = "=2.9.0"
+GBGCodingTools = "=2.9.1"

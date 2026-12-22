@@ -5,7 +5,7 @@
 # default is wrong for this package.
 Config(
     package = "GBGCloudPhysics",
-    tool = v"2.9.0",
+    tool = v"2.9.1",
     docs_build = ["julia", "--project=docs", "docs/make.jl"],
     test = ["julia", "--project", "-e", "using Pkg; Pkg.test()"],
     copies = ["docs/src/architecture.md" => "docs/ARCHITECTURE.md"],
