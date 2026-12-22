@@ -207,8 +207,8 @@ first; the other modules follow in dependency order, none using one below it, as
 
 - [`SimulationRun`](api/SimulationRun.md): setting up a simulation and advancing it in time, with
   `Simulation` and `run!`.
-- [`Thermodynamics`](api/Thermodynamics.md): the physical constants of moist air and its thermodynamic
-  relations, such as the saturation vapor pressures and the latent heats.
+- [`Thermodynamics`](api/Thermodynamics.md): the physical constants and the thermodynamic
+  relations of moist air, such as the saturation vapor pressures and the latent heats.
 - [`Processes`](api/Processes.md): the laws of droplet and ice growth. Growth is by diffusion of water
   vapor, [`DiffusionalGrowth`](@ref GBGCloudPhysics.Processes.DiffusionalGrowth), with optional corrections, for example for the curvature of the
   droplet and the dissolved salt.
