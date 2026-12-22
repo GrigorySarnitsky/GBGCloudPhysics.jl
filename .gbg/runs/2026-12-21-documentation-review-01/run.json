@@ -5667,7 +5667,8 @@
         "2026-12-21-documentation-review-01-080",
         "2026-12-21-documentation-review-01-081",
         "2026-12-21-documentation-review-01-001",
-        "2026-12-21-documentation-review-01-003"
+        "2026-12-21-documentation-review-01-003",
+        "2026-12-21-documentation-review-01-007"
     ],
     "credited": [
     ],
@@ -6781,7 +6782,7 @@
             "context": "Replacing the repeated formula displays with links removes mathematics from the pages; the drifted τ_phase copy also needs a formula change"
         },
         {
-            "answer": null,
+            "answer": "fix it on my ruling",
             "options": [
                 {
                     "label": "I make the change",
@@ -6801,7 +6802,7 @@
             ],
             "decision": "This finding needs a change only you may make. Will you make it?",
             "id": "2026-12-21-documentation-review-01-007-code",
-            "direction": "",
+            "direction": "Follow HT, owner 2026-12-22: no performance document; delete the measured timings, allocation and CPU from ConditionalRatesKDE's cost note and NonstationaryLangevin's example, and state the cost by its structure and in words against ConditionalRatesLinear.",
             "items": [
             ],
             "exhibit": "A ruling licenses these files, and no other:\n  src/Generator.jl",
