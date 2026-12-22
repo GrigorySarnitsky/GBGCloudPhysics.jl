@@ -384,11 +384,12 @@ any further quantity — a standard error included — can still be evaluated fr
   ensemble size.
 
 !!! note "The cost"
-    On the defaults the five estimates of one stage take about 2 ms and allocate 0.4 MiB, nearly
-    independent of the ensemble size: 1.8 ms with ``10^3`` droplets, ice particles and tracers
-    each, 2.8 ms with ``10^4`` of each. A step of the nonstationary model then takes about 4 ms
-    with ``10^3`` of each, 5 ms with ``10^3`` droplets and ice particles and ``10^4`` tracers,
-    and 8 ms with ``10^4`` of each (one core of an AMD Ryzen 7 9800X3D).
+    An estimate makes five readouts on the query grid — the tracers' density, and each condensed
+    phase's density and conditional mean rate — each costing the `query_points` × `bins` kernel
+    evaluations stated above, whatever the ensemble size; the particles add a few passes over each set. It
+    allocates its histograms and tables afresh, the interval moving with the ensemble.
+    [`ConditionalRatesLinear`](@ref) makes no readouts and allocates nothing, so it is far
+    cheaper.
 
 # Fields
 - `bins`, `query_points` — the arguments, as given.
@@ -699,9 +700,8 @@ end
 ```
 
 The callback reads every sampled radius off the state and keeps the droplet and the ice mean
-radii, in micrometres, once a second of the run. That run takes
-minutes: the kernel-density closure costs about 5 ms a step at these sizes, and
-`closure = ConditionalRatesLinear()` is far cheaper. Drawing the radii takes `Plots`,
+radii, in micrometres, once a second of the run. The kernel-density closure is estimated twice a
+step, so the run is far slower than with `closure = ConditionalRatesLinear()`. Drawing the radii takes `Plots`,
 `LaTeXStrings` and the `PGFPlotsX` backend, none of them dependencies of this package:
 
 ```julia
