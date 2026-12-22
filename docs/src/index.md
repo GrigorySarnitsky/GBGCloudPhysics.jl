@@ -207,17 +207,16 @@ first; the other modules follow in dependency order, none using one below it, as
 
 - [`SimulationRun`](api/SimulationRun.md): setting up a simulation and advancing it in time, with
   `Simulation` and `run!`.
-- [`Thermodynamics`](api/Thermodynamics.md): the thermodynamics of moist air: the physical constants,
-  and relations such as the saturation vapor pressures and the latent heats.
+- [`Thermodynamics`](api/Thermodynamics.md): the physical constants of moist air and its thermodynamic
+  relations, such as the saturation vapor pressures and the latent heats.
 - [`Processes`](api/Processes.md): the laws of droplet and ice growth. Growth is by diffusion of water
   vapor, [`DiffusionalGrowth`](@ref GBGCloudPhysics.Processes.DiffusionalGrowth), with optional corrections, for example for the curvature of the
   droplet and the dissolved salt.
 - [`SimulationDomain`](api/SimulationDomain.md): the periodic box and the grid of a direct numerical
   simulation.
-- [`Observables`](api/Observables.md): the quantities calculated from the state of a simulation. A
-  model solves evolution equations in time for some variables, such as the particle radii; an
-  observable has no evolution equation of its own and follows from those variables by a formula. An
-  example is the fraction of the condensed water that is ice, [`ice_fraction`](@ref GBGCloudPhysics.Observables.ice_fraction).
+- [`Observables`](api/Observables.md): the quantities that a model does not advance in time but that are
+  calculated from its state, such as [`ice_fraction`](@ref GBGCloudPhysics.Observables.ice_fraction), the fraction of the condensed water
+  that is ice.
 - [`State`](api/State.md): the state of a simulation, the variables that a model advances in time, such
   as the particle radii. Each kind of model has its own type of state. The module also has the types
   that specify the state at the start, such as `CondensedPhase`.
