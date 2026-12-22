@@ -102,10 +102,6 @@ the entries of the named tuple [as the keywords](https://docs.julialang.org/en/v
 It calls the function written [after `do`](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments)
 once at the start and again after every step, and stops when that function returns `false`.
 
-The parcel model follows one mean droplet radius and one mean ice radius, so it does not use
-`number_of_particles`. The stochastic models do: it is the number of droplets, or of ice particles,
-that they sample.
-
 ### A stochastic model
 
 To be added.
