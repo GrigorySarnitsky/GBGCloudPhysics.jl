@@ -69,10 +69,6 @@ The third part is the model, which decides how the turbulence around the particl
 - the direct numerical simulation, [`DNS`](@ref GBGCloudPhysics.Generator.DNS), resolves the turbulent velocity and
   supersaturation fields on a grid in a periodic box and carries the particles through them.
 
-The same conditions, droplets and ice can be given to every model, so the models can be compared
-with one another. The air can differ: `NonstationaryLangevin` also needs the initial variance of its
-supersaturation fluctuations, `var_s_w`, and the number of air samples, `number_of_tracers`.
-
 ### The parcel model
 
 The simulation starts at 700 hPa and −15 °C with air saturated over water. Such air is

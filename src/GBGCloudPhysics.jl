@@ -27,8 +27,7 @@ The third part is the model, which decides how the turbulence around the particl
 - the direct numerical simulation, [`DNS`](@ref GBGCloudPhysics.Generator.DNS), resolves the turbulent flow and carries the
   particles through it.
 
-Large-eddy simulation is to come. The same conditions, droplets and ice
-can be given to every model; the nonstationary one also needs the initial fluctuations of the air.
+Large-eddy simulation is to come.
 
 A run of a model is built by
 [`Simulation(model; conditions, air, droplets, ice)`](@ref GBGCloudPhysics.SimulationRun.Simulation) and driven by

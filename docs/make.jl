@@ -41,7 +41,7 @@ GBGCodingTools.makedocs(ROOT;
   # That ceiling guards against a page slow to load; this one is text, it compresses to a fraction
   # of its size, and splitting it would break the cross-references that make the log usable. The
   # warning threshold stays where it is, so the page's growth keeps showing up in the build log.
-  format    = Documenter.HTML(size_threshold = 500 * 2^10),
+  format    = Documenter.HTML(collapselevel = 1, size_threshold = 500 * 2^10),
   pages    = [
     "Home" => "index.md",
     "Notation" => "notation.md",
