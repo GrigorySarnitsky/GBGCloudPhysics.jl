@@ -267,9 +267,9 @@ adopted in decision 30; the build checks what it can):
   pages are hand-written `@docs` lists, never `@autodocs` — a page says what it presents;
 - a module docstring is its name as the signature, an identity paragraph, and a linked contents list.
 
-Two HT pages this package does not have yet — a notation glossary and a validation page against an
-external code — are deferred, not omitted by oversight: the notation is the papers', and there is
-no second implementation of the Langevin models to validate against.
+The notation has its page, as HT's has. HT's validation page against an external code has no
+counterpart here yet, deferred, not omitted by oversight: there is no second implementation of the
+Langevin models to validate against.
 
 ## 4. The modules, and HT's code
 
