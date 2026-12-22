@@ -7,8 +7,8 @@ parcel of moist air, growing and evaporating as they compete for the same water 
 **Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres and so on.
 
 A cloud is set up in two parts. The first part is the [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): the reference pressure, temperature and
-supersaturation at which the thermodynamic coefficients are evaluated, with the growth laws of the
-droplets and the ice and their multipliers, scaling growth and the vapor sink. The second part is the descriptions of the cloud at the start: the air,
+supersaturation at which the thermodynamic coefficients are evaluated, and the growth laws of the
+droplets and the ice with their multipliers, scaling growth and the vapor sink. The second part is the descriptions of the cloud at the start: the air,
 [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), with its mean supersaturation and updraft velocity, and the droplet and ice
 populations, [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase), with their number concentrations and radii.
 

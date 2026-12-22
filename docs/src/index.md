@@ -48,7 +48,7 @@ using GBGCloudPhysics
 ## Running a simulation
 
 A cloud is set up in two parts, and run by a third. The first part is the [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): the reference pressure,
-temperature and supersaturation at which the thermodynamic coefficients are evaluated, with the
+temperature and supersaturation at which the thermodynamic coefficients are evaluated, and the
 droplets' and the ice's growth laws. The second part is the descriptions of the cloud at the start: the air
 ([`GasPhase`](@ref GBGCloudPhysics.State.GasPhase)) with its mean supersaturation and updraft, and the droplet and ice populations
 ([`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)) with their number concentrations and radii. The third part is the model, the level of
