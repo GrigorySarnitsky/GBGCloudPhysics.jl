@@ -6754,7 +6754,7 @@
             "context": "Needs a notation page (docs/src/notation.md or a notation_page setting in .gbg/config.jl) and changes of symbols inside formulas (κ, c, k, G, u, T, L, α, φ/ϕ): config and mathematics"
         },
         {
-            "answer": null,
+            "answer": "not a defect",
             "options": [
                 {
                     "label": "I make the change",
@@ -6774,7 +6774,7 @@
             ],
             "decision": "This finding needs a change only you may make. Will you make it?",
             "id": "2026-12-21-documentation-review-01-004-code",
-            "direction": "",
+            "direction": "(b), owner 2026-12-22: leave the copies of the sink, the Langevin model blocks and the phase relaxation rate, so each docstring reads on its own without following a link.",
             "items": [
             ],
             "exhibit": "A ruling licenses these files, and no other:\n  src/Generator.jl\n  src/Cache.jl\n  src/Observables.jl\n  src/State.jl",
