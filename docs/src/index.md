@@ -238,49 +238,46 @@ first; the other modules follow in dependency order, none using one below it, as
   given by [`liquid_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.liquid_water_mixing_ratio), [`ice_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.ice_water_mixing_ratio), [`water_content`](@ref GBGCloudPhysics.Observables.water_content) (per volume of
   air) and [`ice_fraction`](@ref GBGCloudPhysics.Observables.ice_fraction). For a direct numerical simulation there are also the kinetic energy, the
   dissipation, the scalar variance, the energy spectrum and the scales of the turbulence.
-- [`State`](api/State.md): the initial state of a run — the air (`GasPhase`), a droplet or
-  ice population (`CondensedPhase`) given by one radius or the radii one per particle, and the
-  empty [`Tracers`](@ref GBGCloudPhysics.State.Tracers) (water-free air samples) of a direct numerical simulation — and the variables whose evolution equations a model solves in time, with
-  the number concentrations of the phases — the parcel's two mean radii ([`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), or a sampled ensemble
-  ([`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)) of [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample)s, each particle's radius and the supersaturation
-  fluctuation it sees, the air sampled by particles that carry no condensed phase and so have no radius; or, for the direct numerical simulation, the [`DNSState`](@ref GBGCloudPhysics.State.DNSState) — the velocity and
-  supersaturation fields with their random seeding, and the droplets, ice particles and empty
-  tracers carried through them, one [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles) each, with the [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) of a quantity
-  sampled along their paths.
-- [`Cache`](api/Cache.md): [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache), [`LangevinCache`](@ref GBGCloudPhysics.Cache.LangevinCache) and the direct numerical
-  simulation's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache) — the observables computed at the latest iteration, kept for the
-  next one and for your callback to read: the growth rates and, on the nonstationary model (whose
-  fluctuations' variance evolves), the conditional condensation and deposition rates (the mean rates
-  given a particle's supersaturation fluctuation) at every particle, or the fields in physical
-  representation and the velocity along the particle paths. [`growth_rates`](@ref GBGCloudPhysics.Cache.growth_rates),
-  [`conditional_condensation_rate_at_droplets`](@ref GBGCloudPhysics.Cache.conditional_condensation_rate_at_droplets), [`velocity_physical`](@ref GBGCloudPhysics.Cache.velocity_physical) and [`velocity_at_tracers_trail`](@ref GBGCloudPhysics.Cache.velocity_at_tracers_trail)
-  read them; the mean supersaturation is the state's.
+- [`State`](api/State.md): what a simulation starts from, and what it advances. The initial state is
+  given by `GasPhase` for the air and by `CondensedPhase` for the droplets and for the ice, with either one
+  radius for all particles or a radius for each. A direct numerical simulation can also carry
+  [`Tracers`](@ref GBGCloudPhysics.State.Tracers), particles without water that follow the air. From these, each model builds the
+  state it advances in time. For the parcel model it is [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState), with the mean droplet
+  radius and the mean ice radius. For the stochastic models it is [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState), where a
+  [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample) holds the radius of every sampled particle and the supersaturation fluctuation
+  it sees. For a direct numerical simulation it is [`DNSState`](@ref GBGCloudPhysics.State.DNSState): the velocity and
+  supersaturation fields, and a [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles) for each of the droplets, the ice particles and
+  the tracers. A [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) keeps the last few values of a quantity along the particle paths.
+- [`Cache`](api/Cache.md): the observables computed at the latest time step, stored so that the next
+  step and the function given to `run!` can read them without computing them again. Each kind of model
+  has its own cache: [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache), [`LangevinCache`](@ref GBGCloudPhysics.Cache.LangevinCache) and [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache).
+  The first two store the growth rates of the particles, read with [`growth_rates`](@ref GBGCloudPhysics.Cache.growth_rates). The cache of the nonstationary
+  stochastic model also stores the mean condensation and deposition rates at a given supersaturation
+  fluctuation, read for example with [`conditional_condensation_rate_at_droplets`](@ref GBGCloudPhysics.Cache.conditional_condensation_rate_at_droplets). The cache of a
+  direct numerical simulation stores the fields on the grid points, such as [`velocity_physical`](@ref GBGCloudPhysics.Cache.velocity_physical),
+  and the velocity and the supersaturation at the particles, such as [`velocity_at_tracers_trail`](@ref GBGCloudPhysics.Cache.velocity_at_tracers_trail).
 - [`Forcing`](api/Forcing.md): the forcing strategies that hold a resolved flow's kinetic energy or
   a field's variance — [`VarianceController`](@ref GBGCloudPhysics.Forcing.VarianceController), [`ConstantPower`](@ref GBGCloudPhysics.Forcing.ConstantPower), [`Linear`](@ref GBGCloudPhysics.Forcing.Linear), [`VarianceRescaling`](@ref GBGCloudPhysics.Forcing.VarianceRescaling),
   [`StochasticOU`](@ref GBGCloudPhysics.Forcing.StochasticOU) and [`NoForcing`](@ref GBGCloudPhysics.Forcing.NoForcing).
-- [`Generator`](api/Generator.md): the `Conditions` — the reference state, the thermodynamic
-  coefficients evaluated there, the growth laws and their multipliers (which scale each phase's growth
-  and its sink on the vapor); the models, each a level of
-  description with how it is computed — [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelModel), the well-mixed parcel, one droplet radius
-  and one ice radius growing in the parcel-mean supersaturations; [`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin) and
-  [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin), which add turbulent supersaturation fluctuations by following an
-  ensemble of Lagrangian particles, the variance of those fluctuations held fixed or evolving
-  with the phase change, the latter closed by [`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE) or [`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear);
-  and `DNS`, the direct numerical simulation (large-eddy simulation is to come); and the
-  right-hand side of a model's equations — a [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator) or a [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator), holding
-  the conditions, the model and the conserved supersaturation invariant, or the [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator),
-  which joins the pseudospectral
-  right-hand side of the resolved flow, at the viscosity and diffusivity of the conditions and
-  under the model's forcings, to the coupling: every
-  droplet and ice particle grows on the supersaturation interpolated to its position and returns
-  its condensation to the field.
-- [`Propagator`](api/Propagator.md): the interchangeable time-stepping schemes and their step-size
-  control ([`FixedStep`](@ref GBGCloudPhysics.Propagator.FixedStep), [`StepController`](@ref GBGCloudPhysics.Propagator.StepController), [`CFLStep`](@ref GBGCloudPhysics.Propagator.CFLStep)) — [`IFHeun`](@ref GBGCloudPhysics.Propagator.IFHeun) and [`IFEuler`](@ref GBGCloudPhysics.Propagator.IFEuler) for the Langevin models, exact in the
-  fluctuations' linear relaxation; [`RosenbrockW34`](@ref GBGCloudPhysics.Propagator.RosenbrockW34) for the parcel, linearly implicit, under the
-  embedded-error `StepController`; [`land_on_crossing`](@ref GBGCloudPhysics.Propagator.land_on_crossing), which locates complete evaporation; and, for
-  the direct numerical simulation, the integrating-factor schemes of the fields ([`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3),
-  …), on whose stages the radii ride, and the Adams–Bashforth scheme of the particle paths
-  ([`AB`](@ref GBGCloudPhysics.Propagator.AB)).
+- [`Generator`](api/Generator.md): the conditions, the models and their equations. `Conditions` holds
+  the reference state, the thermodynamic coefficients evaluated there, and the growth laws with their
+  multipliers, which scale the growth of each phase and its uptake of vapor. The models are
+  `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` and `DNS`; large-eddy simulation is to
+  come. `NonstationaryLangevin` needs a closure, a way to estimate the mean condensation rate at a given
+  supersaturation fluctuation from the sampled particles: [`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE) or the simpler
+  [`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear). The right-hand side of the evolution equations is computed by
+  [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator), [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator) or [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator). In a direct
+  numerical simulation, every droplet and ice particle grows at the supersaturation of the air at its
+  position, and the vapor it takes up is removed from the supersaturation field around it.
+- [`Propagator`](api/Propagator.md): the numerical schemes that advance the state in time, and the
+  choice of the time step. The parcel model uses [`RosenbrockW34`](@ref GBGCloudPhysics.Propagator.RosenbrockW34), with a step adapted to the
+  estimated error by [`StepController`](@ref GBGCloudPhysics.Propagator.StepController); [`land_on_crossing`](@ref GBGCloudPhysics.Propagator.land_on_crossing) finds the time at which the
+  droplets or the ice have evaporated completely. The stochastic models use [`IFHeun`](@ref GBGCloudPhysics.Propagator.IFHeun) or
+  [`IFEuler`](@ref GBGCloudPhysics.Propagator.IFEuler), both exact for the relaxation of the fluctuations, with a constant step,
+  [`FixedStep`](@ref GBGCloudPhysics.Propagator.FixedStep). A direct numerical simulation advances the fields and the particle radii with
+  [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) or [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4), and the particle positions with the
+  Adams–Bashforth scheme [`AB`](@ref GBGCloudPhysics.Propagator.AB); its step, [`CFLStep`](@ref GBGCloudPhysics.Propagator.CFLStep), is
+  limited by the flow speed, the diffusion and the uptake of vapor.
 
 ## Documentation structure
 
