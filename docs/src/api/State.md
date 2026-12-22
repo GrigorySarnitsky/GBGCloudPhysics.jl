@@ -4,7 +4,7 @@
 GBGCloudPhysics.State
 ```
 
-## The descriptions that start a run
+## The initial state
 
 ```@docs
 GBGCloudPhysics.State.GasPhase
@@ -12,7 +12,7 @@ GBGCloudPhysics.State.CondensedPhase
 GBGCloudPhysics.State.Tracers
 ```
 
-## The states
+## The evolving states
 
 ```@docs
 GBGCloudPhysics.State.ParcelState

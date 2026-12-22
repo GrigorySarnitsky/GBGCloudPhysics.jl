@@ -1,15 +1,15 @@
 """
     State
 
-This module holds the descriptions a run starts from and the evolving state a model advances:
+This module holds the initial state a run starts from and the evolving state a model advances:
 `ParcelState`, the parcel means; `LangevinState`, the particle ensemble of the Langevin models, one
 `PhaseSample` per condensed phase and optionally the empty tracers (air samples holding no water); and `DNSState`. The radii are held as the radius ``r`` [m] itself. Each state also holds the mean
 supersaturation over water, the height risen and the updraft; the mean is not stepped but completed
 after every step by the closed form of the supersaturation budget
 ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 
-- [`GasPhase`](@ref), [`CondensedPhase`](@ref), [`Tracers`](@ref) — the descriptions of the air, a
-  condensed phase and the tracers at the start.
+- [`GasPhase`](@ref), [`CondensedPhase`](@ref), [`Tracers`](@ref) — the initial state of the air, a
+  condensed phase and the tracers.
 - [`ParcelState`](@ref) — the parcel: the mean supersaturation, two radii, the height, the updraft.
 - [`LangevinState`](@ref) — the particle ensemble of a Langevin model.
 - [`PhaseSample`](@ref) — one phase's sample: radii and supersaturation fluctuations, or for the
@@ -378,9 +378,9 @@ the same type with `r = nothing` and `n = nothing`.
 - `unwrapped_positions` — the opt-in unwrapped positions, a `PointSet` moved by the same
   displacements as `positions` but never reduced to the box; `nothing` when not kept. Read it through [`unwrapped_positions`](@ref).
 
-A run builds its particles from a [`CondensedPhase`](@ref) or [`Tracers`](@ref) description
+A run builds its particles from a [`CondensedPhase`](@ref) or a [`Tracers`](@ref)
 through `PhaseParticles(domain, phase; unwrapped, rng)`: at the positions given, or uniformly at
-random in the box, with the radii and the concentration the description gives.
+random in the box, with the radii and the concentration given there.
 """
 struct PhaseParticles{P, R, C, U}
   positions           :: P      # PointSet — the (always wrapped) dynamical state
@@ -1200,7 +1200,7 @@ end
                 element_type = Float64)
     PhaseSample(air::GasPhase; rng, element_type = Float64)
 
-A Langevin model's sample of a phase, built from its description. For a
+A Langevin model's sample of a phase, built from its initial state. For a
 [`CondensedPhase`](@ref): its radius copied `number_of_particles` times, or its radii themselves,
 and each particle's fluctuation — the phase's own `fluct_s_w` when it states them; else drawn
 Gaussian at the variance `var_s_w`; else picked from the air's sample `fluct_s_w`, each particle
@@ -1210,8 +1210,8 @@ For the [`GasPhase`](@ref): the air's sample of the nonstationary model, `r` and
 air's given `fluct_s_w` itself.
 
 # Arguments
-- `phase` — the description of the droplets or of the ice.
-- `air` — the description of the air, for its sample.
+- `phase` — the droplets or the ice.
+- `air` — the air, for its sample.
 - `var_s_w` — the variance the particles' fluctuations are drawn at, Gaussian.
 - `fluct_s_w` — the air's sample, from which each particle's fluctuation is picked.
 - `rng` — the random number generator the draws are taken from.
@@ -1243,15 +1243,15 @@ end
 """
     PhaseParticles(domain, phase; unwrapped = false, rng)
 
-A direct numerical simulation's particles of one phase on `domain`, built from its description, a
+A direct numerical simulation's particles of one phase on `domain`, built from its initial state, a
 [`CondensedPhase`](@ref) or the [`Tracers`](@ref): their positions as given, or drawn uniformly in
 the box from `rng`; for a condensed phase its radius copied over the particles, or its radii
-themselves, and its concentration. The number of particles is the description's, or for a
-condensed phase that states none the number in the box, ``n V`` rounded.
+themselves, and its concentration. The number of particles is as given, or for a
+condensed phase that gives none the number in the box, ``n V`` rounded.
 
 # Arguments
 - `domain` — the [`FixedDomain`](@ref) the particles live in.
-- `phase` — the description, a `CondensedPhase` or the `Tracers`.
+- `phase` — a `CondensedPhase` or the `Tracers`.
 - `unwrapped` — whether the unwrapped positions are kept as well.
 - `rng` — the random number generator the uniform positions are drawn from.
 """

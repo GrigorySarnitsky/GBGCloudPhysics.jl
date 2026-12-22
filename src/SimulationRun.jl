@@ -11,8 +11,8 @@ the callback returns `true`, so a run stops on what it shows rather than on a pr
 a run produces is what its callback collects: the state through `sim.state`, the observables
 through their accessors on `sim.cache`.
 
-- [`Simulation`](@ref) — assemble a run from a model, the conditions and the descriptions of the
-  cloud (a [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase) and a
+- [`Simulation`](@ref) — assemble a run from a model, the conditions and the initial
+  state (a [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase) and a
   [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase) per phase).
 - [`advance!`](@ref), [`run!`](@ref) — one step; and the loop that observes and advances until the callback stops it.
 - [`GlaciationCriterion`](@ref) — the test of glaciation on every model, for a callback that stops a run there.
@@ -73,7 +73,7 @@ A run of `model` — a [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelMode
 [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin) or a
 [`DNS`](@ref GBGCloudPhysics.Generator.DNS) — under `conditions` (a
 [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions)), ready to be advanced. A run is started
-from descriptions of the cloud (`air`, `droplets`, `ice` below), or continued from the state of an
+from an initial state (`air`, `droplets`, `ice` below), or continued from the state of an
 earlier run. The observables at
 the initial state are computed as the run is built, so a callback called before the first step
 already finds them; the clock starts at zero. Advance the result with [`advance!`](@ref) or
@@ -89,7 +89,7 @@ tracers are a [`Tracers`](@ref GBGCloudPhysics.State.Tracers)). Read the state t
 through [`current_time`](@ref) / [`current_step`](@ref).
 
 # Arguments
-- `model` — the level of description, with its numerical settings.
+- `model` — the model, with its numerical settings.
 - `conditions` — the reference state, the coefficients evaluated there, and the growth laws.
 - `air`, `droplets`, `ice` — a [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase) and two
   [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)s: the initial state; an
@@ -98,7 +98,7 @@ through [`current_time`](@ref) / [`current_step`](@ref).
 - `tracers` — on a direct numerical simulation, particles without a condensed phase that the
   flow carries, a `Tracers`, or `nothing`.
 - `state` — the state of an earlier run, to continue it. The parcel and the Langevin models take it
-  with no description beside it; a direct numerical simulation takes the descriptions beside it,
+  alone; a direct numerical simulation also takes `air`, `droplets`, `ice` and `tracers` beside it,
   each replacing that part of the state or adding it. A state is refused that holds a phase
   with no particle or no positive concentration, tracers with radii or a concentration, or a
   mean supersaturation without its fluctuation field or the field without its mean.
@@ -112,21 +112,21 @@ A mixed-phase cloud at 700 hPa and −15 °C, saturated over water:
 ```julia
 conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
-cloud = (air      = GasPhase(s_w = 0.0),                  # initial value; no updraft
-         droplets = CondensedPhase(n = 20e6,  r = 5e-6,   # 20 cm⁻³ of 5 μm
-                                   number_of_particles = 1000),
-         ice      = CondensedPhase(n = 0.1e6, r = 1e-6,   # 100 L⁻¹ of 1 μm
-                                   number_of_particles = 1000))
+# no updraft; droplets: 20 cm⁻³ of 5 μm; ice: 100 L⁻¹ of 1 μm
+initial_state = (
+  air      = GasPhase(s_w = 0.0),
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6, number_of_particles = 1000),
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 1000))
 
-parcel = Simulation(ParcelModel(); conditions, cloud...)
+parcel = Simulation(ParcelModel(); conditions, initial_state...)
 
 model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
-langevin = Simulation(model; conditions, cloud...)
+langevin = Simulation(model; conditions, initial_state...)
 ```
 
-The descriptions are passed as a
+The initial state is passed as a
 [keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments) of the named
-tuple `cloud`, one keyword per entry. The parcel model reads one radius and the concentration of
+tuple `initial_state`, one keyword per entry. The parcel model reads one radius and the concentration of
 each phase; `number_of_particles` is a Langevin model's sample size, which the parcel model,
 holding no sample, does not read.
 
@@ -482,14 +482,14 @@ it collects.
   fixed step [s] in place of the run's own.
 
 # Examples
-With `conditions` and `cloud` as in `Simulation`:
+With `conditions` and `initial_state` as in `Simulation`:
 ```julia
-sim = Simulation(ParcelModel(); conditions, cloud...)
+sim = Simulation(ParcelModel(); conditions, initial_state...)
 glaciated = GlaciationCriterion(; ice_fraction = 1)
 run!(sim) do sim; !glaciated(sim) end             # to glaciation
 
 model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
-sim = Simulation(model; conditions, cloud...)
+sim = Simulation(model; conditions, initial_state...)
 radii = Float64[]
 
 run!(sim) do sim
@@ -544,10 +544,10 @@ The test is refused on a run without droplets, where it would hold from the star
 - `ice_fraction` — the fraction of the condensed water the ice must hold, in ``(0, 1]``.
 
 # Examples
-With `conditions` and `cloud` as in [`Simulation`](@ref), the descriptions passed as a
+With `conditions` and `initial_state` as in [`Simulation`](@ref), the latter passed as a
 [keyword splat](https://docs.julialang.org/en/v1/manual/functions/#Keyword-Arguments):
 ```julia
-sim = Simulation(ParcelModel(); conditions, cloud...)
+sim = Simulation(ParcelModel(); conditions, initial_state...)
 glaciated = GlaciationCriterion(; ice_fraction = 1)
 
 run!(sim) do sim
