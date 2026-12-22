@@ -1,14 +1,14 @@
 """
     State
 
-This module holds the initial state a run starts from and the evolving state a model advances:
+This module holds the state a model advances:
 `ParcelState`, the parcel means; `LangevinState`, the particle ensemble of the Langevin models, one
 `PhaseSample` per condensed phase and optionally the empty tracers (air samples holding no water); and `DNSState`. The radii are held as the radius ``r`` [m] itself. Each state also holds the mean
 supersaturation over water, the height risen and the updraft; the mean is not stepped but completed
 after every step by the closed form of the supersaturation budget
 ([`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation)).
 
-- [`GasPhase`](@ref), [`CondensedPhase`](@ref), [`Tracers`](@ref) — the initial state of the air, a
+- [`GasPhase`](@ref), [`CondensedPhase`](@ref), [`Tracers`](@ref) — what specifies the state at the start: the air, a
   condensed phase and the tracers.
 - [`ParcelState`](@ref) — the parcel: the mean supersaturation, two radii, the height, the updraft.
 - [`LangevinState`](@ref) — the particle ensemble of a Langevin model.

@@ -213,73 +213,31 @@ The components are modules. `SimulationRun`, through which a user runs a simulat
 first; the other modules follow in dependency order, none using one below it, as in the
 [API overview](api.md).
 
-- [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run
-  from a model, the conditions and the initial state, or continues one from a state; [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!) and
-  `run!`, the time loop and its callback;
-  [`GlaciationCriterion`](@ref GBGCloudPhysics.SimulationRun.GlaciationCriterion), the test of glaciation; [`every_steps`](@ref GBGCloudPhysics.SimulationRun.every_steps) and [`every_time`](@ref GBGCloudPhysics.SimulationRun.every_time), the cadence a
-  callback acts at; [`current_time`](@ref GBGCloudPhysics.SimulationRun.current_time) and [`current_step`](@ref GBGCloudPhysics.SimulationRun.current_step); [`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state), the
-  stationary state a forcing of the direct numerical simulation holds.
-- [`Thermodynamics`](api/Thermodynamics.md): the moist-air thermodynamics the models are written in —
-  the physical constants, the saturation vapor pressures and latent heats over liquid water and over
-  ice, the transport coefficients of air, the coefficients ``A_1`` to ``A_4`` of the supersaturation
-  and growth equations, and [`thermodynamic_parameters`](@ref GBGCloudPhysics.Thermodynamics.thermodynamic_parameters), which evaluates the whole set at a reference
-  state.
-- [`Processes`](api/Processes.md): the rate laws by which water moves between the phases — today
-  [`DiffusionalGrowth`](@ref GBGCloudPhysics.Processes.DiffusionalGrowth), with an optional curvature-and-solute term ([`KöhlerKelvin`](@ref GBGCloudPhysics.Processes.KöhlerKelvin)) and an optional
-  accommodation factor ([`AccommodationCorrection`](@ref GBGCloudPhysics.Processes.AccommodationCorrection)), and the per-particle [`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate); collection kernels are
-  to follow once collisions are described.
-- [`SimulationDomain`](api/SimulationDomain.md): the periodic cube, [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain), a direct
-  numerical simulation lives on — the grid, the transforms, the dealiasing strategies
-  ([`TwoThirds`](@ref GBGCloudPhysics.SimulationDomain.TwoThirds), [`HouLi`](@ref GBGCloudPhysics.SimulationDomain.HouLi), [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)) and the field allocators.
+- [`SimulationRun`](api/SimulationRun.md): setting up a simulation and advancing it in time, with
+  `Simulation` and `run!`.
+- [`Thermodynamics`](api/Thermodynamics.md): the thermodynamics of moist air: the physical constants,
+  and relations such as the saturation vapor pressures and the latent heats.
+- [`Processes`](api/Processes.md): the laws of droplet and ice growth. Growth is by diffusion of water
+  vapor, [`DiffusionalGrowth`](@ref GBGCloudPhysics.Processes.DiffusionalGrowth), with optional corrections, for example for the curvature of the
+  droplet and the dissolved salt.
+- [`SimulationDomain`](api/SimulationDomain.md): the periodic box and the grid of a direct numerical
+  simulation.
 - [`Observables`](api/Observables.md): the quantities calculated from the state of a simulation. A
   model solves evolution equations in time for some variables, such as the particle radii; an
-  observable has no evolution equation of its own and follows from those variables by a formula. The
-  mean supersaturation over water, [`mean_water_supersaturation`](@ref GBGCloudPhysics.Observables.mean_water_supersaturation), follows from the condensed
-  water and the height the air has risen, because a combination of the three is conserved ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant));
-  [`mean_ice_supersaturation`](@ref GBGCloudPhysics.Observables.mean_ice_supersaturation) gives the mean supersaturation over ice. The water in each phase is
-  given by [`liquid_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.liquid_water_mixing_ratio), [`ice_water_mixing_ratio`](@ref GBGCloudPhysics.Observables.ice_water_mixing_ratio), [`water_content`](@ref GBGCloudPhysics.Observables.water_content) (per volume of
-  air) and [`ice_fraction`](@ref GBGCloudPhysics.Observables.ice_fraction). For a direct numerical simulation there are also the kinetic energy, the
-  dissipation, the scalar variance, the energy spectrum and the scales of the turbulence.
-- [`State`](api/State.md): what a simulation starts from, and what it advances. The initial state is
-  given by `GasPhase` for the air and by `CondensedPhase` for the droplets and for the ice, with either one
-  radius for all particles or a radius for each. A direct numerical simulation can also carry
-  [`Tracers`](@ref GBGCloudPhysics.State.Tracers), particles without water that follow the air. From these, each model builds the
-  state it advances in time. For the parcel model it is [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState), with the mean droplet
-  radius and the mean ice radius. For the stochastic models it is [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState), where a
-  [`PhaseSample`](@ref GBGCloudPhysics.State.PhaseSample) holds the radius of every sampled particle and the supersaturation fluctuation
-  it sees. For a direct numerical simulation it is [`DNSState`](@ref GBGCloudPhysics.State.DNSState): the velocity and
-  supersaturation fields, and a [`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles) for each of the droplets, the ice particles and
-  the tracers. A [`ParticleTrail`](@ref GBGCloudPhysics.State.ParticleTrail) keeps the last few values of a quantity along the particle paths.
-- [`Cache`](api/Cache.md): the observables computed at the latest time step, stored so that the next
-  step and the function given to `run!` can read them without computing them again. Each kind of model
-  has its own cache: [`ParcelCache`](@ref GBGCloudPhysics.Cache.ParcelCache), [`LangevinCache`](@ref GBGCloudPhysics.Cache.LangevinCache) and [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache).
-  The first two store the growth rates of the particles, read with [`growth_rates`](@ref GBGCloudPhysics.Cache.growth_rates). The cache of the nonstationary
-  stochastic model also stores the mean condensation and deposition rates at a given supersaturation
-  fluctuation, read for example with [`conditional_condensation_rate_at_droplets`](@ref GBGCloudPhysics.Cache.conditional_condensation_rate_at_droplets). The cache of a
-  direct numerical simulation stores the fields on the grid points, such as [`velocity_physical`](@ref GBGCloudPhysics.Cache.velocity_physical),
-  and the velocity and the supersaturation at the particles, such as [`velocity_at_tracers_trail`](@ref GBGCloudPhysics.Cache.velocity_at_tracers_trail).
-- [`Forcing`](api/Forcing.md): the forcing strategies that hold a resolved flow's kinetic energy or
-  a field's variance — [`VarianceController`](@ref GBGCloudPhysics.Forcing.VarianceController), [`ConstantPower`](@ref GBGCloudPhysics.Forcing.ConstantPower), [`Linear`](@ref GBGCloudPhysics.Forcing.Linear), [`VarianceRescaling`](@ref GBGCloudPhysics.Forcing.VarianceRescaling),
-  [`StochasticOU`](@ref GBGCloudPhysics.Forcing.StochasticOU) and [`NoForcing`](@ref GBGCloudPhysics.Forcing.NoForcing).
-- [`Generator`](api/Generator.md): the conditions, the models and their equations. `Conditions` holds
-  the reference state, the thermodynamic coefficients evaluated there, and the growth laws with their
-  multipliers, which scale the growth of each phase and its uptake of vapor. The models are
-  `ParcelModel`, `StationaryLangevin`, `NonstationaryLangevin` and `DNS`; large-eddy simulation is to
-  come. `NonstationaryLangevin` needs a closure, a way to estimate the mean condensation rate at a given
-  supersaturation fluctuation from the sampled particles: [`ConditionalRatesKDE`](@ref GBGCloudPhysics.Generator.ConditionalRatesKDE) or the simpler
-  [`ConditionalRatesLinear`](@ref GBGCloudPhysics.Generator.ConditionalRatesLinear). The right-hand side of the evolution equations is computed by
-  [`ParcelGenerator`](@ref GBGCloudPhysics.Generator.ParcelGenerator), [`LangevinGenerator`](@ref GBGCloudPhysics.Generator.LangevinGenerator) or [`DNSGenerator`](@ref GBGCloudPhysics.Generator.DNSGenerator). In a direct
-  numerical simulation, every droplet and ice particle grows at the supersaturation of the air at its
-  position, and the vapor it takes up is removed from the supersaturation field around it.
-- [`Propagator`](api/Propagator.md): the numerical schemes that advance the state in time, and the
-  choice of the time step. The parcel model uses [`RosenbrockW34`](@ref GBGCloudPhysics.Propagator.RosenbrockW34), with a step adapted to the
-  estimated error by [`StepController`](@ref GBGCloudPhysics.Propagator.StepController); [`land_on_crossing`](@ref GBGCloudPhysics.Propagator.land_on_crossing) finds the time at which the
-  droplets or the ice have evaporated completely. The stochastic models use [`IFHeun`](@ref GBGCloudPhysics.Propagator.IFHeun) or
-  [`IFEuler`](@ref GBGCloudPhysics.Propagator.IFEuler), both exact for the relaxation of the fluctuations, with a constant step,
-  [`FixedStep`](@ref GBGCloudPhysics.Propagator.FixedStep). A direct numerical simulation advances the fields and the particle radii with
-  [`IFLowStorageRK3`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK3) or [`IFLowStorageRK4`](@ref GBGCloudPhysics.Propagator.IFLowStorageRK4), and the particle positions with the
-  Adams–Bashforth scheme [`AB`](@ref GBGCloudPhysics.Propagator.AB); its step, [`CFLStep`](@ref GBGCloudPhysics.Propagator.CFLStep), is
-  limited by the flow speed, the diffusion and the uptake of vapor.
+  observable has no evolution equation of its own and follows from those variables by a formula. An
+  example is the fraction of the condensed water that is ice, [`ice_fraction`](@ref GBGCloudPhysics.Observables.ice_fraction).
+- [`State`](api/State.md): the state of a simulation, the variables that a model advances in time, such
+  as the particle radii. Each kind of model has its own type of state. The module also has the types
+  that specify the state at the start, such as `CondensedPhase`.
+- [`Cache`](api/Cache.md): the observables computed at the latest time step, such as the growth rates of
+  the particles, stored so that the next step and the function given to `run!` can read them without
+  computing them again.
+- [`Forcing`](api/Forcing.md): the ways to sustain the turbulence, or the supersaturation fluctuations,
+  in a direct numerical simulation.
+- [`Generator`](api/Generator.md): the conditions, the models and the right-hand sides of their
+  evolution equations.
+- [`Propagator`](api/Propagator.md): the numerical schemes that advance the state in time, and the choice
+  of the time step.
 
 ## Documentation structure
 

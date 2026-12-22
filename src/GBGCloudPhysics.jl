@@ -44,7 +44,7 @@ The modules:
 - [`Processes`](@ref GBGCloudPhysics.Processes) — the particle growth laws, with optional curvature, solute and accommodation corrections;
 - [`SimulationDomain`](@ref GBGCloudPhysics.SimulationDomain) — the periodic grid a direct numerical simulation lives on;
 - [`Observables`](@ref GBGCloudPhysics.Observables) — quantities computed from a state, such as the mean supersaturations, the mean cubed radius and the energy of a resolved flow;
-- [`State`](@ref GBGCloudPhysics.State) — the initial state of a run, and the evolving variables: the parcel means, the Langevin models' particles and their fluctuations, or the resolved fields and the particles carried through them;
+- [`State`](@ref GBGCloudPhysics.State) — the state a model advances: the parcel means, the Langevin models' particles and their fluctuations, or the resolved fields and their particles; and the types that specify it at the start;
 - [`Cache`](@ref GBGCloudPhysics.Cache) — the observables at the current state, stored for the time stepping and for you to read between steps;
 - [`Forcing`](@ref GBGCloudPhysics.Forcing) — the sources that hold a resolved flow's energy or the supersaturation fluctuation's variance;
 - [`Generator`](@ref GBGCloudPhysics.Generator) — the conditions, the models, and the right-hand sides: growth rates, the supersaturation sink, the turbulent closure, and the resolved flow with its coupling to the particles;
