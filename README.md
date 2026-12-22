@@ -10,27 +10,27 @@ development took place.
 
 ## Installation
 
-The package is not yet released. Its two dependencies are — GBGStreamingStatistics, the streaming
-statistics behind the stochastic models, and GBGPeriodicFields, the periodic fields behind the
-direct numerical simulation — in the GBG registry, so add that registry beside `General` (on a
-fresh Julia, adding only the GBG registry leaves `General` out) and then the package from its
-repository (Julia ≥ 1.12):
-
-```julia
-]registry add General
-]registry add https://github.com/GrigorySarnitsky/GBGRegistry
-]add https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl
-```
-
-or
+Install it by name from the GBG packages' registry,
+[GBGRegistry](https://github.com/GrigorySarnitsky/GBGRegistry), added after `General`:
 
 ```julia
 using Pkg
 
 Pkg.Registry.add("General")
 Pkg.Registry.add(url = "https://github.com/GrigorySarnitsky/GBGRegistry")
-Pkg.add(url = "https://github.com/GrigorySarnitsky/GBGCloudPhysics.jl")
+Pkg.add("GBGCloudPhysics")
 ```
+
+or at the package prompt:
+
+```
+pkg> registry add General https://github.com/GrigorySarnitsky/GBGRegistry
+pkg> add GBGCloudPhysics
+```
+
+GBGStreamingStatistics, the streaming statistics behind the stochastic models, and GBGPeriodicFields,
+the periodic fields behind the direct numerical simulation, come with it. Julia 1.12 or later is
+required.
 
 Then you can use it as usual:
 

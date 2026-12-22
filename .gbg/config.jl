@@ -8,6 +8,7 @@ Config(
     tool = v"2.9.1",
     docs_build = ["julia", "--project=docs", "docs/make.jl"],
     test = ["julia", "--project", "-e", "using Pkg; Pkg.test()"],
+    leak_emails = ["grigory@sarnitsky.se"],
     copies = ["docs/src/architecture.md" => "docs/ARCHITECTURE.md"],
     switches = [
         Switch(target = Symbol("RULE.DOC.SHAPE"),
