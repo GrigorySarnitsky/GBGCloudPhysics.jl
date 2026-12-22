@@ -786,7 +786,7 @@ The last term is the dissipation of the variance (a primed rate is its fluctuati
 The fluctuating conditional condensation and deposition rates are
 
 ```math
-\\langle C_\\phi' \\mid s_\\text{w}' \\rangle
+\\langle C_\\phi' \\mid s_\\text{w}', t \\rangle
 	= \\frac{f_\\phi(s_\\text{w}', t)}{f(s_\\text{w}', t)} \\langle C_\\phi \\mid s_\\text{w}', t \\rangle - \\langle C_\\phi \\rangle,
 \\qquad
 C_\\phi = 2 \\pi \\frac{\\rho_\\phi}{\\rho_0} n_\\phi r \\frac{\\mathrm{d} r^2}{\\mathrm{d} t},
@@ -1013,7 +1013,8 @@ The exact Ornstein–Uhlenbeck transition of a supersaturation fluctuation over 
 alone multiplies a fluctuation (``\\lambda`` being [`relaxation_rate`](@ref)), and
 ``\\texttt{noise}`` the standard deviation of the matching Gaussian increment. A scheme advances a
 fluctuation as ``s \\leftarrow \\texttt{decay} (s + \\Delta t G) + \\texttt{noise} \\xi``
-with ``\\xi \\sim \\mathcal{N}(0, 1)`` and the sink from the conditional rates as below.
+with ``\\xi \\sim \\mathcal{N}(0, 1)``, and ``G`` the sink from the conditional rates, which is not
+part of the transition: a scheme integrates it explicitly.
 
 The increment's scale is fixed by the variance the transition must carry across the step:
 
@@ -1028,9 +1029,6 @@ The increment's scale is fixed by the variance the transition must carry across 
   — is first order: the variance drifts by ``2 T \\Delta t / (\\tau_{s_\\text{w}} \\tau_{\\varepsilon_{s_\\text{w}}})``
   over a run of length ``T`` (measured, and derived). The two
   scales agree to first order in ``\\Delta t``.
-
-The sink ``G`` from the conditional rates is not part of the transition; a scheme integrates it
-explicitly.
 
 # Arguments
 - `generator` — the `LangevinGenerator`.
