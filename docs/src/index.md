@@ -3,7 +3,7 @@
 Welcome to `GBGCloudPhysics.jl`, a package for simulating mixed-phase cloud microphysics —
 coexisting water droplets and ice particles.
 
-**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres and so on.
+Everything in the package is SI: pressures in pascals, temperatures in kelvin, radii in metres and so on.
 
 The package grew from our code used in
 
@@ -69,8 +69,7 @@ The third part is the model, which decides how the turbulence around the particl
 
 The same conditions, droplets and ice can be given to every model, so the models can be compared
 with one another. The air can differ: `NonstationaryLangevin` also needs the initial variance of its
-supersaturation fluctuations, `var_s_w`, and the number of air samples, `number_of_tracers`. The
-examples below run one mixed-phase case with the parcel model, `StationaryLangevin` and `DNS`.
+supersaturation fluctuations, `var_s_w`, and the number of air samples, `number_of_tracers`.
 
 ### The parcel model
 
@@ -83,10 +82,11 @@ using GBGCloudPhysics
 
 conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
+# air saturated over water, without updraft; droplets: 20 cm⁻³ of 5 μm; ice: 100 L⁻¹ of 1 μm
 initial_state = (
-  air      = GasPhase(s_w = 0.0),                                         # saturated over water, no updraft
-  droplets = CondensedPhase(n = 20e6,  r = 5e-6, number_of_particles = 1000),  # 20 cm⁻³ of 5 μm
-  ice      = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 1000))  # 0.1 cm⁻³ of 1 μm
+  air      = GasPhase(s_w = 0.0),
+  droplets = CondensedPhase(n = 20e6,  r = 5e-6, number_of_particles = 1000),
+  ice      = CondensedPhase(n = 0.1e6, r = 1e-6, number_of_particles = 1000))
 
 sim = Simulation(ParcelModel(); conditions, initial_state...)
 glaciated = GlaciationCriterion(ice_fraction = 1)
@@ -110,6 +110,10 @@ that they sample.
 
 ### A stochastic model
 
+To be added.
+
+````@raw html
+<!--
 A stochastic model needs the statistics of the supersaturation fluctuations: here their variance
 `var_s_w` and their Lagrangian autocorrelation time `τ_s_w`, in seconds. It also needs the time step
 `dt`. The conditions and the initial state are those of the parcel model above.
@@ -118,7 +122,7 @@ A stochastic model needs the statistics of the supersaturation fluctuations: her
 model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
 sim = Simulation(model; conditions, initial_state...)
 
-growing = Float64[]                               # the fraction of droplets that grow, at every step
+growing = Float64[]                               # the fraction of droplets that grow
 run!(sim) do sim
   rates = growth_rates(sim.cache).droplets        # d r²/dt of every droplet [m²/s]
   push!(growing, count(>(0), rates) / length(rates))
@@ -141,25 +145,35 @@ supersaturated air. The parcel model cannot show this, because all its droplets 
 Calling `run!` again continues the simulation, here to glaciation:
 
 ```julia
-glaciated = GlaciationCriterion(ice_fraction = 0.99)
+glaciated = GlaciationCriterion(ice_fraction = 0.9)
 run!(sim) do sim
   return !glaciated(sim)
 end
 ```
 
-The criterion is now met when ice makes up 99 % of the condensed water. The time at which the very
+The criterion is now met when ice makes up 90 % of the condensed water. The time at which the very
 last droplet evaporates depends on how many droplets are sampled; the ice fraction converges as that
 number grows.
+-->
+````
 
 ### A direct numerical simulation
 
+To be added.
+
+````@raw html
+<!--
 A direct numerical simulation needs the grid, the side length of the box and the forcing that
 sustains the turbulence, here at the turbulent kinetic energy `k`. The variance and the
 autocorrelation time of the supersaturation fluctuations, which a stochastic model has to be given,
-are results of the simulation.
+are results of the simulation. The example runs on an NVIDIA graphics card in single precision,
+with the package [`CUDA`](https://cuda.juliagpu.org/stable/):
 
 ```julia
+using CUDA
+
 model = DNS(grid_points_per_axis = 192, side_length = 0.512,      # 2.7 mm grid spacing
+            element_type = Float32, array_family = CuArray,
             velocity_forcing = VarianceController(), k = 6.3e-3,  # k [m²/s²]
             supersaturation_forcing = NoForcing())
 
@@ -169,7 +183,7 @@ all_particles = (
 sim = Simulation(model; conditions, initial_state..., all_particles...)
 
 every_second = every_time(1.0)
-variance = Float64[]                              # of the supersaturation fluctuations, once a second
+variance = Float64[]                # the variance of the supersaturation fluctuations
 run!(sim) do sim
   if every_second(sim)
     push!(variance, scalar_variance(sim.state.fluct_s_w_spectral))
@@ -177,15 +191,19 @@ run!(sim) do sim
   return current_time(sim) < 100.0
 end
 
-sim.state.mean_s_w                                # the mean supersaturation at 100 s
+sim.state.mean_s_w                  # the mean supersaturation at 100 s
 ```
 
 Here `all_particles` replaces the droplets and the ice of `initial_state`. Without
 `number_of_particles`, the simulation follows every particle in the box, the number concentration
-times the volume. With it, the given number of particles represents the whole population.
+times the volume: 2.7 million droplets and 13 thousand ice particles. With it, the given number of
+particles represents the whole population.
 
-This simulation takes long on a laptop. To try the model out, use a grid of 16³ points in a box of
+The same simulation runs on an AMD graphics card with `array_family = ROCArray` from
+[`AMDGPU`](https://amdgpu.juliagpu.org/stable/), and on the CPU without `array_family`. On a CPU, start with a grid of 16³ points in a box of
 2 cm, which runs in seconds.
+-->
+````
 
 ## Main components
 
@@ -196,7 +214,7 @@ first; the other modules follow in dependency order, none using one below it, as
 - [`SimulationRun`](api/SimulationRun.md): running a model — `Simulation`, which assembles a run
   from a model, the conditions and the initial state, or continues one from a state; [`advance!`](@ref GBGCloudPhysics.SimulationRun.advance!) and
   `run!`, the time loop and its callback;
-  [`GlaciationCriterion`](@ref GBGCloudPhysics.SimulationRun.GlaciationCriterion), the test of glaciation; `every_steps` and `every_time`, the cadence a
+  [`GlaciationCriterion`](@ref GBGCloudPhysics.SimulationRun.GlaciationCriterion), the test of glaciation; [`every_steps`](@ref GBGCloudPhysics.SimulationRun.every_steps) and [`every_time`](@ref GBGCloudPhysics.SimulationRun.every_time), the cadence a
   callback acts at; [`current_time`](@ref GBGCloudPhysics.SimulationRun.current_time) and [`current_step`](@ref GBGCloudPhysics.SimulationRun.current_step); [`predicted_stationary_state`](@ref GBGCloudPhysics.SimulationRun.predicted_stationary_state), the
   stationary state a forcing of the direct numerical simulation holds.
 - [`Thermodynamics`](api/Thermodynamics.md): the moist-air thermodynamics the models are written in —

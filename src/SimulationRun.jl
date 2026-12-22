@@ -115,7 +115,7 @@ conditions = Conditions(p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 cloud = (air      = GasPhase(s_w = 0.0),                  # initial value; no updraft
          droplets = CondensedPhase(n = 20e6,  r = 5e-6,   # 20 cm⁻³ of 5 μm
                                    number_of_particles = 1000),
-         ice      = CondensedPhase(n = 0.1e6, r = 1e-6,   # 0.1 cm⁻³ of 1 μm
+         ice      = CondensedPhase(n = 0.1e6, r = 1e-6,   # 100 L⁻¹ of 1 μm
                                    number_of_particles = 1000))
 
 parcel = Simulation(ParcelModel(); conditions, cloud...)

@@ -4,7 +4,7 @@
 Simulations of mixed-phase cloud microphysics: water droplets and ice particles coexisting in a
 parcel of moist air, growing and evaporating as they compete for the same water vapor.
 
-**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres and so on.
+Everything in the package is SI: pressures in pascals, temperatures in kelvin, radii in metres and so on.
 
 A cloud simulation is set up from three parts: the conditions, the initial state and the model.
 
