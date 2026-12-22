@@ -5666,7 +5666,8 @@
     "ruled": [
         "2026-12-21-documentation-review-01-080",
         "2026-12-21-documentation-review-01-081",
-        "2026-12-21-documentation-review-01-001"
+        "2026-12-21-documentation-review-01-001",
+        "2026-12-21-documentation-review-01-003"
     ],
     "credited": [
     ],
@@ -6726,7 +6727,7 @@
             "context": "Every fix puts λ_2, λ_3 and the composed law into displayed formulas (growth_jacobian, StationaryLangevin, NonstationaryLangevin): a change of mathematics"
         },
         {
-            "answer": null,
+            "answer": "fix it on my ruling",
             "options": [
                 {
                     "label": "I make the change",
@@ -6746,7 +6747,7 @@
             ],
             "decision": "This finding needs a change only you may make. Will you make it?",
             "id": "2026-12-21-documentation-review-01-003-code",
-            "direction": "",
+            "direction": "(b): write docs/src/notation.md, a table binding each symbol per context, with no renames in the formulas.",
             "items": [
             ],
             "exhibit": "A ruling licenses these files, and no other:\n  src/Processes.jl\n  src/Generator.jl\n  src/Observables.jl\n  src/Propagator.jl\n  src/Forcing.jl\n  docs/ARCHITECTURE.md\n  src/GBGCloudPhysics.jl\n  src/SimulationDomain.jl\n  src/State.jl\n  src/Cache.jl\n  docs/src/index.md",
