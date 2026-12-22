@@ -363,16 +363,17 @@ current_step(sim::Simulation) = sim.clock.step
 
 Advance `sim` by one step in place and return it. On a Langevin run the step is a single step of
 `dt` (the run's fixed step unless one is given), after which the observables are recomputed at the
-new state (what the next step starts from). On the parcel it is the next accepted step of the step-size control: the proposed step
+new state. On the parcel it is the next accepted step of the step-size control: the proposed step
 is tried, then rejected and shortened until its embedded error estimate meets the tolerances; the
 instant at which a phase evaporates completely is located and stepped to; the observables are
-recomputed; and the next step size is proposed. One call may therefore cost several attempts (ten
-thousand rejections in a row is an error: the tolerances are unreasonable).
+recomputed; and the next step size is proposed. One call may cost several attempts (ten
+thousand rejections in a row is an error).
 
 A `dt` given here is taken as it stands — no error estimate, and the step-size control's history
 untouched, as a convergence study wants; a step given by hand onto an instant is how a run lands
-exactly on it. On a direct numerical simulation under `shortened_first_steps`, a `dt` is refused
-while the particles' trails (the earlier samples each step extrapolates from) fill. A step that leaves a non-finite state
+exactly on it. On a direct numerical simulation, a `dt` is refused while the particles' trails
+(the earlier samples each step extrapolates from) fill, if the model's `shortened_first_steps`
+shortens those first steps. A step that leaves a non-finite state
 is an error, raised after the observables are recomputed, so that they stand at the last finite
 instant.
 

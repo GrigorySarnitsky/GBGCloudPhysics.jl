@@ -1,7 +1,7 @@
 """
     Thermodynamics
 
-The thermodynamics of moist air on which the mixed-phase cloud models are built: the physical
+This module holds the thermodynamics of moist air on which the mixed-phase cloud models are built: the physical
 constants, the saturation vapor pressures and latent heats over liquid water and over ice, the
 transport coefficients of air, the coefficients ``A_1`` to ``A_4`` in which the supersaturation and
 particle-growth equations are written (see
@@ -13,7 +13,7 @@ Everything here is a small function of pressure `p` [Pa], temperature `T` [K] an
 the supersaturation `s_w` over liquid water; nothing here keeps a value between calls. A simulation evaluates them
 once at its reference pressure, temperature and supersaturation, in its
 [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions), and thereafter works with those numbers;
-`thermodynamic_parameters` gives the whole set at a reference state at once. The names are
+`thermodynamic_parameters` gives the whole set at once. The names are
 public but not exported: call them qualified, `GBGCloudPhysics.Thermodynamics.A_3_w(p, T)`, or import
 them by name, `using GBGCloudPhysics.Thermodynamics: A_3_w`.
 

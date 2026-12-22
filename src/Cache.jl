@@ -223,8 +223,8 @@ end
 
 The conditional condensation rate ``\\langle C_\\text{w}' \\mid s_\\text{w}' \\rangle`` of the
 droplets, or the conditional deposition rate ``\\langle C_\\text{i}' \\mid s_\\text{w}' \\rangle``
-of the ice [s⁻¹], evaluated at the own fluctuation ``s_\\text{w}'`` of every droplet, every ice
-particle or every tracer: an array, one entry per particle of that set, stored in the
+of the ice [s⁻¹], evaluated at each droplet's, ice particle's or tracer's own fluctuation
+``s_\\text{w}'``: an array, one entry per particle of that set, stored in the
 [`LangevinCache`](@ref) `cache` at the end of the latest step from the closure estimated at the
 state then (see [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin)).
 The name says where the rate is evaluated, not whose rate it is. The supersaturation sink on a

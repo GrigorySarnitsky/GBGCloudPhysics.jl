@@ -4,10 +4,10 @@ Welcome to `GBGCloudPhysics.jl`, a package for simulating mixed-phase cloud micr
 coexisting water droplets and ice particles — developed in Gothenburg.
 
 **Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
-number concentrations in m⁻³, velocities in m/s, times in seconds, mixing ratios in kg/kg; the
-supersaturations and the multipliers of the conditions are dimensionless fractions, so `s_w = 0`
-(over water) is saturation, `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` (its variance) a spread of
-2 %; `p_0 = 700e2` (reference pressure) is 700 hPa, `T_0 = 258.15` (reference temperature) is
+number concentrations in m⁻³, velocities in m/s, mixing ratios in kg/kg; the supersaturations and
+the conditions' multipliers (scaling growth and the vapor sink) are dimensionless fractions, so
+`s_w = 0` (over water) is saturation, `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` (its variance) a
+spread of 2 %; `p_0 = 700e2` (pressure) is 700 hPa, `T_0 = 258.15` (temperature) is
 −15 °C, `n = 20e6` (concentration) is 20 cm⁻³ and `r = 5e-6` is a 5 μm radius.
 
 The package grew from our code used in
@@ -59,8 +59,8 @@ air; turbulent supersaturation fluctuations followed along particle paths; or th
 resolved in a periodic box. The same conditions and descriptions run under every model.
 
 In the cloud below the air starts saturated over water, so the ice grows at the droplets' expense,
-and the parcel model runs it to glaciation — the instant the mean droplet radius reaches zero,
-which the run locates and stops on. The parcel follows one mean droplet and one mean ice particle,
+and the parcel model runs it to glaciation, when no liquid is left: the instant the mean droplet
+radius reaches zero, located and stopped on. The parcel follows one mean droplet and one mean ice particle,
 so it reads no `number_of_particles`; the models that follow particles take that many of each.
 
 ```julia
@@ -94,9 +94,8 @@ and ice particles through turbulent supersaturation fluctuations. The model stat
 of them — their variance `var_s_w` and Lagrangian autocorrelation time `τ_s_w` — and the step `dt`
 it is integrated with. What a run produces is what its function keeps: it reads the state
 (`sim.state`) and the observables computed there (`sim.cache`) at the instants it chooses, and
-decides when the run ends. A `do` block is that function written inline: the name after `do` is
-its argument, and the `return` — here on its last line — hands back the value the run reads, `true`
-to continue or `false` to stop. The run below keeps, at every step, the fraction of the droplets
+decides when the run ends. In a `do` block the name after `do` is the argument, and the
+returned value, `true` or `false`, continues or stops the run. The run below keeps, at every step, the fraction of the droplets
 that are growing, and ends at 100 s.
 
 ```julia
@@ -112,15 +111,16 @@ end
 
 growing[1], growing[end]                          # at the start, and at 100 s
 sim.state.droplets.r                              # every droplet's radius there [m]
-glaciated = GlaciationCriterion(ice_fraction = 0.99)  # no liquid left, or 99 % of it ice
+glaciated = GlaciationCriterion(ice_fraction = 0.99)  # no liquid, or ice ≥ 99 % of the water
 run!(sim) do sim; !glaciated(sim) end             # resume it, to glaciation
 ```
 
 The mean supersaturation falls below zero as the ice grows at the droplets' expense, yet about half
 the droplets are growing at first and one in eight still is at 100 s: turbulent fluctuations keep
 them in locally supersaturated air. The parcel model, in which every droplet sees the same air, has
-no such fraction — it is what the stochastic model adds. A run stopped on its clock stops at the
-first instant at or past the time it is given, at most one step beyond it; [`every_steps`](@ref GBGCloudPhysics.SimulationRun.every_steps) and
+no such fraction — it is what the stochastic model adds. Glaciation is tested there at 0.99 ice:
+the last sampled droplet's evaporation moves with the sample size; the ice fraction converges. A run stopped on its clock stops at the
+first instant at or past its time; [`every_steps`](@ref GBGCloudPhysics.SimulationRun.every_steps) and
 [`every_time`](@ref GBGCloudPhysics.SimulationRun.every_time) give the function a cadence for what it keeps; `?run!` covers the rest.
 
 A direct numerical simulation resolves the turbulence itself, on a grid in a periodic box. The

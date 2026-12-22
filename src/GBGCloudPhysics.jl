@@ -5,10 +5,10 @@ Simulations of mixed-phase cloud microphysics: water droplets and ice particles 
 parcel of moist air, growing and evaporating as they compete for the same water vapor.
 
 **Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
-number concentrations in m⁻³, velocities in m/s, times in seconds, mixing ratios in kg/kg; the
-supersaturations and the multipliers of the conditions are dimensionless fractions, so `s_w = 0`
-(over water) is saturation, `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` (its variance) a spread of
-2 %; `p_0 = 700e2` (reference pressure) is 700 hPa, `T_0 = 258.15` (reference temperature) is
+number concentrations in m⁻³, velocities in m/s, mixing ratios in kg/kg; the supersaturations and
+the conditions' multipliers (scaling growth and the vapor sink) are dimensionless fractions, so
+`s_w = 0` (over water) is saturation, `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` (its variance) a
+spread of 2 %; `p_0 = 700e2` (pressure) is 700 hPa, `T_0 = 258.15` (temperature) is
 −15 °C, `n = 20e6` (concentration) is 20 cm⁻³ and `r = 5e-6` is a 5 μm radius.
 
 A cloud is set up in two parts. The [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) are the reference pressure, temperature and

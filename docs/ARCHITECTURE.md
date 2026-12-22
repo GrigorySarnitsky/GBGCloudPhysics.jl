@@ -196,7 +196,7 @@ The pieces by model:
 
 ## 3. Conventions and documentation
 
-Conventions track the notes and papers, and the rendered documentation is part of the public interface —
+Conventions track the papers, and the rendered documentation is part of the public interface —
 these are design choices, not incidental style.
 
 **Naming.** Types and modules `CamelCase`; everything else `lowercase_with_underscores`. A function that
@@ -211,7 +211,7 @@ its symbol means another quantity here, the name stays a word (`droplet_growth_r
 `number_of_particles`). The prefix `mean_` marks a mean held beside each particle's own value. A value at a
 set of particles is the quantity's name with `_at_` and the set (`velocity_at_ice_trail`,
 `conditional_condensation_rate_at_tracers`). Standard abbreviations (`LWC`) are fine. Every name of a
-module's interface that is a word is exported from `using GBGCloudPhysics`, a name that is a notes'
+module's interface that is a word is exported from `using GBGCloudPhysics`, a name that is a
 symbol is declared `public` and called qualified, and helpers are internal.
 
 **Notation.** Unicode mirrors the notation of the papers: Greek letters (`σ`, `τ`, `ϰ`, `ρ`,
@@ -285,12 +285,11 @@ roles) and the cloud's two physics modules put first. The extension `GBGCloudPhy
 
 **HT's code is merged, not depended on.** What the cloud uses of HT is copied into the module of
 its role, in that module's own file, beside the cloud's code, and adapted where it meets the
-cloud's types; there is no folder of HT's files and no synchronization tool (decision 46, reversing
-decision 45). HT's later changes are followed by hand (to HT `68433470`, decision 77). Every adaptation that departs from HT's
-behaviour or API is stated with its reason where it is made. Taken: the domain, the dealiasing, the
+cloud's types; there is no folder of HT's files and no synchronization tool (decision 46). HT's later changes are followed by hand (to HT `68433470`, decision 77). Every departure from HT's
+behaviour or API is stated with its reason where made. Taken: the domain, the dealiasing, the
 field allocators, the field observables and seeders, the forcings, HT's six field verbs (merged
 into the DNS generator), the integrating-factor low-storage Runge–Kutta schemes, the Adams–Bashforth
-particle scheme `AB(k)`, the trails, the traversal order (the order, by grid cell, in which particles are visited), `advect!`, the cache's machinery, the
+particle scheme `AB(k)`, the trails (each particle's last samples), the traversal order (the order, by grid cell, in which particles are visited), `advect!`, the cache's machinery, the
 cadence predicates, HT's stationary-state prediction and the HDF5 pairs of the domain, the forcings
 and the trails. Not taken: HT's `ResolvedFields` (the cloud's `DNSState` stands in its place), HT's
 field `step!` (the cloud's DNS step hosts the radii on the stages), the field method of `IFHeun`,
@@ -1104,7 +1103,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     `ObservablesCache` is not a memoization for speed — by construction it adds nothing to what an
     iteration computes, moves, or stores — but the run's *data-flow contract*: the state holds only
     what is integrated; every value one component computes for another is deposited into a dated
-    *slot* at the iteration's end, from the state just produced; a slot *is* the register its
+    *slot* at the iteration's end, from the state just produced; a slot *is* the register (the stage array) its
     producer computed it in (taken as scratch mid-iteration, its epoch says so and a read throws);
     nothing is ever recomputed on a read; the observation (the caller's callback) reads through the
     same door; and the *contents are derived from the schedule*, not declared — an observable is
@@ -1128,7 +1127,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     deposit, and no mean is cached)*, the conditional-rate closure itself (the fitted densities and moments under
     `ConditionalRatesKDE`, the regression slopes under `ConditionalRatesLinear`: built at the closing
     deposit into the generator's closure register *(superseded: the estimate is a cache slot the
-    deposit replaces, the generator owning no register — decision 24 and the audit's H8)*, read by
+    deposit replaces, the generator owning no register — decision 24)*, read by
     stage 1, taken as scratch by stage 2 — so
     the closure, the research question, is readable at every instant), and the parcel's ``2\times2``
     Jacobian (a Rosenbrock scheme forms it, an explicit one never would); *never* — the exact
@@ -1205,9 +1204,9 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     package now depends on `KernelDensity`, `Random` and `Statistics` only. Decision 15's stages 1–3 are complete; the run layer (stage 4) and the docs
     sweep remain. (§4, §9, §10)
 19. **The run layer: `Simulation`, `advance!`, the observation-first `run!`, and `simulate` as
-    sugar (decision 15, stage 4).** HT's §4.7 carried over: a `Simulation` is a *container, not a
+    a convenience function (decision 15, stage 4).** HT's §4.7 carried over: a `Simulation` is a *container, not a
     reading surface* — the state is read through `sim.state`, the observables through
-    `sim.cache`, each with the accessor that owns it, and the layer adds no forwarding methods;
+    `sim.cache`, each by its accessor, and the layer adds no forwarding methods;
     `advance!(sim; dt, t_stop)` owns one iteration — on the parcel the step control's next accepted
     step with its rejections and the event location, on a Langevin rung one fixed step — closed by
     the deposit and its completeness check, a hand-fixed `dt` taken as given (no control) and
@@ -1218,7 +1217,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     mean droplet and a Langevin rung off every sampled droplet (a deterministic ``\sigma = 0``
     ensemble glaciates at the parcel's time; a stochastic one keeps the droplets that see positive
     fluctuations alive much longer, which is the physics; both tested). The rungs' `simulate`
-    methods move into this layer as sugar: a recording observation — the parcel's records every
+    methods move into this layer as convenience functions: a recording observation — the parcel's records every
     accepted instant and its deposited growth rates, the Langevin's a snapshot every `dt_save` —
     over the same `run!`; they reproduce a hand-run loop *bitwise* and the goldens unchanged. The
     model modules keep only the rung and solution types (and the parcel's event location), which
@@ -1407,7 +1406,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     allocates slots at "never deposited" and `Simulation` seeds. This package's (CP's) `Cache` had `using`ed
     `Generator`, evaluated the right-hand side and the closure inside its own `deposit!`, and
     deposited from its constructors — the cache was a producer sitting *above* the generator, the
-    include order inverted against HT's, and the study's claim "include order mirrors [HT]'s" false
+    include order inverted against HT's, and the earlier claim that the include order mirrored HT's false
     (found by the fidelity audit of 2026-09-04).
 
     **The change.** `Cache` is included before `Generator` and names nothing of it — the include
@@ -1437,9 +1436,9 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
 
     **What it does not do.** The closure estimate is still allocated afresh at every stage
     (`estimate_closure` returns a new object), so the closure slot is a value the deposit replaces
-    rather than a register the producer computes into — the audit's H8, waiting on resettable
+    rather than a register the producer computes into, which waits on resettable
     summaries in GBGStreamingStatistics. And the scheme still reconstructs the mean supersaturations
-    itself at its later stages (audit theme T2), which the whole-RHS protocol will absorb next.
+    itself at its later stages, which the whole-RHS protocol will absorb next.
     (§4, §9)
 
 25. **The whole-right-hand-side protocol: a scheme hands in a state and a time, never a mean.** *(2026-09)*
@@ -1450,7 +1449,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     the parcel means at every stage itself and threaded them into `growth_rhs!`, `estimate_closure`
     and `fluctuation_sink!`; derived the Ornstein–Uhlenbeck flow map and increment from a bare
     `relaxation_rate`; and dispatched on the generator's closure type to find the noise amplitude
-    (the fidelity audit's theme T2: H2, P3, P4, P5, P10, R§1–2). Decision 23 had already taken
+    (found by the fidelity audit). Decision 23 had already taken
     `r_min` and the cutoff landing out of the scheme.
 
     **The change.** Every verb a scheme consumes takes `(state, t)`. On the Langevin rungs
@@ -1479,7 +1478,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     parcel verb now reconstructs its own two means, scalar arithmetic); every golden and oracle passes
     unchanged; the stationary step still allocates nothing at the ensemble's scale. 247 tests.
 
-    **What remains of T2.** Nothing in the scheme. What the audit called the mismatched-intermediate
+    **What remains of that finding.** Nothing in the scheme. What the audit called the mismatched-intermediate
     class is now unrepresentable in the same sense as HT's: a stage's `t` and its state enter one
     verb together. (§4, §9)
 
@@ -1488,7 +1487,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     Rosenbrock steps per crossing, about forty in practice — from `_crosses` / `_land_on_crossing`
     homed in `ParcelModels`, a module whose docstring said "types", which had to import
     `Propagator.step` to do it, and which the run layer reached through underscore-private names (the
-    fidelity audit's H7, R-J, L12: a mechanism wearing a types module, against HT's "a mechanism
+    fidelity audit: a mechanism wearing a types module, against HT's "a mechanism
     wears its job"). It bisected because `step` returned only the landed, clamped radius: the sign
     that locates the crossing was discarded inside the scheme.
 
@@ -1521,7 +1520,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
 
 27. **The element-type invariant is made true, and tested.** *(2026-09)* §2 and §8 asserted that a run is
     `Float32` or `Float64` throughout and that this was tested; the fidelity audit found it neither
-    held nor tested above `growth_rate` (R-A, H4, C16): `thermodynamic_parameters` returned `Float64`
+    held nor tested above `growth_rate`: `thermodynamic_parameters` returned `Float64`
     constants whatever the reference state, the ensemble was sampled with `randn` in `Float64` beside
     `T` radii, the ROS34PW1a tableau promoted every parcel stage, the recorders and all three solution
     types were hard `Float64`, and a `Float32` parcel run failed at `sim.state = proposal`.
@@ -1549,17 +1548,17 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     (`SimulationDomain`'s role) carrying the storage backend as well as `T`; the reference state is
     that frame's element-type half until then. (§2, §8)
 
-28. **The hygiene pass: guards HT has, stale surfaces, and three run-layer semantics.** *(2026-09)* The
-    fidelity audit's themes T7, T9 and T10, closed together (2026-09-07).
+28. **The hygiene pass: guards HT has, stale surfaces, and three run-layer semantics.** *(2026-09)* Three
+    themes of the fidelity audit, closed together (2026-09-07).
 
-    *Stale surfaces (T7).* Decision 16 advertised three things never built — a cached growth-rate
+    *Stale surfaces.* Decision 16 advertised three things never built — a cached growth-rate
     maximum, a `prepare!` verb, a generator closure register — and now carries *(superseded)* notes
     at each, the log being append-only. The §4 table named a `Models` module that does not exist and
     listed `DNS` / `LES` types that are unbuilt; it now names `ParcelModels` / `StochasticModels` and
     points at the roadmap. `CLAUDE.md`'s CI matrix line and `test/runtests.jl`'s header were rewritten
     to what the workflow and the suite are.
 
-    *Guards (T9), each in HT's register — the argument, its value, the remedy.* The front door
+    *Guards, each in HT's form — the argument, its value, the remedy.* The constructor a user calls
     validates and nothing below it guesses: `ReferenceThermodynamicState` (positive, finite ``p_0``, ``T_0``),
     `GasPhase` and `CondensedPhase` (finite; ``n, r \ge 0``), the Langevin model types (``N \ge 1``, a
     tracer count of at least two, ``\sigma \ge 0``, ``\tau, \tau_\varepsilon > 0``), the parcel's
@@ -1573,10 +1572,10 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     stands at the last finite instant (HT's post-deposit blow-up guard). The scheme's `step!` refuses another
     scheme's `IntegratorBuffers`; `deposit!` refuses a tracer-carrying state into a cache built
     without drift slots. What is *not* added: a physical bound on the Langevin `Δt` — that is the
-    convergence study of roadmap item 0, a defaults decision, not a guard; decision 29 measures what
+    convergence study of the Langevin step (§12), a defaults decision, not a guard; decision 29 measures what
     bounds it.
 
-    *Run-layer semantics (T10).* A time budget composes with a criterion: `run!(…; t_stop = T)` now
+    *Run-layer semantics.* A time budget composes with a criterion: `run!(…; t_stop = T)` now
     lands on `T` and *stops there* whatever the callback would say next, where before the next
     `advance!` threw; stopping is still the observation's — the budget is a landing that ends the
     loop, and a hand-run `advance!` at the budget still refuses. `GlaciationCriterion` *warns*
@@ -1595,7 +1594,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     the generator, a design of its own. (§4, §9)
 
 29. **The nonstationary transition carries the variance exactly; the frozen amplitude was first
-    order.** The fidelity audit's T12 (R-H): the nSLM's noise amplitude ``b = \sqrt{2\langle s'^2\rangle/\tau}``
+    order.** The fidelity audit found that the nSLM's noise amplitude ``b = \sqrt{2\langle s'^2\rangle/\tau}``
     is state-dependent and was frozen over the step from the deposited tracer variance — the
     left-endpoint rule HT's decision 58 warns can collapse an order — and decision 17's Cauchy
     ratios were measured at ``\sigma = 0``, so its order had never been measured.
@@ -1614,7 +1613,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     (``0.0133`` predicted, ``0.0134`` measured at ``\Delta t = 0.4``). A Monte Carlo of ``10^5`` tracers
     confirms it: ``+1.3\,\% \pm 0.45\,\%`` at ``\Delta t = 0.5``, noise-level at ``0.05``. Over the
     reference run's ``350\,\mathrm{s}`` that is ``0.2\,\%`` at the default ``\Delta t = 0.01`` and ``10\,\%``
-    at ``\Delta t = 0.5`` — the bound roadmap item 0's convergence study would have run into.
+    at ``\Delta t = 0.5`` — the bound the Langevin step's convergence study would have run into.
 
     **The change.** `fluctuation_transition` on the nonstationary closures now sets the increment's
     scale from the variance the step must carry,
@@ -1638,8 +1637,8 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     move at the ``10^{-4}`` level, as the first-order agreement predicts); every other oracle is
     untouched. (§9)
 
-30. **Documentation craft, adopted from GBGHomogeneousTurbulence with its checks.** *(2026-09)* The
-    fidelity audit's T8 and T13. The findings were a list of habits HT has and this package had not
+30. **Documentation craft, adopted from GBGHomogeneousTurbulence with its checks.** *(2026-09)* Two
+    themes of the fidelity audit. The findings were a list of habits HT has and this package had not
     adopted, and the one it had stated and broken — 37 identifiers with subscripts against its own
     §3 rule.
 
@@ -1671,8 +1670,8 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     dead-reference lint are the two checks that would have caught this package's actual defects,
     and the rest can follow when a defect they would catch appears. (§3)
 
-31. **Four decisions the audit found undocumented, now recorded.** *(2026-09)* The fidelity
-    audit's T11 and the questions decisions 23 and 30 surfaced. None changes code.
+31. **Four decisions the audit found undocumented, now recorded.** *(2026-09)* An audit theme
+    and the questions decisions 23 and 30 surfaced. None changes code.
 
     *The solution types are a deliberate divergence from HT.* HT returns no solution object — a
     run's output is what an observation recorded, and its fields are too large to keep. This
@@ -1716,7 +1715,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     not to this module; chemistry stays a consumer sub-package (§12).
 
     With this entry every theme of the fidelity audit of 2026-09-04 is closed — decisions 23 to 31
-    — except the audit's H8 (the closure estimate as a register the producer computes into), which
+    — except one finding (the closure estimate as a register the producer computes into), which
     waits on resettable summaries in GBGStreamingStatistics. (§2, §5, §6, §9)
 
 32. **The conditions are one typed struct; a run's facts are the generator's own fields.** *(2026-09)*
@@ -1735,7 +1734,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     formula serve both — *the turbulence left the struct with decision 40; the relaxation formula
     had a separate stationary method all along*) — with an inner constructor that refuses a non-finite or negative number,
     naming the field and the value, so a hand-built generator is guarded at its own boundary, not
-    only at the front door. `Conditions(system; …)` is the compiler; `compile_conditions` and the
+    only at the user's constructor. `Conditions(system; …)` is the compiler; `compile_conditions` and the
     tuple merges are gone. The generators keep the record as a field, as `ResolvedGenerator` keeps
     `FlowConditions`, and carry the facts a run fixes from its initial state as *named fields of
     their own* — `s_w_inv` on both, `r_w_initial` / `r_i_initial` on the parcel's (*the latter two,
@@ -1758,7 +1757,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     preserved choices: the `stop_condition::Symbol` and `t_max` keywords, the `fast_condensation_model::Bool`
     selecting a closure the generator already had a type for, `dt_save` as a `simulate` argument
     rather than the recorder's, the solutions' `parameters` field, and `simulate` itself as a verb
-    with a docstring per rung — a second front door beside `Simulation` + `run!`.
+    with a docstring per rung — a second entry point beside `Simulation` + `run!`.
 
     **The change.** The three solution types are gone; `ParcelModels` and `StochasticModels`
     hold the rung types only. The recorders are public and are the result: `ParcelRecord(sim)`
@@ -2016,7 +2015,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
 
     *Landed:* `SupersaturationFluctuations(; σ_s_w, τ_s_w, τ_ε_s_w = Inf)` in `Systems`, given to
     the `GasPhase` as `turbulence` — `nothing`, the default, is quiescent air, which only the parcel
-    can simulate; a Langevin model on it is refused at the front door with the remedy named. (It
+    can simulate; a Langevin model on it is refused by its constructor with the remedy named. (It
     landed first as a top-level field of `CloudSystem`, for a future DNS forcing to share; the
     owner asked why the fluctuations of the air's supersaturation were not the air's, and they
     are: the spread belongs beside the mean it is the spread of, and the turbulent motion beside
@@ -2791,7 +2790,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     stable to ``0.8``; the grid, not the particles per cell, moves the threshold, which points at the
     explicit linear term of the depletion at ``\varkappa \kappa_\mathrm{max}^2 \Delta t \gg 1``.
 
-59. **The traversals are the run's.** *(2026-12-17; the target architecture, §1 SimulationRun,
+59. **The traversals are the run's.** *(2026-12-17; the target architecture,
     a stage 4 choice of mine undone)* The `ParticleTraversal` of each set of particles moves from
     `DNSBuffers` to the `Simulation`, as HT's `particle_traversal` is its run's: `sim.traversals`,
     `(; droplets, ice, tracers)`, `nothing` on the 0-D models. The DNS `step!` and the
@@ -2803,7 +2802,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     the commit before; the DNS tests; the suite; the docs build.
 
 60. **The checkpoint: `write_simulation` and `read_simulation`, an HDF5 extension.**
-    *(2026-12-17; the target architecture, §1 SimulationRun and stage 7)* HDF5 becomes a weak
+    *(2026-12-17; the target architecture, stage 7)* HDF5 becomes a weak
     dependency; `ext/GBGCloudPhysicsHDF5Ext.jl` holds the methods of four pairs whose generics and
     docstrings are in the modules they serve: `write_domain`/`read_domain` (`SimulationDomain`) and
     `write_forcing`/`read_forcing` (`Forcing`), HT's (its extension at HT `e11008fb`, merged); the
@@ -3060,7 +3059,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     sweep of the target's statement of the models and the schemes against the code found departures no entry had recorded. Each
     is kept, for the reason given; none changes behaviour.
     - The DNS `step!(scheme, state, generator, buffers, cache, dt; droplet_traversal,
-      ice_traversal)` takes no `domain`, where the target's §8 has it gain one. The domain is the
+      ice_traversal)` takes no `domain`, where the target has it gain one. The domain is the
       model's (decision 62) and the step reads `generator.model.domain`; an argument would state
       it a second time. `advect!` and the field `deposit!` keep HT's `domain`.
     - The DNS particle `deposit!(cache, state, generator, t; …)` keeps `t`, which decision 46,
@@ -3079,7 +3078,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     - One `Simulation` method serves both Langevin models (`model::LangevinModel`), where the
       target has one per model type; what differs between them is dispatched below it
       (`_langevin_air`, `_particle_fluctuations`, `_tracer_sample`, `_matching_tracers`).
-    - `advect!` reads no interpolation scheme and no velocity field, where the target's §1 has it
+    - `advect!` reads no interpolation scheme and no velocity field, where the target has it
       read both: under `AB(k)` the positions move by the trail's samples alone (decision 56), which
       the particle `deposit!` interpolated.
 
@@ -3120,7 +3119,7 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     be in the same place for every model.", and approval)* The function, its docstring and the
     parcel's and the Langevin models' methods were in `Generator`; the DNS's three methods were in
     `Propagator`, extending it. HT keeps every `deposit!` with its schemes (`Propagator`, the
-    particle form in `ParticlePropagator`), and the target's §8 moves the closing `deposit!` there.
+    particle form in `ParticlePropagator`), and the target moves the closing `deposit!` there.
     All five methods are now in `Propagator`. The parcel's moved unchanged: it stores
     `growth_rates(generator, state)` and `growth_jacobian(generator, state)`, whole values at the
     state. The Langevin method evaluated the generator's parts inline (the conditions'

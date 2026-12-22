@@ -1327,9 +1327,9 @@ the second, its fields and particles allocated on the storage backend of `domain
 [`FixedDomain`](@ref GBGCloudPhysics.SimulationDomain.FixedDomain)), which must agree with the file
 in grid and element type. A group that `write_state` did not write, a state the form does not
 read, or a domain that disagrees is refused with an `ArgumentError`. A state read back continues a
-run as any state does, through `Simulation(model; conditions, state)`; a run restored whole is
-[`read_simulation`](@ref GBGCloudPhysics.SimulationRun.read_simulation)'s. Available once the
-`HDF5` package is loaded.
+run through `Simulation(model; conditions, state)`; a run restored whole is
+[`read_simulation`](@ref GBGCloudPhysics.SimulationRun.read_simulation)'s. It is available once
+the `HDF5` package is loaded.
 
 # Arguments
 - `parent` — the open HDF5 file or group read from.

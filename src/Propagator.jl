@@ -136,7 +136,7 @@ the sink is, so that the tracers' mean fluctuation stays exactly zero.
 Both ``\\alpha`` and the increment's scale ``c`` come from
 [`fluctuation_transition`](@ref GBGCloudPhysics.Generator.fluctuation_transition): in the stationary
 model ``c = b \\sqrt{(\\alpha^2 - 1)/(2\\lambda)}``, the exact Ornstein–Uhlenbeck increment at the
-fluctuations' stationary variance; under a nonstationary closure, whose variance decays over the
+fluctuations' stationary variance; in the nonstationary model, whose variance decays over the
 step, it is instead the scale that carries that decaying variance exactly across the step — holding
 ``b`` fixed over the step would be only first order there. A squared radius that would fall below
 zero lands on zero, where the particle has evaporated and its rate is zero: a particle whose
@@ -150,10 +150,10 @@ fluctuation update is exact in distribution for *any* step. The growth is exact 
 law (no curvature, solute or accommodation correction) at constant supersaturation, where ``F`` is constant and ``r^2`` is linear in ``t``, for any step
 as well; what remains is the truncation error of the coupling — the variation of the supersaturation
 a particle sees within the step — which is what the corrector is second order in. The mean
-supersaturation of the predictor and of the new state is the closed form at their radii and height,
-which the step writes into each; it is never stepped.
+supersaturation of the predictor and of the new state is the closed form at their radii and height;
+it is never stepped.
 
-A step evaluates the growth law (and the closure) twice; the workspace is one predictor
+A step evaluates the growth law (and the closure, the estimate of the conditional rates) twice; the workspace is one predictor
 array per state array, one array of increments per fluctuation array and one growth-rate array per
 condensed phase.
 """
@@ -936,7 +936,7 @@ computed into the run's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache).
 # Arguments
 - `stage1` — the Runge–Kutta accumulator of [`IFLowStorageRK3`](@ref) and [`IFLowStorageRK4`](@ref).
 - `nonlinear` — the assembled right-hand side.
-- `scalar` — a `ScalarBuffers` holding the same two arrays, `stage1` and `nonlinear`, for the
+- `scalar` — a `ScalarBuffers`, the pair holding the same two arrays, `stage1` and `nonlinear`, for the
   supersaturation fluctuation ``s_\\text{w}'`` when `scalar = true`; `nothing` otherwise, on a run
   of the velocity alone.
 
@@ -1410,16 +1410,17 @@ end
     advect!(scheme, state, domain, cache, dt) -> state
 
 Advance the positions of every set of particles of a DNS by one step, in place, under the particle
-integration scheme `scheme`, whose docstring gives the update: the droplets, the ice particles and
-the empty tracers all move by the same equation,
+integration scheme `scheme`: the droplets, ice particles and empty tracers all move by the same
+equation,
 ``\\mathrm{d}\\boldsymbol{X}/\\mathrm{d}t = \\boldsymbol{u}(t, \\boldsymbol{X})``.
 
 The step interpolates nothing: the velocity it integrates is the samples the particle
-[`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) left on the trails.
+[`deposit!`](@ref GBGCloudPhysics.Propagator.deposit!) of a DNS run left on the trails at each earlier
+iteration's end.
 
 The step refuses to run, with an `ErrorException`, unless the fields have taken exactly one step
 past the particle positions and the trails' newest samples were taken at those positions: otherwise
-it would move the particles with a velocity from the wrong time. A `dt` that is not positive and
+the velocity would be from the wrong time. A `dt` that is not positive and
 finite, a cache built without particles, and one whose trails do not keep the number of samples
 `scheme` works from, are each an `ArgumentError`. The step advances the cache's particles epoch,
 the version of the positions, so a read of a trail throws as stale until
@@ -1509,18 +1510,18 @@ Base.show(io::IO, ::AB{k}) where {k} = print(io, "AB(", k, ")")
     PhaseBuffers(accumulator, squared_radii, previous_squared_radii, s_w, growth_rate,
                  deposit_positions)
 
-This is the per-step storage of one phase's particles in a DNS step, one value per particle.
+This is the per-step storage of one phase's particles in a DNS, one value per particle.
 
 # Arguments
 - `accumulator` — the Runge–Kutta accumulator of the squared radius [m²].
-- `squared_radii`, `previous_squared_radii` — the squared radius [m²] at the current stage of the
-  field scheme and at the stage before, never negative.
-- `s_w` — the supersaturation over water extrapolated along the particle's trail (its last few
+- `squared_radii`, `previous_squared_radii` — the squared radius [m²] at the current stage and the
+  one before, never negative.
+- `s_w` — the supersaturation over water extrapolated along the particle's trail (its last
   samples) to the stage's time.
-- `growth_rate` — the growth rate there [m²/s], a `ScalarPointValues`, which also holds the water
-  each particle spreads.
+- `growth_rate` — the growth rate there [m²/s], a `ScalarPointValues` (one number per particle), which
+  also holds the water each particle spreads onto the grid.
 - `deposit_positions` — the positions the water taken between two stages is spread at, a
-  `PointSet` (points in the box): the midpoints of the particle's positions extrapolated to the two stages.
+  `PointSet` (points in the box): the midpoints of its positions extrapolated to the two stages.
 
 # Fields
 - `accumulator`, `squared_radii`, `previous_squared_radii`, `s_w`, `growth_rate`,

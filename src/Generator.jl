@@ -893,12 +893,13 @@ Write into the radius arrays of `dstate` the per-particle growth ``\\mathrm{d}r^
 [m²/s] of every droplet and ice particle of `state` (an [`LangevinState`](@ref GBGCloudPhysics.State.LangevinState)),
 each at the supersaturation it sees — the parcel means `s_w`, `s_i` plus its own fluctuation
 (``s_\\text{i}' = A_4 s_\\text{w}'`` for ice) — for the [`LangevinGenerator`](@ref) `generator`.
-The growth law is applied to every particle of each population, scaled by the multiplier `λ_3_w` or
-`λ_3_i` of the conditions, and gives zero for a particle that has evaporated or sublimated completely
+The law, scaled by the conditions' multiplier `λ_3_w` or `λ_3_i`, is applied to every particle
+and gives zero for a particle that has evaporated or sublimated completely
 (``r = 0``). It returns `dstate`.
 
 The rate is given in ``r^2``, the variable diffusional growth is linear in and the one the Langevin
-schemes advance; it is also what is stored as `growth_rates(cache)`. This is the growth part of the
+schemes advance; it is also what the cache (values stored after each step) holds as
+`growth_rates(cache)`. This is the growth part of the
 right-hand side alone, and it takes the mean supersaturations as given; [`rhs!`](@ref) computes the
 whole right-hand side and reconstructs the means itself.
 
