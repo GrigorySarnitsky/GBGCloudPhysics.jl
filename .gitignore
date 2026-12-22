@@ -13,6 +13,7 @@ inspiration/
 .ipynb_checkpoints/
 Manifest.toml
 docs/build/
+docs/build-pdf/
 docs/site/
 # Build-time copies of the design-rationale docs (sources live in docs/)
 docs/src/architecture.md

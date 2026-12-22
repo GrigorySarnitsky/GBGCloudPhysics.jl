@@ -16,6 +16,8 @@ Config(
                          as one paragraph, so every table of symbols exceeds the 120-word cap, while the \
                          rule caps a paragraph of prose and the rubric reads a table row as standing alone. \
                          Owner-decided 2026-12-22."),
+        Switch(target = Symbol("RULE.GIT.TRACKED"), files = ["docs/make_pdf.jl"],
+               reason = "builds the documentation as one PDF on demand, from the pages and setup of docs/make.jl, which nothing else calls, as GBGHomogeneousTurbulence does (the owner, 2026-12-22)"),
     ],
     rules = [
         PatternRule(id = :in_house_vocabulary,
