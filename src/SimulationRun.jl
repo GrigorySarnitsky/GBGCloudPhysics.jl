@@ -169,7 +169,7 @@ _run_rng(rng) = throw(ArgumentError("`rng` must be a `Random.Xoshiro`, the run's
 # only a direct numerical simulation does.
 function _state_alone(state, air, droplets, ice)
   state === nothing && air === nothing &&
-    throw(ArgumentError("give the cloud's start, `air` (with `droplets` and `ice`), or the `state` of an earlier run to continue"))
+    throw(ArgumentError("give the initial state, `air` (with `droplets` and `ice`), or the `state` of an earlier run to continue"))
   state === nothing || (air === nothing && droplets === nothing && ice === nothing) ||
     throw(ArgumentError("a continued run takes the `state` as it is: give the state alone, or the initial state alone: `air`, `droplets` and `ice`"))
   return nothing
