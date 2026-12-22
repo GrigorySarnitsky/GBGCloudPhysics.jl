@@ -1200,7 +1200,7 @@ end
                 element_type = Float64)
     PhaseSample(air::GasPhase; rng, element_type = Float64)
 
-A Langevin model's sample of a phase, built from its initial state. For a
+A Langevin model's sample of a phase at its initial state. For a
 [`CondensedPhase`](@ref): its radius copied `number_of_particles` times, or its radii themselves,
 and each particle's fluctuation — the phase's own `fluct_s_w` when it states them; else drawn
 Gaussian at the variance `var_s_w`; else picked from the air's sample `fluct_s_w`, each particle
@@ -1243,7 +1243,7 @@ end
 """
     PhaseParticles(domain, phase; unwrapped = false, rng)
 
-A direct numerical simulation's particles of one phase on `domain`, built from its initial state, a
+A direct numerical simulation's particles of one phase on `domain` at its initial state, a
 [`CondensedPhase`](@ref) or the [`Tracers`](@ref): their positions as given, or drawn uniformly in
 the box from `rng`; for a condensed phase its radius copied over the particles, or its radii
 themselves, and its concentration. The number of particles is as given, or for a
