@@ -64,8 +64,7 @@ The third part is the model, which decides how the turbulence around the particl
 
 The same conditions, droplets and ice can be given to every model, so the models can be compared
 with one another. The air can differ: `NonstationaryLangevin` also needs the initial variance of its
-supersaturation fluctuations, `var_s_w`, and the number of air samples, `number_of_tracers`. The
-examples below run one mixed-phase case with the parcel model, `StationaryLangevin` and `DNS`.
+supersaturation fluctuations, `var_s_w`, and the number of air samples, `number_of_tracers`.
 
 ### The parcel model
 
@@ -106,88 +105,11 @@ that they sample.
 
 ### A stochastic model
 
-A stochastic model needs the statistics of the supersaturation fluctuations: here their variance
-`var_s_w` and their Lagrangian autocorrelation time `τ_s_w`, in seconds. It also needs the time step
-`dt`. The conditions and the initial state are those of the parcel model above.
-
-```julia
-model = StationaryLangevin(var_s_w = 0.02^2, τ_s_w = 60.0, dt = 0.05)
-sim = Simulation(model; conditions, initial_state...)
-
-growing = Float64[]                               # the fraction of droplets that grow
-run!(sim) do sim
-  rates = growth_rates(sim.cache).droplets        # d r²/dt of every droplet [m²/s]
-  push!(growing, count(>(0), rates) / length(rates))
-  return current_time(sim) < 100.0                # stop at 100 s
-end
-
-growing[1], growing[end]                          # at the start and at 100 s
-sim.state.droplets.r                              # the radius of every droplet at 100 s [m]
-```
-
-The function given to `run!` also decides what is kept from the run. It reads the variables the
-model advances from `sim.state`, and the quantities computed from them, such as the growth rates,
-from `sim.cache`. To store something less often than at every step, use
-`every_steps` or `every_time`.
-
-About half of the droplets grow at the start, and one in eight still grows at 100 s, although the
-mean supersaturation is negative by then: turbulent fluctuations keep those droplets in
-supersaturated air. The parcel model cannot show this, because all its droplets see the same air.
-
-Calling `run!` again continues the simulation, here to glaciation:
-
-```julia
-glaciated = GlaciationCriterion(ice_fraction = 0.9)
-run!(sim) do sim
-  return !glaciated(sim)
-end
-```
-
-The criterion is now met when ice makes up 90 % of the condensed water. The time at which the very
-last droplet evaporates depends on how many droplets are sampled; the ice fraction converges as that
-number grows.
+To be added.
 
 ### A direct numerical simulation
 
-A direct numerical simulation needs the grid, the side length of the box and the forcing that
-sustains the turbulence, here at the turbulent kinetic energy `k`. The variance and the
-autocorrelation time of the supersaturation fluctuations, which a stochastic model has to be given,
-are results of the simulation. The example runs on an NVIDIA graphics card in single precision,
-with the package [`CUDA`](https://cuda.juliagpu.org/stable/):
-
-```julia
-using CUDA
-
-model = DNS(grid_points_per_axis = 192, side_length = 0.512,      # 2.7 mm grid spacing
-            element_type = Float32, array_family = CuArray,
-            velocity_forcing = VarianceController(), k = 6.3e-3,  # k [m²/s²]
-            supersaturation_forcing = NoForcing())
-
-all_particles = (
-  droplets = CondensedPhase(n = 20e6,  r = 5e-6),
-  ice      = CondensedPhase(n = 0.1e6, r = 1e-6))
-sim = Simulation(model; conditions, initial_state..., all_particles...)
-
-every_second = every_time(1.0)
-variance = Float64[]                # the variance of the supersaturation fluctuations
-run!(sim) do sim
-  if every_second(sim)
-    push!(variance, scalar_variance(sim.state.fluct_s_w_spectral))
-  end
-  return current_time(sim) < 100.0
-end
-
-sim.state.mean_s_w                  # the mean supersaturation at 100 s
-```
-
-Here `all_particles` replaces the droplets and the ice of `initial_state`. Without
-`number_of_particles`, the simulation follows every particle in the box, the number concentration
-times the volume: 2.7 million droplets and 13 thousand ice particles. With it, the given number of
-particles represents the whole population.
-
-The same simulation runs on an AMD graphics card with `array_family = ROCArray` from
-[`AMDGPU`](https://amdgpu.juliagpu.org/stable/), and on the CPU without `array_family`. On a CPU, start with a grid of 16³ points in a box of
-2 cm, which runs in seconds.
+To be added.
 
 ## Documentation
 
