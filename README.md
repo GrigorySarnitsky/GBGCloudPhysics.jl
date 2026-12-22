@@ -1,13 +1,12 @@
 # GBGCloudPhysics.jl
 
 Julia package for simulating mixed-phase cloud microphysics — coexisting water droplets and ice
-particles — developed in Gothenburg.
+particles.
 
-**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
-number concentrations in m⁻³, velocities in m/s, times in seconds, mixing ratios in kg/kg; the
-supersaturations and the scaling factors are dimensionless fractions, so `s_w = 0` is saturation,
-`s_w = 0.01` is 1 % and `var_s_w = 0.02^2` a spread of 2 %. Likewise `p_0 = 700e2` is 700 hPa, `T_0 = 258.15` is −15 °C,
-`n = 20e6` is 20 cm⁻³ and `r = 5e-6` is a droplet of 5 μm radius.
+**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres and so on.
+
+The `GBG` part in the name comes from the city of Göteborg (Gothenburg, Sweden), where the primary
+development took place.
 
 ## Installation
 
@@ -43,13 +42,13 @@ Have fun!
 
 ## Running a simulation
 
-A cloud is set up in two parts, and run by a third. The `Conditions` are the reference pressure,
+A cloud is set up in two parts, and run by a third. The first part is the `Conditions`: the reference pressure,
 temperature and supersaturation at which the thermodynamic coefficients are evaluated, with the
-growth laws of the droplets and the ice. The descriptions are the cloud at the start: the air
-(`GasPhase`) with its mean supersaturation and updraft velocity, and the droplet and ice populations
-(`CondensedPhase`) with their number concentrations and radii. The model is the level of
+droplets' and the ice's growth laws. The second part is the descriptions of the cloud at the start: the air
+(`GasPhase`) with its mean supersaturation and updraft, and the droplet and ice populations
+(`CondensedPhase`) with their number concentrations and radii. The third part is the model, the level of
 description and how it is computed: a well-mixed parcel, in which every particle sees the same
-air; turbulent supersaturation fluctuations followed along particle paths; or the turbulence itself
+air; turbulent supersaturation fluctuations followed along particle paths; or the turbulence
 resolved in a periodic box. The same conditions and descriptions run under every model.
 
 In the cloud below the air starts saturated over water, so the ice grows at the droplets' expense,

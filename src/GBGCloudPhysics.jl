@@ -4,16 +4,11 @@
 Simulations of mixed-phase cloud microphysics: water droplets and ice particles coexisting in a
 parcel of moist air, growing and evaporating as they compete for the same water vapor.
 
-**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
-number concentrations in m⁻³, velocities in m/s, mixing ratios in kg/kg; the supersaturations and
-the conditions' multipliers (scaling growth and the vapor sink) are dimensionless fractions, so
-`s_w = 0` (over water) is saturation, `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` (its variance) a
-spread of 2 %; `p_0 = 700e2` (pressure) is 700 hPa, `T_0 = 258.15` (temperature) is
-−15 °C, `n = 20e6` (concentration) is 20 cm⁻³ and `r = 5e-6` is a 5 μm radius.
+**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres and so on.
 
-A cloud is set up in two parts. The [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) are the reference pressure, temperature and
+A cloud is set up in two parts. The first part is the [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): the reference pressure, temperature and
 supersaturation at which the thermodynamic coefficients are evaluated, with the growth laws of the
-droplets and the ice and their multipliers, scaling growth and the vapor sink. The descriptions are the cloud at the start: the air,
+droplets and the ice and their multipliers, scaling growth and the vapor sink. The second part is the descriptions of the cloud at the start: the air,
 [`GasPhase`](@ref GBGCloudPhysics.State.GasPhase), with its mean supersaturation and updraft velocity, and the droplet and ice
 populations, [`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase), with their number concentrations and radii.
 
@@ -44,6 +39,9 @@ The modules:
 - [`Generator`](@ref GBGCloudPhysics.Generator) — the conditions, the models, and the right-hand sides: growth rates, the supersaturation sink, the turbulent closure, and the resolved flow with its coupling to the particles;
 - [`Propagator`](@ref GBGCloudPhysics.Propagator) — the integration schemes and the step-size control;
 - [`SimulationRun`](@ref GBGCloudPhysics.SimulationRun) — assembling a run and driving it in time.
+
+The `GBG` part in the name comes from the city of Göteborg (Gothenburg, Sweden), where the primary
+development took place.
 """
 module GBGCloudPhysics
 

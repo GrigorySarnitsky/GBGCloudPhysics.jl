@@ -1,19 +1,17 @@
 # GBGCloudPhysics.jl
 
 Welcome to `GBGCloudPhysics.jl`, a package for simulating mixed-phase cloud microphysics —
-coexisting water droplets and ice particles — developed in Gothenburg.
+coexisting water droplets and ice particles.
 
-**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres,
-number concentrations in m⁻³, velocities in m/s, mixing ratios in kg/kg; the supersaturations and
-the conditions' multipliers (scaling growth and the vapor sink) are dimensionless fractions, so
-`s_w = 0` (over water) is saturation, `s_w = 0.01` is 1 % and `var_s_w = 0.02^2` (its variance) a
-spread of 2 %; `p_0 = 700e2` (pressure) is 700 hPa, `T_0 = 258.15` (temperature) is
-−15 °C, `n = 20e6` (concentration) is 20 cm⁻³ and `r = 5e-6` is a 5 μm radius.
+**Everything in the package is SI**: pressures in pascals, temperatures in kelvin, radii in metres and so on.
 
 The package grew from our code used in
 
 * Sarnitsky G, Sardina G, Svensson G, Pumir A, Hoffmann F, Mehlig B. [Does small-scale turbulence matter for ice growth in mixed-phase clouds?](https://doi.org/10.1103/PhysRevFluids.10.053803) Physical Review Fluids. 2025 May;10(5):053803.
 * Wang A, Chen S, Krueger S, Dziekan P, Enokido K, Hoffmann F, Makulska A, Mehlig B, Sardina G, Sarnitsky G, Schmalfuß S. [A model intercomparison study of mixed-phase clouds in a laboratory chamber.](https://arxiv.org/abs/2512.09915) arXiv preprint arXiv:2512.09915. 2025 Dec 10.
+
+The `GBG` part in the name comes from the city of Göteborg (Gothenburg, Sweden), where the primary
+development took place.
 
 ## Installation
 
@@ -49,19 +47,19 @@ using GBGCloudPhysics
 
 ## Running a simulation
 
-A cloud is set up in two parts, and run by a third. The [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions) are the reference pressure,
+A cloud is set up in two parts, and run by a third. The first part is the [`Conditions`](@ref GBGCloudPhysics.Generator.Conditions): the reference pressure,
 temperature and supersaturation at which the thermodynamic coefficients are evaluated, with the
-growth laws of the droplets and the ice. The descriptions are the cloud at the start: the air
-([`GasPhase`](@ref GBGCloudPhysics.State.GasPhase)) with its mean supersaturation and updraft velocity, and the droplet and ice populations
-([`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)) with their number concentrations and radii. The model is the level of
+droplets' and the ice's growth laws. The second part is the descriptions of the cloud at the start: the air
+([`GasPhase`](@ref GBGCloudPhysics.State.GasPhase)) with its mean supersaturation and updraft, and the droplet and ice populations
+([`CondensedPhase`](@ref GBGCloudPhysics.State.CondensedPhase)) with their number concentrations and radii. The third part is the model, the level of
 description and how it is computed: a well-mixed parcel, in which every particle sees the same
-air; turbulent supersaturation fluctuations followed along particle paths; or the turbulence itself
+air; turbulent supersaturation fluctuations followed along particle paths; or the turbulence
 resolved in a periodic box. The same conditions and descriptions run under every model.
 
 In the cloud below the air starts saturated over water, so the ice grows at the droplets' expense,
-and the parcel model runs it to glaciation, when no liquid is left: the instant the mean droplet
+and the parcel model runs it to glaciation: the instant the mean droplet
 radius reaches zero, located and stopped on. The parcel follows one mean droplet and one mean ice particle,
-so it reads no `number_of_particles`; the models that follow particles take that many of each.
+so it reads no `number_of_particles`; the models following particles take that many of each.
 
 ```julia
 using GBGCloudPhysics
