@@ -306,13 +306,13 @@ end
 The Jacobian of the parcel's growth ([`growth_rates`](@ref)) with respect to
 ``(r_\\text{w}^2, r_\\text{i}^2)`` and the height ``h``, at `state` (a
 [`ParcelState`](@ref GBGCloudPhysics.State.ParcelState)), for the [`ParcelGenerator`](@ref)
-`generator` — the derivatives a linearly-implicit scheme needs. It returns the named tuple
+`generator`, as a linearly-implicit scheme needs. It returns the named tuple
 `(; ww, wi, iw, ii, h_w, h_i)`: the four entries ``\\partial f_\\phi / \\partial r_\\psi^2`` and
 the two ``\\partial f_\\phi / \\partial h``, which a scheme multiplies by the updraft
-``u_\\text{vert}`` for the explicit time derivative.
+``u_\\text{vert}`` for the time derivative.
 
 The coupling runs through the closed-form supersaturation: with
-``f_\\phi = k_\\phi g_\\phi(s_\\phi, r_\\phi)`` (the phase's growth multiplier times its law) and ``\\langle s_\\text{w} \\rangle`` a function of
+``f_\\phi = \\lambda_{3,\\phi} g_\\phi(s_\\phi, r_\\phi)`` (the phase's multiplier, `λ_3_w` or `λ_3_i`, times its law) and ``\\langle s_\\text{w} \\rangle`` a function of
 both cubed radii and of ``h`` (``\\partial \\langle s_\\text{w} \\rangle / \\partial h = A_1 g``),
 
 ```math
@@ -320,7 +320,7 @@ both cubed radii and of ``h`` (``\\partial \\langle s_\\text{w} \\rangle / \\par
   = \\frac{\\partial f_\\phi}{\\partial s_\\phi} \\frac{\\partial s_\\phi}{\\partial r_\\psi^2}
   + \\delta_{\\phi\\psi} \\frac{\\partial f_\\phi}{\\partial r_\\phi^2}\\Big|_{s},
 \\qquad
-\\frac{\\partial s_\\text{w}}{\\partial r_\\psi^2} = -2\\pi A_{2,\\psi} \\tfrac{\\rho_\\psi}{\\rho_0} n_\\psi r_\\psi,
+\\frac{\\partial s_\\text{w}}{\\partial r_\\psi^2} = -2\\pi \\lambda_{2,\\psi} A_{2,\\psi} \\tfrac{\\rho_\\psi}{\\rho_0} n_\\psi r_\\psi,
 \\qquad
 \\frac{\\partial s_\\text{i}}{\\partial x} = A_4 \\frac{\\partial s_\\text{w}}{\\partial x},
 ```
@@ -330,7 +330,7 @@ fixed ``s`` exactly zero for the uncorrected law and a central difference where 
 or accommodation corrections are present. A phase that has vanished (``r = 0``) has a zero row.
 
 In this variable the uncorrected law's diagonal entry is exactly minus the phase relaxation rate,
-``\\partial f_\\text{w} / \\partial r_\\text{w}^2 = -4\\pi (\\rho_\\text{w}/\\rho_0) A_{2,\\text{w}} A_{3,\\text{w}} n_\\text{w} r_\\text{w} = -1/\\tau_\\text{phase}``,
+``\\partial f_\\text{w} / \\partial r_\\text{w}^2 = -4\\pi (\\rho_\\text{w}/\\rho_0) \\lambda_{2,\\text{w}} A_{2,\\text{w}} \\lambda_{3,\\text{w}} A_{3,\\text{w}} n_\\text{w} r_\\text{w} = -1/\\tau_\\text{phase}``,
 of order ``10^{-2}\\,\\text{s}^{-1}`` and *decreasing* as a droplet shrinks — the growth carries no
 stiffness of its own; the linearly-implicit treatment is kept for the genuine stiffness the Kelvin
 term brings near activation.
@@ -560,7 +560,7 @@ This should result in the following plot:
 
 The Stationary Langevin Model (SLM) assumes a statistically stationary state of turbulent
 supersaturation fluctuations, which is unaffected by the phase change of droplets and ice
-particles. In particular, both the variance ``\\sigma_{s_\\text{w}}^2 = \\langle s_\\text{w}'^2 \\rangle`` and its dissipation rate ``\\varepsilon_{s_\\text{w}}`` are constant in time, and ``s_\\text{w}'`` is Gaussian-distributed. Turbulent fluctuations do, however, affect the growth of droplets and ice particles; in that regard the particle dynamics is enslaved to that of supersaturation fluctuations. Below we list the SLM equations.
+particles. In particular, both the variance ``\\sigma_{s_\\text{w}}^2 = \\langle s_\\text{w}'^2 \\rangle`` and its dissipation rate ``\\varepsilon_{s_\\text{w}}`` are constant in time, and ``s_\\text{w}'`` is Gaussian-distributed. Turbulent fluctuations do, however, affect the growth of droplets and ice particles.
 
 In the equations the updraft is the air's `u_vert` [m/s], the concentrations are each phase's `n` [m⁻³], [`A_1`](@ref GBGCloudPhysics.Thermodynamics.A_1) sets the production of supersaturation by ascent and [`A_4`](@ref GBGCloudPhysics.Thermodynamics.A_4) converts it to the one over ice; the other ``A``-parameters are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
 
@@ -569,7 +569,7 @@ The parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle`` and ``\\langl
 ```math
 \\begin{aligned}
   \\frac{\\mathrm{d} \\langle s_\\text{w} \\rangle}{\\mathrm{d} t}
-  &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle, \\\\
+  &= A_1 g u_\\text{vert} - \\lambda_{2, \\text{w}} A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - \\lambda_{2, \\text{i}} A_{2, \\text{i}} \\langle C_\\text{i} \\rangle, \\\\
   \\langle s_\\text{i} \\rangle
   &= A_4 (\\langle s_\\text{w} \\rangle + 1) - 1.
 \\end{aligned}
@@ -590,18 +590,18 @@ using the mean cubed radii ``\\langle r_\\text{w}^3 \\rangle`` and ``\\langle r_
 \\langle r_\\text{i}^3 \\rangle = \\frac{1}{N_\\text{i}} \\sum_{\\alpha = 1}^{N_\\text{i}} r_{\\text{i}, \\alpha}^3.
 ```
 
-The radii of each droplet and ice particle evolve according to
+Each radius evolves by its phase's law ``g_\\phi(s, r)``, the [`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate) of the law and ``A_3`` (``2 A_{3,\\phi} s`` for the bare law), times ``\\lambda_{3,\\phi}``; the ``\\lambda_{2,\\phi}`` scale the sink:
 
 ```math
 \\begin{aligned}
   \\frac{\\mathrm{d} r_\\text{w}^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
-  & 2 A_{3, \\text{w}} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}' \\bigr) && \\text{if \$ r_\\text{w} > 0 \$}, \\\\
+  & \\lambda_{3, \\text{w}} g_\\text{w} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}', r_\\text{w} \\bigr) && \\text{if \$ r_\\text{w} > 0 \$}, \\\\
   & 0 && \\text{otherwise},
   \\end{aligned} \\\\
   \\frac{\\mathrm{d} r_\\text{i}^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
-  & 2 A_{3, \\text{i}} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}' \\bigr) && \\text{if \$ r_\\text{i} > 0 \$}, \\\\
+  & \\lambda_{3, \\text{i}} g_\\text{i} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}', r_\\text{i} \\bigr) && \\text{if \$ r_\\text{i} > 0 \$}, \\\\
   & 0 && \\text{otherwise},
   \\end{aligned}
 \\end{aligned}
@@ -724,9 +724,7 @@ mean radius at 350 s ranged from 48 to 54 μm.
 
 # The Nonstationary Langevin Model
 
-The Nonstationary Langevin Model (nSLM) assumes that the supersaturation evolution along the paths of droplets, ice particles or empty tracers is governed by the same equation, although the distributions of ``s_\\text{w}'`` might differ between the three kinds of particles. The empty tracers are supposed to sample the Eulerian distribution of supersaturation fluctuations, thus they represent Lagrangian particles uniformly distributed across the parcel (the flow is incompressible). We also neglect the supersaturation production due to the vertical velocity fluctuations inside the parcel and keep only the production of the mean supersaturation due to the motion of the parcel as a whole.
-
-Below we list the nSLM equations.
+The Nonstationary Langevin Model (nSLM) assumes that the supersaturation evolution along the paths of droplets, ice particles or empty tracers is governed by the same equation, although the distributions of ``s_\\text{w}'`` might differ between the three kinds of particles. The empty tracers are supposed to sample the Eulerian distribution of supersaturation fluctuations, thus they represent Lagrangian particles uniformly distributed across the parcel (the flow is incompressible). We neglect the production of supersaturation by vertical velocity fluctuations inside the parcel, keeping only that of the mean by the parcel's ascent.
 
 In the equations the updraft is the air's `u_vert` [m/s], the concentrations are each phase's `n` [m⁻³], [`A_1`](@ref GBGCloudPhysics.Thermodynamics.A_1) sets the production of supersaturation by ascent and [`A_4`](@ref GBGCloudPhysics.Thermodynamics.A_4) converts it to the one over ice; the other ``A``-parameters are described in the [`Thermodynamics` module API.](@ref GBGCloudPhysics.Thermodynamics)
 
@@ -735,7 +733,7 @@ The parcel-mean supersaturations ``\\langle s_\\text{w} \\rangle`` and ``\\langl
 ```math
 \\begin{aligned}
   \\frac{\\mathrm{d} \\langle s_\\text{w} \\rangle}{\\mathrm{d} t}
-  &= A_1 g u_\\text{vert} - A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - A_{2, \\text{i}} \\langle C_\\text{i} \\rangle, \\\\
+  &= A_1 g u_\\text{vert} - \\lambda_{2, \\text{w}} A_{2, \\text{w}} \\langle C_\\text{w} \\rangle - \\lambda_{2, \\text{i}} A_{2, \\text{i}} \\langle C_\\text{i} \\rangle, \\\\
   \\langle s_\\text{i} \\rangle
   &= A_4 (\\langle s_\\text{w} \\rangle + 1) - 1.
 \\end{aligned}
@@ -749,18 +747,18 @@ The parcel-mean condensation and deposition rates ``\\langle C_\\text{w} \\rangl
   = \\frac{4}{3} \\pi \\frac{\\rho_\\text{i}}{\\rho_0} \\langle n_\\text{i} \\rangle \\frac{\\mathrm{d} \\langle r_\\text{i}^3 \\rangle}{\\mathrm{d}t}.
 ```
 
-The radii of each droplet and ice particle evolve according to
+Each radius evolves by its phase's law ``g_\\phi(s, r)``, the [`growth_rate`](@ref GBGCloudPhysics.Processes.growth_rate) of the law and ``A_3`` (``2 A_{3,\\phi} s`` for the bare law), times ``\\lambda_{3,\\phi}``; the ``\\lambda_{2,\\phi}`` scale the sink:
 
 ```math
 \\begin{aligned}
   \\frac{\\mathrm{d} r_\\text{w}^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
-  & 2 A_{3, \\text{w}} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}' \\bigr) && \\text{if \$ r_\\text{w} > 0 \$}, \\\\
+  & \\lambda_{3, \\text{w}} g_\\text{w} \\bigl( \\langle s_\\text{w} \\rangle + s_\\text{w}', r_\\text{w} \\bigr) && \\text{if \$ r_\\text{w} > 0 \$}, \\\\
   & 0 && \\text{otherwise},
   \\end{aligned} \\\\
   \\frac{\\mathrm{d} r_\\text{i}^2}{\\mathrm{d} t}
   &= \\Biggl\\{ \\begin{aligned}
-  & 2 A_{3, \\text{i}} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}' \\bigr) && \\text{if \$ r_\\text{i} > 0 \$}, \\\\
+  & \\lambda_{3, \\text{i}} g_\\text{i} \\bigl(\\langle s_\\text{i} \\rangle + s_\\text{i}', r_\\text{i} \\bigr) && \\text{if \$ r_\\text{i} > 0 \$}, \\\\
   & 0 && \\text{otherwise},
   \\end{aligned}
 \\end{aligned}
@@ -771,7 +769,7 @@ where the fluctuating supersaturation along each particle's trajectory is govern
 ```math
 \\begin{aligned}
   \\frac{\\mathrm{d} s_\\text{w}'}{\\mathrm{d} t}
-  &= -A_{2, \\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}', t \\rangle - A_{2, \\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}', t \\rangle - \\biggl( \\frac{1}{\\tau_{s_\\text{w}}} + \\frac{1}{\\tau_{\\varepsilon_{s_\\text{w}}}} \\biggr) s_\\text{w}' + \\sqrt \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{s_\\text{w}}} \\frac{\\mathrm{d} W}{\\mathrm{d} t}, \\\\
+  &= -\\lambda_{2, \\text{w}} A_{2, \\text{w}} \\langle C_\\text{w}' \\mid s_\\text{w}', t \\rangle - \\lambda_{2, \\text{i}} A_{2, \\text{i}} \\langle C_\\text{i}' \\mid s_\\text{w}', t \\rangle - \\biggl( \\frac{1}{\\tau_{s_\\text{w}}} + \\frac{1}{\\tau_{\\varepsilon_{s_\\text{w}}}} \\biggr) s_\\text{w}' + \\sqrt \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{s_\\text{w}}} \\frac{\\mathrm{d} W}{\\mathrm{d} t}, \\\\
   s_\\text{i}' &= A_4 s_\\text{w}'.
 \\end{aligned}
 ```
@@ -780,7 +778,7 @@ Here ``W(t)`` is a Wiener process with independent realizations for each particl
 
 ```math
   \\frac{\\mathrm{d} \\langle s_\\text{w}'^2 \\rangle}{\\mathrm{d} t}
-	= -2 A_{2,\\text{w}} \\langle C_\\text{w}' s_\\text{w}' \\rangle - 2 A_{2,\\text{i}} \\langle C_\\text{i}' s_\\text{w}' \\rangle - \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{\\varepsilon_{s_\\text{w}}}}.
+	= -2 \\lambda_{2,\\text{w}} A_{2,\\text{w}} \\langle C_\\text{w}' s_\\text{w}' \\rangle - 2 \\lambda_{2,\\text{i}} A_{2,\\text{i}} \\langle C_\\text{i}' s_\\text{w}' \\rangle - \\frac{2 \\langle s_\\text{w}'^2 \\rangle}{\\tau_{\\varepsilon_{s_\\text{w}}}}.
 ```
 
 The last term is the dissipation of the variance (a primed rate is its fluctuation about its mean); the longer ``\\tau_{\\varepsilon_{s_\\text{w}}}``, the weaker it is. In the limit ``\\tau_{\\varepsilon_{s_\\text{w}}} \\to \\infty`` the term vanishes and the equations describe a forced supersaturation field, in which dissipation is perfectly countered by the forcing — reached by giving the model `τ_ε_s_w = Inf`. The variance is then still depleted by the growing particles through the term before it, so this is not the stationary model, in which the variance never changes at all.

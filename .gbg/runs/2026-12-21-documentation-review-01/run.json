@@ -5665,7 +5665,8 @@
     "dropped": 0,
     "ruled": [
         "2026-12-21-documentation-review-01-080",
-        "2026-12-21-documentation-review-01-081"
+        "2026-12-21-documentation-review-01-081",
+        "2026-12-21-documentation-review-01-001"
     ],
     "credited": [
     ],
@@ -6698,7 +6699,7 @@
     ],
     "questions": [
         {
-            "answer": null,
+            "answer": "fix it on my ruling",
             "options": [
                 {
                     "label": "I make the change",
@@ -6718,7 +6719,7 @@
             ],
             "decision": "This finding needs a change only you may make. Will you make it?",
             "id": "2026-12-21-documentation-review-01-001-code",
-            "direction": "",
+            "direction": "(a): write λ_2 and λ_3 into the formulas of growth_jacobian, StationaryLangevin and NonstationaryLangevin, and the radius law as λ_3 times the law's growth_rate, linked.",
             "items": [
             ],
             "exhibit": "A ruling licenses these files, and no other:\n  src/Generator.jl",
