@@ -38,7 +38,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 GBGCloudPhysics.jl is a Julia package for simulating mixed-phase cloud microphysics (coexisting
 water droplets and ice particles), developed in Gothenburg. It grew out of the research code behind
 Sarnitsky et al., *Phys. Rev. Fluids* **10**, 053803 (2025) and the mixed-phase chamber
-intercomparison (arXiv:2512.09915). It offers a classic **parcel model** and a family of
+intercomparison (Wang et al., *J. Adv. Model. Earth Syst.* **18**, e2025MS005648 (2026)). It offers
+a classic **parcel model** and a family of
 **stochastic Langevin models** that add turbulent supersaturation fluctuations on top of the parcel.
 
 ## Direction — refactor in progress

@@ -134,7 +134,7 @@ The relaxation and the noise of the mixing model are the Langevin models' equati
 of their generator, never a forcing. Their parameters, ``\sigma_{s_\mathrm{w}}``, ``\tau_{s_\mathrm{w}}`` and
 ``\tau_{\varepsilon_{s_\mathrm{w}}}``, are given by the user; the package estimates none of them and
 calibrates no model from another (decision 53). The papers behind the models are Sarnitsky et al.
-(2025) and the chamber intercomparison of Wang et al. (2025) (§14).
+(2025) and the chamber intercomparison of Wang et al. (2026) (§14).
 
 ## 2. A run: the conditions, the descriptions, the model
 
@@ -3248,8 +3248,8 @@ The works this package implements or pins to (cited short in the text above; ful
 - G. Sarnitsky et al., [*Phys. Rev. Fluids* 10, 053803](https://doi.org/10.1103/PhysRevFluids.10.053803)
   (2025) — the parcel and Langevin models this package implements.
 - A. Wang et al., [*A model intercomparison study of mixed-phase clouds in a laboratory
-  chamber*](https://doi.org/10.48550/arXiv.2512.09915), arXiv:2512.09915 (2025) — the intercomparison the
-  models were validated against.
+  chamber*](https://doi.org/10.1029/2025MS005648), *JAMES* 18, e2025MS005648 (2026) —
+  the models' validation.
 - M. D. Petters & S. M. Kreidenweis, [*A single parameter representation of hygroscopic growth and
   cloud condensation nucleus activity*](https://doi.org/10.5194/acp-7-1961-2007), *Atmos. Chem. Phys.*
   7, 1961–1971 (2007) — the ``\kappa``-Köhler model of equilibrium supersaturation (§4).
