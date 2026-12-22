@@ -56,7 +56,7 @@ The third part is the model, which decides how the turbulence around the particl
 
 - the parcel model, `ParcelModel`, has no explicit model of the turbulence: the air is
   assumed well mixed, so every particle sees the same supersaturation (the limit of zero
-  Damköhler number: the turbulence mixes the air much faster than the particles change its
+  Damköhler numbers: the turbulence mixes the air much faster than the particles change its
   supersaturation);
 - the stochastic models, `StationaryLangevin` and `NonstationaryLangevin`, give each
   particle a supersaturation of its own, whose turbulent fluctuations follow a stochastic

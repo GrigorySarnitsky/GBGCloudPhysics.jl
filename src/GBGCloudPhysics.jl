@@ -19,7 +19,7 @@ updraft velocity, and the droplets and the ice particles, each population a
 The third part is the model, which decides how the turbulence around the particles is represented:
 
 - the parcel model, [`ParcelModel`](@ref GBGCloudPhysics.Generator.ParcelModel), has no explicit model of the turbulence: the air is
-  assumed well mixed, the limit of zero Damköhler number, so every particle sees the parcel-mean
+  assumed well mixed, the limit of zero Damköhler numbers, so every particle sees the parcel-mean
   supersaturation;
 - the stochastic models, [`StationaryLangevin`](@ref GBGCloudPhysics.Generator.StationaryLangevin) and [`NonstationaryLangevin`](@ref GBGCloudPhysics.Generator.NonstationaryLangevin), add turbulent
   supersaturation fluctuations along each particle's trajectory, their variance constant in the
