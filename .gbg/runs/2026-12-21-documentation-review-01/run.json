@@ -5668,7 +5668,8 @@
         "2026-12-21-documentation-review-01-081",
         "2026-12-21-documentation-review-01-001",
         "2026-12-21-documentation-review-01-003",
-        "2026-12-21-documentation-review-01-007"
+        "2026-12-21-documentation-review-01-007",
+        "2026-12-21-documentation-review-01-089"
     ],
     "credited": [
     ],
@@ -6863,7 +6864,7 @@
             "context": "Its one real location, the water-content oracle, is one of the six mis-indented math fences of finding 080 and is fixed by the same one-space re-indent; the identifier artefacts it lists (fluctsw, particleintegration, sK, νHT, scalarforcing) do not occur in the built page docs/build/architecture/index.html, so I believe they came from the reader's text extraction, not the page."
         },
         {
-            "answer": null,
+            "answer": "fix it on my ruling",
             "options": [
                 {
                     "label": "I make the change",
@@ -6883,7 +6884,7 @@
             ],
             "decision": "This finding needs a change only you may make. Will you make it?",
             "id": "2026-12-21-documentation-review-01-089-code",
-            "direction": "",
+            "direction": "(a), owner 2026-12-22: rename the heading of ARCHITECTURE §4 to '4. The modules, and GBGHomogeneousTurbulence's code' and rename its row in docs/prose_shape.csv to the new heading, with the same numbers.",
             "items": [
             ],
             "exhibit": "A ruling licenses these files, and no other:\n  docs/ARCHITECTURE.md",

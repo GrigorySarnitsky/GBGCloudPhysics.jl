@@ -271,7 +271,7 @@ The notation has its page, as HT's has. HT's validation page against an external
 counterpart here yet, deferred, not omitted by oversight: there is no second implementation of the
 Langevin models to validate against.
 
-## 4. The modules, and HT's code
+## 4. The modules, and GBGHomogeneousTurbulence's code
 
 The package is one module, `GBGCloudPhysics`, including its submodules in one dependency order;
 each depends only on those before it, through explicit `using ..Module: name` lists:
