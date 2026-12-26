@@ -331,19 +331,13 @@ end
 
 # Build the `domain.dealias` kernel for a strategy — each a compressed radial kernel (a symbol of
 # |κ|², evaluated per mode), so no strategy stores a field of coefficients.
-# Both sharp strategies keep a ball of radius (retained fraction)·κ_Ny. The fraction is read from
-# `_retained_nyquist_fraction` rather than re-spelled here, so the band this BUILDS and the cutoff
-# `max_retained_wavenumber` REPORTS cannot drift apart.
-# The retained cutoff, in ONE expression and ONE element type. Computing it as
-# `T(fraction) * (N/2) * (2π/L)` here while `max_retained_wavenumber` reported
-# `fraction * (N/2) * (2π/L)` in Float64 made the two disagree on a Float32 grid: rounding the
-# fraction to Float32 FIRST lands slightly above the exact 2/3, so the band actually built was wider
-# than the cutoff advertised — and κ_max·η, the resolution criterion a run is judged by, was
-# computed from the advertised one.
+# Both sharp strategies keep a ball of radius (retained fraction)·κ_Ny. This is that radius, in the
+# grid's element type: what `max_retained_wavenumber` reports and κ_max·η is computed from. Which modes
+# the ball holds is not decided by comparing with it, since it is rounded — see `_build_dealias` below.
 _cutoff_wavenumber(strategy, N, L, ::Type{T}) where {T} =
   T(_retained_nyquist_fraction(strategy)) * T(N / 2) * T(2π / L)
 
-# The resolved cutoff, same one-expression/one-element-type discipline, from the resolved fraction.
+# The resolved cutoff, likewise in the grid's element type, from the resolved fraction.
 _resolved_wavenumber(strategy, N, L, ::Type{T}) where {T} =
   T(_resolved_nyquist_fraction(strategy)) * T(N / 2) * T(2π / L)
 
@@ -361,8 +355,16 @@ _resolved_wavenumber(strategy, N, L, ::Type{T}) where {T} =
 # 2026-08-23 and REVERTED: it buys no exactness here and shrinks the band; the references cut
 # strictly below for their own formulations. PhaseShift's closed ball at √2·N/3 is likewise
 # oracle-exact — the shift-average cancels the single-alias images outright.
+#
+# Which modes the ball holds is settled in integers (HT's). A mode is (2π/L)·n with n an integer vector,
+# so the ball is |n|² ≤ f²N²/4, f the retained fraction. On a 3|N grid some modes lie exactly on it, and
+# comparing |κ|² with the squared cutoff, each rounded on its own, dropped them in Float32. The mask's
+# edge therefore lies halfway between the last |n|² kept and the next integer, where no mode is.
+_retained_shell_squared(::TwoThirds, N) = N^2 ÷ 9        # f = 2/3
+_retained_shell_squared(::PhaseShift, N) = 2N^2 ÷ 9      # f = 2√2/3
+
 _build_dealias(strategy::Union{TwoThirds, PhaseShift}, multipliers, N, L, ::Type{T}) where {T} =
-  spectral_cutoff(multipliers, _cutoff_wavenumber(strategy, N, L, T))
+  spectral_cutoff(multipliers, T(2π / L) * sqrt(T(_retained_shell_squared(strategy, N)) + T(0.5)))
 
 function _build_dealias(strategy::HouLi, multipliers, N, L, ::Type{T}) where {T}
   # The smooth filter is a closed-form radial symbol; the closure captures VALUES only (a captured
@@ -415,8 +417,7 @@ and each forcing's check of the wavenumber band it drives against it.
 function max_retained_wavenumber(domain::FixedDomain)
   N = field_physical_shape(domain.grid, Val(0))[1]
   L = domain.grid.domain_size[1]
-  # Through the same expression, in the same element type, that `_build_dealias` truncates with —
-  # so the number reported here is the band the domain actually keeps.
+  # The radius of the closed ball whose modes `_build_dealias` keeps, in the grid's element type.
   return _cutoff_wavenumber(domain.dealiasing, N, L, typeof(L))
 end
 

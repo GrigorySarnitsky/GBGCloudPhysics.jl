@@ -12,7 +12,7 @@ module GBGCloudPhysicsHDF5Ext
 using HDF5
 using Random: Xoshiro
 using GBGPeriodicFields: write_field, read_field, read_field!, write_points, read_points, write_scheme, read_scheme,
-                         adapt!, npoints, PointSet
+                         adapt, adapt!, npoints, PointSet
 using GBGCloudPhysics.SimulationDomain: FixedDomain, TwoThirds, HouLi, PhaseShift, _real_type,
                                         new_vector_field_spectral, new_scalar_field_spectral
 import GBGCloudPhysics.SimulationDomain: write_domain, read_domain
@@ -356,12 +356,13 @@ function _read_particles(g, key, domain)
   return PhaseParticles(positions, r, _optional(a, "n"), unwrapped)
 end
 
-# A stored forcing state, read onto the host (HT's `read_state`), or `nothing`.
-function _read_forcing_state(g, key)
+# A stored forcing state on the domain's backend, where the fields it forces live (HT's
+# `read_state`; `read_field` returns a host field), or `nothing`.
+function _read_forcing_state(g, key, domain::FixedDomain)
   haskey(g, key) || return nothing
   sg = g[key]
   a = _require_tag(sg, key, "read_state", "StochasticOUState")
-  return StochasticOUState(read_field(sg, "process"), Int(a["draws"]))
+  return StochasticOUState(adapt(domain.array_family, read_field(sg, "process")), Int(a["draws"]))
 end
 
 # The parts of a direct numerical simulation's state, its fields and particles on `domain`.
@@ -378,8 +379,8 @@ end
 
 function read_state(parent::HDF5.H5DataStore, name::AbstractString, domain::FixedDomain)
   g, û, φ̂, p, means = _read_dns_parts(parent, name, domain)
-  return DNSState(û, φ̂, _read_forcing_state(g, "velocity_forcing_state"),
-                  _read_forcing_state(g, "supersaturation_forcing_state"), p.droplets, p.ice, p.tracers, means...)
+  return DNSState(û, φ̂, _read_forcing_state(g, "velocity_forcing_state", domain),
+                  _read_forcing_state(g, "supersaturation_forcing_state", domain), p.droplets, p.ice, p.tracers, means...)
 end
 
 # The state a restored run continues: its forcing states started on the model's built forcings, on
@@ -389,7 +390,7 @@ function _restored_dns_state(parent, name, model::DNS)
   g, û, φ̂, p, means = _read_dns_parts(parent, name, domain)
   forcing_state(forcing, field, key) = begin
     started = initial_forcing_state(forcing, field, domain)
-    stored = _read_forcing_state(g, key)
+    stored = _read_forcing_state(g, key, domain)
     (started === nothing) == (stored === nothing) ||
       throw(ArgumentError("read_simulation: the stored $(key) does not fit the stored model's forcing"))
     stored === nothing && return started
@@ -624,7 +625,7 @@ function write_simulation(parent::HDF5.H5DataStore, name::AbstractString, sim::S
   g, a = _tagged_group(parent, name, "Simulation")
   generator = sim.generator
   model = generator.model
-  a["time"], a["step"] = sim.clock.time, sim.clock.step
+  a["time"], a["time_carry"], a["step"] = sim.clock.time, sim.clock.carry, sim.clock.step
   _write_model(g, "model", model)
   _write_conditions(g, "conditions", generator.conditions)
   write_state(g, "state", sim.state)
@@ -646,7 +647,7 @@ function read_simulation(parent::HDF5.H5DataStore, name::AbstractString; array_f
   model isa DNS || array_family === Array ||
     throw(ArgumentError("$who: the parcel and the Langevin models run on the CPU: give `array_family = Array`, or none"))
   conditions = _read_conditions(g, "conditions")
-  clock = Clock(a["time"], Int(a["step"]))
+  clock = Clock(a["time"], Int(a["step"]), something(_optional(a, "time_carry"), 0.0))   # 0.1.0 wrote no carry
   s_w_inv = _optional(a, "s_w_inv")
   if model isa ParcelModel
     sim = _assemble(model, conditions, read_state(g, "state"), s_w_inv, nothing, clock)

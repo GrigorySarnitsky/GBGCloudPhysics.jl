@@ -285,7 +285,7 @@ roles) and the cloud's two physics modules put first. The extension `GBGCloudPhy
 
 **HT's code is merged, not depended on.** What the cloud uses of HT is copied into the module of
 its role, in that module's own file, beside the cloud's code, and adapted where it meets the
-cloud's types; there is no folder of HT's files and no synchronization tool (decision 46). HT's later changes are followed by hand (to HT `68433470`, decision 77). Every departure from HT's
+cloud's types; there is no folder of HT's files and no synchronization tool (decision 46). HT's later changes are followed by hand (decisions 77, 83). Every departure from HT's
 behaviour or API is stated with its reason where made. Taken: the domain, the dealiasing, the
 field allocators, the field observables and seeders, the forcings, HT's six field verbs (merged
 into the DNS generator), the integrating-factor low-storage Runge–Kutta schemes, the Adams–Bashforth
@@ -3240,6 +3240,29 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     pattern rule in `.gbg/config.jl`; the check of one spelling per scenario has no rule and went
     with them. What moved: nothing
     numerical. Check: the tool's findings at zero, the suite and the docs build.
+
+83. **Four fixes of HT 0.4.0.** *(2026-12-26; owner: "Yes.", to the four proposed.)* HT was read from
+    `68433470` to its release 0.4.0 (`27c57f3d`); each defect was reproduced here before it was fixed.
+
+    (a) *The clock and `every_time`.* The test compared the clock with a rounded multiple of the
+    period; it now counts multiples, allowing four units in the last place. The clock was a plain sum
+    of steps, on the Langevin models the step count times `dt`, which forgot a step of another size
+    given by hand; on every model it now carries its rounding error into the next step whose addition
+    rounds. HT corrects every step; here that made runs miss an instant they were landed on by hand
+    (1538 of ``10^6``, none now), so an exact addition leaves the carry waiting. A checkpoint stores
+    it as `time_carry`; a file without it reads as zero.
+
+    (b) *The sharp masks* decide in integers which modes they keep: in `Float32` the modes on the
+    cutoff were dropped for some box sides.
+    (c) *`StochasticOU`'s band* is checked on the run's domain too, not only on the one it was built on;
+    the forcing protocol's `domain`, kept unread by decision 78, is read now.
+    (d) *`read_state`* returns a random forcing's state on the domain's backend; on a GPU it stayed
+    on the host and `Simulation` refused it.
+
+    What moved: the clock in its last digits, and with it the weights of the DNS's particle scheme;
+    the `Float32` runs that had lost modes. Not taken yet: HT's single `rhs!` with its smaller storage,
+    its fewer passes per step, and derivatives at any sample of a trail. Check: four witnesses dated
+    2026-12-26 in `test/regressions/`, each failing before; the GPU half of (d) run on CUDA.
 
 ## 14. References
 

@@ -68,8 +68,6 @@ end
 
 # The arguments kept unread, each with its reason.
 const KEPT = Dict(
-  ("initial_forcing_state", 3) => "HT's forcing protocol: the domain, for a forcing that needs the grid",
-  ("prepare_forcing!", 4) => "HT's forcing protocol: the domain, for a forcing that needs the grid",
   ("fluctuation_transition", 3) => "the time, for mixing parameters that depend on it (ARCHITECTURE §12)",
   ("FixedDomain", "element_type") => "read through its type parameter `T`",
   ("PhaseSample", "element_type") => "read through its type parameter `T`",

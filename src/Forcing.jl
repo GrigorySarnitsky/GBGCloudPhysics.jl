@@ -1198,8 +1198,8 @@ builds it for you.
 
 !!! warning "The band must lie inside the dealias cutoff"
     A forcing that multiplies the field injects nothing where the dealiasing mask holds the modes
-    empty, but this forcing is added after the mask and would fill them. Construction therefore throws
-    an `ArgumentError` for a band reaching past the cutoff, where the other strategies only warn.
+    empty, but this forcing is added after the mask and would fill them. A band past
+    the cutoff of this domain or the run's is an `ArgumentError`; other strategies only warn.
 
 # References
 - Eswaran, V. & Pope, S. B. (1988). [*An examination of forcing in direct numerical simulations of turbulence*](https://doi.org/10.1016/0045-7930%2888%2990013-8). *Computers & Fluids* 16, 257–278.
@@ -1290,6 +1290,22 @@ function _count_band_modes(companion::FixedDomain, low::Real, high::Real)
 end
 
 
+# The source is added AFTER the dealiasing mask, so a mode past the cutoff would be filled where the
+# nonlinear term assumes nothing lives. Refused, not warned: the multiplicative strategies' "inert
+# there" warning is false for an additive force. Asked of the domain a forcing is built on and again
+# of the one it drives, which need not be the same.
+function _check_band_retained(domain::FixedDomain, lowest_shell::Integer, highest_shell::Real)
+  high = (highest_shell + 0.5) * (2π / domain.grid.domain_size[1])
+  κ_max = max_retained_wavenumber(domain)
+  high <= κ_max ||
+    throw(ArgumentError("the forcing band (shells $(lowest_shell)–$(highest_shell)) reaches " *
+                        "|κ| = $(round(high, digits = 3)), past the dealias cutoff " *
+                        "$(round(κ_max, digits = 3)); an additive force would fill modes the " *
+                        "dealiasing holds empty. Lower the shells, or enlarge the grid."))
+  return nothing
+end
+
+
 function StochasticOU(domain::FixedDomain; forcing_variance::Real, correlation_time::Real,
                       lowest_shell::Integer = 1, highest_shell::Real = 2, seed::Integer = rand(Int))
   # Cast to the domain's element type FIRST, so the guards certify the stored values. Both are
@@ -1318,15 +1334,7 @@ function StochasticOU(domain::FixedDomain; forcing_variance::Real, correlation_t
   L = domain.grid.domain_size[1]
   k0 = 2π / L
   low, high = (lowest_shell - 0.5) * k0, (highest_shell + 0.5) * k0
-  # The source is added AFTER the dealiasing mask, so a mode past the cutoff would be filled where the
-  # nonlinear term assumes nothing lives. Refused, not warned: the multiplicative strategies' "inert
-  # there" warning is false for an additive force.
-  κ_max = max_retained_wavenumber(domain)
-  high <= κ_max ||
-    throw(ArgumentError("the forcing band (shells $(lowest_shell)–$(highest_shell)) reaches " *
-                        "|κ| = $(round(high, digits = 3)), past the dealias cutoff " *
-                        "$(round(κ_max, digits = 3)); an additive force would fill modes the " *
-                        "dealiasing holds empty. Lower the shells, or enlarge the grid."))
+  _check_band_retained(domain, lowest_shell, highest_shell)
   # The companion grid: even, and large enough that the band lies strictly below its Nyquist
   # frequency, whose modes a transfer between resolutions cannot carry (one coarse Nyquist mode
   # describes a wave the finer grid splits in two).
@@ -1374,6 +1382,7 @@ end
 
 
 function initial_forcing_state(ou::StochasticOU{T}, field, domain::FixedDomain) where {T}
+  _check_band_retained(domain, ou.lowest_shell, ou.highest_shell)
   process = field_tensor_order(field) == 1 ? new_vector_field_spectral(ou.companion) :
                                              new_scalar_field_spectral(ou.companion)
   return _advance_process!(ou, StochasticOUState(process, 0), field, zero(T))  # α = 0: stationary
@@ -1390,6 +1399,7 @@ prepare_forcing!(::StochasticOU, ::Nothing, field, domain::FixedDomain, dt::Real
 
 function prepare_forcing!(ou::StochasticOU{T}, state::StochasticOUState, field, domain::FixedDomain,
                           dt::Real) where {T}
+  _check_band_retained(domain, ou.lowest_shell, ou.highest_shell)   # a state started on another domain
   field_tensor_order(state.process) == field_tensor_order(field) &&
     field_grid(state.process).grid_size == ou.companion.grid.grid_size ||
     throw(ArgumentError("this StochasticOUState holds a tensor-order-$(field_tensor_order(state.process)) " *

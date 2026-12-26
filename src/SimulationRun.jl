@@ -36,7 +36,7 @@ using ..Propagator: deposit!, allocate_buffers, step!, crosses, land_on_crossing
                     error_norm, initial_step, step_factor!, accept_step!, reject_step!, order
 
 # The direct numerical simulation's run
-using GBGPeriodicFields: field_data, npoints,
+using GBGPeriodicFields: field_data, field_grid, field_tensor_order, npoints,
                          ScalarFieldPhysical, to_spectral!, reality_residual, field_scalar_type,
                          LalescuSpline, LagrangeSpline
 
@@ -56,9 +56,30 @@ export Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time,
        predicted_stationary_state, write_simulation, read_simulation
 
 
+# `carry` is what rounding has added to `time` beyond the sum of the steps taken. It is taken off the
+# next step whose addition rounds (compensated summation), so the reading keeps to the exact sum
+# however long the run. [dev] against HT, which takes it off every step: a step of T − t given by hand
+# is computed from the reading and its addition is exact, so the carry waits and the run lands on T.
 mutable struct Clock
-  time :: Float64
-  step :: Int
+  time  :: Float64
+  step  :: Int
+  carry :: Float64
+end
+Clock() = Clock(0.0, 0, 0.0)
+
+# The clock's time and carry after a step Δt, the clock itself left as it is.
+function _time_after(clock::Clock, Δt::Float64)
+  t = clock.time + Δt
+  (t - clock.time == Δt && t - Δt == clock.time) && return t, clock.carry
+  increment = Δt - clock.carry
+  t = clock.time + increment
+  return t, (t - clock.time) - increment
+end
+
+function _advance_clock!(clock::Clock, Δt::Float64)
+  clock.time, clock.carry = _time_after(clock, Δt)
+  clock.step += 1
+  return clock
 end
 
 
@@ -244,7 +265,7 @@ function Simulation(model::ParcelModel{<:Any, T}; conditions::Conditions, state 
   # The invariant from the initial state, and the state's mean supersaturation then completed by
   # the closed form, as every step completes it: the two never disagree.
   s_w_inv = _invariant(state.s_w, state.n_w, state.r_w, state.n_i, state.r_i, state.h, conditions)
-  sim = _assemble(model, conditions, state, s_w_inv, nothing, Clock(0.0, 0))
+  sim = _assemble(model, conditions, state, s_w_inv, nothing, Clock())
   sim.step_policy.dt = initial_step(sim.generator, state, sim.cache; model.abstol, model.reltol,
                                     order = order(model.integration_scheme))
   return sim
@@ -330,7 +351,7 @@ function Simulation(model::LangevinModel; conditions::Conditions, state = nothin
     _matching_tracers(model, state)
     _presence(state)
   end
-  return _assemble(model, conditions, state, _langevin_invariant(state, conditions), rng, Clock(0.0, 0))
+  return _assemble(model, conditions, state, _langevin_invariant(state, conditions), rng, Clock())
 end
 
 function _assemble(model::LangevinModel, conditions::Conditions, state::LangevinState, s_w_inv, rng::Xoshiro, clock::Clock)
@@ -393,7 +414,7 @@ function advance!(sim::Simulation{<:ParcelGenerator}; dt = nothing)
   Δt > 0 || throw(ArgumentError("the timestep must be positive, got $Δt"))
   if dt !== nothing                                                # a hand-fixed step: taken as given, no control touched
     _, squared_radii = step!(scheme, x, generator, sim.buffers, cache, Δt)
-    return _commit!(sim, squared_radii, t, Δt)
+    return _commit!(sim, squared_radii, Δt)
   end
   attempts = 0
   while true
@@ -401,7 +422,7 @@ function advance!(sim::Simulation{<:ParcelGenerator}; dt = nothing)
     err = error_norm(estimate, sim.buffers.start, x, controller.abstol, controller.reltol)
     q = step_factor!(controller, err, order(scheme))
     if err ≤ 1
-      _commit!(sim, squared_radii, t, Δt)
+      _commit!(sim, squared_radii, Δt)
       controller.dt = accept_step!(controller, err, Δt, q)          # the controller judges the full step
       return sim
     end
@@ -414,14 +435,13 @@ end
 # Commit an accepted parcel step: land on a crossing if there is one, advance the state and the
 # clock, close the iteration with the deposit, and refuse to report a step that produced a
 # non-finite state — after the deposit, so the cache is current at the last finite instant.
-function _commit!(sim, squared_radii, t, Δt)
+function _commit!(sim, squared_radii, Δt)
   x, generator, cache = sim.state, sim.generator, sim.cache
   taken = Δt
   if crosses(sim.buffers.start, squared_radii)
     taken = land_on_crossing(generator.model.integration_scheme, x, generator, sim.buffers, cache, Δt, squared_radii)
   end
-  sim.clock.time = t + taken
-  sim.clock.step += 1
+  _advance_clock!(sim.clock, Float64(taken))
   advance_epoch!(cache)
   deposit!(cache, x, generator)                                    # the closing deposit
   check_deposits(cache)
@@ -431,14 +451,10 @@ function _commit!(sim, squared_radii, t, Δt)
 end
 
 function advance!(sim::Simulation{<:LangevinGenerator}; dt = nothing)
-  fixed = sim.step_policy.dt
-  Δt = dt === nothing ? fixed : Float64(dt)
+  Δt = dt === nothing ? sim.step_policy.dt : Float64(dt)
   isfinite(Δt) && Δt > 0 || throw(ArgumentError("the timestep must be positive and finite, got $Δt"))
   step!(sim.generator.model.integration_scheme, sim.state, sim.generator, sim.buffers, sim.cache, sim.clock.time, Δt; rng = sim.rng)
-  sim.clock.step += 1
-  # A fixed-step run's clock is `step · dt` — one rounding — rather than an accumulation of `dt`s,
-  # so an instant reads as the multiple it is; a hand-given step accumulates.
-  sim.clock.time = (dt === nothing && Δt == fixed) ? sim.clock.step * fixed : sim.clock.time + Δt
+  _advance_clock!(sim.clock, Δt)
   deposit!(sim.cache, sim.state, sim.generator)                      # the closing deposit
   check_deposits(sim.cache)
   x = sim.state
@@ -618,8 +634,7 @@ A test on a run that is `true` once each time the run passes a multiple of `peri
 simulated time: the cadence a [`run!`](@ref) callback uses to do something at roughly fixed
 intervals of time under an adaptive step. The returned function `fires(sim)` is `true` at the first
 instant at or past each multiple ``0, \\Delta T, 2\\Delta T, \\ldots`` of the period ``\\Delta T``, at the
-starting state first, so the instants it fires at lie within one step past the multiples, never
-before them. A step that passes two multiples fires once, and the next firing is at the next
+starting state first, so it fires within one step past each multiple, to the clock's rounding. A step that passes two multiples fires once, and the next firing is at the next
 multiple ahead. The test keeps its own record of the next multiple, so it serves one run: make a
 fresh one per run. For a cadence in steps use [`every_steps`](@ref). The example's callback is
 written as a [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments).
@@ -642,9 +657,9 @@ function every_time(period::Real)
 end
 
 # Stateful on purpose (HT's): the clock knows only the current time, so "has the run passed a
-# multiple since the last firing?" needs a record the test keeps itself. `next` is the smallest
-# multiple not yet fired on; after firing it jumps past the current time, so a step over several
-# multiples fires once.
+# multiple since the last firing?" needs a record the test keeps itself. `next` counts periods: the
+# smallest multiple not yet fired on. After firing it is one past the multiple the clock has reached,
+# so a step over several multiples fires once.
 mutable struct EveryTime
   period::Float64
   next::Float64
@@ -652,8 +667,11 @@ end
 
 function (fires::EveryTime)(sim::Simulation)
   t = current_time(sim)
-  t >= fires.next || return false
-  fires.next = (floor(t / fires.period) + 1) * fires.period
+  # A clock standing on a multiple may read a few units in the last place under it: its own
+  # rounding, that of `dt` and that of the quotient.
+  multiple = floor((t + 4eps(t)) / fires.period)
+  multiple >= fires.next || return false
+  fires.next = multiple + 1
   return true
 end
 
@@ -846,9 +864,21 @@ function _forcing_state(forcing, carried, field, domain, name)
   typeof(started) === typeof(carried) && (!(carried isa StochasticOUState) ||
                                          size(field_data(started.process)) == size(field_data(carried.process))) &&
     return carried
+  _on_another_backend(started, carried) &&
+    throw(ArgumentError("the given state's $name forcing state lives on a different storage backend than the model's " *
+                        "domain: move it, or build the domain on the matching backend"))
   throw(ArgumentError("the given state carries a $(nameof(typeof(carried))) for the $name, which does not fit the " *
                       "$(nameof(typeof(forcing))) of the model: give the state without it to start the forcing afresh"))
 end
+
+# Alike in grid, tensor order and precision while unlike in type leaves only the array the process is
+# stored in, so a misplaced state is told apart from one that belongs to another forcing (HT's).
+_on_another_backend(started, carried) = false
+_on_another_backend(started::StochasticOUState, carried::StochasticOUState) =
+  typeof(started) !== typeof(carried) &&
+  field_grid(started.process) == field_grid(carried.process) &&
+  field_tensor_order(started.process) == field_tensor_order(carried.process) &&
+  field_scalar_type(started.process) == field_scalar_type(carried.process)
 
 # The supersaturation's fluctuation, from the air's description: the field given, its mean zero,
 # truncated to the retained band;
@@ -961,7 +991,7 @@ function Simulation(model::DNS; conditions::Conditions, state = nothing, air = n
 
   s_w_inv = carries ? supersaturation_invariant(mean_s_w, _liquid(w, conditions, T), _ice(i, conditions, T), h, conditions) : nothing
   return _assemble(_built(model, velocity_forcing, carries ? supersaturation_forcing : model.supersaturation_forcing),
-                   conditions, state, s_w_inv, rng, Clock(0.0, 0))
+                   conditions, state, s_w_inv, rng, Clock())
 end
 
 # The model value as the run holds it: its forcings built on the domain, a seed drawn where none was
@@ -1117,15 +1147,14 @@ function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing)
     _rebuild!(traversals.droplets, domain, state.droplets)
     _rebuild!(traversals.ice, domain, state.ice)
     _rebuild!(traversals.tracers, domain, state.tracers)
-    deposit!(sim.cache, state, sim.generator, sim.clock.time + Δt; traversal_keywords...)
+    deposit!(sim.cache, state, sim.generator, first(_time_after(sim.clock, Δt)); traversal_keywords...)
   end
   check_field_deposits(sim.cache)
   isfinite(max_speed(sim.cache)) || error("non-finite velocity at step $(sim.clock.step + 1): the run appears to have blown up")
   state.fluct_s_w_spectral === nothing || (isfinite(state.mean_s_w) && isfinite(scalar_variance(state.fluct_s_w_spectral))) ||
     error("non-finite supersaturation at step $(sim.clock.step + 1): the run appears to have blown up")
   (_finite_radii(state.droplets) && _finite_radii(state.ice)) || error("non-finite radius at step $(sim.clock.step + 1)")
-  sim.clock.time += Δt
-  sim.clock.step += 1
+  _advance_clock!(sim.clock, Δt)
   return sim
 end
 
