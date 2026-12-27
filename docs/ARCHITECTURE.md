@@ -889,7 +889,7 @@ of scheme.
 
 **Cross-model checks.** With ``\sigma = 0`` the SLM's ensemble means reproduce the parcel's trajectory
 (`test/stochasticmodel.jl`), and still uniform air on the DNS reduces to the parcel. The checks of
-the other limits between models (§11) are taken up after the release (§12).
+the other limits between models (§11) are still to be done (§12).
 
 **Coverage contract.** A new model ships, wherever a closed form exists, an independent analytic
 oracle, and a cross-model check against the model below it; a new process ships a cross-model
@@ -962,19 +962,16 @@ Langevin models need one. The package's statistical models stay on the CPU.
   resolved by one step per field step; how a step is kept above the dry radius is not designed, on
   any model.
 
-**After the release.**
+**To do.**
 - **The projectors** of §11, and with them the cross-model checks of their limits.
-- **The kernel closure's bursts.** On a few seeds the nSLM under `ConditionalRatesKDE` departs: the
-  tracers' spread collapses while the droplets' stays, and `noise_correction` grows large at the
-  onset; the linear closure shows none of it. The suspect is the kernel's density ratio where the
-  tracers are thin.
-- The Langevin models' step: `dt` is required; a default, or a step chosen from the model's time
-  scales, needs a convergence study with coupled noise; the stability of the Langevin schemes with
-  it.
-- `ConditionalRatesKDE`'s defaults. Re-measured on 2026-12-18 with GBGStreamingStatistics'
-  faster readouts, one stage's estimates take about 2 ms and a step of the docstring's example
-  (``10^3`` droplets and ice particles, ``10^4`` tracers) about 5 ms, against 22 ms before; whether
-  the first defaults, 1024 bins and 256 query points, come back is open.
+- **A study of the Langevin models and their numerics** (owner, 2026-12-27):
+  - the kernel closure's departures: with 256 particles in each set one nSLM run of 16 departs, with
+    `noise_correction` held at 1 too, and none under the linear closure; the suspect is the kernel's
+    density ratio where the tracers are thin;
+  - the sample that closure needs: its mean supersaturation after 200 s stood 40 % above the linear
+    closure's with 256 particles in each set, 8 % with ``10^3`` and ``10^4`` tracers;
+  - the step: a default `dt`, or one from the model's time scales, and the schemes' stability;
+  - `ConditionalRatesKDE`'s defaults: whether 1024 bins and 256 query points come back.
 - Time-dependent mixing parameters ``\sigma_{s_\mathrm{w}}(t)``, ``\tau_{s_\mathrm{w}}(t)`` (the two verbs that
   read them already take ``t``).
 - LES is not built; the GPU lane of the DNS is untested from this package (the domain takes an
