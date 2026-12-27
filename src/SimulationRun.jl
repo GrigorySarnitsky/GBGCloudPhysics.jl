@@ -58,8 +58,8 @@ export Simulation, advance!, run!, GlaciationCriterion, every_steps, every_time,
 
 # `carry` is what rounding has added to `time` beyond the sum of the steps taken. It is taken off the
 # next step whose addition rounds (compensated summation), so the reading keeps to the exact sum
-# however long the run. [dev] against HT, which takes it off every step: a step of T − t given by hand
-# is computed from the reading and its addition is exact, so the carry waits and the run lands on T.
+# however long the run. A step of T − t given by hand is computed from the reading; where its addition
+# is exact the carry waits and the run lands on T. HT has the same rule since its 0.4.1.
 mutable struct Clock
   time  :: Float64
   step  :: Int
@@ -390,11 +390,11 @@ instant at which a phase evaporates completely is located and stepped to; the ob
 recomputed; and the next step size is proposed. One call may cost several attempts (ten
 thousand rejections in a row is an error).
 
-A `dt` given here is taken as it stands — no error estimate, and the step-size control's history
-untouched, as a convergence study wants; a step given by hand onto an instant is how a run lands
-exactly on it. On a direct numerical simulation, a `dt` is refused while the particles' trails
-(the earlier samples each step extrapolates from) fill, if the model's `shortened_first_steps`
-shortens those first steps. A step that leaves a non-finite state
+A `dt` given here is taken as it stands: no error estimate, the step-size control's history
+untouched. On the parcel and the Langevin models it can land a run exactly on an instant. A direct
+numerical simulation under `AB(k)`, ``k ≥ 2``, extrapolates from earlier samples: it refuses a step
+shorter than `sqrt(eps(element_type))` of the last, and any `dt` while the first samples gather
+under `shortened_first_steps`. A step that leaves a non-finite state
 is an error, raised after the observables are recomputed, so that they stand at the last finite
 instant.
 
@@ -1116,6 +1116,25 @@ _relaxation_rate(phase::PhaseParticles, coefficient, p) =
 const _AB_REAL_AXIS_INTERVAL = (2.0, 1.0, 6 / 11, 3 / 10, 90 / 551, 5 / 57, 0.0465, 0.0244)
 _real_axis_interval(::AB{k}) where {k} = _AB_REAL_AXIS_INTERVAL[k]
 
+# AB(k) from k = 2 on, and the extrapolation of s_w with it, divides differences of the samples on a
+# trail by the time between them. A sample carries roundoff of relative size ϵ, and a step shorter than
+# the last by a factor r has the NEXT step magnify it to ϵ/r, without an error: in Float32 a step of
+# 1e-8 of the last scattered the particles over the box. At r = √ϵ half of the digits are left (HT's
+# bound, its decision 136; decision 85 here). The first step has none before it to compare with.
+function _check_step_ratio(sim::Simulation{<:DNSGenerator}, Δt::Float64)
+  _steps(sim.generator.model.particle_integration_scheme) > 1 || return nothing
+  trail = _a_trail(sim)
+  (trail === nothing || length(trail) < 2) && return nothing
+  previous = trail[0].time - trail[-1].time
+  smallest = sqrt(Float64(eps(eltype(trail[0].value)))) * previous
+  Δt >= smallest ||
+    throw(ArgumentError("the timestep $Δt is too short after the last one, $previous: the particle scheme divides " *
+                        "differences of the sampled velocity by the time between the samples, and below $smallest " *
+                        "their roundoff would spoil the trajectories. To end a run at a time, stop at the first " *
+                        "step at or past it"))
+  return nothing
+end
+
 function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing)
   # While the particles' trails fill, the shortened first steps choose the step; afterwards a step by
   # hand is taken as given ([dev] against HT, which refuses it for the whole run under the setting).
@@ -1133,6 +1152,7 @@ function advance!(sim::Simulation{<:DNSGenerator}; dt = nothing)
                                                 (dt === nothing ? " (the adaptive step degenerated)" : "")))
   state, domain, model = sim.state, sim.domain, sim.generator.model
   _current_samples(sim.cache, state)                                # the checked reads: the newest samples are current
+  _check_step_ratio(sim, Δt)                                        # before anything moves
   traversals = sim.traversals
   step!(model.field_integration_scheme, state, sim.generator, sim.buffers, sim.cache, Δt;
         droplet_traversal = traversals.droplets, ice_traversal = traversals.ice)

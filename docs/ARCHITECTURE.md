@@ -745,15 +745,16 @@ the phase relaxation rate of the mean,
 at fixed radii, at most ``z_k``, the length of `AB(k)`'s stability interval on the negative real axis
 (``6/11`` for `AB(3)`, ``3/10`` for `AB(4)`). For the bare laws the rate is
 ``(4\pi/\rho_0)(\lambda_{2,\mathrm{w}} A_{2,\mathrm{w}} \lambda_{3,\mathrm{w}} A_{3,\mathrm{w}} \rho_\mathrm{w} n_\mathrm{w} \langle r_\mathrm{w}\rangle + A_4 \lambda_{2,\mathrm{i}} A_{2,\mathrm{i}} \lambda_{3,\mathrm{i}} A_{3,\mathrm{i}} \rho_\mathrm{i} n_\mathrm{i} \langle r_\mathrm{i}\rangle)``,
-from the state at each step: global numbers, never a single particle's. With a flow this term is
+from the state at each step, never a single particle's. With a flow this term is
 never the smallest; in still air it sets the step. It is necessary, not sufficient: with the
 particles at random positions, the sink they exert through the resolved field has modes faster than
-the mean's, and a dense cloud in still air goes unstable below the bound (from ``0.8`` of it under
-`AB(3)` and ``0.7`` under `AB(4)` in the case measured). Still air is the user's `max_dt`, and the
+the mean's, and a dense cloud in still air goes unstable below it (from ``0.8`` of it under
+`AB(3)`, ``0.7`` under `AB(4)`, when measured). Still air is the user's `max_dt`, and the
 `DNS` docstring says so (decision 71). While the
 trails fill, the first steps are shortened (`shortened_first_steps`, HT's mechanism): the first is
 ``\tau(\Delta t/\tau)^{q/2}``, ``\tau`` the smaller of the Kolmogorov time and the phase relaxation time,
-then the step doubles; a step given by hand is refused only while the trails fill.
+then the step doubles. A step by hand is refused meanwhile and, under `AB(k)`, ``k \ge 2``, below
+``\sqrt{\epsilon}`` of the last (decision 85).
 
 ## 9. SimulationRun: assembling and driving a run
 
@@ -815,10 +816,10 @@ closing `deposit!`; on the DNS calls `advect!`, rebuilds the traversals and call
 iteration (``n`` iterations, ``n + 1`` observations); the callback reads what it wants, keeps what it
 wants at the cadence `every_steps(n)` or `every_time(period)` sets (HT's predicates, both firing at
 the start), and returns `false` to stop. There are no records, no solution objects and no
-`simulate` (decision 58, as HT ships none): what a run produces is what its callback collects, and
-for a DNS, whose history cannot be stored, that is the only way anything comes out. There is no
+`simulate` (decision 58, as HT ships none): what a run produces is what its callback collects, the
+only output possible for a DNS, whose history cannot be stored. There is no
 `t_stop`: a run stopped on its clock stops at the first instant at or past the time, at most one step
-beyond, and an instant is reached exactly by a step given by hand onto it. `GlaciationCriterion(;
+beyond; a step given by hand lands the parcel and the Langevin models on it, not a DNS (decision 85). `GlaciationCriterion(;
 ice_fraction)` is the test of glaciation, the same on every model: `glaciated(sim)` is `true` once no
 liquid is left or the ice holds `ice_fraction` of the condensed water (decision 52), so a run to
 glaciation is `run!(sim) do sim; !glaciated(sim) end`; passing it to `run!` as the callback is
@@ -3282,6 +3283,21 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     composed from fields by formula (`test/dns_fields.jl`); the GPU run against the CPU's
     (`test/dns_gpu.jl`), in an environment of its own, `test/gpu`, because the suite's holds no GPU
     package.
+
+85. **A DNS refuses a step far shorter than the last, and is not landed on an instant.**
+    *(2026-12-27; owner: "Yes.", to both.)* `AB(k)` from ``k = 2`` on divides differences of the
+    sampled velocity by the time between the samples, so a tiny step makes the next one magnify their
+    roundoff. In `Float32` under `AB(3)`, a step ``10^{-6}`` of the last displaced droplets by up to
+    0.016 of the box side, one of ``10^{-8}`` by half of it, against 0.001 for the scheme's own error;
+    in `Float64` nothing showed down to ``10^{-12}``. `advance!` now refuses a step below
+    ``\sqrt{\epsilon}`` of the last before anything moves, as HT 0.4.1 does (its decision 136).
+
+    Such a step comes from ending a run with ``T - t``. The documentation offered that on every model
+    (decision 58); it now does for the parcel and the Langevin models, whose steps start from the
+    state alone. HT 0.4.1 also took our clock's rule, so decision 83 (a) no longer departs from it.
+
+    What moved: nothing in a run that is not refused. Check: the witness dated 2026-12-27 in
+    `test/regressions/`, failing before.
 
 ## 14. References
 
