@@ -63,7 +63,7 @@ using ..State: ParcelState, PhaseSample, LangevinState,
 import ..State: trail_capacity
 using ..Generator: ParcelGenerator, LangevinGenerator, stage_growth_rates, rhs!, fluctuation_transition, noise_correction,
                    fluctuation_sink!,
-                   prepare!, finalize!, velocity_rhs!, supersaturation_rhs!,
+                   prepare!, finalize!,
                    velocity_integrating_factor, supersaturation_integrating_factor,
                    DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!,
                    growth_and_conditional_rates!
@@ -896,7 +896,7 @@ end
 # dispatched by `step!`. All schemes are of the integrating-factor family: the stiff diffusive part
 # is advanced exactly through exp(-diffusivity·|κ|²Δt), and the nonlinear term is advanced explicitly
 # by a Runge–Kutta stage combination. A scheme consumes the physics only through the DNSGenerator
-# protocol (prepare!/velocity_rhs!/supersaturation_rhs!/velocity_integrating_factor/supersaturation_integrating_factor/finalize!) — it does
+# protocol (prepare!/rhs!/velocity_integrating_factor/supersaturation_integrating_factor/finalize!) — it does
 # stage arithmetic and stage-state recoveries, never assembling the right-hand side itself.
 #
 # `step!` advances the velocity û and the supersaturation fluctuation ŝ′ *together* through the same RK stages:
@@ -934,8 +934,8 @@ The buffers hold only spectral stage arrays: the stages' fields in physical repr
 computed into the run's [`DNSCache`](@ref GBGCloudPhysics.Cache.DNSCache).
 
 # Arguments
-- `stage1` — the Runge–Kutta accumulator of [`IFLowStorageRK3`](@ref) and [`IFLowStorageRK4`](@ref).
-- `nonlinear` — the assembled right-hand side.
+- `stage1`, `nonlinear` — the Runge–Kutta accumulator and the assembled right-hand side, which trade
+  places at every stage.
 - `scalar` — a `ScalarBuffers`, the pair holding the same two arrays, `stage1` and `nonlinear`, for the
   supersaturation fluctuation ``s_\\text{w}'`` when `scalar = true`; `nothing` otherwise, on a run
   of the velocity alone.
@@ -950,8 +950,9 @@ struct FieldIntegratorBuffers{VS, NL, SB}
 end
 
 
-# The two shapes the fused exponential serves in a stage: the update fuses a weighted combination
-# with the factor — dest ← E ⊙ (α a + β b) — and the rotation applies the factor alone. Both evaluate
+# The two shapes the fused exponential serves in a stage: the update applies the factor to a weighted
+# combination — dest ← E ⊙ (α a + β b) — and the accumulation to one term of it —
+# dest ← α E ⊙ field + β dest. Both evaluate
 # E = exp(coefficient·|κ|² [+ offset_scale·A(κ)]) per mode from the wavenumber arrays, the bracket only
 # when a linear forcing rate A(κ) is present (the factor's `offset`, else `nothing`); no kernel field
 # exists.
@@ -961,10 +962,10 @@ function _exponential_update!(dest, α, a, β, b, domain::FixedDomain, ℰ)
   return dest
 end
 
-function _exponential_rotate!(field, domain::FixedDomain, ℰ)
-  exponential_convolve!(field, field, domain.multipliers;
+function _exponential_accumulate!(dest, α, field, β, domain::FixedDomain, ℰ)
+  exponential_convolve!(dest, field, domain.multipliers, α, β;
                         coefficient = ℰ.coefficient, offset = ℰ.offset, offset_scale = ℰ.offset_scale)
-  return field
+  return dest
 end
 
 # `allocate_buffers(scheme, domain; scalar = false) -> FieldIntegratorBuffers` — the field form of the
@@ -1627,8 +1628,12 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
   carries = Σ !== nothing
   couples = carries && !(state.droplets === nothing && state.ice === nothing)
   sb = fb.scalar
-  hu = fb.stage1
-  hΣ = carries ? sb.stage1 : nothing
+  # The accumulator h of the stages' right-hand sides, in their units (Δt rides the update), and the
+  # array this stage's right-hand side goes to. Carrying h over a stage is left to the next one, where
+  # transporting and accumulating are one pass, h ← N̂ + aᵢ E h, written over N̂. So the two arrays trade
+  # roles every stage: the old accumulator, read for the last time, is the next stage's working array.
+  hu, nu = fb.stage1, fb.nonlinear
+  hΣ, nΣ = carries ? (sb.stage1, sb.nonlinear) : (nothing, nothing)
   D̂, ŝ = buffers.supersaturation_depletion_spectral, buffers.stage_fluct_s_w_spectral
   bw, bi = buffers.droplets, buffers.ice
   if couples
@@ -1657,8 +1662,8 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
       stage_ŝ = Σ                                  # the depletion is zero at the step's start
     else
       u, ω = take_velocity!(cache), take_vorticity!(cache)
-      to_physical!(u, û, domain.transform_plans, fb.nonlinear)
-      vorticity_physical!(ω, û, domain, fb.nonlinear)
+      to_physical!(u, û, domain.transform_plans, nu)
+      vorticity_physical!(ω, û, domain, nu)
       if carries
         fluct_s_w = take_fluct_s_w!(cache)
         if couples
@@ -1667,29 +1672,20 @@ function step!(scheme::Union{IFLowStorageRK3, IFLowStorageRK4}, state::DNSState,
         else
           stage_ŝ = Σ
         end
-        to_physical!(fluct_s_w, stage_ŝ, domain.transform_plans, sb.nonlinear)
+        to_physical!(fluct_s_w, stage_ŝ, domain.transform_plans, nΣ)
       end
     end
 
-    velocity_rhs!(fb.nonlinear, generator, û, u, ω, domain)
-    if carries
-      supersaturation_rhs!(sb.nonlinear, generator, û, stage_ŝ, u, fluct_s_w, domain; displaced_velocity_current = true)
-    end
+    rhs!(nu, nΣ, generator, û, carries ? stage_ŝ : nothing, u, ω, carries ? fluct_s_w : nothing, domain)
 
-    if i == 1
-      multiply!(hu, dt_T, fb.nonlinear)
-      carries && multiply!(hΣ, dt_T, sb.nonlinear)
-    else
-      combine!(hu, a[i], hu, dt_T, fb.nonlinear)
-      carries && combine!(hΣ, a[i], hΣ, dt_T, sb.nonlinear)
-    end
-    ℰ = velocity_integrating_factor(generator, d[i] * dt)
-    _exponential_update!(û, one(T), û, b[i], hu, domain, ℰ)
-    i < S && _exponential_rotate!(hu, domain, ℰ)
+    # At the first stage a₁ = 0: the right-hand side is the accumulator as it stands.
+    i > 1 && _exponential_accumulate!(nu, a[i], hu, one(T), domain, velocity_integrating_factor(generator, d[i - 1] * dt))
+    _exponential_update!(û, one(T), û, b[i] * dt_T, nu, domain, velocity_integrating_factor(generator, d[i] * dt))
+    hu, nu = nu, hu
     if carries
-      ℰΣ = supersaturation_integrating_factor(generator, d[i] * dt)
-      _exponential_update!(Σ, one(T), Σ, b[i], hΣ, domain, ℰΣ)
-      i < S && _exponential_rotate!(hΣ, domain, ℰΣ)
+      i > 1 && _exponential_accumulate!(nΣ, a[i], hΣ, one(T), domain, supersaturation_integrating_factor(generator, d[i - 1] * dt))
+      _exponential_update!(Σ, one(T), Σ, b[i] * dt_T, nΣ, domain, supersaturation_integrating_factor(generator, d[i] * dt))
+      hΣ, nΣ = nΣ, hΣ
     end
 
     if couples

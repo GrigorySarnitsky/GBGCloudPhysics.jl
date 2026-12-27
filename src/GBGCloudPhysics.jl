@@ -93,7 +93,7 @@ export thermodynamic_parameters,
        AbstractForcing, DeferredForcing, NoForcing, VarianceRescaling, VarianceController, Linear, ConstantPower,
        StochasticOU, StochasticOUState, steady_linear_rate, initial_forcing_state, project_forcing!, prepare_forcing!,
        add_forcing_source!, kinetic_energy_in_box_units, band_energy_fraction,
-       prepare!, velocity_rhs!, supersaturation_rhs!,
+       prepare!,
        velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
        IFLowStorageRK3, IFLowStorageRK4, FieldIntegratorBuffers, recommended_cfl,
        PhaseParticles, AbstractParticleIntegrator, AB,
@@ -150,7 +150,7 @@ using .Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLang
                   KDEConditionalRates, LinearConditionalRates,
                   stage_growth_rates, rhs!, fluctuation_transition, noise_correction, growth_rhs!, relaxation_rate, noise_amplitude,
                   estimate_closure, fluctuation_sink!, conditional_condensation_rate, conditional_deposition_rate, growth_and_conditional_rates!,
-                  prepare!, velocity_rhs!, supersaturation_rhs!,
+                  prepare!,
                   velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
                   DNS, DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!
 

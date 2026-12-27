@@ -28,8 +28,7 @@ A direct numerical simulation is the [`DNS`](@ref) model, with a [`DNSGenerator`
 resolved flow's right-hand side, the cloud's [`Conditions`](@ref), and the coupling between the
 particles and the supersaturation field.
 - [`prepare!`](@ref) — open a step: advance the forcings' internal state.
-- [`velocity_rhs!`](@ref), [`supersaturation_rhs!`](@ref) — the explicit right-hand sides (each
-  dealiased term plus its additive forcing source) at a stage state.
+- `rhs!` — the explicit right-hand sides, forcing sources included, at a stage state.
 - [`velocity_integrating_factor`](@ref), [`supersaturation_integrating_factor`](@ref) — each field's viscous
   or diffusive integrating factor, with any linear forcing rate folded in.
 - [`finalize!`](@ref) — apply the post-step forcing projections.
@@ -45,9 +44,9 @@ using GBGPeriodicFields
 import ..Thermodynamics
 using ..Processes: DiffusionalGrowth, growth_rate, continued_growth_rate, ∂s_growth_rate, ∂r²_growth_rate
 using ..SimulationDomain: FixedDomain, DealiasingStrategy, TwoThirds, HouLi, PhaseShift, _real_type,
-                          new_vector_field_spectral, new_vector_field_physical, new_scalar_field_spectral, new_scalar_field_physical
+                          new_vector_field_spectral
 using ..State: ParcelState, PhaseSample, LangevinState, PhaseParticles, DNSState
-using ..Observables: vorticity_physical!, liquid_water_mixing_ratio, ice_water_mixing_ratio,
+using ..Observables: liquid_water_mixing_ratio, ice_water_mixing_ratio,
                      mean_ice_supersaturation, supersaturation_invariant
 import ..Observables: mean_water_supersaturation
 import ..Cache: growth_rates, growth_jacobian
@@ -61,7 +60,7 @@ export Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin,
        growth_rates, stage_growth_rates, growth_jacobian, rhs!, fluctuation_transition, noise_correction,
        growth_rhs!, relaxation_rate, noise_amplitude, estimate_closure, fluctuation_sink!, conditional_condensation_rate,
        conditional_deposition_rate, growth_and_conditional_rates!,
-       prepare!, velocity_rhs!, supersaturation_rhs!, velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
+       prepare!, velocity_integrating_factor, supersaturation_integrating_factor, finalize!,
        DNS, DNSGenerator, particle_growth_rates!, advance_supersaturation_depletion!
 
 
@@ -1434,37 +1433,24 @@ end
 
 
 
-# Phase-shift dealiasing scratch + the two translation kernels (present only when `dealiasing isa
-# PhaseShift`). The kernels are built once from the half-cell displacement; the scalar fields are
-# `nothing` for a velocity-only run.
-struct PhaseShiftBuffers{K, KB, VS, VP, SS, SP}
+# Phase-shift dealiasing's two translation kernels and its one working field (present only when
+# `dealiasing isa PhaseShift`). The kernels are built once from the half-cell displacement.
+struct PhaseShiftBuffers{K, KB, VS}
   to_shifted::K                   # translation kernel: recover a field on the grid displaced by +½ cell
-  back::K                         # translation kernel: shift a displaced term back to the grid
-  back_dealiased::KB              # back ∘ the spherical truncation, composed once — the final averaging convolve's kernel
-  velocity_shifted::VS            # û on the displaced grid, then the displaced nonlinear term
-  u_shifted::VP                   # velocity recovered on the displaced grid
-  omega_shifted::VP               # vorticity recovered on the displaced grid
-  scalar_shifted::SS              # φ̂ on the displaced grid, then the displaced flux divergence (or nothing)
-  scalar_copy::SS                 # recovery scratch for the displaced scalar (or nothing)
-  phi_shifted::SP                 # scalar recovered on the displaced grid (or nothing)
+  back_dealiased::KB              # the shift back to the grid ∘ the spherical truncation, composed once — the averaging passes' kernel
+  product_spectral::VS            # the displaced evaluation's spectral working field: each recovery's source, then each product's transform
 end
 
-# Build the two translation kernels once (offset = half a cell), their composition with the
-# spherical truncation (the averaging convolve applies both in one pass), and the
-# displaced-evaluation scratch; the scalar fields only when a scalar is evolved. A scalar kernel
-# translates a vector or scalar field alike.
-function PhaseShiftBuffers(domain::FixedDomain, scalar::Bool)
+# Build the two translation kernels once (offset = half a cell), the second composed with the
+# spherical truncation (the averaging passes apply both at once), and the working field. A scalar
+# kernel translates a vector or scalar field alike, and the displaced fields in physical
+# representation take the arrays of the stage's own, so the supersaturation adds nothing here.
+function PhaseShiftBuffers(domain::FixedDomain)
   δ = 0.5 .* domain.grid.grid_spacing
-  back = translation_kernel(domain.multipliers, δ)
   return PhaseShiftBuffers(
     translation_kernel(domain.multipliers, .-δ),              # sample on the +½-cell grid (negated offset)
-    back,
-    convolve(domain.dealias, back),                           # 𝔻 ∘ back — kilobytes, never a field
+    convolve(domain.dealias, translation_kernel(domain.multipliers, δ)),   # 𝔻 ∘ the shift back — kilobytes, never a field
     new_vector_field_spectral(domain),
-    new_vector_field_physical(domain), new_vector_field_physical(domain),
-    scalar ? new_scalar_field_spectral(domain) : nothing,
-    scalar ? new_scalar_field_spectral(domain) : nothing,
-    scalar ? new_scalar_field_physical(domain) : nothing,
   )
 end
 
@@ -1520,16 +1506,13 @@ coefficients, the growth laws and their multipliers) and the forcings of `model`
 supersaturation.
 
 [`Simulation`](@ref GBGCloudPhysics.SimulationRun.Simulation) builds one. A scheme reads the flow through [`prepare!`](@ref) once per step,
-[`velocity_rhs!`](@ref) and [`supersaturation_rhs!`](@ref) at each stage,
+[`rhs!`](@ref) at each stage,
 [`velocity_integrating_factor`](@ref) and [`supersaturation_integrating_factor`](@ref) for the exact
 linear parts, and [`finalize!`](@ref) after the step; the coupling through
 [`particle_growth_rates!`](@ref) and [`advance_supersaturation_depletion!`](@ref).
 
-The generator holds their working storage. The
-quadratic products in physical representation are formed in place over the arrays passed in, so
-none is allocated: the negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}`` (``\\boldsymbol{u}`` the
-velocity, ``\\boldsymbol{\\omega}`` its vorticity) over the vorticity, and the supersaturation flux
-``\\boldsymbol{u} s_\\text{w}'`` of the fluctuation ``s_\\text{w}'`` over the velocity.
+The quadratic products in physical representation are formed in place over the arrays passed in, so
+none is allocated.
 
 # Arguments
 - `conditions`, `model`, `domain` — as above;
@@ -1540,49 +1523,34 @@ velocity, ``\\boldsymbol{\\omega}`` its vorticity) over the vorticity, and the s
   ([`supersaturation_invariant`](@ref GBGCloudPhysics.Observables.supersaturation_invariant)), or
   `nothing` on a run of the velocity alone, whose supersaturation forcing is then not used.
 
-!!! note "One optimization crosses two of these functions"
-    Under [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift) dealiasing,
-    `velocity_rhs!` leaves the stage's velocity on the grid shifted by half a cell fresh for the same
-    stage's `supersaturation_rhs!`. The generator records which `û` (the stage velocity in spectral representation) it was taken of, and
-    `supersaturation_rhs!` reuses it only when that record matches its own `û` and its caller
-    promises, through the keyword `displaced_velocity_current`, that it is still fresh; a mismatch
-    only forces it to be computed again.
-
 # Fields
 - `conditions`, `model`, `s_w_inv`, `interpolation_scheme` (the model's grid-to-point scheme, every
   gather and scatter at the particles) — as above.
 - `droplet_multiplicity`, `ice_multiplicity` — the physical particles each computational droplet or
   ice particle stands for, the concentration times the box's volume over the number of particles;
   `nothing` for an absent phase.
-- `product_spectral` — the spectral image of the quadratic products.
-- `phase_shift` — the working storage and translation kernels of `PhaseShift` dealiasing, else
+- `phase_shift` — the working storage and translation kernels of
+  [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift) dealiasing, else
   `nothing`.
 - `velocity_linear_forcing_rate`, `supersaturation_linear_forcing_rate` — each field's steady
   linear forcing rate ``A(\\boldsymbol{\\kappa})`` of the wavevector ``\\boldsymbol{\\kappa}``, as its forcing's
   [`steady_linear_rate`](@ref GBGCloudPhysics.Forcing.steady_linear_rate) returned it, folded into
   the exact linear solve; `nothing` for a field forced any other way, and the second also without
   the supersaturation.
-- `displaced_velocity_source` — the `û` whose displaced velocity `phase_shift` holds
-  (`PhaseShift` only).
 - `velocity_forcing_state`, `supersaturation_forcing_state` — each forcing's evolving state for
   the step `prepare!` opened, taken from the run's state; `nothing` for a forcing that evolves none.
 
 """
-mutable struct DNSGenerator{C <: Conditions, M, S, MW, MI, I, PS, PB, RK, SR}
+mutable struct DNSGenerator{C <: Conditions, M, S, MW, MI, I, PB, RK, SR}
   const conditions                          :: C
   const model                               :: M
   const s_w_inv                             :: S
   const droplet_multiplicity                :: MW
   const ice_multiplicity                    :: MI
   const interpolation_scheme                :: I
-  const product_spectral                    :: PS
   const phase_shift                         :: PB
   const velocity_linear_forcing_rate        :: RK
   const supersaturation_linear_forcing_rate :: SR
-  # PhaseShift: WHICH û the displaced velocity in u_shifted was built from, or `nothing` when the
-  # working storage is stale (HT's: identity rather than a freshness flag, because the reuse is valid
-  # only for the very field the shift was taken of).
-  displaced_velocity_source::Any
   # Each forcing's evolving state for the step `prepare!` opened, taken from the run's state so the
   # per-stage source term can read it: the right-hand-side verbs are handed a stage field, not the
   # state it came from.
@@ -1628,11 +1596,11 @@ function DNSGenerator(conditions::Conditions, model, domain::FixedDomain, drople
   multiplicity(::Nothing) = nothing
   multiplicity(particles::PhaseParticles) = particles.n * volume / length(particles.r)
   return DNSGenerator(conditions, model, carries ? T(s_w_inv) : nothing, multiplicity(droplets), multiplicity(ice),
-                      model.interpolation_scheme, new_vector_field_spectral(domain),
-                      domain.dealiasing isa PhaseShift ? PhaseShiftBuffers(domain, carries) : nothing,
+                      model.interpolation_scheme,
+                      domain.dealiasing isa PhaseShift ? PhaseShiftBuffers(domain) : nothing,
                       _steady_rate(domain, model.velocity_forcing),
                       carries ? _steady_rate(domain, model.supersaturation_forcing) : nothing,
-                      nothing, nothing, nothing)
+                      nothing, nothing)
 end
 
 
@@ -1655,7 +1623,6 @@ the generator was built.
 It returns `generator`.
 """
 function prepare!(generator::DNSGenerator, state, domain::FixedDomain, dt::Real)
-  generator.displaced_velocity_source = nothing     # a new step opens with the displaced working storage stale
   generator.velocity_forcing_state = state.velocity_forcing_state
   generator.supersaturation_forcing_state = state.supersaturation_forcing_state
   model = generator.model
@@ -1705,120 +1672,150 @@ end
 # so a forcing that deliberately drives a mean remains expressible and honest. An O(1) write, below
 # field scale — outside the pass ledgers by the same rule as the tracers' M×3 reads.
 """
-    velocity_rhs!(N̂, generator, û, u, ω_consumed, domain)
+    rhs!(N̂_u, N̂_s, generator, û, fluct_s_w_spectral, u, ω, fluct_s_w, domain)
 
-Assemble the explicit right-hand side of the momentum equation into `N̂` — the dealiased,
-Leray-projected rotational nonlinear term plus any additive forcing source. Two arguments are
-written, not one: `N̂` receives the result, and `ω_consumed` is consumed in place — the
-`_consumed` suffix marks it, since Julia's `!` convention flags only the first.
+Evaluate the explicit right-hand side of the resolved flow at one stage: the momentum equation's
+into `N̂_u` and that of the supersaturation fluctuation ``s_\\text{w}'`` into `N̂_s`, each the
+dealiased nonlinear term plus any additive forcing source. The condensation enters through
+[`advance_supersaturation_depletion!`](@ref). A run of the velocity alone passes `nothing` for
+`N̂_s`, `fluct_s_w_spectral` and `fluct_s_w`.
 
 # Arguments
-- `N̂` — the field in spectral representation receiving the assembled term.
-- `generator` — the [`DNSGenerator`](@ref) whose conditions and assembly working storage are used.
-- `û` — the stage velocity in spectral representation, only read: [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)'s
-  evaluation on the half-cell-shifted grid consults it, and a mask strategy ([`TwoThirds`](@ref),
-  [`HouLi`](@ref)) leaves it unused.
-- `u` — the stage velocity in physical representation, only read.
-- `ω_consumed` — the stage vorticity in physical representation; on return it is overwritten by the
-  negated Lamb vector (see the note below).
-- `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the term.
+- `N̂_u`, `N̂_s` — the fields in spectral representation receiving the two right-hand sides.
+- `generator` — the [`DNSGenerator`](@ref). One built without the supersaturation
+  (`s_w_inv = nothing`) refuses to evaluate its right-hand side.
+- `û`, `fluct_s_w_spectral` — the stage velocity and supersaturation fluctuation in spectral
+  representation, only read.
+- `u`, `ω`, `fluct_s_w` — the stage velocity, vorticity and supersaturation fluctuation in physical
+  representation, overwritten as the note below says.
+- `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the terms.
 
-In physical space the rotational form writes the convective term through the Lamb vector
-``\\boldsymbol{\\omega}\\times\\boldsymbol{u}``, by the identity
+With ``\\mathbb{P}`` the Leray–Helmholtz projection onto divergence-free fields, which absorbs the
+pressure, the equations are
+
+```math
+\\partial_t\\boldsymbol{u} = -\\mathbb{P} (\\boldsymbol{\\omega}\\times\\boldsymbol{u}) + \\nu\\nabla^{2}\\boldsymbol{u} + \\boldsymbol{f},
+```
+```math
+\\partial_t s_\\text{w}' = -\\nabla\\cdot(\\boldsymbol{u} s_\\text{w}') + \\varkappa\\nabla^{2}s_\\text{w}' + f_s,
+```
+
+where ``\\boldsymbol{f}`` and ``f_s`` are the forcings. The momentum equation is in rotational form:
+the convective term is written through the Lamb vector
+``\\boldsymbol{\\omega}\\times\\boldsymbol{u}`` by the identity
 
 ```math
 (\\boldsymbol{u}\\cdot\\nabla)\\boldsymbol{u} = \\nabla\\bigl(\\tfrac{1}{2}\\lvert\\boldsymbol{u}\\rvert^{2}\\bigr) + \\boldsymbol{\\omega}\\times\\boldsymbol{u},
 ```
 
-so that, with the Leray–Helmholtz projection ``\\mathbb{P}`` onto divergence-free fields absorbing the
-pressure and the ``\\nabla\\bigl(\\tfrac{1}{2}\\lvert\\boldsymbol{u}\\rvert^{2}\\bigr)`` gradient, the momentum equation
-becomes
+whose gradient the projection removes. The supersaturation's is in conservative form, which conserves
+the mean of ``s_\\text{w}'`` exactly.
 
-```math
-\\partial_t\\boldsymbol{u} = -\\mathbb{P} (\\boldsymbol{\\omega}\\times\\boldsymbol{u}) + \\nu\\nabla^{2}\\boldsymbol{u} + \\boldsymbol{f}.
-```
+A mask strategy ([`TwoThirds`](@ref), [`HouLi`](@ref)) evaluates each product once and multiplies its
+transform by the domain's dealiasing multiplier.
+[`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift) evaluates it a second time, from the
+spectral fields recovered on a grid displaced by half a cell, averages the two to cancel the aliasing,
+and truncates spherically with that multiplier.
 
-Here ``\\boldsymbol{f}`` is the forcing. The term computed is the spectral image of ``-\\mathbb{P} (\\boldsymbol{\\omega}\\times\\boldsymbol{u})``,
-dealiased by the domain's [`DealiasingStrategy`](@ref), plus the per-stage additive source of the
-generator's velocity forcing (its
-[`add_forcing_source!`](@ref GBGCloudPhysics.Forcing.add_forcing_source!)). The product is
-formed as the negated Lamb vector ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}``.
+The viscous and diffusive terms and the exactly linear part of a forcing are left out: the integrating
+factors ([`velocity_integrating_factor`](@ref), [`supersaturation_integrating_factor`](@ref)) advance
+them exactly. Any other forcing adds its source here, by its
+[`add_forcing_source!`](@ref GBGCloudPhysics.Forcing.add_forcing_source!).
 
-A mask strategy (`TwoThirds`, `HouLi`) forms the term once from `u`, `ω_consumed` and multiplies
-by the domain's dealiasing multiplier, leaving `û` unused; `PhaseShift` forms it twice — from `u`,
-`ω_consumed`, and from the fields recovered on a grid displaced by half a cell (using `û` and the
-generator's displaced-evaluation working storage) — averages the two to cancel the aliasing, then truncates
-spherically with that multiplier.
+Neither nonlinear term changes a mean, which has no viscous or diffusive damping. The velocity's
+``\\boldsymbol{\\kappa} = \\boldsymbol{0}`` mode is zeroed exactly, since
+``\\langle\\boldsymbol{\\omega}\\times\\boldsymbol{u}\\rangle = 0`` holds discretely only to roundoff;
+the supersaturation's vanishes by construction, with the divergence multiplier
+``\\mathrm{i}\\boldsymbol{\\kappa}``. A forcing source, added after, may carry a mean.
 
-Two linear pieces are deliberately not in `N̂`: the viscous term and the exactly-linear part of a
-forcing are advanced exactly by the integrating factor ([`velocity_integrating_factor`](@ref)).
+It returns `nothing`.
 
-The advective term's ``\\kappa = 0`` mode is zeroed exactly
-(``\\langle\\boldsymbol{\\omega}\\times\\boldsymbol{u}\\rangle = 0`` holds discretely only to
-roundoff, and the mean mode has no viscous damping); the forcing source, added after, may carry a mean.
-
-It returns `N̂`.
-
-!!! note "The vorticity argument is read and then overwritten"
-    The negated Lamb vector is formed in place over the vorticity's array — the backend's cross product may
-    write into one of its operands — so `ω_consumed` must hold the vorticity on entry and no longer
-    does on return, while `u` is only read. No product field in physical representation is
-    allocated; a copy passed instead would cost an ``N^{3}`` vector (``N`` the grid points per
-    axis).
-
-    The consumed argument differs between the two right-hand sides: the vorticity here, the
-    velocity in [`supersaturation_rhs!`](@ref). The operation allocates nothing.
+!!! note "The fields in physical representation are working storage"
+    Each product is formed over one of its own operands, the negated Lamb vector
+    ``\\boldsymbol{u}\\times\\boldsymbol{\\omega}`` in `ω` and the flux
+    ``\\boldsymbol{u} s_\\text{w}'`` in `u`, and `PhaseShift` recovers its displaced fields into all
+    three. Read none of them afterwards. The operation allocates nothing.
 """
-velocity_rhs!(N̂, generator::DNSGenerator, û, u, ω_consumed, domain::FixedDomain) =
-  (_velocity_nonlinear!(domain.dealiasing, N̂, generator, û, u, ω_consumed, domain);
-   mean_free_projection!(N̂);
-   add_forcing_source!(generator.model.velocity_forcing, generator.velocity_forcing_state, N̂, û,
-                       domain, generator.conditions.ν))
+function rhs!(N̂_u, N̂_s, generator::DNSGenerator, û, fluct_s_w_spectral, u, ω, fluct_s_w, domain::FixedDomain)
+  carries = N̂_s !== nothing
+  carries && generator.s_w_inv === nothing &&
+    throw(ArgumentError("this generator was built for a run without the supersaturation (`s_w_inv = nothing`) and " *
+                        "evaluates no right-hand side for it"))
+  _nonlinear_terms!(domain.dealiasing, N̂_u, N̂_s, generator, û, fluct_s_w_spectral, u, ω, fluct_s_w, domain)
+  mean_free_projection!(N̂_u)
+  add_forcing_source!(generator.model.velocity_forcing, generator.velocity_forcing_state, N̂_u, û, domain,
+                      generator.conditions.ν)
+  carries && add_forcing_source!(generator.model.supersaturation_forcing, generator.supersaturation_forcing_state, N̂_s,
+                                 fluct_s_w_spectral, domain, generator.conditions.ϰ)
+  return nothing
+end
 
-# Mask strategies (TwoThirds / HouLi): one evaluation, the low-pass kernel folded into the
-# projection's own pass (the kernel-composed ℙ arity) — one pass fewer than project-then-convolve.
-function _velocity_nonlinear!(::DealiasingStrategy, nonlinear, generator, û, u, ω_consumed, domain::FixedDomain)
-  _velocity_advective_term!(nonlinear, u, ω_consumed, domain, generator.product_spectral, domain.dealias)
-  return nonlinear
+# Mask strategies (TwoThirds / HouLi): one evaluation, the low-pass kernel folded into its passes.
+function _nonlinear_terms!(::DealiasingStrategy, N̂_u, N̂_φ, generator, û, φ̂, u, ω, φ, domain::FixedDomain)
+  _form_products!(u, ω, φ)
+  _assemble_terms!(N̂_u, N̂_φ, u, ω, domain, domain.dealias)
+  return nothing
 end
 
 # Phase-shift: average the primary and the half-cell-displaced evaluation (cancels the odd-parity
-# aliases); the spherical `domain.dealias` truncation removes the surviving two-axis aliases, folded
-# into the passes rather than swept separately — the primary carries it inside its projection, and
-# the displaced term picks it up through the composed shift-back∘truncation kernel of the averaging
-# convolve, so no whole-field truncation pass remains.
-function _velocity_nonlinear!(::PhaseShift, nonlinear, generator, û, u, ω_consumed, domain::FixedDomain)
-  phase_shift = generator.phase_shift
-  product_spectral = generator.product_spectral
-  T = field_scalar_type(nonlinear)
-  _velocity_advective_term!(nonlinear, u, ω_consumed, domain, product_spectral, domain.dealias)   # primary, truncated
-  convolve!(phase_shift.velocity_shifted, û, phase_shift.to_shifted)                                   # û on the displaced grid
-  to_physical!(phase_shift.u_shifted, phase_shift.velocity_shifted, domain.transform_plans, product_spectral)
-  vorticity_physical!(phase_shift.omega_shifted, phase_shift.velocity_shifted, domain, product_spectral)
-  # The displaced assembly consumes ω_shifted only, so u_shifted still holds this stage's displaced
-  # velocity — left fresh for the scalar assembly of the SAME stage (the freshness contract that
-  # deletes its re-recovery, decision 45).
-  generator.displaced_velocity_source = û
-  _velocity_advective_term!(phase_shift.velocity_shifted, phase_shift.u_shifted, phase_shift.omega_shifted, domain, product_spectral)
-  # Shift-back, two-grid average, and truncation in ONE α/β convolve: ½·(𝔻⊙back)⊙(displaced) +
-  # ½·(primary, already truncated) — the composed kernel is built once at construction.
-  convolve!(nonlinear, phase_shift.velocity_shifted, phase_shift.back_dealiased, T(1 // 2), T(1 // 2))
-  return nonlinear
+# aliases); the spherical `domain.dealias` truncation removes the surviving two-axis aliases. It is
+# folded into the passes: each term carries it, the displaced ones through the composed
+# shift-back∘truncation kernel, so no whole-field truncation pass remains.
+#
+# The displaced fields are recovered over the stage's own u, ω and φ, each once the primary evaluation
+# is done with it. The scalar comes first: its products formed, φ's array is free, and N̂_φ holds
+# nothing yet, so φ̂ is shifted there. The primary terms then empty u and ω.
+function _nonlinear_terms!(::PhaseShift, N̂_u, N̂_φ, generator, û, φ̂, u, ω, φ, domain::FixedDomain)
+  (; to_shifted, back_dealiased, product_spectral) = generator.phase_shift
+  plans, multipliers = domain.transform_plans, domain.multipliers
+  half = field_scalar_type(N̂_u)(1 // 2)
+  _form_products!(u, ω, φ)
+  if N̂_φ !== nothing
+    convolve!(N̂_φ, φ̂, to_shifted)                                          # φ̂ on the displaced grid
+    to_physical!(φ, N̂_φ, plans)
+  end
+  _assemble_terms!(N̂_u, N̂_φ, u, ω, domain, domain.dealias)                 # the primary terms, truncated
+  # One spectral working field serves the rest: each recovery consumes it, so û is shifted once per
+  # recovery, and no array holds the shifted field between them.
+  convolve!(product_spectral, û, to_shifted)                               # û on the displaced grid
+  to_physical!(u, product_spectral, plans)
+  curl!(product_spectral, û, multipliers)
+  convolve!(product_spectral, product_spectral, to_shifted)                # ω̂ on the displaced grid
+  to_physical!(ω, product_spectral, plans)
+  _form_products!(u, ω, φ)
+  # Each displaced term joins its average inside its own pass: ½·(𝔻⊙back)⊙(displaced) + ½·(primary,
+  # already truncated). The shift-back is a scalar per mode, so it commutes with ℙ and with iκ·.
+  if N̂_φ !== nothing
+    to_spectral!(product_spectral, u, plans)
+    divergence!(N̂_φ, product_spectral, multipliers, back_dealiased, -half, half)
+  end
+  to_spectral!(product_spectral, ω, plans)
+  helmholtz_projection!(N̂_u, product_spectral, multipliers, back_dealiased, half, half)
+  return nothing
 end
 
-# The pseudospectral −ℙ(ω×u) in spectral representation, taken as ℙ(u×ω): the Lamb vector is ω×u, and
-# the operand order below is the whole of the sign — no negation pass. An optional dealias kernel folds
-# into the projection's own pass (the kernel-composed arity; `nothing` gives the raw projected term).
-# The negated Lamb vector is formed IN PLACE over ω's array: the backend's cross product reads each grid
-# point's whole fiber before writing, so the destination may be an operand, and the product needs no
-# physical register of its own (ω is dead the instant after the cross — the projection's spectral
-# image carries the term from here).
-function _velocity_advective_term!(out, u, ω, domain::FixedDomain, product_spectral, kernel = nothing)
+# The two quadratic products in physical representation, each over one of its own operands: the
+# backend's cross product and multiply read a grid point before writing it. −(ω×u) = u×ω goes to ω's
+# array, the velocity's sign being the operand order, and the scalar flux uφ to u's. The cross product
+# comes first, since the flux takes the array it reads.
+function _form_products!(u, ω, φ)
   cross!(ω, u, ω)
-  to_spectral!(product_spectral, ω, domain.transform_plans)
-  kernel === nothing ? helmholtz_projection!(out, product_spectral, domain.multipliers) :
-                       helmholtz_projection!(out, product_spectral, domain.multipliers, kernel)
-  return out
+  φ === nothing || multiply!(u, φ, u)
+  return nothing
+end
+
+# The two nonlinear terms −ℙ(ω×u) and −∇·(uφ) from their products, u×ω in ω and uφ in u, the dealias
+# kernel and the scalar's sign folded into the last pass of each. The spectral array N̂_u serves twice:
+# the flux passes through it into N̂_φ, and the velocity's product follows and is projected in place,
+# each mode's three components read before any is written.
+function _assemble_terms!(N̂_u, N̂_φ, u, ω, domain::FixedDomain, kernel)
+  if N̂_φ !== nothing
+    to_spectral!(N̂_u, u, domain.transform_plans)
+    divergence!(N̂_φ, N̂_u, domain.multipliers, kernel, -1, 0)
+  end
+  to_spectral!(N̂_u, ω, domain.transform_plans)
+  helmholtz_projection!(N̂_u, N̂_u, domain.multipliers, kernel)
+  return nothing
 end
 
 
@@ -1868,156 +1865,6 @@ supersaturation_integrating_factor(generator::DNSGenerator, δt::Real) =
    offset = generator.supersaturation_linear_forcing_rate)
 
 
-"""
-    supersaturation_rhs!(N̂, generator, û, fluct_s_w_spectral, u_consumed,
-                         fluct_s_w, domain; displaced_velocity_current = false)
-
-Assemble the explicit right-hand side of the equation of the supersaturation fluctuation ``s_\\mathrm{w}'``
-(advected as a passive scalar) into `N̂` — the dealiased advection term plus any additive forcing
-source; the condensation enters through [`advance_supersaturation_depletion!`](@ref). Two arguments are written, not one: `N̂` receives
-the result, and `u_consumed` is consumed in place — the `_consumed` suffix marks it, since Julia's
-`!` convention flags only the first.
-
-# Arguments
-- `N̂` — the field in spectral representation receiving the assembled term.
-- `generator` — the [`DNSGenerator`](@ref) whose forcing and assembly working storage are used.
-- `û`, `fluct_s_w_spectral` — the stage velocity and supersaturation fluctuation in spectral representation, only read: [`PhaseShift`](@ref GBGCloudPhysics.SimulationDomain.PhaseShift)
-  consults them, and a mask strategy leaves both unused.
-- `u_consumed` — the stage velocity in physical representation; on return it is overwritten by the
-  flux (see the note below).
-- `fluct_s_w` — the stage supersaturation fluctuation in physical representation, only read.
-- `domain` — the [`FixedDomain`](@ref) whose dealiasing strategy and transforms assemble the term.
-- `displaced_velocity_current = false` — the reuse promise for `PhaseShift`'s displaced velocity,
-  explained below.
-
-In conservative form the advection is ``-\\nabla\\cdot(\\boldsymbol{u}s_\\mathrm{w}')`` (equal to
-``-\\boldsymbol{u}\\cdot\\nabla s_\\mathrm{w}'`` since ``\\nabla\\cdot\\boldsymbol{u} = 0``). The conservative
-form conserves the mean of the fluctuation exactly: the divergence has no ``\\boldsymbol{\\kappa}=\\boldsymbol{0}``
-component, and the domain's dealiasing multiplier (the sharp ``2/3`` rule by default) leaves
-that mode untouched.
-
-The term is computed pseudospectrally as
-``- \\operatorname{dealias}\\bigl(\\mathrm{i}\\boldsymbol{\\kappa}\\cdot\\widehat{\\boldsymbol{u}s_\\mathrm{w}'}\\bigr)``,
-plus the per-stage additive source of the model's supersaturation forcing (its
-[`add_forcing_source!`](@ref GBGCloudPhysics.Forcing.add_forcing_source!)).
-
-The dealiasing strategy controls the aliasing of the quadratic product. A mask strategy
-([`TwoThirds`](@ref), [`HouLi`](@ref)) forms the flux once from `u_consumed`, `fluct_s_w`, leaving `û` and
-`fluct_s_w_spectral` unused. `PhaseShift` instead averages it with the flux recovered on a grid displaced
-half a cell — using `fluct_s_w_spectral` and the generator's displaced-evaluation working storage, and reading the displaced
-velocity the same stage's [`velocity_rhs!`](@ref) left fresh there (a bare `supersaturation_rhs!` with no
-preceding velocity evaluation rebuilds it from `û` instead) — before the spherical truncation.
-
-The diffusion ``\\varkappa\\nabla^{2}s_\\mathrm{w}'`` and the exactly-linear part of a forcing are not in
-`N̂`: they are advanced exactly by [`supersaturation_integrating_factor`](@ref).
-
-Pass `displaced_velocity_current = true` only if nothing has changed since this generator's
-`velocity_rhs!` was called on the same `û` — a time-stepping scheme knows this because it evaluates
-both right-hand sides at one stage before updating either field; a hand-written caller generally
-does not. Reuse needs both the keyword and the generator's recorded source matching `û`. The
-record alone can only force a rebuild, never a wrong reuse; the keyword decides. The
-arrays are rewritten in place, so a false promise on the *same* `û` array gives a wrong term without
-warning, where the default rebuilds the displaced velocity (one shift, three inverse transforms) and
-stays correct.
-
-The advective term's ``\\kappa = 0`` mode is zero exactly by construction, under every dealiasing
-strategy: the divergence multiplier ``\\mathrm{i}\\boldsymbol{\\kappa}`` vanishes identically at
-``\\boldsymbol{\\kappa} = \\boldsymbol{0}``, so no further step removes it. That exactness matters,
-since the mean of ``s_\\mathrm{w}'`` has no diffusive damping. The forcing source, added after, may carry
-a mean.
-
-It returns `N̂`.
-
-!!! note "The assembly consumes the velocity argument"
-    The flux ``\\boldsymbol{u}s_\\mathrm{w}'`` is formed in place over the velocity's array (a pointwise
-    product may write into an operand), so on return `u_consumed` no longer holds the velocity; `fluct_s_w`
-    is only read. The operation allocates nothing.
-"""
-supersaturation_rhs!(N̂, generator::DNSGenerator, û, fluct_s_w_spectral, u_consumed, fluct_s_w, domain::FixedDomain;
-                     displaced_velocity_current::Bool = false) =
-  (_scalar_nonlinear!(domain.dealiasing, N̂, generator, û, fluct_s_w_spectral, u_consumed, fluct_s_w, domain,
-                      displaced_velocity_current);
-   add_forcing_source!(generator.model.supersaturation_forcing, generator.supersaturation_forcing_state, N̂, fluct_s_w_spectral, domain,
-                       generator.conditions.ϰ))
-
-# Mask strategies: one flux evaluation, then the divergence with the low-pass kernel AND the −∇·
-# sign folded into its own pass (the kernel-composed arity, α = −1) — one pass fewer.
-function _scalar_nonlinear!(::DealiasingStrategy, nonlinear, generator, û, φ̂, u_consumed, φ, domain::FixedDomain,
-                            displaced_velocity_current::Bool = false)
-  _scalar_flux_divergence!(nonlinear, u_consumed, φ, domain, generator.product_spectral, domain.dealias, -1)
-  return nonlinear
-end
-
-# Phase-shift: average the primary and half-cell-displaced flux divergences (cancels the odd-parity
-# aliases); the spherical truncation and the −∇· sign fold into the passes — the primary carries
-# both inside its divergence, the displaced term picks the truncation up through the composed
-# shift-back∘truncation kernel and the sign through the averaging α — so no whole-field truncation
-# pass remains.
-function _scalar_nonlinear!(::PhaseShift, nonlinear, generator, û, φ̂, u_consumed, φ, domain::FixedDomain,
-                            displaced_velocity_current::Bool = false)
-  phase_shift = generator.phase_shift
-  # A generator built for a run without the supersaturation (`s_w_inv = nothing`) holds no
-  # displaced-grid storage for it, so it has nowhere to recover φ̂ on the displaced grid. Reaching
-  # that here surfaced as a `MethodError` from inside the field library, naming a dependency's
-  # internals rather than what the caller set.
-  phase_shift.scalar_shifted === nothing &&
-    throw(ArgumentError("this generator was built for a run without the supersaturation (`s_w_inv = nothing`), " *
-                        "so it holds no storage for the supersaturation on the shifted grid and cannot " *
-                        "assemble its right-hand side under `PhaseShift` dealiasing"))
-  product_spectral = generator.product_spectral
-  T = field_scalar_type(nonlinear)
-  _scalar_flux_divergence!(nonlinear, u_consumed, φ, domain, product_spectral, domain.dealias, -1)   # primary −𝔻∇·(uφ)
-  # The same stage's velocity assembly left the displaced velocity fresh in u_shifted (its displaced
-  # assembly consumes only ω_shifted), so the re-recovery — one shift convolve and three inverse
-  # transforms — exists only on the fallback path a hand-run bare `supersaturation_rhs!` takes (decision 45).
-  # The reuse needs BOTH: the caller's assurance that no field has changed since `velocity_rhs!`
-  # (only a scheme evaluating both right-hand sides at one stage can give it), and a matching `û`.
-  # Identity alone is not enough — these containers are written in place, so the same object holds a
-  # different stage's velocity a moment later and `===` cannot tell the two apart. Defaulting to the
-  # rebuild makes a hand-run pairing correct rather than quietly wrong.
-  if !(displaced_velocity_current && generator.displaced_velocity_source === û)
-    convolve!(phase_shift.velocity_shifted, û, phase_shift.to_shifted)                                   # û on the displaced grid
-    to_physical!(phase_shift.u_shifted, phase_shift.velocity_shifted, domain.transform_plans, product_spectral)
-  end
-  generator.displaced_velocity_source = nothing     # the flux below consumes u_shifted
-  convolve!(phase_shift.scalar_shifted, φ̂, phase_shift.to_shifted)                                       # φ̂ on the displaced grid
-  to_physical!(phase_shift.phi_shifted, phase_shift.scalar_shifted, domain.transform_plans, phase_shift.scalar_copy)
-  _scalar_flux!(product_spectral, phase_shift.u_shifted, phase_shift.phi_shifted, domain)                # (u_s φ_s)^, formed over u_s
-  divergence!(phase_shift.scalar_shifted, product_spectral, domain.multipliers)                          # displaced ∇·, still on the displaced grid
-  # The shift-back symbol commutes through the iκ· contraction (iκ·(ĝ v̂) = ĝ (iκ·v̂)), so it rides
-  # the averaging convolve with the truncation composed in and the sign on α:
-  # −½·(𝔻⊙back)⊙(displaced ∇·) + ½·(primary, already −𝔻∇·).
-  convolve!(nonlinear, phase_shift.scalar_shifted, phase_shift.back_dealiased, T(-1 // 2), T(1 // 2))
-  return nonlinear
-end
-
-# ∇·(uφ) in spectral representation — with an optional dealias kernel and sign folded into the
-# divergence's own pass (the kernel-composed arity; `nothing` gives the raw divergence).
-function _scalar_flux_divergence!(out, u, φ, domain::FixedDomain, product_spectral,
-                                  kernel = nothing, α = 1)
-  _scalar_flux!(product_spectral, u, φ, domain)
-  if kernel === nothing
-    # No kernel to fold `α` into, so it is applied here. Dropping it — as this branch did — silently
-    # returned +∇·(uφ) to a caller who asked for the −∇· the scalar equation needs.
-    divergence!(out, product_spectral, domain.multipliers)
-    isone(α) || multiply!(out, α, out)
-  else
-    divergence!(out, product_spectral, domain.multipliers, kernel, α, 0)
-  end
-  return out
-end
-
-# The flux uφ (a vector), transformed to spectral into `flux_spectral`. The flux is formed IN PLACE
-# over u's array (the pointwise multiply writes each grid point from its own operands, so the
-# destination may be an operand): u is dead the instant after the multiply, and the flux needs no
-# physical register of its own.
-function _scalar_flux!(flux_spectral, u, φ, domain::FixedDomain)
-  multiply!(u, φ, u)
-  to_spectral!(flux_spectral, u, domain.transform_plans)
-  return flux_spectral
-end
-
-
 # ————————————————————————————————————————————————————————————————————————————————————————————————
 # Display (the convention is stated once, at `SimulationDomain`'s display section). The conditions
 # print their two numbers and nest each forcing's own display; the generator prints its conditions,
@@ -2027,12 +1874,8 @@ end
 # `Linear` forcing (its `steady_linear_rate`), so their absence is a fact of the conditions, not of
 # the moment. An optional part prints through its own display when present and as `no …` when not.
 
-function Base.show(io::IO, buffers::PhaseShiftBuffers)
-  print(io, "PhaseShiftBuffers(", buffers.velocity_shifted)
-  isnothing(buffers.scalar_shifted) ? print(io, ", no scalar") :
-    print(io, ", scalar_shifted ", buffers.scalar_shifted)
-  print(io, ")")
-end
+Base.show(io::IO, buffers::PhaseShiftBuffers) =
+  print(io, "PhaseShiftBuffers(", buffers.product_spectral, ")")
 
 _show_optional(io::IO, name, value, absent) =
   isnothing(value) ? print(io, ", no ", absent) : print(io, ", ", name, " ", value)

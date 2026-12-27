@@ -24,7 +24,7 @@ module TestAllocations
 
 using GBGCloudPhysics
 using GBGCloudPhysics.Generator: rhs!, growth_rhs!, fluctuation_sink!, growth_and_conditional_rates!,
-                                 prepare!, finalize!, velocity_rhs!, supersaturation_rhs!,
+                                 prepare!, finalize!,
                                  particle_growth_rates!, advance_supersaturation_depletion!
 using GBGCloudPhysics.Propagator: step!, deposit!, advect!, allocate_buffers
 using GBGCloudPhysics.Forcing: add_forcing_source!, prepare_forcing!, project_forcing!, initial_forcing_state
@@ -234,8 +234,7 @@ deposited_cache(sim) = (deposit!(sim.cache, sim.state, sim.domain, sim.buffers.f
     u, ω, s = new_vector_field_physical(domain), new_vector_field_physical(domain), new_scalar_field_physical(domain)
     @alloc_below bound() prepare!(generator, state, domain, 1e-4)
     @alloc_below bound() finalize!(generator, state, domain)
-    @alloc_below bound(transforms = 3) velocity_rhs!(N̂, generator, û, u, ω, domain)
-    @alloc_below bound(transforms = 3) supersaturation_rhs!(N̂_s, generator, û, ŝ, u, s, domain)
+    @alloc_below bound(transforms = 6) rhs!(N̂, N̂_s, generator, û, ŝ, u, ω, s, domain)
     @alloc_below bound(transforms = 3) vorticity_physical!(ω, û, domain, N̂)
     @alloc_below bound() truncate_to_band!(N̂, domain)
     bw, bi = buffers.droplets, buffers.ice

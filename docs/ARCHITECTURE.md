@@ -285,9 +285,9 @@ roles) and the cloud's two physics modules put first. The extension `GBGCloudPhy
 
 **HT's code is merged, not depended on.** What the cloud uses of HT is copied into the module of
 its role, in that module's own file, beside the cloud's code, and adapted where it meets the
-cloud's types; there is no folder of HT's files and no synchronization tool (decision 46). HT's later changes are followed by hand (decisions 77, 83). Every departure from HT's
+cloud's types; there is no folder of HT's files and no synchronization tool (decision 46). HT's later changes are followed by hand (decisions 77, 83, 84). Every departure from HT's
 behaviour or API is stated with its reason where made. Taken: the domain, the dealiasing, the
-field allocators, the field observables and seeders, the forcings, HT's six field verbs (merged
+field allocators, the field observables and seeders, the forcings, HT's five field verbs (merged
 into the DNS generator), the integrating-factor low-storage Runge–Kutta schemes, the Adams–Bashforth
 particle scheme `AB(k)`, the trails (each particle's last samples), the traversal order (the order, by grid cell, in which particles are visited), `advect!`, the cache's machinery, the
 cadence predicates, HT's stationary-state prediction and the HDF5 pairs of the domain, the forcings
@@ -567,9 +567,9 @@ not read).
   and HT's working storage and the steady rates of a linear forcing; its non-constant fields are
   HT's references to the forcings' states, refreshed by `prepare!`. The interpolation scheme is the
   generator's because it is the discretization of the kernel through which a particle sees ``s'`` and
-  returns its water: it is in the equations of motion. HT's six verbs are its methods: `prepare!`,
-  `velocity_rhs!`, `supersaturation_rhs!`, `velocity_integrating_factor`,
-  `supersaturation_integrating_factor`, `finalize!` (two renamed because this generator knows its
+  returns its water: it is in the equations of motion. HT's five verbs are its methods: `prepare!`,
+  `rhs!`, `velocity_integrating_factor`,
+  `supersaturation_integrating_factor`, `finalize!` (one renamed because this generator knows its
   scalar is ``s'``; HT's generic code keeps "scalar"). The coupling adds two verbs, the arrays they
   write first, the per-phase arrays as keywords `droplet_…`, `ice_…` so that a droplet array
   cannot silently stand where an ice array belongs, both phases in one call because they meet in one
@@ -855,8 +855,8 @@ values (decision 34): a captured number proves only that the answer has not chan
 
 **Analytic oracles.**
 - The *``r^2`` law*: with no sink and no updraft, ``\langle s_\mathrm{w}\rangle`` is constant to the last
-  bit and ``r^2(t) = r_0^2 + 2 A_3 s t`` exactly, reproduced to machine precision by the parcel, by both
-  Langevin schemes at any step, and by the DNS in still uniform air at every `AB(k)`.
+  bit and ``r^2(t) = r_0^2 + 2 A_3 s t`` exactly, to machine precision on the parcel, both
+  Langevin schemes at any step, and the DNS in still uniform air at every `AB(k)`.
 - The *budget*: after every step, on every model, the state's mean equals
   `mean_water_supersaturation(generator, state)` bitwise, and the closed form at the mixing ratios of
   the collected ``\langle r^3\rangle`` equals the state's mean to 100 eps of the element type
@@ -867,9 +867,10 @@ values (decision 34): a captured number proves only that the answer has not chan
 - The Langevin fluctuations: the SLM's ``s'`` a stationary Ornstein–Uhlenbeck process (variance
   ``\sigma^2``, correlation ``e^{-\Delta/\tau}`` over a time lag); without particles the nSLM's tracer variance decaying as
   ``\sigma^2 e^{-2t/\tau_\varepsilon}``; the tracers' ``\langle s'\rangle`` zero after every step with the
-  sink active. These are statistical, their tolerances set by the sampling noise, not by the scheme.
+  sink active. The tolerances are the sampling noise.
 - The DNS's coupled order: `AB(3)` with RK3 at third order, `AB(1)` at first; without droplets and
-  ice, HT's own field oracles on the merged code (`test/dns_fields.jl`).
+  ice, HT's field oracles and the right-hand side term by term (`test/dns_fields.jl`); on a GPU,
+  the CPU's run (`test/dns_gpu.jl`, by hand).
 - The parcel's event is located, and the crossing checked against the closed form at frozen supersaturation.
 
 **Structural checks.** A run's element type is its state's, in `Float32` as in `Float64`, through every
@@ -974,8 +975,7 @@ Langevin models need one. The package's statistical models stay on the CPU.
   - `ConditionalRatesKDE`'s defaults: whether 1024 bins and 256 query points come back.
 - Time-dependent mixing parameters ``\sigma_{s_\mathrm{w}}(t)``, ``\tau_{s_\mathrm{w}}(t)`` (the two verbs that
   read them already take ``t``).
-- LES is not built; the GPU lane of the DNS is untested from this package (the domain takes an
-  `array_family`); a size distribution can join the descriptions once its third moment is stated
+- LES is not built; a size distribution can join the descriptions once its third moment is stated
   rather than drawn.
 - Richer physics, when it is wanted: the air as the vapor mixing ratio and the temperature, making
   the latent-heat feedback explicit; ice habit through the capacitance; electric charge;
@@ -3260,6 +3260,28 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     the `Float32` runs that had lost modes. Not taken yet: HT's single `rhs!` with its smaller storage,
     its fewer passes per step, and derivatives at any sample of a trail. Check: four witnesses dated
     2026-12-26 in `test/regressions/`, each failing before; the GPU half of (d) run on CUDA.
+
+84. **One right-hand side, less memory, fewer passes; the DNS tested on a GPU.** *(2026-12-27; owner:
+    "Yes, we need to fix this following HT", and "Yes, add.")* `velocity_rhs!` and
+    `supersaturation_rhs!` are one verb, `rhs!(N̂_u, N̂_s, generator, û, fluct_s_w_spectral, u, ω,
+    fluct_s_w, domain)`, as in HT 0.4.0 (its decisions 132, 133 and 135). It works in the arrays it is
+    given, so the caller has no freshness to promise, and `DNSGenerator` holds no field under a mask
+    and one spectral vector under `PhaseShift`.
+
+    Held per grid point, by a run with a cloud, the particles aside: 198 → 173 bytes under
+    `TwoThirds` and 295 → 198 under `PhaseShift` in `Float64`, half of each in `Float32`.
+
+    The low-storage schemes keep the accumulator in the units of the right-hand side and carry it over
+    a stage where the next one reads it, so that transporting and accumulating are one pass; the
+    accumulator and the right-hand side trade arrays every stage. A step at ``128^3`` on an RTX 5070 Ti
+    takes 1.7 % less time in `Float64` and 2.4 to 4.3 % less in `Float32`.
+
+    What moved: nothing but roundoff, in 144 runs over the schemes, the dealiasing, the forcings, the
+    precision and the presence of a cloud, on the CPU and on CUDA; under the masks `rhs!` alone is
+    bitwise. Not taken: derivatives at any sample of a trail. Check: `rhs!` against its terms
+    composed from fields by formula (`test/dns_fields.jl`); the GPU run against the CPU's
+    (`test/dns_gpu.jl`), in an environment of its own, `test/gpu`, because the suite's holds no GPU
+    package.
 
 ## 14. References
 

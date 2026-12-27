@@ -8,26 +8,15 @@
 #
 # A GPU is hardware: without a working one the GPU half is recorded as a skip, never as a pass.
 #
-# Standalone: `julia --project=. -e 'include("test/regressions/2026-12-26-read-state-puts-the-forcing-on-the-backend.jl")'`,
-# in an environment with `HDF5`, and `CUDA` or `AMDGPU` for the GPU half.
+# Standalone: `julia --project=test/gpu -e 'include("test/regressions/2026-12-26-read-state-puts-the-forcing-on-the-backend.jl")'`,
+# or in another environment with `HDF5`, and `CUDA` or `AMDGPU` for the GPU half.
 module Regression_2026_12_26_ReadStatePutsTheForcingOnTheBackend
 
 using GBGCloudPhysics
 using GBGPeriodicFields: field_data
 using HDF5, Random, Test
 
-# Found when the file is included: a package loaded inside a function is invisible to it.
-const device_array = let found = nothing
-  for (package, array) in (("CUDA", :CuArray), ("AMDGPU", :ROCArray))
-    id = Base.identify_package(package)
-    id === nothing && continue
-    loaded = try Base.require(id) catch; nothing end
-    loaded === nothing && continue
-    working = try Base.invokelatest(getproperty(loaded, :functional)) catch; false end
-    working && (found = getproperty(loaded, array); break)
-  end
-  found
-end
+include(joinpath("..", "device_array.jl"))
 
 const conditions = Conditions(; p_0 = 800e2, T_0 = 263.15, s_w_0 = 0.0)
 make_domain(array_family) = FixedDomain(; grid_points_per_axis = 16, side_length = 0.02, dealiasing = TwoThirds(),

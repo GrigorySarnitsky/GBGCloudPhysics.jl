@@ -19,6 +19,7 @@ using Test
   include("precision.jl")
   include("dns_fields.jl")
   include("dns.jl")
+  include("dns_gpu.jl")
   include("water_content.jl")
   include("initial_data.jl")
   include("checkpoint.jl")

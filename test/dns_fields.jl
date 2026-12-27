@@ -2,7 +2,8 @@
 module TestDNSFields
 
 using GBGCloudPhysics
-using GBGPeriodicFields: divergence, l2norm, field_data, gradient!, to_physical!, inner,
+using GBGCloudPhysics.Observables: vorticity_physical!
+using GBGPeriodicFields: divergence, divergence!, helmholtz_projection!, convolve!, l2norm, field_data, gradient!, to_physical!, to_spectral!, inner,
                          VectorFieldPhysical, ScalarFieldPhysical, PointSet, CatmullRom, LagrangeSpline,
                          point_positions, point_values, npoints
 using Random
@@ -132,6 +133,55 @@ end
     d32 = cube(N, L; element_type = Float32)
     @test eltype(d32.grid.domain_size) === Float32
     @test eltype(field_data(new_scalar_field_physical(d32))) === Float32
+  end
+
+  @testset "rhs!: both right-hand sides, term by term, under every dealiasing strategy" begin
+    # Fields held to |κᵢ| ≤ 2: their products reach |κᵢ| ≤ 4, inside every strategy's band, so nothing
+    # aliases and the term is the plain composition of the operators, times the strategy's multiplier.
+    for T in (Float64, Float32), dealiasing in (TwoThirds(), HouLi(), PhaseShift())
+      d = cube(N, 2π; element_type = T, dealiasing)
+      x = [T(2π * (i - 1) / N) for i in 1:N]
+      u, s = new_vector_field_physical(d), new_scalar_field_physical(d)
+      for (c, f) in enumerate(((x, y, z) -> sin(2z) + cos(y), (x, y, z) -> sin(x) + cos(2z), (x, y, z) -> cos(2x) + sin(y)))
+        field_data(u)[:, :, :, c] .= [f(x[i], x[j], x[k]) for i in 1:N, j in 1:N, k in 1:N]      # divergence-free
+      end
+      field_data(s) .= [sin(x[i] + 2x[j]) + cos(x[k]) for i in 1:N, j in 1:N, k in 1:N]
+      û, ŝ = new_vector_field_spectral(d), new_scalar_field_spectral(d)
+      to_spectral!(û, u, d.transform_plans); to_spectral!(ŝ, s, d.transform_plans)
+      ω, work = new_vector_field_physical(d), new_vector_field_spectral(d)
+      vorticity_physical!(ω, û, d, work)
+      # The oracle, from the fields by formula: −ℙ(ω×u) and −∇·(u s′), each its own arrays.
+      lamb, flux = new_vector_field_physical(d), new_vector_field_physical(d)
+      U, W, F = field_data(u), field_data(ω), field_data(lamb)
+      F[:, :, :, 1] .= U[:, :, :, 2] .* W[:, :, :, 3] .- U[:, :, :, 3] .* W[:, :, :, 2]
+      F[:, :, :, 2] .= U[:, :, :, 3] .* W[:, :, :, 1] .- U[:, :, :, 1] .* W[:, :, :, 3]
+      F[:, :, :, 3] .= U[:, :, :, 1] .* W[:, :, :, 2] .- U[:, :, :, 2] .* W[:, :, :, 1]
+      field_data(flux) .= U .* field_data(s)
+      expected_u, expected_s = new_vector_field_spectral(d), new_scalar_field_spectral(d)
+      to_spectral!(work, lamb, d.transform_plans); helmholtz_projection!(expected_u, work, d.multipliers)
+      to_spectral!(work, flux, d.transform_plans); divergence!(expected_s, work, d.multipliers)
+      convolve!(expected_u, expected_u, d.dealias); convolve!(expected_s, expected_s, d.dealias)
+      field_data(expected_s) .*= -1
+
+      model = DNS(d; velocity_forcing = NoForcing(), supersaturation_forcing = NoForcing())
+      generator = DNSGenerator(conditions, model, d, nothing, nothing, 0.0)
+      N̂_u, N̂_s = new_vector_field_spectral(d), new_scalar_field_spectral(d)
+      û_given, ŝ_given = copy(field_data(û)), copy(field_data(ŝ))
+      @test rhs!(N̂_u, N̂_s, generator, û, ŝ, deepcopy(u), deepcopy(ω), deepcopy(s), d) === nothing
+      @test diffnorm(N̂_u, expected_u) < 50eps(T) * sqrt(sum(abs2, field_data(expected_u)))
+      @test diffnorm(N̂_s, expected_s) < 50eps(T) * sqrt(sum(abs2, field_data(expected_s)))
+      @test field_data(û) == û_given && field_data(ŝ) == ŝ_given                  # only read
+      # Without the supersaturation the velocity's is the same, and its generator refuses the other.
+      alone = DNSGenerator(conditions, model, d, nothing, nothing, nothing)
+      N̂_alone = new_vector_field_spectral(d)
+      rhs!(N̂_alone, nothing, alone, û, nothing, deepcopy(u), deepcopy(ω), nothing, d)
+      @test field_data(N̂_alone) == field_data(N̂_u)
+      @test_throws ArgumentError rhs!(N̂_u, N̂_s, alone, û, ŝ, deepcopy(u), deepcopy(ω), deepcopy(s), d)
+      # What the generator holds: no field under a mask, one spectral vector under PhaseShift.
+      held = Base.summarysize(generator.phase_shift)
+      vector = sizeof(field_data(N̂_u))
+      @test dealiasing isa PhaseShift ? vector < held < 1.2vector : held < 0.01vector
+    end
   end
 
   @testset "temporal convergence order of IFLowStorageRK3" begin

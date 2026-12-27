@@ -1,0 +1,10 @@
+[deps]
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
+GBGCloudPhysics = "0b9f5974-e29c-4e73-a6be-bb200b0662d8"
+GBGPeriodicFields = "f1da9c2b-0ac1-4736-96f9-af1c25aedab1"
+HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+GBGCloudPhysics = {path = "../.."}

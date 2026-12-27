@@ -76,8 +76,7 @@ GBGCloudPhysics.Generator.advance_supersaturation_depletion!
 
 ```@docs
 GBGCloudPhysics.Generator.prepare!
-GBGCloudPhysics.Generator.velocity_rhs!
-GBGCloudPhysics.Generator.supersaturation_rhs!
+GBGCloudPhysics.Generator.rhs!(::Any, ::Any, ::GBGCloudPhysics.Generator.DNSGenerator, ::Any, ::Any, ::Any, ::Any, ::Any, ::GBGCloudPhysics.SimulationDomain.FixedDomain)
 GBGCloudPhysics.Generator.velocity_integrating_factor
 GBGCloudPhysics.Generator.supersaturation_integrating_factor
 GBGCloudPhysics.Generator.finalize!
