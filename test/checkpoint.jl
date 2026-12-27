@@ -144,7 +144,7 @@ const ice = CondensedPhase(; n = 0.2e6, r = 2e-6, number_of_particles = 50)
     parcel = Simulation(ParcelModel(); conditions, air = GasPhase(; s_w = 0.0), droplets, ice)
     path = tempname() * ".h5"
     h5open(path, "w") do file
-      file["domain"] = domain
+      file["domain"] = domain                                                 # calls write_domain, the states' write_state
       file["parcel_state"] = parcel.state
       file["dns_state"] = sim.state
       write_forcing(file, "forcing", sim.generator.model.velocity_forcing)

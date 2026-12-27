@@ -852,7 +852,8 @@ keywords are the symbols of HT's `kinetic_energy`, `dissipation` and `viscosity`
 ## 10. Validation and testing
 
 Correctness rests on independent checks that run everywhere, CI included; there are no golden-master
-values (decision 34): a captured number proves only that the answer has not changed.
+values (decision 34). `test/oracle_registry.jl` lists where the tested answer of every public operation
+comes from; a new operation fails there until it is listed.
 
 **Analytic oracles.**
 - The *``r^2`` law*: with no sink and no updraft, ``\langle s_\mathrm{w}\rangle`` is constant to the last
@@ -871,34 +872,36 @@ values (decision 34): a captured number proves only that the answer has not chan
   sink active. The tolerances are the sampling noise.
 - The DNS's coupled order: `AB(3)` with RK3 at third order, `AB(1)` at first; without droplets and
   ice, HT's field oracles and the right-hand side term by term (`test/dns_fields.jl`); on a GPU,
-  the CPU's run (`test/dns_gpu.jl`, by hand).
-- The parcel's event is located, and the crossing checked against the closed form at frozen supersaturation.
+  the CPU's run (by hand).
+- Thermodynamics against published fits and first principles.
+- The parcel's crossing against its closed form at frozen supersaturation.
 
-**Structural checks.** A run's element type is its state's, in `Float32` as in `Float64`, through every
-state, cached value and observable (decision 27, `test/precision.jl`); the conditions agree with
+**Structural checks.** A run's element type is its state's throughout (decision 27, `test/precision.jl`); the conditions agree with
 `Thermodynamics` and with `thermodynamic_parameters`; `Propagator` reaches the physics only through
-the whole-right-hand-side verbs; a parcel step allocates nothing; a checkpoint resumes every model to
-the last bit (`test/checkpoint.jl`); a run holds its own `Xoshiro`, and a seed reproduces it; every
-exported name is documented; no code goes unused: every function and type the package defines is
-exported, public or called, every argument is read by some method of its function (by position, a
-keyword by name; the few kept unread listed with their reasons), and every imported name is used
-(`test/unused_code.jl`, decision 80).
+the whole-right-hand-side verbs; a checkpoint resumes every model to the last bit
+(`test/checkpoint.jl`); a run holds its own `Xoshiro`, and a seed reproduces it; every exported or
+public name is documented; no function, argument or import goes unused (`test/unused_code.jl`,
+decision 80); the number of methods is frozen (`test/method_parity.jl`).
+
+**Cost** (decision 87). In-place operations allocate nothing (`test/allocations.jl`). A DNS step's
+transforms, passes over its fields and fields held are measured against the fewest its equations need
+(`test/step_audit.jl`); every array a run holds is accounted for (`test/memory_audit.jl`), and every
+call's garbage (`test/temporary_audit.jl`). On a GPU the same is read off its memory pool
+(`test/device_audit.jl`, by hand).
 
 **Regression witnesses** — `test/regressions/`, one standalone file per confirmed defect, named by
-the date of its discovery, as HT keeps them: the executable form of a bug, asserting the correct
-behaviour it was observed to violate, without prescribing the mechanism, so that it survives a change
-of scheme.
+the date of its discovery, as HT keeps them: each asserts the correct behaviour the bug violated, without
+prescribing the mechanism, so that it survives a change of scheme.
 
 **Cross-model checks.** With ``\sigma = 0`` the SLM's ensemble means reproduce the parcel's trajectory
 (`test/stochasticmodel.jl`), and still uniform air on the DNS reduces to the parcel. The checks of
 the other limits between models (§11) are still to be done (§12).
 
 **Coverage contract.** A new model ships, wherever a closed form exists, an independent analytic
-oracle, and a cross-model check against the model below it; a new process ships a cross-model
-reduction check; a new *scheme* ships an order test (Cauchy self-convergence, with the step triple
-shown to lie in the asymptotic regime) and an allocation guard on its step, and a change to the
-parcel's loop or scheme is benchmarked against the previous commit with `benchmark/parcel.jl` (the parcel
-is run by the million). A confirmed defect is promoted to `test/regressions/` as a witness. An
+oracle, and a cross-model check against the model below it; a new process a cross-model
+reduction check; a new *scheme* an order test (Cauchy self-convergence, the step triple
+shown to lie in the asymptotic regime) and an allocation guard; a change to the
+parcel's loop or scheme is benchmarked against the previous commit with `benchmark/parcel.jl`. A confirmed defect is promoted to `test/regressions/` as a witness. An
 oracle's tolerance or a witness's bound moves only for a recorded change of scheme or physics, never
 as tolerated drift.
 
@@ -3306,6 +3309,21 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     that used the returned values reads `.value` now. `trail[:middle]` reads that sample. Nothing in
     the package calls them. Check: exact on a cubic at every sample, and the orders of convergence on a
     sine (`test/particle_trail.jl`).
+
+87. **HT's remaining tests, written for this package.** *(2026-12-27; owner: "Add the tests. But be
+    sure to carefully check what they actually do and what is their intent.")* What was taken is each
+    test's purpose, not its text (§10 lists them). Two differ in method.
+
+    HT writes its list of a step's operations by hand and derives the bounds from it. Here the run is
+    built on arrays that count their reads and writes, `FixedDomain`'s `array_family`, so the list is
+    itself checked against the step. HT's two audits of passes and of storage become one file.
+
+    Not taken: the runs under a hard limit on the GPU's memory, since the pool is measured to hold what
+    the walk through the run predicts, to the byte, with the excess at the start measured too; and the
+    tests of code this package does not have.
+
+    What moved: nothing in `src/`. The tests found a DNS step at its fewest transforms, and with a cloud
+    one spectral scalar above its fewest fields under a mask.
 
 ## 14. References
 

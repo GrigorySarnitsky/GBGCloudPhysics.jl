@@ -26,6 +26,7 @@ end
 @testset "the trail keeps the newest samples, read by their offset" begin
   trail = trail_of(identity, (0.5, 1.0, 2.0, 3.0); capacity = 3)
   @test length(trail) == 3 && !isempty(trail)
+  # By offset (`getindex`) and in order (`iterate`).
   @test (firstindex(trail), lastindex(trail)) == (-2, 0) && collect(keys(trail)) == -2:0
   @test [sample.time for sample in trail] == [1.0, 2.0, 3.0]          # the oldest dropped
   @test all(sample -> all(==(sample.time), point_values(sample.value)), trail)

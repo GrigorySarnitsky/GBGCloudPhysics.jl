@@ -5,7 +5,7 @@ using GBGCloudPhysics
 using GBGCloudPhysics.Observables: mean_water_supersaturation, mean_ice_supersaturation, liquid_water_mixing_ratio, ice_water_mixing_ratio
 using GBGCloudPhysics.SimulationDomain: new_scalar_field_spectral, new_scalar_field_physical
 using GBGPeriodicFields: point_values, point_positions, npoints, field_data, laplacian!, interpolate!, ScalarPointValues,
-                         to_spectral!, convolve!
+                         to_spectral!, convolve!, ScalarFieldPhysical, VectorFieldPhysical, PointSet
 using Random
 using Statistics
 using Test
@@ -409,6 +409,36 @@ end
     @test all(isfinite, r32.mean_s_w)
     for k in eachindex(r32.t)
       @test abs(r32.mean_s_w[k] - reconstructed(r32, k)) < 100eps(Float32)
+    end
+  end
+
+  @testset "what the cache stores: the fields, and their values at the particles, of a flow given by formula" begin
+    # u = (a sin κy, b sin κz, c sin κx) and s_w' = d sin κx, κ = 2π/L. The particles sit on grid
+    # points, where the interpolation returns the field's own value.
+    κ, spacing, (a, b, c, d) = 2π / 0.02, 0.02 / 16, (0.01, 0.02, -0.015, 0.03)
+    u(x, y, z) = (a * sin(κ * y), b * sin(κ * z), c * sin(κ * x))
+    fluct(x, y, z) = d * sin(κ * x)
+    nodes(N, seed) = PointSet(spacing .* rand(Xoshiro(seed), 0:15, N, 3))
+    start = Simulation(still; conditions, air = GasPhase(; s_w = 0.01, fluct_s_w = ScalarFieldPhysical(Array, fluct, domain.grid; layout = domain.layout)),
+                       droplets = CondensedPhase(; n = 20e6, r = 5e-6, positions = nodes(160, 1)),
+                       ice = CondensedPhase(; n = 0.1e6, r = 1e-6, positions = nodes(4, 2)),
+                       tracers = Tracers(; positions = nodes(20, 3)), rng = Xoshiro(4))
+    to_spectral!(start.state.velocity_spectral, VectorFieldPhysical(Array, u, domain.grid; layout = domain.layout), domain.transform_plans)
+    sim = Simulation(still; conditions, state = start.state)                # its cache filled from the velocity given
+    points = [((i, j, k) .- 1) .* spacing for i in 1:16, j in 1:16, k in 1:16]
+    @test field_data(velocity_physical(sim.cache)) ≈ [u(x...)[m] for x in points, m in 1:3] rtol = 1e-12
+    @test field_data(water_supersaturation_fluctuation_physical(sim.cache)) ≈ [fluct(x...) for x in points] rtol = 1e-12
+    vorticity(x, y, z) = (-b * κ * cos(κ * z), -c * κ * cos(κ * x), -a * κ * cos(κ * y))
+    @test field_data(vorticity_physical(sim.cache)) ≈ [vorticity(x...)[m] for x in points, m in 1:3] rtol = 1e-12
+    @test max_speed(sim.cache) ≈ sqrt(a^2 + b^2 + c^2) rtol = 1e-12
+    for (set, trail) in ((sim.state.droplets, velocity_at_droplets_trail), (sim.state.ice, velocity_at_ice_trail),
+                         (sim.state.tracers, velocity_at_tracers_trail))
+      X = point_positions(set.positions)
+      @test point_values(trail(sim.cache)[0].value) ≈ [u(X[n, 1], X[n, 2], X[n, 3])[m] for n in axes(X, 1), m in 1:3] rtol = 1e-12
+    end
+    for (set, trail) in ((sim.state.droplets, water_supersaturation_at_droplets_trail), (sim.state.ice, water_supersaturation_at_ice_trail))
+      X = point_positions(set.positions)
+      @test point_values(trail(sim.cache)[0].value) ≈ [0.01 + fluct(X[n, 1], X[n, 2], X[n, 3]) for n in axes(X, 1)] rtol = 1e-12
     end
   end
 

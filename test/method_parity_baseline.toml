@@ -1,0 +1,780 @@
+# The frozen method counts test/method_parity.jl checks (RULE.TEST.METHOD_PARITY).
+#
+# [[generic]]: the methods a module defines for each function on the public surface, the set named after
+# the module; a function several modules extend has an entry for each. [module]: every method a module
+# owns, internal functions included. A number that moves is frozen again in the same commit, with the
+# reason in the commit's message. Frozen first on 2026-12-27.
+
+[[generic]]
+set = "Thermodynamics"
+name = "A_1"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "A_2_i"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "A_2_w"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "A_3_i"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "A_3_w"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "A_4"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "L_i"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "L_w"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "p_v_i"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "p_v_w"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "q_v"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "s_i"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "s_w"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "thermodynamic_parameters"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "ν"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "ρ_a"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "ϰ"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "ϰ_T"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Thermodynamics"
+name = "ϰ_q_v"
+count = 1
+module = "Thermodynamics"
+
+[[generic]]
+set = "Processes"
+name = "accommodation_factor"
+count = 2
+module = "Processes"
+
+[[generic]]
+set = "Processes"
+name = "equilibrium_supersaturation"
+count = 2
+module = "Processes"
+
+[[generic]]
+set = "Processes"
+name = "growth_rate"
+count = 1
+module = "Processes"
+
+[[generic]]
+set = "SimulationDomain"
+name = "max_resolved_wavenumber"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "SimulationDomain"
+name = "max_retained_wavenumber"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "SimulationDomain"
+name = "new_scalar_field_physical"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "SimulationDomain"
+name = "new_scalar_field_spectral"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "SimulationDomain"
+name = "new_tensor_field_physical"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "SimulationDomain"
+name = "new_tensor_field_spectral"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "SimulationDomain"
+name = "new_vector_field_physical"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "SimulationDomain"
+name = "new_vector_field_spectral"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "SimulationDomain"
+name = "truncate_to_band!"
+count = 1
+module = "SimulationDomain"
+
+[[generic]]
+set = "Observables"
+name = "derivative_skewness"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "dissipation"
+count = 2
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "energy_spectrum"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "ice_fraction"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "ice_water_mixing_ratio"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "integral_length"
+count = 2
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "kinetic_energy"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "kinetic_energy_and_dissipation"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "kinetic_energy_and_dissipation_below_scale"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "kolmogorov_length"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "kolmogorov_time"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "kolmogorov_velocity"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "liquid_water_mixing_ratio"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "max_speed"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "mean_ice_supersaturation"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "mean_water_supersaturation"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "reynolds_box"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "reynolds_taylor"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "scalar_dissipation"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "scalar_variance"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "scalar_variance_and_dissipation"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "supersaturation_invariant"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "taylor_length"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "vorticity_physical!"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "Observables"
+name = "water_content"
+count = 1
+module = "Observables"
+
+[[generic]]
+set = "State"
+name = "interpolate_at_particles!"
+count = 1
+module = "State"
+
+[[generic]]
+set = "State"
+name = "new_scalar_point_values"
+count = 1
+module = "State"
+
+[[generic]]
+set = "State"
+name = "new_vector_point_values"
+count = 1
+module = "State"
+
+[[generic]]
+set = "State"
+name = "random_scalar_spectral!"
+count = 1
+module = "State"
+
+[[generic]]
+set = "State"
+name = "random_solenoidal_velocity_spectral!"
+count = 1
+module = "State"
+
+[[generic]]
+set = "State"
+name = "rebuild_traversal!"
+count = 1
+module = "State"
+
+[[generic]]
+set = "State"
+name = "time_derivative"
+count = 1
+module = "State"
+
+[[generic]]
+set = "State"
+name = "time_derivative!"
+count = 1
+module = "State"
+
+[[generic]]
+set = "State"
+name = "unwrapped_positions"
+count = 1
+module = "State"
+
+[[generic]]
+set = "Cache"
+name = "conditional_condensation_rate_at_droplets"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "conditional_condensation_rate_at_ice"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "conditional_condensation_rate_at_tracers"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "conditional_deposition_rate_at_droplets"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "conditional_deposition_rate_at_ice"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "conditional_deposition_rate_at_tracers"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "growth_jacobian"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "growth_rates"
+count = 2
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "max_speed"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "velocity_at_droplets_trail"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "velocity_at_ice_trail"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "velocity_at_tracers_trail"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "velocity_physical"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "vorticity_physical"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "water_supersaturation_at_droplets_trail"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "water_supersaturation_at_ice_trail"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Cache"
+name = "water_supersaturation_fluctuation_physical"
+count = 1
+module = "Cache"
+
+[[generic]]
+set = "Forcing"
+name = "add_forcing_source!"
+count = 4
+module = "Forcing"
+
+[[generic]]
+set = "Forcing"
+name = "band_energy_fraction"
+count = 1
+module = "Forcing"
+
+[[generic]]
+set = "Forcing"
+name = "initial_forcing_state"
+count = 2
+module = "Forcing"
+
+[[generic]]
+set = "Forcing"
+name = "kinetic_energy_in_box_units"
+count = 1
+module = "Forcing"
+
+[[generic]]
+set = "Forcing"
+name = "prepare_forcing!"
+count = 3
+module = "Forcing"
+
+[[generic]]
+set = "Forcing"
+name = "project_forcing!"
+count = 2
+module = "Forcing"
+
+[[generic]]
+set = "Forcing"
+name = "steady_linear_rate"
+count = 2
+module = "Forcing"
+
+[[generic]]
+set = "Generator"
+name = "advance_supersaturation_depletion!"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "conditional_condensation_rate"
+count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "conditional_deposition_rate"
+count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "estimate_closure"
+count = 3
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "finalize!"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "fluctuation_sink!"
+count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "fluctuation_transition"
+count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "growth_and_conditional_rates!"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "growth_jacobian"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "growth_rates"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "growth_rhs!"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "mean_water_supersaturation"
+count = 3
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "noise_amplitude"
+count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "noise_correction"
+count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "particle_growth_rates!"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "prepare!"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "relaxation_rate"
+count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "rhs!"
+count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "stage_growth_rates"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "supersaturation_integrating_factor"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "velocity_integrating_factor"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Propagator"
+name = "advect!"
+count = 1
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "allocate_buffers"
+count = 5
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "crosses"
+count = 1
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "deposit!"
+count = 5
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "error_norm"
+count = 1
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "initial_step"
+count = 1
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "land_on_crossing"
+count = 1
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "order"
+count = 3
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "recommended_cfl"
+count = 1
+module = "Propagator"
+
+[[generic]]
+set = "Propagator"
+name = "step!"
+count = 4
+module = "Propagator"
+
+[[generic]]
+set = "SimulationRun"
+name = "advance!"
+count = 3
+module = "SimulationRun"
+
+[[generic]]
+set = "SimulationRun"
+name = "current_step"
+count = 1
+module = "SimulationRun"
+
+[[generic]]
+set = "SimulationRun"
+name = "current_time"
+count = 1
+module = "SimulationRun"
+
+[[generic]]
+set = "SimulationRun"
+name = "every_steps"
+count = 1
+module = "SimulationRun"
+
+[[generic]]
+set = "SimulationRun"
+name = "every_time"
+count = 1
+module = "SimulationRun"
+
+[[generic]]
+set = "SimulationRun"
+name = "predicted_stationary_state"
+count = 1
+module = "SimulationRun"
+
+[[generic]]
+set = "SimulationRun"
+name = "run!"
+count = 2
+module = "SimulationRun"
+
+[module]
+Thermodynamics = 19
+Processes = 9
+SimulationDomain = 26
+Observables = 31
+State = 49
+Cache = 59
+Forcing = 72
+Generator = 82
+Propagator = 104
+SimulationRun = 82

@@ -45,6 +45,10 @@ using Test
     # large-r limit reduces to the simplified Köhler form  r_σ/r − κ r_dry³/r³
     r = 5.0e-6
     @test s_K(r) ≈ r_σ / r - κ * r_dry^3 / r^3 rtol = 1e-2
+    # and the whole formula, (r³ − r_dry³)/(r³ − (1 − κ) r_dry³) exp(r_σ/r) − 1, away from both limits
+    for r in (1.2e-7, 2.0e-7, 1.0e-6)
+      @test s_K(r) ≈ (r^3 - r_dry^3) / (r^3 - (1 - κ) * r_dry^3) * exp(r_σ / r) - 1 rtol = 1e-10
+    end
     # the curve has a positive activation barrier (critical supersaturation) at intermediate r
     @test maximum(s_K, range(2r_dry, 50r_dry, length = 2000)) > 0
   end
@@ -53,6 +57,7 @@ using Test
     r_A_3 = 2.0e-6
     k = AccommodationCorrection(r_A_3)
     @test accommodation_factor(k, r_A_3) ≈ 0.5                    # a_3 = 1/2 at r = r_A_3
+    @test accommodation_factor(k, 6.0e-6) ≈ 0.75                 # r/(r + r_A_3)
     @test accommodation_factor(k, 1e-2) ≈ 1.0 atol = 1e-3        # → 1 for large r
     @test 0 < accommodation_factor(k, 1e-7) < accommodation_factor(k, 1e-5) < 1   # increasing, in (0,1)
   end

@@ -481,6 +481,58 @@ struct NoSuchScheme <: AbstractIntegrator end
     @test GBGCloudPhysics.Propagator.accept_step!(controller, 1e-3, 1.0, q_easy) > 1.0   # an easy step grows
   end
 
+  @testset "the closures' conditional rates for particles of one radius, in closed form" begin
+    # At one radius the bare law's condensation rate is linear in the fluctuation,
+    # C = 2π (ρ/ρ_0) n r · 2 A_3 (⟨s⟩ + s'), so with particles spread as the tracers are
+    # ⟨C_w' | s'⟩ = 4π (ρ_w/ρ_0) n_w r_w A_3,w s', and with s_i' = A_4 s_w' the same for the ice, times A_4.
+    p, N = conditions, 20_000
+    sample = randn(Xoshiro(7), N); sample .-= mean(sample)
+    sample .*= σ / std(sample)
+    K_w = 4π * p.ρ_w / p.ρ_0 * 20e6 * 5e-6 * p.A_3_w
+    K_i = 4π * p.ρ_i / p.ρ_0 * 0.1e6 * 1e-6 * p.A_3_i * p.A_4
+    for closure in (ConditionalRatesLinear(), ConditionalRatesKDE())
+      sim = Simulation(nslm(closure); conditions, air = GasPhase(; s_w = 0.01, fluct_s_w = sample, number_of_tracers = N),
+                       droplets = CondensedPhase(; n = 20e6, r = 5e-6, fluct_s_w = sample),
+                       ice = CondensedPhase(; n = 0.1e6, r = 1e-6, fluct_s_w = sample))
+      estimate = estimate_closure(sim.generator, sim.state, sim.state.mean_s_w, mean_ice_supersaturation(sim.state.mean_s_w, p.A_4))
+      # The regression divides the covariance by N and the variance by N − 1, a part in N; the
+      # kernel's is a smoothed estimate.
+      rtol = closure isa ConditionalRatesLinear ? 1.1 / N : 0.02
+      for s in (-1.5σ, -σ, σ, 1.5σ)
+        @test conditional_condensation_rate(estimate, s) ≈ K_w * s rtol = rtol
+        @test conditional_deposition_rate(estimate, s) ≈ K_i * s rtol = rtol
+      end
+    end
+  end
+
+  @testset "the relaxation rate and the noise amplitude hold the variance's balance" begin
+    # d⟨s'²⟩/dt = 2λ⟨s'²⟩ + b²: zero at σ² on the stationary model, −2⟨s'²⟩/τ_ε on the nonstationary one.
+    G = GBGCloudPhysics.Generator
+    stationary = Simulation(slm(); conditions, air, cloud(4)...).generator
+    @test G.relaxation_rate(stationary) == -1 / τ && G.noise_amplitude(stationary, 1.0) ≈ sqrt(2 * σ^2 / τ)
+    τ_ε, v = 25.0, 3e-4
+    nonstationary = Simulation(nslm(ConditionalRatesLinear(); τ_ε_s_w = τ_ε); conditions, air = sampled(4), cloud(4)...).generator
+    @test G.relaxation_rate(nonstationary) ≈ -(1 / τ + 1 / τ_ε)
+    @test 2 * G.relaxation_rate(nonstationary) * v + G.noise_amplitude(nonstationary, v)^2 ≈ -2 * v / τ_ε
+  end
+
+  @testset "the invariant and the error norm, written out" begin
+    p = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0, λ_2_w = 2, λ_2_i = 3)
+    s, q_w, q_i, h = 0.03, 1e-3, 2e-4, 12.0
+    invariant = s + 2 * p.A_2_w * q_w + 3 * p.A_2_i * q_i - p.A_1 * 9.81 * h
+    @test supersaturation_invariant(s, q_w, q_i, h, p) ≈ invariant rtol = 1e-3       # g to three digits
+    @test supersaturation_invariant(s, q_w, q_i, 0.0, p) ≈ s + 2 * p.A_2_w * q_w + 3 * p.A_2_i * q_i rtol = 1e-14
+    @test mean_water_supersaturation(supersaturation_invariant(s, q_w, q_i, h, p), q_w, q_i, h, p) ≈ s rtol = 1e-12
+    # The same vapour over the two saturation pressures: 1 + s_i = A_4 (1 + s_w).
+    @test GBGCloudPhysics.Observables.mean_ice_supersaturation(0.05, 1.2) ≈ 0.26 rtol = 1e-14
+    q = GBGCloudPhysics.Thermodynamics.q_v(0.05, 700e2, 258.15)
+    @test GBGCloudPhysics.Observables.mean_ice_supersaturation(0.05, p.A_4) ≈ GBGCloudPhysics.Thermodynamics.s_i(q, 700e2, 258.15) rtol = 1e-12
+    # √(½ Σ (e/(abstol + max|r| reltol))²): 3 and 4 tolerances give √(25/2).
+    a, b = ParcelState(0.0, 4e-6, 1e-6, 0.0, 1.0, 1.0, 0.0), ParcelState(0.0, 5e-6, 0.5e-6, 0.0, 1.0, 1.0, 0.0)
+    errors = (3 * (1e-12 + 5e-6 * 1e-6), 4 * (1e-12 + 1e-6 * 1e-6))
+    @test error_norm(errors, a, b, 1e-12, 1e-6) ≈ sqrt(25 / 2) rtol = 1e-12
+  end
+
   @testset "a stationary step allocates nothing at the ensemble's scale" begin
     state, generator, cache, buffers = assemble(IFHeun(); N = 4000)
     rng = MersenneTwister(5)

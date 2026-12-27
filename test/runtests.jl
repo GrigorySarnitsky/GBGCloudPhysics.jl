@@ -11,6 +11,7 @@ using Test
 # §10 for the strategy. Each test file is a module of its own and standalone-runnable.
 
 @testset "GBGCloudPhysics" begin
+  include("thermodynamics.jl")
   include("parcelmodel.jl")
   include("stochasticmodel.jl")
   include("propagator.jl")
@@ -18,6 +19,8 @@ using Test
   include("processes.jl")
   include("precision.jl")
   include("particle_trail.jl")
+  include("observables_analytic.jl")
+  include("stationary_model.jl")
   include("dns_fields.jl")
   include("dns.jl")
   include("dns_gpu.jl")
@@ -27,6 +30,12 @@ using Test
   include("aqua.jl")
   include("unused_code.jl")
   include("allocations.jl")
+  include("step_audit.jl")
+  include("memory_audit.jl")
+  include("temporary_audit.jl")
+  include("device_audit.jl")
+  include("oracle_registry.jl")
+  include("method_parity.jl")
   # The regression witnesses, in order of the defects' discovery; each file is its own module.
   for witness in sort(filter(endswith(".jl"), readdir(joinpath(@__DIR__, "regressions"))))
     include(joinpath("regressions", witness))
