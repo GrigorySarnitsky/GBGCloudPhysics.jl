@@ -1395,7 +1395,8 @@ end
 
 # The regression slope ⟨C' s'⟩ / ⟨s'²⟩ of a phase's particles' condensation rates C on their
 # fluctuation, with ⟨s'²⟩ the tracers' variance — one fused pass over the phase, no temporaries.
-# An absent phase condenses nothing: its slope is zero.
+# Covariance and variance are both the unbiased estimates, divided by the count less one. An absent
+# phase condenses nothing, and a single particle has no covariance: the slope is zero.
 _condensation_slope(::Nothing, mean_s, factor, ρ, A_3, law, λ_3, p, variance) = zero(mean_s)
 function _condensation_slope(phase::PhaseSample, mean_s, factor, ρ, A_3, law, λ_3, p, variance)
   radii, fluct = phase.r, phase.fluct_s_w
@@ -1407,7 +1408,7 @@ function _condensation_slope(phase::PhaseSample, mean_s, factor, ρ, A_3, law, �
     sum_C += C; sum_Cs += C * fluct[i]; sum_s += fluct[i]
   end
   N = length(radii)
-  return (sum_Cs / N - sum_C / N * sum_s / N) / variance
+  return (sum_Cs - sum_C / N * sum_s) / max(N - 1, 1) / variance
 end
 
 # Linear (Gaussian-closure) approximation of the conditional rates: the regression slopes

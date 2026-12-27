@@ -32,7 +32,7 @@ using Test
                        droplets = CondensedPhase(; n = 20e6, r = radii, fluct_s_w = sample))
       x = sim.state
       C = 2π * conditions.ρ_w / conditions.ρ_0 * x.droplets.n .* x.droplets.r .* growth_rates(sim.cache).droplets
-      own = cov(C, x.droplets.fluct_s_w; corrected = false) / var(x.tracers.fluct_s_w)
+      own = cov(C, x.droplets.fluct_s_w) / var(x.tracers.fluct_s_w)
       estimate = estimate_closure(sim.generator, x, x.mean_s_w, 0.0)
       if closure isa ConditionalRatesLinear
         @test estimate.slope_w ≈ own rtol = 1e-12                    # was own/λ_3 under the bare law

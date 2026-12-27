@@ -3323,7 +3323,16 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     tests of code this package does not have.
 
     What moved: nothing in `src/`. The tests found a DNS step at its fewest transforms, and with a cloud
-    one spectral scalar above its fewest fields under a mask.
+    one spectral scalar above its fewest fields under a mask, which stays (owner, 2026-12-28).
+
+88. **The linear closure's slope divides by the count less one.** *(2026-12-28; owner: "Yes, fix it.")*
+    The covariance of the condensation rate and the fluctuation was divided by the number of particles
+    ``N``, the variance under it by ``N - 1``: the slope was low by one part in ``N``. Both now divide by
+    the count less one; a single particle keeps the slope zero.
+
+    What moved: the nonstationary model under `ConditionalRatesLinear`, its sink larger by the factor
+    ``N/(N - 1)``, 0.1 % at 1000 particles. The kernel closure is unchanged. Check: the witness dated
+    2026-12-28 in `test/regressions/`, failing before.
 
 ## 14. References
 

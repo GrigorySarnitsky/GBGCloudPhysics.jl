@@ -495,9 +495,7 @@ struct NoSuchScheme <: AbstractIntegrator end
                        droplets = CondensedPhase(; n = 20e6, r = 5e-6, fluct_s_w = sample),
                        ice = CondensedPhase(; n = 0.1e6, r = 1e-6, fluct_s_w = sample))
       estimate = estimate_closure(sim.generator, sim.state, sim.state.mean_s_w, mean_ice_supersaturation(sim.state.mean_s_w, p.A_4))
-      # The regression divides the covariance by N and the variance by N − 1, a part in N; the
-      # kernel's is a smoothed estimate.
-      rtol = closure isa ConditionalRatesLinear ? 1.1 / N : 0.02
+      rtol = closure isa ConditionalRatesLinear ? 1e-10 : 0.02          # the kernel's estimate is smoothed
       for s in (-1.5σ, -σ, σ, 1.5σ)
         @test conditional_condensation_rate(estimate, s) ≈ K_w * s rtol = rtol
         @test conditional_deposition_rate(estimate, s) ≈ K_i * s rtol = rtol
