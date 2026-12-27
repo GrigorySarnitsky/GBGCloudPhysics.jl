@@ -459,7 +459,7 @@ state's, and a callback reads them off the state.
   `…_at_tracers_trail`) and one of ``s_\mathrm{w}`` at the growing particles
   (`water_supersaturation_at_droplets_trail`, `…_at_ice_trail`; the tracers have none, nothing
   growing on them), under one particles epoch. A trail (HT's `ParticleTrail`) holds the last few
-  time-labelled samples, `trail[0]` the newest, `trail[-1]` the one before; a multistep scheme
+  time-labelled samples, `trail[0]` the newest, `trail[:middle]` the middle one; a multistep scheme
   integrates over them and the coupling extrapolates from them. A trail of ``s_\mathrm{w}`` holds the
   full supersaturation, mean included, never a growth rate, which jumps to zero where a particle
   vanishes (decision 57). The supersaturation fluctuation at a particle is not stored: at the
@@ -3298,6 +3298,14 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
 
     What moved: nothing in a run that is not refused. Check: the witness dated 2026-12-27 in
     `test/regressions/`, failing before.
+
+86. **A trail is differentiated at any of its samples.** *(2026-12-27; owner: "Yes, take HT's
+    version".)* `time_derivative!` and `time_derivative` took the newest sample's time only, where the
+    polynomial through the samples is least accurate. They now take `at`, a sample's index in the trail
+    or `:middle`, and return the named pair `(time, value)`, as HT 0.4.2's do (its decision 129): a call
+    that used the returned values reads `.value` now. `trail[:middle]` reads that sample. Nothing in
+    the package calls them. Check: exact on a cubic at every sample, and the orders of convergence on a
+    sine (`test/particle_trail.jl`).
 
 ## 14. References
 

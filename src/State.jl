@@ -592,10 +592,10 @@ it serves derivatives, and a long history is the caller's to keep, more sparsely
 - `capacity` — the largest number of samples kept, at least 1.
 
 A sample is read by its offset in steps from the newest: `trail[0]` is the newest, `trail[-1]` the
-one before it, and each is a named pair, `trail[-1].time` and `trail[-1].value`. A positive
-index, or one further back than the samples present, is an `ArgumentError`. `length(trail)` is the
-number of samples present, and iteration runs from the oldest to the newest. A value is the
-trail's own storage, to be read and never written.
+one before, each a named pair `(time, value)`. `trail[:middle]` is the middle one, for an even
+number the newer of the two. An index with no sample is an `ArgumentError`. `length(trail)`
+counts the samples present, and iteration runs oldest to newest. A value is the trail's own
+storage, to be read and never written.
 
 A sample is added with `push!`, which hands the storage to a function to fill — here a
 [`do` block](https://docs.julialang.org/en/v1/manual/functions/#Do-Block-Syntax-for-Function-Arguments) —
@@ -756,6 +756,13 @@ function Base.getindex(trail::ParticleTrail, offset::Integer)
   return (time = trail.times[slot], value = trail.values[slot])
 end
 
+function Base.getindex(trail::ParticleTrail, name::Symbol)
+  name === :middle ||
+    throw(ArgumentError("a trail is indexed by a sample's offset, such as `0` or `-1`, or by " *
+                        "`:middle`; got $(repr(name))"))
+  return trail[-((trail.filled - 1) ÷ 2)]
+end
+
 Base.iterate(trail::ParticleTrail, offset::Int = firstindex(trail)) =
   offset > 0 ? nothing : (trail[offset], offset + 1)
 
@@ -807,25 +814,28 @@ const _TERMS_PER_PASS = 8
 
 
 """
-    time_derivative!(out, trail; order = 1) -> out
+    time_derivative!(out, trail; order = 1, at = 0)
 
-Differentiate in time the quantity a [`ParticleTrail`](@ref) holds, at the time ``t_n`` of its newest
-sample: writing ``f(t)`` for the quantity at one particle along its trajectory, ``\\mathrm{d}^{m}f/\\mathrm{d}t^{m}``
-at ``t_n``, with ``m`` the order. For the run's velocity trail and ``m = 1`` this is the Lagrangian
-acceleration.
+Differentiate in time the quantity a [`ParticleTrail`](@ref) holds, at the time ``t`` of one of its
+samples: writing ``f(t)`` for the quantity at one particle along its trajectory, this is
+``\\mathrm{d}^{m}f/\\mathrm{d}t^{m}``, with ``m`` the order. For the run's velocity trail and
+``m = 1`` it is the Lagrangian acceleration.
 
-Use this in-place form when `out` is already allocated; the allocating [`time_derivative`](@ref)
-returns a fresh result instead.
+Returns the named pair `(time, value)` a trail's own sample is: the time ``t``, and `out`. The
+allocating [`time_derivative`](@ref) writes a fresh object instead.
 
-It differentiates the polynomial through the samples present, at their actual times. With ``d``
+It differentiates the polynomial through all the samples present, at their actual times. With ``d``
 samples spaced ``\\Delta t`` apart the error is of order ``\\Delta t^{d - m}`` for a quantity
-smooth in time; where particles cross cell faces, the interpolation scheme can lower it.
+smooth in time, and one order higher at the middle of an odd ``d`` when ``m`` is even. Where
+particles cross cell faces, the interpolation scheme can lower the order.
 
 # Arguments
 - `out` — the point-values object written, of the same kind as the trail's values and not one of them.
 - `trail` — the `ParticleTrail` to differentiate; it must hold at least `order + 1` samples, or
   the call is an `ArgumentError`.
-- `order = 1` — the order ``m`` of the derivative; `0` copies the newest value.
+- `order = 1` — the order ``m`` of the derivative; `0` copies the sample's value.
+- `at = 0` — the sample at whose time to differentiate, by its index in the trail: `0` is the newest,
+  `-1` the one before it, and `:middle` the middle one. `trail[at]` is that sample.
 
 The weights come from the samples' times by the recursion of Fornberg (1988); nothing is allocated
 at the particles' scale.
@@ -833,7 +843,8 @@ at the particles' scale.
 # References
 - Fornberg, B. (1988). [*Generation of finite difference formulas on arbitrarily spaced grids*](https://doi.org/10.1090/S0025-5718-1988-0935077-0). *Math. Comp.* 51(184), 699–706.
 """
-function time_derivative!(out::AbstractPointValues, trail::ParticleTrail; order::Integer = 1)
+function time_derivative!(out::AbstractPointValues, trail::ParticleTrail; order::Integer = 1,
+                          at::Union{Integer, Symbol} = 0)
   order >= 0 || throw(ArgumentError("`order` must be non-negative, got $order"))
   n = trail.filled
   n >= order + 1 ||
@@ -842,20 +853,20 @@ function time_derivative!(out::AbstractPointValues, trail::ParticleTrail; order:
   any(value -> value === out, trail.values) &&
     throw(ArgumentError("`out` is one of the trail's own values; a derivative is written into " *
                         "storage the caller owns"))
-  newest = trail[0]
+  sample = trail[at]
   # A broadcast would spread a scalar per particle over the three components of a vector `out`
   # without complaint, so the kind is checked here; the count is the broadcast's own check.
-  (point_value_tensor_order(out) == point_value_tensor_order(newest.value) &&
-   eltype(out) == eltype(newest.value)) ||
+  (point_value_tensor_order(out) == point_value_tensor_order(sample.value) &&
+   eltype(out) == eltype(sample.value)) ||
     throw(ArgumentError("`out` must be point values of the trail's own kind, " *
-                        "$(nameof(typeof(newest.value))){$(eltype(newest.value))}; got " *
+                        "$(nameof(typeof(sample.value))){$(eltype(sample.value))}; got " *
                         "$(nameof(typeof(out))){$(eltype(out))}"))
   if order == 0
-    Base.Broadcast.materialize!(out, Base.Broadcast.broadcasted(identity, newest.value))
-    return out
+    Base.Broadcast.materialize!(out, Base.Broadcast.broadcasted(identity, sample.value))
+    return (time = sample.time, value = out)
   end
   for j in 1:n
-    trail.nodes[j] = trail[1 - j].time - newest.time     # relative to the newest: 0, then negative
+    trail.nodes[j] = trail[1 - j].time - sample.time     # relative to the evaluation time
   end
   _derivative_weights!(trail.weights, trail.nodes, n, Int(order))
   T = eltype(out)
@@ -865,26 +876,28 @@ function time_derivative!(out::AbstractPointValues, trail::ParticleTrail; order:
                    last - first + 1)
     _assign_combination!(out, terms, first > 1)
   end
-  return out
+  return (time = sample.time, value = out)
 end
 
 
 """
-    time_derivative(trail; order = 1)
+    time_derivative(trail; order = 1, at = 0)
 
-Differentiate in time the quantity a [`ParticleTrail`](@ref) holds, at the time of its newest
-sample, into a newly allocated point-values object: the allocating form of
-[`time_derivative!`](@ref), whose docstring states what is computed and how accurately.
+Differentiate in time the quantity a [`ParticleTrail`](@ref) holds, at the time of one of its
+samples, into a newly allocated point-values object. Returns the named pair `(time, value)`. This
+is the allocating form of [`time_derivative!`](@ref), whose docstring states what is computed and how
+accurately.
 
 # Arguments
 - `trail` — the `ParticleTrail` to differentiate; it must hold at least `order + 1` samples, or
   the call is an `ArgumentError`.
-- `order = 1` — the order of the derivative; `0` returns a copy of the newest value.
+- `order = 1` — the order of the derivative; `0` returns a copy of the sample's value.
+- `at = 0` — the index in the trail of the sample at whose time to differentiate.
 """
-function time_derivative(trail::ParticleTrail; order::Integer = 1)
+function time_derivative(trail::ParticleTrail; order::Integer = 1, at::Union{Integer, Symbol} = 0)
   isempty(trail) &&
     throw(ArgumentError("the trail holds no sample yet, so it has no derivative of any order"))
-  return time_derivative!(similar_point_values(trail.values[1]), trail; order)
+  return time_derivative!(similar_point_values(trail.values[1]), trail; order, at)
 end
 
 

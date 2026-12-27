@@ -34,7 +34,7 @@ const MODULES = [GBGCloudPhysics, GBGCloudPhysics.Thermodynamics, GBGCloudPhysic
 GBGCodingTools.makedocs(ROOT;
   sitename  = "GBGCloudPhysics.jl",
   modules   = MODULES,
-  checkdocs = :exports,                  # every exported name is documented, or the build fails
+  checkdocs = :public,                   # every exported or `public` name is on a page, or the build fails
   doctest   = false,                     # the docstring examples are illustrations (some need Plots)
   # The spec is one long page by design — fourteen sections and forty-odd decision-log entries,
   # cross-linked throughout — and it crossed Documenter's default 200 KiB ceiling with decision 43.

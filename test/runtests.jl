@@ -17,6 +17,7 @@ using Test
   include("simulation_run.jl")
   include("processes.jl")
   include("precision.jl")
+  include("particle_trail.jl")
   include("dns_fields.jl")
   include("dns.jl")
   include("dns_gpu.jl")
