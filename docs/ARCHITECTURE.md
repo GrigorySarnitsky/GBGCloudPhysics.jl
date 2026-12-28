@@ -3356,6 +3356,14 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     order in a dense cloud (`test/dns.jl`, ratio 4.9 per halving, 6.7 before); the step's
     transforms, storage and passes (`test/step_audit.jl`).
 
+90. **A DNS stops on a radius that is not a number.** *(2026-12-28; owner: "Yes.")* A stage kept a
+    squared radius only where it was greater than zero. NaN is not, so a particle whose growth rate
+    was NaN was recorded as evaporated and the run went on. A stage now puts at zero what is at or below
+    zero, NaN is kept, and the check of the radii after the step stops the run.
+
+    What moved: nothing where every number is finite. Check: the witness dated 2026-12-28 in
+    `test/regressions/`, failing before.
+
 ## 14. References
 
 The works cited above.

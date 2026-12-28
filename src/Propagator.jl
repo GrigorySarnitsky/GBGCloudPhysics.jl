@@ -1768,14 +1768,15 @@ end
 # One stage of the 2N recursion for the squared radii, the field scheme's coefficients: the
 # accumulator takes the stage's rate, the squared radius its share of the accumulator. Where the
 # squared radius would pass zero the particle lands on zero, and its accumulator entry is cleared
-# with it, so that the earlier rates it remembers cannot lift it again at the next stage.
+# with it, so that the earlier rates it remembers cannot lift it again at the next stage. NaN is not at
+# or below zero: it is kept, and the run stops on it.
 _advance_stage_radii!(::Nothing, first, a, b, dt) = nothing
 function _advance_stage_radii!(buffers::PhaseBuffers, first::Bool, a, b, dt)
   hr, r², rate = buffers.accumulator, buffers.squared_radii, point_values(buffers.growth_rate)
   first ? (hr .= dt .* rate) : (hr .= a .* hr .+ dt .* rate)
   r² .+= b .* hr
-  hr .= ifelse.(r² .> 0, hr, zero(eltype(hr)))
-  r² .= ifelse.(r² .> 0, r², zero(eltype(r²)))
+  hr .= ifelse.(r² .<= 0, zero(eltype(hr)), hr)
+  r² .= ifelse.(r² .<= 0, zero(eltype(r²)), r²)
   return buffers
 end
 
