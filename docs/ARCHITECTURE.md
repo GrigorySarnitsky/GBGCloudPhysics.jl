@@ -3364,6 +3364,15 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     What moved: nothing where every number is finite. Check: the witness dated 2026-12-28 in
     `test/regressions/`, failing before.
 
+91. **So do the Langevin models and the parcel.** *(2026-12-28; owner: "yes".)* Their steps had the
+    same comparison. A Langevin particle whose growth rate alone was NaN was recorded as evaporated, and
+    so was a phase of the parcel where the step was given by hand; under its own step control the parcel
+    refuses such a step already. The rule of decision 90 now holds in both, at the trial stages too.
+
+    What moved: nothing where every number is finite (runs of both, before and after, equal to the last
+    bit; the parcel's benchmark 0.046 ms/run in both). Check: the second witness dated 2026-12-28 on
+    a radius that is not a number, failing before.
+
 ## 14. References
 
 The works cited above.

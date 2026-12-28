@@ -245,8 +245,10 @@ allocate_buffers(::IFEuler, state::LangevinState) = LangevinBuffers(nothing, _no
 # increment would take it below. A particle reaching r = 0 has evaporated, and the arithmetic says
 # so in one comparison; there is no overshoot to absorb, because r² has no stiffness to overshoot
 # (decision 22), and no cutoff radius to land on (decision 23). A vanished particle has Δy = 0 and
-# stays.
-_advance_radius(r, Δy) = (y = muladd(r, r, Δy); y > 0 ? sqrt(y) : zero(y))
+# stays. The comparison is `≤ 0`, which NaN fails: NaN is kept, for the check after the step to stop on
+# (decision 91).
+_advance_radius(r, Δy) = _landed_radius(muladd(r, r, Δy))
+_landed_radius(y) = y ≤ 0 ? zero(y) : sqrt(y)
 
 # The per-phase operations of the Langevin schemes, each a no-op on an absent phase (`nothing`), so
 # that the schemes read as one line per phase. Each writes the expression the scheme would write.
@@ -258,7 +260,7 @@ _advance_radii!(dest::PhaseSample, x::PhaseSample, Δt, F) = (dest.r .= _advance
 _advance_radii!(::Nothing, x, x★, half, F, R) = nothing
 _advance_radii!(dest::PhaseSample, x::PhaseSample, x★::PhaseSample, half, F, R) =
   (dest.r .= _corrected_radius.(x.r, x★.r, half .* (F .+ R)); nothing)
-_corrected_radius(r, r★, Δy) = r★ > 0 ? _advance_radius(r, Δy) : zero(r)
+_corrected_radius(r, r★, Δy) = r★ ≤ 0 ? zero(r) : _advance_radius(r, Δy)
 # The Gaussian increments drawn into a phase's fluctuation array; the tracers' are centred, their
 # sample mean removed, so that the noise moves no mean: the tracers' ⟨s'⟩ stays zero. Centring
 # leaves the sample variance (N − 1 in the denominator) an unbiased estimate of the increment's.
@@ -535,8 +537,8 @@ _solve2(m11, m12, m21, m22, det, b_w, b_i) = ((m22 * b_w - m12 * b_i) / det, (m1
 # here would reject and shorten its way to zero geometrically instead of landing on it — measured
 # as 42 steps below 10 nm.
 function _stage_growth(generator::ParcelGenerator, stage::ParcelState, y_w, y_i, h, x::ParcelState)
-  stage.r_w = y_w > 0 ? sqrt(y_w) : zero(y_w)
-  stage.r_i = y_i > 0 ? sqrt(y_i) : zero(y_i)
+  stage.r_w = _landed_radius(y_w)
+  stage.r_i = _landed_radius(y_i)
   stage.h = h
   stage.s_w = mean_water_supersaturation(generator, stage)
   return stage_growth_rates(generator, stage, x)
@@ -619,8 +621,8 @@ function step!(::RosenbrockW34, x::ParcelState{T}, generator::ParcelGenerator, b
   # error carried back at the start-of-step radius, e_r = e_{r²} / (2 r), so the controller weighs
   # it in the units the tolerances are stated in. A phase already at zero has no error to carry:
   # its rate is identically zero.
-  x.r_w = u_w > 0 ? sqrt(u_w) : zero(u_w)
-  x.r_i = u_i > 0 ? sqrt(u_i) : zero(u_i)
+  x.r_w = _landed_radius(u_w)
+  x.r_i = _landed_radius(u_i)
   x.h = h + u * Δt
   x.s_w = mean_water_supersaturation(generator, x)
   return ((start.r_w > 0 ? e_w / (2 * start.r_w) : zero(e_w), start.r_i > 0 ? e_i / (2 * start.r_i) : zero(e_i)),
