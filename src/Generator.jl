@@ -1334,6 +1334,7 @@ _fluctuations_present(a, ::Nothing, c::PhaseSample) = (a, c.fluct_s_w)
 _fluctuations_present(a, b::PhaseSample, c::PhaseSample) = (a, b.fluct_s_w, c.fluct_s_w)
 function _fluctuation_box(populations::Tuple)
   lo = minimum(minimum, populations); hi = maximum(maximum, populations)
+  isfinite(lo) && isfinite(hi) || error("the kernel closure met a particle or a tracer whose supersaturation fluctuation is not finite")
   width = hi - lo
   width > 0 || (lo -= one(lo) / 2; hi += one(hi) / 2; width = hi - lo)
   return lo - width / 100, hi + width / 100
@@ -1358,6 +1359,7 @@ function _phase_rates(phase::PhaseSample, lo, hi, nbins, grid, f, mean_s, factor
   pref = 2 * ρ / p.ρ_0 * phase.n * π                       # π last: the product stays in the ensemble's type
   rates = _particle_condensation.(Ref(law), λ_3, A_3, mean_s, factor, pref, phase.r, phase.fluct_s_w)
   c_lo, c_hi = extrema(rates)
+  isfinite(c_lo) && isfinite(c_hi) || error("the kernel closure met a particle whose condensation or deposition rate is not finite")
   pad = max(c_hi - c_lo, abs(c_hi), abs(c_lo), floatmin(T)) * T(1e-3)    # a range that holds every rate, equal ones too
   joint = Histogram2D(lo, hi, nbins, c_lo - pad, c_hi + pad, 8)
   observe_pairs!(joint, phase.fluct_s_w, rates)

@@ -31,7 +31,7 @@ using ..Observables: liquid_water_mixing_ratio,
                      ice_water_mixing_ratio, ice_fraction, mean_water_supersaturation, supersaturation_invariant
 using ..Generator: Conditions, ParcelModel, StationaryLangevin, NonstationaryLangevin, LangevinModel,
                    ParcelGenerator, LangevinGenerator, _liquid_water, _ice_water
-using ..Cache: ParcelCache, LangevinCache, check_deposits, advance_epoch!
+using ..Cache: ParcelCache, LangevinCache, growth_rates, check_deposits, advance_epoch!
 using ..Propagator: deposit!, allocate_buffers, step!, crosses, land_on_crossing, StepController, FixedStep, CFLStep,
                     error_norm, initial_step, step_factor!, accept_step!, reject_step!, order
 
@@ -385,10 +385,10 @@ current_step(sim::Simulation) = sim.clock.step
 Advance `sim` by one step in place and return it. On a Langevin run the step is a single step of
 `dt` (the run's fixed step unless one is given), after which the observables are recomputed at the
 new state. On the parcel it is the next accepted step of the step-size control: the proposed step
-is tried, then rejected and shortened until its embedded error estimate meets the tolerances; the
-instant at which a phase evaporates completely is located and stepped to; the observables are
-recomputed; and the next step size is proposed. One call may cost several attempts (ten
-thousand rejections in a row is an error).
+is tried, then rejected and shortened until its embedded error estimate is a number and meets the
+tolerances; the instant at which a phase evaporates completely is located and stepped to; the
+observables are recomputed; and the next step size is proposed. Ten thousand rejections in a
+row, or NaN at every step length, is an error.
 
 A `dt` given here is taken as it stands: no error estimate, the step-size control's history
 untouched. On the parcel and the Langevin models it can land a run exactly on an instant. A direct
@@ -411,6 +411,7 @@ function advance!(sim::Simulation{<:ParcelGenerator}; dt = nothing)
   scheme = generator.model.integration_scheme
   t = sim.clock.time
   Δt = dt === nothing ? controller.dt : Float64(dt)
+  isnan(Δt) && dt === nothing && _check_growth_rates(cache, t)     # no first step could be estimated
   Δt > 0 || throw(ArgumentError("the timestep must be positive, got $Δt"))
   if dt !== nothing                                                # a hand-fixed step: taken as given, no control touched
     _, squared_radii = step!(scheme, x, generator, sim.buffers, cache, Δt)
@@ -428,8 +429,24 @@ function advance!(sim::Simulation{<:ParcelGenerator}; dt = nothing)
     end
     copyto!(x, sim.buffers.start)                                  # the rejected step undone
     Δt = reject_step!(controller, Δt)
+    isnan(err) && _check_shortened(cache, t, Δt)
     (attempts += 1) < 10^4 || error("no step accepted in 10^4 attempts at t = $t; the tolerances are unreasonable")
   end
+end
+
+# Whether a parcel step whose error was NaN is worth trying again at the shortened Δt: not where the
+# growth rates at its start have no value, nor once Δt no longer moves the clock (decision 92).
+function _check_shortened(cache, t, Δt)
+  _check_growth_rates(cache, t)
+  t + Δt == t &&
+    error("no step accepted at t = $t: the growth rates or the supersaturation are not a number at every step tried, down to $Δt s")
+  return nothing
+end
+function _check_growth_rates(cache, t)
+  rates = growth_rates(cache)
+  isfinite(rates.droplets) && isfinite(rates.ice) ||
+    error("no step accepted at t = $t: the growth rates there are not finite (droplets $(rates.droplets), ice $(rates.ice) m²/s)")
+  return nothing
 end
 
 # Commit an accepted parcel step: land on a crossing if there is one, advance the state and the

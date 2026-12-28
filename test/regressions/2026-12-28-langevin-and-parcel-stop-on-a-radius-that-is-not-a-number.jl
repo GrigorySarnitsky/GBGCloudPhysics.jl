@@ -18,9 +18,6 @@ using Test
 
 const conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
-# The check after the step, or the kernel closure refusing a histogram over a range that is not a number.
-const Stopped = Union{ErrorException, ArgumentError}
-
 langevin_models(scheme) = (StationaryLangevin(; var_s_w = 1e-6, τ_s_w = 1.0, dt = 0.01, integration_scheme = scheme),
                            (NonstationaryLangevin(; τ_s_w = 1.0, τ_ε_s_w = 1.0, dt = 0.01, integration_scheme = scheme, closure)
                             for closure in (ConditionalRatesLinear(), ConditionalRatesKDE()))...)
@@ -46,10 +43,10 @@ const partial_law = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0,
       for phase in (:droplets, :ice)
         sim = run_at(model, 0.0)
         growth_rates(sim.cache)[phase][3] = NaN
-        @test_throws Stopped advance!(sim)                      # was: the particle at radius zero, no error
+        @test_throws ErrorException advance!(sim)                      # was: the particle at radius zero, no error
       end
       sim = run_at(model, -0.3; conditions = partial_law)
-      @test_throws Stopped for _ in 1:20 advance!(sim) end
+      @test_throws ErrorException for _ in 1:20 advance!(sim) end
       sim = run_at(model, -0.3; r = [1e-8; fill(5e-6, 19)])
       advance!(sim)
       @test sim.state.droplets.r[1] === 0.0 && all(>(0), sim.state.droplets.r[2:end])

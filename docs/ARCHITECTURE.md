@@ -3373,6 +3373,17 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     bit; the parcel's benchmark 0.046 ms/run in both). Check: the second witness dated 2026-12-28 on
     a radius that is not a number, failing before.
 
+92. **The parcel shortens a step that gives NaN, and the errors name it.** *(2026-12-28; owner: "Yes,
+    do both.")* An error estimate of NaN made the next trial step NaN: the control never tried a shorter
+    one, and after 10⁴ attempts blamed the tolerances. NaN now counts as an infinite error, so the step
+    shrinks by the largest factor, and `initial_step` falls back on the step of its probe. The run stops
+    where the growth rates at the start are not finite, or once the step no longer moves the clock. The
+    kernel closure, which failed on its histogram's range, says that a rate or a fluctuation is not
+    finite.
+
+    What moved: nothing where every number is finite (runs of the parcel equal to the last bit). Check:
+    the witness dated 2026-12-28 on a step that gives not a number, failing before.
+
 ## 14. References
 
 The works cited above.

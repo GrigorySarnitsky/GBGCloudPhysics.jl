@@ -801,9 +801,12 @@ function StepController(reltol::Real, abstol::Real)
 end
 
 # The proposed factor q for a step with error `err` (the step is accepted when err ≤ 1), for a
-# scheme of order p: the exponents are the order's.
+# scheme of order p: the exponents are the order's. An error of NaN counts as infinite: the step is
+# rejected and shortened by the largest factor, 1/qmin, since a shorter one may stay where the growth
+# law has a value (decision 92).
 @inline function step_factor!(c::StepController{T}, err, p::Integer) where {T}
   iszero(err) && return inv(c.qmax)
+  isnan(err) && (err = oftype(err, Inf))
   c.q11 = err^T(7 // (10p))
   q = c.q11 / c.qold^T(2 // (5p))
   return max(inv(c.qmax), min(inv(c.qmin), q / c.gamma))
@@ -888,6 +891,7 @@ function initial_step(generator::ParcelGenerator, state::ParcelState{T}, cache::
   g1 = growth_rates(generator, u1)
   f1 = (droplets = radial(g1.droplets, u1.r_w), ice = radial(g1.ice, u1.r_i))
   d2 = rms((f1.droplets - f0.droplets) / sk_w, (f1.ice - f0.ice) / sk_i) / dt0
+  isnan(d2) && return dt0                              # no value at the probe: its own step, which the control shortens
   dt1 = max(d1, d2) ≤ 1e-15 ? max(small, dt0 * T(1 // 10^3)) : T((1 // 100 / max(d1, d2))^(1 / (order + 1)))
   return min(100 * dt0, dt1, T(dt_max))
 end
