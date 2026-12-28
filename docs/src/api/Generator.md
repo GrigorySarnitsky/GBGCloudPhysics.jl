@@ -69,7 +69,8 @@ GBGCloudPhysics.Generator.growth_and_conditional_rates!
 ```@docs
 GBGCloudPhysics.Generator.DNSGenerator
 GBGCloudPhysics.Generator.particle_growth_rates!
-GBGCloudPhysics.Generator.advance_supersaturation_depletion!
+GBGCloudPhysics.Generator.scatter_supersaturation_depletion!
+GBGCloudPhysics.Generator.remove_supersaturation_depletion!
 ```
 
 ## The resolved flow: its right-hand side

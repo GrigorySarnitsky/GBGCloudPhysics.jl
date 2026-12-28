@@ -541,12 +541,6 @@ module = "Forcing"
 
 [[generic]]
 set = "Generator"
-name = "advance_supersaturation_depletion!"
-count = 1
-module = "Generator"
-
-[[generic]]
-set = "Generator"
 name = "conditional_condensation_rate"
 count = 2
 module = "Generator"
@@ -643,8 +637,20 @@ module = "Generator"
 
 [[generic]]
 set = "Generator"
+name = "remove_supersaturation_depletion!"
+count = 1
+module = "Generator"
+
+[[generic]]
+set = "Generator"
 name = "rhs!"
 count = 2
+module = "Generator"
+
+[[generic]]
+set = "Generator"
+name = "scatter_supersaturation_depletion!"
+count = 1
 module = "Generator"
 
 [[generic]]
@@ -775,6 +781,6 @@ Observables = 31
 State = 49
 Cache = 59
 Forcing = 72
-Generator = 82
-Propagator = 104
+Generator = 83
+Propagator = 106
 SimulationRun = 82

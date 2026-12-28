@@ -292,7 +292,7 @@ into the DNS generator), the integrating-factor low-storage Runge–Kutta scheme
 particle scheme `AB(k)`, the trails (each particle's last samples), the traversal order (the order, by grid cell, in which particles are visited), `advect!`, the cache's machinery, the
 cadence predicates, HT's stationary-state prediction and the HDF5 pairs of the domain, the forcings
 and the trails. Not taken: HT's `ResolvedFields` (the cloud's `DNSState` stands in its place), HT's
-field `step!` (the cloud's DNS step hosts the radii on the stages), the field method of `IFHeun`,
+field `step!` (the cloud's DNS step advances the radii too), the field method of `IFHeun`,
 `IFSSPRK3`, HT's particle schemes `Heun` and `ABM(k)`, HT's `Tracers` type, and HT's
 `write_simulation` / `read_simulation`. HT's `FlowConditions` and `ResolvedGenerator` are merged
 into `DNSGenerator` (decision 62), HT's `IntegratorBuffers` into `DNSBuffers`, HT's
@@ -570,19 +570,19 @@ not read).
   returns its water: it is in the equations of motion. HT's five verbs are its methods: `prepare!`,
   `rhs!`, `velocity_integrating_factor`,
   `supersaturation_integrating_factor`, `finalize!` (one renamed because this generator knows its
-  scalar is ``s'``; HT's generic code keeps "scalar"). The coupling adds two verbs, the arrays they
+  scalar is ``s'``; HT's generic code keeps "scalar"). The coupling adds three verbs, the arrays they
   write first, the per-phase arrays as keywords `droplet_…`, `ice_…` so that a droplet array
   cannot silently stand where an ice array belongs, both phases in one call because they meet in one
   field:
   - `particle_growth_rates!(droplet_growth_rate, ice_growth_rate, generator; droplet_s_w, ice_s_w,
     droplet_r², ice_r²)`: the law's rate at the supersaturation given per particle and the stage
     ``r^2``; no field, no positions, nothing interpolated;
-  - `advance_supersaturation_depletion!(depletion, generator, domain, δt; …)`: carries the step's
-    depletion over one interval between two stages (§8, step 3). Per particle the water taken is
-    ``\lambda_2 A_2 \tfrac{4\pi}{3} (\rho/\rho_0) m \Delta(r^3)/V_\mathrm{cell}`` with ``m`` the
-    multiplicity, the density the phase's and the volume that of one grid cell, scattered by GBGPeriodicFields' `anterpolate!` at the positions given,
-    transformed, its zero mode dropped (the mean is the state's), weighted per mode by
-    ``\varphi_1(z) = (e^z - 1)/z`` and dealiased.
+  - `scatter_supersaturation_depletion!(depletion, generator, domain; …)`: the water a step takes,
+    ``\lambda_2 A_2 \tfrac{4\pi}{3} (\rho/\rho_0) m \Delta(r^3)/V_\mathrm{cell}`` per particle, ``m`` the
+    multiplicity, ``\rho`` the phase's density, ``V_\mathrm{cell}`` a grid cell's volume, scattered by
+    `anterpolate!`, transformed, its zero mode dropped (the mean is the state's), dealiased;
+  - `remove_supersaturation_depletion!(fluct_s_w_spectral, generator, domain, depletion, fraction,
+    δt)`: takes a stage's part of it from the fluctuation, weighted by ``\varphi_1`` (§8, step 3).
 
 **The condition at ``r = 0``** has two parts, kept apart. The propagator knows one thing, valid under
 any law: ``r^2 \ge 0``; a step that would carry a particle's ``r^2`` below zero ends for it at zero, and
@@ -675,40 +675,30 @@ is the cloud's own, because HT's cannot host the radii on its stages. For a step
 
 1. From each droplet's and ice particle's trail, the velocity and ``s_\mathrm{w}`` at the particle are
    extrapolated by the polynomials of degree ``J - 1`` through the ``J = \min(k, \text{samples})`` newest
-   samples. Nothing is interpolated on a stage.
-2. The squared radii ride the field scheme's own recursion, with its coefficients, under the
-   extrapolated supersaturation: one step per field step for every particle and every law, on whole
-   arrays. Where a stage value would pass zero, the particle lands on zero at that stage and its
-   accumulator entry (the low-storage scheme's running sum of stage rates) is cleared with it, so that the recursion's memory of earlier rates cannot lift
+   samples. Nothing is interpolated inside the step.
+2. The squared radii go first, over the whole step, by the field scheme's own recursion and
+   coefficients, under the extrapolated supersaturation, for every particle and every law, on whole
+   arrays. Where a stage value would pass zero, the particle lands on zero there and its
+   accumulator entry (the low-storage scheme's running sum of stage rates) is cleared with it, so that the memory of earlier rates cannot lift
    it again. For the bare law the step is a quadrature of the extrapolated ``s_\mathrm{w}``.
-3. The step's *supersaturation
-   depletion* ``\hat D`` is the supersaturation the condensation took from ``t_n``, diffused and linearly forced as the
-   fluctuation is:
+3. The water the step takes, each particle's change of
+   ``\lambda_2 A_2 \tfrac{4\pi}{3}(\rho/\rho_0) m r^3``, is scattered once, at its position
+   extrapolated to ``t_n + \Delta t/2``, transformed, its mean dropped, dealiased: the step's
+   *supersaturation depletion* ``\Delta\hat D`` (`scatter_supersaturation_depletion!`).
+
+   The velocity
+   and ``\hat s'`` then advance through the stages as HT's do, and over each stage's interval, a part
+   ``d_i`` of the step, ``\hat s'`` loses the part ``d_i`` of the depletion, diffused and linearly forced
+   meanwhile as the fluctuation is (`remove_supersaturation_depletion!`). At a rate constant over
+   the step this is exact:
 
    ```math
-   \frac{\mathrm{d}\hat D}{\mathrm{d}t} = L\hat D + \hat C, \qquad L = A - \varkappa\kappa^2, \qquad \hat D(t_n) = 0,
+   \hat s' \leftarrow \hat s' - d_i \varphi_1(z_i) \Delta\hat D, \qquad \varphi_1(z) = \frac{e^z - 1}{z}, \qquad z_i = (A - \varkappa\kappa^2) d_i \Delta t,
    ```
 
-   with the operator the linear forcing rate less diffusivity times squared wavenumber, and ``\hat C`` the rate of
-   ``\lambda_{2,\mathrm{w}} A_{2,\mathrm{w}} C_\mathrm{w} + \lambda_{2,\mathrm{i}} A_{2,\mathrm{i}} C_\mathrm{i}``.
-   Over each interval ``\delta = (c_{i+1} - c_i)\Delta t`` between consecutive stages the water taken,
-   ``\Delta\hat D``, is each particle's change of
-   ``\lambda_2 A_2 \tfrac{4\pi}{3}(\rho/\rho_0) m r^3`` scattered at the midpoint of its two
-   extrapolated positions. With the rate taken constant over the interval at ``\Delta\hat D/\delta``,
-   the linear part is integrated exactly (`advance_supersaturation_depletion!`):
-
-   ```math
-   \hat D \leftarrow e^{z}\hat D + \varphi_1(z) \Delta\hat D, \qquad \varphi_1(z) = \frac{e^z - 1}{z}, \qquad z = L\delta.
-   ```
-
-   The scheme advances ``\Sigma = \hat s' + \hat D``, whose equation
-   ``\mathrm{d}\Sigma/\mathrm{d}t = L\Sigma + \hat N``, the last term the advection, has no condensation term, under HT's integrating
-   factor; the stage's ``\hat s' = \Sigma - \hat D``. Where ``|z| \ll 1`` the update is
-   ``\hat D + \Delta\hat D``; where ``z \ll -1`` the water just taken is diffused as the field diffuses,
-   not held at its full depth (decision 70: an explicit ``(\varkappa\kappa^2 - A)\hat D`` in the
-   right-hand side, the form before it, left about ``\lambda\Delta t`` times too much at a mode with
-   ``\lambda\Delta t = \varkappa\kappa^2\Delta t \gg 1``).
-4. At the end ``\hat s' = \Sigma - \hat D``, ``r = \sqrt{r^2}``, ``h = h_n + u_\mathrm{vert}\Delta t`` and the mean
+   ``A`` the linear forcing rate. Carried through the later stages the parts add up to
+   ``\varphi_1(z) \Delta\hat D`` with ``z`` over the whole step.
+4. At the end ``r = \sqrt{r^2}``, ``h = h_n + u_\mathrm{vert}\Delta t`` and the mean is
    the closed form. No stage reads the mean or ``h``: the drive ``A_1 g u_\mathrm{vert}`` acts on the mean
    through ``h`` and never enters the field.
 5. After the field step, `advect!(scheme, state, domain, cache, dt)` moves every set by `AB(k)` on its trail, the end of the same
@@ -719,23 +709,21 @@ is the cloud's own, because HT's cannot host the radii on its stages. For a step
 
 The basis is Simon, François & Massot (2025): coupling variables extrapolated over the step by a
 polynomial of degree ``k - 1``, between subsystems of order at least ``k``, give order ``k``; with RK3 for
-the fields and `AB(k)` for the particles, order ``\min(k, 3)``. Their result is for a constant step
-and the condensation terms on the stages; with the CFL step, the interpolant's smoothness ``m`` (a
-``C^m`` spline; Nordam & Duran, 2020) and the form of step 3, the coupled order is
-``q = \min(k, p, m + 2)``, ``p`` the field scheme's order, derived and measured on toy models. The
+the fields and `AB(k)` for the particles, order ``\min(k, 3)``. With the interpolant's smoothness ``m`` (a
+``C^m`` spline; Nordam & Duran, 2020) the particles' motion has the order
+``q = \min(k, p, m + 2)``, ``p`` the field scheme's order; the water, scattered once at the
+middle of the path, acts at second (decision 89). The
 interpolant also sets a floor under the trajectory error that no step crosses (found in HT):
 under `TwoThirds` the narrowest splines that bring it down to the time error are `LalescuSpline(6)`
 (``C^2``) under `IFLowStorageRK3` and `LalescuSpline(8)` (``C^3``) under `IFLowStorageRK4`, so the
 pairs are `AB(3)` with `LalescuSpline(6)`, the default, and `AB(4)` with `LalescuSpline(8)`
-(decision 79). On the package, still
-uniform air with particles reproduces the parcel's closed form at every ``k``, and `AB(3)` with RK3
-converges at third order (§10).
+(decision 79). Still uniform air with particles reproduces the parcel's closed form at every ``k``; both orders are
+measured (§10).
 
-The DNS buffers are `DNSBuffers(field, droplets, ice, supersaturation_depletion_spectral,
-stage_fluct_s_w_spectral)`: HT's field buffers, one `PhaseBuffers(accumulator, squared_radii,
-previous_squared_radii, s_w, growth_rate, deposit_positions)` per phase (`nothing` if absent), the
-step's depletion and the stage's ``\hat s'``. There is no physical-space buffer, by HT's rule: the
-scatter fills the cache's physical field as working storage, which the deposit refills. Without
+The DNS buffers are `DNSBuffers(field, droplets, ice, supersaturation_depletion_spectral)`: HT's
+field buffers, one `PhaseBuffers(accumulator, squared_radii, s_w, growth_rate, deposit_positions)` per
+phase (`nothing` if absent), and ``\Delta\hat D``. There is no physical-space buffer, by HT's rule: the
+scatter fills the cache's physical field once the first stage's right-hand side has read it. Without
 droplets and ice the step advances the fields as HT's does.
 
 **The DNS step size.** `cfl_timestep` takes HT's rule — the smallest of the advective
@@ -746,10 +734,10 @@ at fixed radii, at most ``z_k``, the length of `AB(k)`'s stability interval on t
 (``6/11`` for `AB(3)`, ``3/10`` for `AB(4)`). For the bare laws the rate is
 ``(4\pi/\rho_0)(\lambda_{2,\mathrm{w}} A_{2,\mathrm{w}} \lambda_{3,\mathrm{w}} A_{3,\mathrm{w}} \rho_\mathrm{w} n_\mathrm{w} \langle r_\mathrm{w}\rangle + A_4 \lambda_{2,\mathrm{i}} A_{2,\mathrm{i}} \lambda_{3,\mathrm{i}} A_{3,\mathrm{i}} \rho_\mathrm{i} n_\mathrm{i} \langle r_\mathrm{i}\rangle)``,
 from the state at each step, never a single particle's. With a flow this term is
-never the smallest; in still air it sets the step. It is necessary, not sufficient: with the
+seldom the smallest; in still air it sets the step. It is necessary, not sufficient: with the
 particles at random positions, the sink they exert through the resolved field has modes faster than
-the mean's, and a dense cloud in still air goes unstable below it (from ``0.8`` of it under
-`AB(3)`, ``0.7`` under `AB(4)`, when measured). Still air is the user's `max_dt`, and the
+the mean's, and a dense cloud in still air goes unstable below it (from ``0.95`` of it under
+`AB(3)`, ``0.8`` under `AB(4)`). Still air is the user's `max_dt`, and the
 `DNS` docstring says so (decision 71). While the
 trails fill, the first steps are shortened (`shortened_first_steps`, HT's mechanism): the first is
 ``\tau(\Delta t/\tau)^{q/2}``, ``\tau`` the smaller of the Kolmogorov time and the phase relaxation time,
@@ -862,7 +850,7 @@ comes from; a new operation fails there until it is listed.
 - The *budget*: after every step, on every model, the state's mean equals
   `mean_water_supersaturation(generator, state)` bitwise, and the closed form at the mixing ratios of
   the collected ``\langle r^3\rangle`` equals the state's mean to 100 eps of the element type
-  (`test/water_content.jl`); on the DNS the field's mean mode stays exactly zero, and a stage's
+  (`test/water_content.jl`); on the DNS the field's mean mode stays exactly zero, and a step's
   depletion has the mean ``\lambda_2 A_2 \Delta q`` of the mixing ratios, through complete evaporation.
 - The warm parcel follows its closed-form trajectory (Pinsky et al., 2016); the mixed-phase parcel conserves the
   ``\Delta r^2`` combination of the droplet and ice areas.
@@ -870,7 +858,7 @@ comes from; a new operation fails there until it is listed.
   ``\sigma^2``, correlation ``e^{-\Delta/\tau}`` over a time lag); without particles the nSLM's tracer variance decaying as
   ``\sigma^2 e^{-2t/\tau_\varepsilon}``; the tracers' ``\langle s'\rangle`` zero after every step with the
   sink active. The tolerances are the sampling noise.
-- The DNS's coupled order: `AB(3)` with RK3 at third order, `AB(1)` at first; without droplets and
+- The DNS's order: third, second in a dense cloud, first under `AB(1)`; without droplets and
   ice, HT's field oracles and the right-hand side term by term (`test/dns_fields.jl`); on a GPU,
   the CPU's run (by hand).
 - Thermodynamics against published fits and first principles.
@@ -3333,6 +3321,40 @@ formulas, "multiplier" or "setting" for "knob", and a sentence opening on a word
     What moved: the nonstationary model under `ConditionalRatesLinear`, its sink larger by the factor
     ``N/(N - 1)``, 0.1 % at 1000 particles. The kernel closure is unchanged. Check: the witness dated
     2026-12-28 in `test/regressions/`, failing before.
+
+89. **The step's water is scattered once.** *(2026-12-28; owner: "First reavulate the whole staging
+    order/operations with blind agents", then "Yes.")* Decisions 57 and 70 scattered and transformed
+    the water after every stage and carried a depletion ``\hat D`` beside the sum ``\hat s' + \hat D``.
+    The radii read only the particles' trails, never a stage's field, so they are now advanced first,
+    over the whole step; the water is scattered once, at the positions extrapolated to the middle of
+    the step, and removed from ``\hat s'`` by parts over the stages (§8, steps 2 and 3).
+    `advance_supersaturation_depletion!` is replaced by `scatter_supersaturation_depletion!` and
+    `remove_supersaturation_depletion!`.
+
+    Time of a step on an RTX 5070 Ti in `Float32`, droplets of 10 µm: ``128^3`` with 0.3 million
+    8.2 → 5.5 ms, with 2 million 31 → 15 ms; ``192^3`` with 1 million 29 → 20 ms, with 7 million
+    119 → 60 ms; with a tenth as much ice beside them, the same ratios. Held: one spectral scalar
+    less, now the fewest the step can run in, and one number per particle less.
+
+    What moved: the condensation's effect on ``s'`` is second order in the step, where it was between
+    second and third; the flow's and the particles' motion keep their order. Relative error of ``s'``
+    against a run at a quarter of the finest step, ``32^3``, `AB(3)` with RK3, at steps of 4, 2, 1 and
+    0.5 ms, where the droplets alone make the fluctuation: ``8.3 \cdot 10^{-3}``,
+    ``1.1 \cdot 10^{-3}``, ``1.6 \cdot 10^{-4}``, ``2.8 \cdot 10^{-5}`` before; ``1.3 \cdot 10^{-2}``,
+    ``3.1 \cdot 10^{-3}``, ``7.7 \cdot 10^{-4}``, ``1.9 \cdot 10^{-4}`` now. Under a forced fluctuation
+    ``1.1 \cdot 10^{-3}`` before and ``1.3 \cdot 10^{-3}`` now at 4 ms. Scattering at the end of the
+    step was measured too, first order, and not taken.
+
+    Stability in still air (the case of decision 71, 8000 droplets, 600 steps): unstable from ``0.95``
+    of the bound under `AB(3)` and ``0.8`` under `AB(4)`, before from ``0.8`` and ``0.6``. In
+    turbulence at the default step both schemes give the same variance; both go unstable at
+    ``10^{10}\,\mathrm{m}^{-3}`` under `AB(4)` when each droplet followed stands for ten, and
+    neither the new one at four or fewer nor `AB(3)` in that case.
+
+    Check: the parts of a step add up to the whole step's removal, at the intervals of both field
+    schemes and under a linear forcing; the scattered water's mean against the mixing ratios; the
+    order in a dense cloud (`test/dns.jl`, ratio 4.9 per halving, 6.7 before); the step's
+    transforms, storage and passes (`test/step_audit.jl`).
 
 ## 14. References
 

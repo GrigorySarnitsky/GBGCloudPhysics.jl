@@ -138,8 +138,8 @@ turbulence statistics.
 | ``m_\phi`` | the phase's multiplicity: physical particles per particle followed | 1 |
 | ``C_\phi(\boldsymbol{x})`` | the phase's condensation rate on the grid, scattered from its particles | s⁻¹ |
 | ``G(\boldsymbol{x} - \boldsymbol{x}_\alpha)`` | the scatter stencil: the interpolation stencil divided by the cell volume | m⁻³ |
-| ``\hat{D}``, ``\Delta\hat{D}``, ``\hat{C}`` | the supersaturation depletion; the water the particles take over an interval; its rate ([`advance_supersaturation_depletion!`](@ref GBGCloudPhysics.Generator.advance_supersaturation_depletion!)) | 1, 1, s⁻¹ |
-| ``L`` in that function, ``z``, ``\varphi_1(z)`` | the linear operator ``A - \varkappa \lvert\boldsymbol{\kappa}\rvert^2``; ``z = L \delta t``; ``(\mathrm{e}^z - 1)/z`` | s⁻¹, 1, 1 |
+| ``\Delta\hat{D}``, ``d`` | the supersaturation the water taken in a step removes ([`scatter_supersaturation_depletion!`](@ref GBGCloudPhysics.Generator.scatter_supersaturation_depletion!)); the part of it an interval takes ([`remove_supersaturation_depletion!`](@ref GBGCloudPhysics.Generator.remove_supersaturation_depletion!)) | 1, 1 |
+| ``z``, ``\varphi_1(z)`` | ``(A - \varkappa \lvert\boldsymbol{\kappa}\rvert^2) \delta t``; ``(\mathrm{e}^z - 1)/z`` | 1, 1 |
 | ``\tau``, ``j``, ``q``, ``z_j`` | in the step bounds of `DNS`: the smaller of the Kolmogorov and phase relaxation times; the order of `AB(j)`; the exponent of the shortened first steps; the stability length of `AB(j)` | s, 1, 1, 1 |
 
 ## The numerical schemes
@@ -188,12 +188,12 @@ it holds.
 | ``u`` | the updraft ``u_\text{vert}``; velocity ``\boldsymbol{u}`` (the fields); the squared radii (`RosenbrockW34`); the radii (`error_norm`); ``u'``, ``u_\eta`` (the turbulence statistics) |
 | ``k`` | kinetic energy (the fields); the order of `AB`; stage increments ``\boldsymbol{k}_i`` (`RosenbrockW34`) |
 | ``A`` | the thermodynamic coefficients ``A_1`` to ``A_4``; a linear forcing rate (the fields) |
-| ``L`` | the side of the box; the latent heats ``L_\text{w}``, ``L_\text{i}``; integral scales ``L_{11}``, ``L_{22}``, ``L_\mathrm{E}``; the linear operator (`advance_supersaturation_depletion!`) |
+| ``L`` | the side of the box; the latent heats ``L_\text{w}``, ``L_\text{i}``; integral scales ``L_{11}``, ``L_{22}``, ``L_\mathrm{E}`` |
 | ``T`` | temperature; the length of a run; ``T_{\mathrm{L}}``, a correlation time |
 | ``N`` | grid points per axis; the number of particles in a set ([`PhaseParticles`](@ref GBGCloudPhysics.State.PhaseParticles)); ``N_\phi``, the particles sampled; ``\widehat{\boldsymbol{N}}``, a right-hand side |
 | ``n`` | number concentration ``n_\phi``; a step index; the number of steps of a run ([`run!`](@ref)) |
 | ``h`` | the height risen; the highest forced shell ([`band_energy_fraction`](@ref GBGCloudPhysics.Forcing.band_energy_fraction)); a displacement ``h_a`` (phase-shift dealiasing); the accumulator ``\boldsymbol{h}`` |
-| ``D`` | a diffusivity; the supersaturation depletion ``\hat{D}`` |
+| ``D`` | a diffusivity; the supersaturation depletion ``\Delta\hat{D}`` |
 | ``d`` | tableau coefficients and node increments; the norms ``d_0``, ``d_1``, ``d_2``; the number of trail samples |
 | ``b`` | the noise amplitude; scheme weights |
 | ``q`` | mixing ratios; the step divisor (`StepController`); the exponent of the shortened first steps; the fields carried ``\hat{q}`` |

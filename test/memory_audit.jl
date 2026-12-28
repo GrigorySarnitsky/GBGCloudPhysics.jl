@@ -47,12 +47,12 @@ end
 # What the run holds of the grid's size.
 #   velocity          û, and the scheme's two arrays; u and ω on the grid
 #   supersaturation   ŝ′, and the scheme's two arrays; s′ on the grid
-#   cloud             the depletion D̂ and the stage's fluctuation
+#   cloud             the water a step takes, ΔD̂
 #   phase shifting    one spectral vector on the shifted grid
 # Nothing depends on the number of stages, the forcings or the particles.
 function expected_fields(; carries, dealiasing)
   scalar, cloud = carries !== :velocity, carries === :cloud
-  return (spectral_vector = 3 + (dealiasing isa PhaseShift), physical_vector = 2, spectral_scalar = 3scalar + 2cloud, physical_scalar = 0 + scalar)
+  return (spectral_vector = 3 + (dealiasing isa PhaseShift), physical_vector = 2, spectral_scalar = 3scalar + cloud, physical_scalar = 0 + scalar)
 end
 
 @testset "the fields a direct numerical simulation holds" begin
@@ -86,23 +86,23 @@ end
 # The columns of numbers held per droplet and per ice particle under AB(k):
 #   state     the position, 3, and the radius, 1
 #   cache     k samples of the velocity and of the supersaturation there, 4k: what AB(k) integrates over
-#   buffers   the radius's accumulator and its square, the square a stage earlier, the supersaturation
-#             extrapolated, the growth rate (then the water taken), and the position scattered at, 3
+#   buffers   the radius's accumulator and its square, the supersaturation extrapolated, the growth
+#             rate (then the water taken), and the position scattered at, 3
 # and per tracer the position and k samples of the velocity. A set's order holds an index, a cell and
-# a mark besides, 13 bytes a particle. Of the buffers the square a stage earlier and the extrapolated
-# supersaturation could be spared by kernels that write two arrays: eight columns held, six needed.
+# a mark besides, 13 bytes a particle. Of the buffers the extrapolated supersaturation could be spared
+# by a kernel that writes two arrays: seven columns held, six needed.
 @testset "the columns a direct numerical simulation holds per particle" begin
   for k in (1, 3, 4), element_type in (Float64, Float32)
     arrays = reached(dns_run(; k, element_type))
-    @test columns(arrays, SETS.droplets, element_type) == 4 + 4k + 8
-    @test columns(arrays, SETS.ice, element_type) == 4 + 4k + 8
+    @test columns(arrays, SETS.droplets, element_type) == 4 + 4k + 7
+    @test columns(arrays, SETS.ice, element_type) == 4 + 4k + 7
     @test columns(arrays, SETS.tracers, element_type) == 3 + 3k
     for M in SETS
       @test sum(a -> size(a, 1) == M && eltype(a) !== element_type ? sizeof(a) : 0, arrays) == 13M
     end
   end
   unwrapped = reached(dns_run(; unwrapped = true))                          # one more position
-  @test columns(unwrapped, SETS.droplets, Float64) == 4 + 12 + 8 + 3
+  @test columns(unwrapped, SETS.droplets, Float64) == 4 + 12 + 7 + 3
   @test columns(unwrapped, SETS.tracers, Float64) == 3 + 9 + 3
 end
 

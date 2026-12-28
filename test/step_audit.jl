@@ -6,13 +6,13 @@
 # checked three bounds are derived that take neither the order of the operations nor their storage
 # from the code:
 #
-#   transforms  what the rotational form, the flux form and the depletion need per evaluation;
+#   transforms  what the rotational form, the flux form need per evaluation, and the water taken per step;
 #   storage     the fewest arrays of each kind with which the operations can run in any order their
 #               data allow, found by search;
 #   passes      the reads and writes left if the operations between two transforms ran as one kernel.
 #
-# Where the code is above a bound, the difference is frozen with its reason, so that a change that
-# costs more, or that removes the reason, fails here. A change of `step!` changes the list with it.
+# The transforms and the storage are at their bounds. The passes are above theirs, and the difference is
+# frozen with its reason, so that a change that costs more, or that removes the reason, fails here. A change of `step!` changes the list with it.
 #
 # Standalone: `julia --project=. -e 'include("test/step_audit.jl")'`.
 module TestStepAudit
@@ -56,10 +56,10 @@ function fields(sim)
   held = Dict{Symbol, Any}(:û => x.velocity_spectral, :h => b.field.stage1, :n => b.field.nonlinear,
                            :u => c.velocity_physical, :ω => c.vorticity_physical)
   if x.fluct_s_w_spectral !== nothing
-    merge!(held, Dict(:Σ => x.fluct_s_w_spectral, :hΣ => b.field.scalar.stage1, :nΣ => b.field.scalar.nonlinear, :s => c.fluct_s_w_physical))
+    merge!(held, Dict(:ŝ => x.fluct_s_w_spectral, :hΣ => b.field.scalar.stage1, :nΣ => b.field.scalar.nonlinear, :s => c.fluct_s_w_physical))
   end
   b.supersaturation_depletion_spectral === nothing ||
-    merge!(held, Dict(:D => b.supersaturation_depletion_spectral, :ŝ => b.stage_fluct_s_w_spectral))
+    (held[:D] = b.supersaturation_depletion_spectral)
   sim.generator.phase_shift === nothing || (held[:shift] = sim.generator.phase_shift.product_spectral)
   return Dict(name => field_data(field) for (name, field) in held)
 end
@@ -110,36 +110,33 @@ end
 
 function step_ops(; carries = :cloud, stages = 3, shifted = false, forced = false)
   scalar, cloud = carries !== :velocity, carries === :cloud
-  ops = cloud ? [Op("D ← 0", Symbol[], [:D])] : Op[]
+  ops = Op[]
   h, n, hΣ, nΣ = :h, :n, :hΣ, :nΣ
   for i in 1:stages
-    stage_s = !scalar ? nothing : cloud && i > 1 ? :ŝ : :Σ
-    if i > 1
-      cloud && push!(ops, Op("ŝ ← Σ − D", [:Σ, :D], [:ŝ]))
-      append!(ops, recoveries(:û, stage_s, n, nΣ))
-    end
+    stage_s = scalar ? :ŝ : nothing
+    i > 1 && append!(ops, recoveries(:û, stage_s, n, nΣ))
     append!(ops, right_hand_sides(:û, stage_s, n, nΣ; shifted, forced))
+    # The first scatter overwrites the field, the second adds to it.
+    cloud && i == 1 && append!(ops, [Op("scatter droplets", Symbol[], [:s], :points), Op("scatter ice", [:s], [:s], :points),
+                                     transform("water taken", :s, :D, 1), Op("dealias D", [:D], [:D])])
     i > 1 && push!(ops, Op("accumulate", [n, h], [n]))
     push!(ops, Op("advance û", [:û, n], [:û]))
     h, n = n, h
     if scalar
       i > 1 && push!(ops, Op("accumulate", [nΣ, hΣ], [nΣ]))
-      push!(ops, Op("advance Σ", [:Σ, nΣ], [:Σ]))
+      push!(ops, Op("advance ŝ", [:ŝ, nΣ], [:ŝ]))
       hΣ, nΣ = nΣ, hΣ
     end
-    cloud && append!(ops, [Op("carry D", [:D], [:D]), Op("s ← 0", Symbol[], [:s]),
-                           Op("scatter droplets", [:s], [:s], :points), Op("scatter ice", [:s], [:s], :points),
-                           transform("water taken", :s, :ŝ, 1), Op("weigh by φ₁", [:ŝ], [:ŝ]), Op("D ← D + ŝ", [:D, :ŝ], [:D])])
+    cloud && push!(ops, Op("ŝ ← ŝ − d φ₁ D", [:ŝ, :D], [:ŝ]))
   end
-  cloud && push!(ops, Op("Σ ← Σ − D", [:Σ, :D], [:Σ]))
   append!(ops, [Op("project û", [:û], [:û]), Op("make û real", [:û], [:û], :planes)])
-  scalar && push!(ops, Op("make Σ real", [:Σ], [:Σ], :planes))
+  scalar && push!(ops, Op("make ŝ real", [:ŝ], [:ŝ], :planes))
   # The closing deposit, which the next step's first stage reads: the fields through the arrays of
   # the scheme (the first of each pair, whichever role it ended in), the largest speed, the gathers.
-  append!(ops, recoveries(:û, scalar ? :Σ : nothing, :n, :nΣ))
+  append!(ops, recoveries(:û, scalar ? :ŝ : nothing, :n, :nΣ))
   push!(ops, Op("largest speed", [:u], Symbol[], :reduction))
   cloud && append!(ops, [Op("gather u", [:u], Symbol[], :points), Op("gather s", [:s], Symbol[], :points)])
-  scalar && push!(ops, Op("check Σ is finite", [:Σ], Symbol[], :reduction))      # its variance
+  scalar && push!(ops, Op("check ŝ is finite", [:ŝ], Symbol[], :reduction))      # its variance
   return ops
 end
 
@@ -147,7 +144,8 @@ end
 
 # The particles' share of a field's traffic, in units of the field's length: SUPPORT points each.
 const POINTS = Dict("scatter droplets" => SETS.droplets, "scatter ice" => SETS.ice, "gather u" => sum(SETS), "gather s" => SETS.droplets + SETS.ice)
-# The scatter multiplies the whole field by β = 1 before it adds (GBGPeriodicFields' `anterpolate!`).
+# Each scatter sweeps the whole field before it adds: the first clears it (β = 0), the second multiplies it by
+# β = 1 (GBGPeriodicFields' `anterpolate!`). Either then reads and writes the points it adds to.
 const RESCALE = 1
 
 function predicted(ops)
@@ -155,7 +153,8 @@ function predicted(ops)
   for op in ops
     share = op.kind === :planes ? 2 / (N ÷ 2 + 1) : op.kind === :points ? POINTS[op.name] * SUPPORT / N^3 : 1.0
     startswith(op.name, "scatter") && (share += RESCALE)
-    op.name == "check Σ is finite" && (share += 2 / (N ÷ 2 + 1))       # a variance reads two planes again
+    op.name == "check ŝ is finite" && (share += 2 / (N ÷ 2 + 1))       # a variance reads two planes again
+    startswith(op.name, "scatter") && isempty(op.reads) && (reads[:s] = get(reads, :s, 0.0) + share - RESCALE)
     for f in op.reads;  reads[f] = get(reads, f, 0.0) + share; end
     for f in op.writes; writes[f] = get(writes, f, 0.0) + share; end
   end
@@ -198,19 +197,19 @@ end
 
 @testset "transforms: no more than the equations need" begin
   # Per evaluation: u and ω to the grid and their product back, nine; the supersaturation to the grid
-  # and its flux back, four; under phase shifting all of it on two grids; the water taken, one, on one.
+  # and its flux back, four; under phase shifting all of it on two grids. The water taken, one a step.
   # The first evaluation reads what the last step's end recovered, so no step recovers more.
   for c in CONFIGURATIONS
-    per_evaluation = (9 + 4 * (c.carries !== :velocity)) * (c.dealiasing isa PhaseShift ? 2 : 1) + (c.carries === :cloud)
-    @test sum(op.transforms for op in ops_of(c)) == c.stages * per_evaluation
+    per_evaluation = (9 + 4 * (c.carries !== :velocity)) * (c.dealiasing isa PhaseShift ? 2 : 1)
+    @test sum(op.transforms for op in ops_of(c)) == c.stages * per_evaluation + (c.carries === :cloud)
   end
 end
 
 # ---------------------------------------------------------------- the storage bound
 
 const KINDS = (:spectral_vector, :physical_vector, :spectral_scalar, :physical_scalar)
-const KIND = Dict(:û => 1, :h => 1, :n => 1, :shift => 1, :u => 2, :ω => 2, :Σ => 3, :hΣ => 3, :nΣ => 3, :D => 3, :ŝ => 3, :s => 4)
-const KEPT = (:û, :u, :ω, :Σ, :s)         # what the next step reads
+const KIND = Dict(:û => 1, :h => 1, :n => 1, :shift => 1, :u => 2, :ω => 2, :ŝ => 3, :hΣ => 3, :nΣ => 3, :D => 3, :s => 4)
+const KEPT = (:û, :u, :ω, :ŝ, :s)         # what the next step reads
 
 # Every write makes a new value, so the search is free of the code's choice of arrays: value v has a
 # kind, the operation that writes it (0: there at the start) and the operations that read it.
@@ -281,18 +280,11 @@ held_by(ops) = Tuple(count(name -> KIND[name] == k, unique(vcat((vcat(op.reads, 
   @test runs_within(ops, [2, 0, 0, 0]) && !runs_within(ops, [1, 0, 0, 0])
 end
 
-# What the step holds above the bound, per kind, and why.
-#   The stage's fluctuation ŝ = Σ − D has an array of its own. Under a mask, with the supersaturation
-#   not forced, only its recovery on the grid reads it, so it could be formed in the scheme's free
-#   array, and the water taken transformed there too: one spectral scalar, 8 (1 + 2/N) bytes per grid
-#   point in Float64 of the 173 a run with a cloud holds. A forcing or the shifted grid reads ŝ again.
-above_bound(c) = c.carries === :cloud && !c.forced && c.dealiasing isa TwoThirds ? (0, 0, 1, 0) : (0, 0, 0, 0)
-
 @testset "storage: the fields held against the fewest the operations can run in" begin
   for c in CONFIGURATIONS
     c.forced && c.dealiasing isa PhaseShift && continue        # the longest search, and the masks' forced run covers the source
     ops = ops_of(c)
-    @test held_by(ops) .- storage_bound(ops) == above_bound(c)
+    @test held_by(ops) == storage_bound(ops)
   end
 end
 
@@ -329,15 +321,15 @@ end
 
 @testset "passes: made, and left if neighbouring operations were joined" begin
   # A kernel that writes two fields is what joining needs, which GBGPeriodicFields does not have, so
-  # the difference is its to close. The scatter's rescaling by β = 1 is beside it: `RESCALE` sweeps
-  # of the physical supersaturation per phase and stage, read and written, for no change of a value;
-  # the first of them would be saved here, by letting the first scatter overwrite (β = 0) in place of
-  # the fill before it, the second by an `anterpolate!` that skips a factor of one.
+  # the difference is its to close. The scatter's rescaling by β = 1 is beside it: once a
+  # step the second phase's scatter reads and writes the physical supersaturation for no change of a value.
   # The velocity alone under a mask, by hand: the first stage makes 24 (cross 9, projection 6, advance
   # 9), each later one 12 more to recover and 9 to accumulate, the end 18: 24 + 2·45 + 18 = 132.
+  # The cloud adds to the supersaturation's 186 the dealiasing of the water taken, 2, and its removal at
+  # each stage, 3.
   frozen = Dict((:velocity, false) => (made = 132, joined = 96), (:supersaturation, false) => (made = 186, joined = 138),
-                (:cloud, false) => (made = 220, joined = 174), (:velocity, true) => (made = 240, joined = 186),
-                (:supersaturation, true) => (made = 336, joined = 261), (:cloud, true) => (made = 370, joined = 297))
+                (:cloud, false) => (made = 197, joined = 145), (:velocity, true) => (made = 240, joined = 186),
+                (:supersaturation, true) => (made = 336, joined = 261), (:cloud, true) => (made = 347, joined = 268))
   for c in CONFIGURATIONS
     c.stages == 3 && !c.forced || continue
     @test passes(ops_of(c)) == frozen[(c.carries, c.dealiasing isa PhaseShift)]

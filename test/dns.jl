@@ -5,13 +5,13 @@ using GBGCloudPhysics
 using GBGCloudPhysics.Observables: mean_water_supersaturation, mean_ice_supersaturation, liquid_water_mixing_ratio, ice_water_mixing_ratio
 using GBGCloudPhysics.SimulationDomain: new_scalar_field_spectral, new_scalar_field_physical
 using GBGPeriodicFields: point_values, point_positions, npoints, field_data, laplacian!, interpolate!, ScalarPointValues,
-                         to_spectral!, convolve!, ScalarFieldPhysical, VectorFieldPhysical, PointSet
+                         to_spectral!, convolve!, exponential_convolve!, ScalarFieldPhysical, VectorFieldPhysical, PointSet
 using Random
 using Statistics
 using Test
 
 # The DNS model (decision 42, stages 2–6): the supersaturation field with the condensation sinks
-# scattered from the particles and the updraft drive, the radii riding the field scheme's stages,
+# scattered from the particles and the updraft drive, the radii advanced before the fields,
 # the two-way coupling, and the run. The oracles: the conserved
 # supersaturation combination of the whole box (the scatter is the adjoint of the gather with the
 # same weights, and the mean sink is exactly the mean-field one); the reduction to the parcel model
@@ -121,8 +121,8 @@ end
   end
 
   @testset "a subsample carries its multiplicity, and the invariant still holds" begin
-    # At the default step, in still air the diffusive bound (0.5 s here): with the depletion's linear
-    # part integrated exactly (decision 70) the supersaturation at an ice particle is within about 2 % of
+    # At the default step, in still air the diffusive bound (0.5 s here): with the water taken
+    # diffused exactly (decision 70) the supersaturation at an ice particle is within about 2 % of
     # its converged value and every droplet shrinks; before it, seven times too deep, and a droplet far
     # from the ice grew.
     record = snapshots(Simulation(still; conditions, scenario(; N_w = 40)..., rng = Xoshiro(2)); t_stop = 1.0, dt_save = 0.5, particles = true)
@@ -241,7 +241,7 @@ end
     @test current_time(shortened) - before ≈ 1e-3
   end
 
-  @testset "the coupling: the closed form in still air, the water each particle takes, the depletion's exact linear part" begin
+  @testset "the coupling: the closed form in still air, the water each particle takes, its exact diffusion while it is removed" begin
     # (i) Without the sink (λ_2 = 0) the supersaturation stays uniform and constant, and each squared
     # radius grows as the closed form r² = r₀² + 2 A_3 s t at every k: the trail's extrapolation of a
     # constant is that constant, and the recursion integrates a constant rate exactly.
@@ -257,43 +257,58 @@ end
       @test all(iszero, field_data(sim.state.fluct_s_w_spectral))
     end
 
-    # (iii, v) The water a stage interval takes is, in its mean, what the particles took between the
-    # two squared radii, through complete evaporations too: the box mean of the scattered field
-    # against λ_2 A_2 Δq from the mixing ratios. The mean is then dropped from the spectral depletion.
+    # (iii, v) The water a step takes is, in its mean, what the particles took between its two ends,
+    # through complete evaporations too: the box mean of the scattered field against λ_2 A_2 Δq from
+    # the mixing ratios. The mean is then dropped from the spectral field.
     sim = Simulation(forced(); conditions, air = GasPhase(; s_w = 0.0), droplets = CondensedPhase(; n = 20e6, r = 5e-6 .* (1 .+ rand(Xoshiro(3), 160))),
                      ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 4), rng = Xoshiro(9))
     x, g, p = sim.state, sim.generator, conditions
-    before_w, before_i = x.droplets.r .^ 2, x.ice.r .^ 2
-    after_w = before_w .* (rand(Xoshiro(4), 160) .* 2); after_w[1:7] .= 0       # some grow, some shrink, seven vanish
-    after_i = before_i .* 1.5
-    D̂ = new_scalar_field_spectral(sim.domain); physical = new_scalar_field_physical(sim.domain); spectral = new_scalar_field_spectral(sim.domain)
-    interval(D̂, δt) =
-      advance_supersaturation_depletion!(D̂, g, sim.domain, δt; droplet_r²_before = before_w, droplet_r²_after = after_w,
-                                         ice_r²_before = before_i, ice_r²_after = after_i,
-                                         droplet_positions = x.droplets.positions, ice_positions = x.ice.positions,
-                                         droplet_weights = sim.buffers.droplets.growth_rate, ice_weights = sim.buffers.ice.growth_rate,
-                                         physical_working = physical, spectral_working = spectral)
-    interval(D̂, 0.01)
-    Δq_w = liquid_water_mixing_ratio(x.droplets.n, sqrt.(after_w), p) - liquid_water_mixing_ratio(x.droplets.n, sqrt.(before_w), p)
-    Δq_i = ice_water_mixing_ratio(x.ice.n, sqrt.(after_i), p) - ice_water_mixing_ratio(x.ice.n, sqrt.(before_i), p)
+    after_w = x.droplets.r .^ 2 .* (rand(Xoshiro(4), 160) .* 2); after_w[1:7] .= 0       # some grow, some shrink, seven vanish
+    after_i = x.ice.r .^ 2 .* 1.5
+    ΔD̂ = new_scalar_field_spectral(sim.domain); physical = new_scalar_field_physical(sim.domain)
+    fill!(field_data(physical), 1e3)                                                      # what it held must not count
+    scatter_supersaturation_depletion!(ΔD̂, g, sim.domain; droplet_r_start = x.droplets.r, droplet_r²_end = after_w,
+                                       ice_r_start = x.ice.r, ice_r²_end = after_i,
+                                       droplet_positions = x.droplets.positions, ice_positions = x.ice.positions,
+                                       droplet_weights = sim.buffers.droplets.growth_rate, ice_weights = sim.buffers.ice.growth_rate,
+                                       physical_working = physical)
+    Δq_w = liquid_water_mixing_ratio(x.droplets.n, sqrt.(after_w), p) - liquid_water_mixing_ratio(x.droplets.n, x.droplets.r, p)
+    Δq_i = ice_water_mixing_ratio(x.ice.n, sqrt.(after_i), p) - ice_water_mixing_ratio(x.ice.n, x.ice.r, p)
     @test mean(field_data(physical)) ≈ p.A_2_w * Δq_w + p.A_2_i * Δq_i rtol = 1e-12
-    @test field_data(D̂)[1, 1, 1] == 0
-    @test maximum(abs, field_data(D̂)) > 0
+    @test field_data(ΔD̂)[1, 1, 1] == 0
+    @test maximum(abs, field_data(ΔD̂)) > 0
+    transformed = new_scalar_field_spectral(sim.domain); to_spectral!(transformed, physical, sim.domain.transform_plans)
+    field_data(transformed)[1, 1, 1] = 0; convolve!(transformed, transformed, sim.domain.dealias)
+    @test field_data(ΔD̂) ≈ field_data(transformed) rtol = 1e-12
 
-    # (vi) The depletion's linear part is integrated exactly at a rate constant over the interval:
-    # D̂ ← e^z D̂ + φ₁(z) ΔD̂ per mode, z = −ϰ|κ|² δt, ΔD̂ the scattered water transformed, its mean
-    # dropped, dealiased; δt = 0.5 s spans z from −1.3 to −250 over the grid's modes.
-    δt = 0.5
-    D̂₀ = deepcopy(D̂)
-    interval(D̂, δt)
-    ΔD̂ = new_scalar_field_spectral(sim.domain); to_spectral!(ΔD̂, physical, sim.domain.transform_plans)
-    field_data(ΔD̂)[1, 1, 1] = 0; convolve!(ΔD̂, ΔD̂, sim.domain.dealias)
+    # (vi) A part d of the water, taken at a constant rate over an interval, is diffused meanwhile:
+    # ŝ′ ← ŝ′ − d φ₁(z) ΔD̂ per mode, z = −ϰ|κ|² δt; δt = 0.5 s spans z from −1.3 to −250 over the
+    # grid's modes.
+    δt, d = 0.5, 0.3
+    ŝ = deepcopy(x.fluct_s_w_spectral); before = copy(field_data(ŝ))
+    remove_supersaturation_depletion!(ŝ, g, sim.domain, ΔD̂, d, δt)
     ones_field = new_scalar_field_spectral(sim.domain); field_data(ones_field) .= 1
     z = new_scalar_field_spectral(sim.domain); laplacian!(z, ones_field, sim.domain.multipliers)
     zs = p.ϰ * δt .* real.(field_data(z))
     φ₁ = ifelse.(zs .== 0, 1.0, expm1.(zs) ./ zs)
     @test minimum(zs) < -50
-    @test field_data(D̂) ≈ exp.(zs) .* field_data(D̂₀) .+ φ₁ .* field_data(ΔD̂) rtol = 1e-12
+    @test field_data(ŝ) ≈ before .- d .* φ₁ .* field_data(ΔD̂) rtol = 1e-12
+    # The parts of a step, each diffused through what follows, make the whole step's: Σ d_i φ₁(z_i)
+    # e^(later z) = φ₁(z), on either field scheme's intervals, and with a linear forcing's rate in z.
+    for scheme in (IFLowStorageRK3(), IFLowStorageRK4()), rate in (nothing, 1.0)
+      forcing = rate === nothing ? NoForcing() : Linear(; rate)
+      level = rate === nothing ? (;) : (; var_s_w = 1e-4)
+      whole = Simulation(DNS(domain; velocity_forcing = NoForcing(), supersaturation_forcing = forcing, level...);
+                         conditions, scenario()..., rng = Xoshiro(9))
+      parts = new_scalar_field_spectral(domain); once = new_scalar_field_spectral(domain)
+      for fraction in GBGCloudPhysics.Propagator._tableau(scheme, Float64)[3]
+        exponential_convolve!(parts, parts, domain.multipliers; supersaturation_integrating_factor(whole.generator, fraction * δt)...)
+        remove_supersaturation_depletion!(parts, whole.generator, domain, ΔD̂, fraction, fraction * δt)
+      end
+      remove_supersaturation_depletion!(once, whole.generator, domain, ΔD̂, 1, δt)
+      @test field_data(parts) ≈ field_data(once) rtol = 1e-12
+      @test maximum(abs, field_data(once)) > 0
+    end
 
     # The step's bound: Δt times the phase relaxation rate at most the length of AB(k)'s stability
     # interval on the negative real axis. Each stored length checked on the scheme itself, the
@@ -312,19 +327,23 @@ end
     end
   end
 
-  @testset "the coupled order: AB(3) with IFLowStorageRK3 converges at third order, AB(1) at first" begin
-    # (ii) Temporal self-convergence on a forced turbulent case, the squared radii and the
-    # supersaturation fluctuation at t = 0.06 s against a run at an eighth of the coarser step, each
-    # run started by shortened steps τ (Δt/τ)^(k/2) and doubling, given by hand. The CFL number of
-    # the coarser step is about 0.3. AB(1)'s radii show the frozen coupling's first order; its
-    # field, dominated by the field scheme's own error at these steps, does not discriminate.
+  @testset "the order: the flow's own in a thin cloud, second in a dense one, first under AB(1)" begin
+    # (ii) Temporal self-convergence in turbulence, the squared radii and the supersaturation
+    # fluctuation at t = 0.06 s against a run at an eighth of the coarser step, each run started by
+    # shortened steps τ (Δt/τ)^(k/2) and doubling, given by hand. The CFL number is about 0.3 at a step
+    # of 4 ms. The coupling is second order, the water a step takes being scattered at the middle of
+    # each particle's path. In a thin cloud under a forced fluctuation its error is below the field
+    # scheme's, and the run converges at third order; where the droplets alone make the fluctuation, the
+    # coupling's is most of the error. AB(1)'s radii show the first order of a supersaturation held
+    # through the step.
     warm = Simulation(forced(); conditions, air = GasPhase(; s_w = 0.0), rng = Xoshiro(11))
     run!(s -> current_time(s) < 0.2, warm)
-    function coupled(k, Δt; T = 0.06, τ = 0.05)
-      sim = Simulation(DNS(domain; velocity_forcing = VarianceController(), k = 4e-3, supersaturation_forcing = VarianceController(),
-                           var_s_w = 0.02^2, particle_integration_scheme = AB(k), shortened_first_steps = false);
-                       conditions, state = deepcopy(warm.state), air = GasPhase(; s_w = 0.0),
-                       droplets = CondensedPhase(; n = 20e6, r = 5e-6 .* (1 .+ 0.5 .* rand(Xoshiro(3), 160))),
+    function coupled(k, Δt; dense = false, T = 0.06, τ = 0.05)
+      levels = dense ? (supersaturation_forcing = NoForcing(),) : (supersaturation_forcing = VarianceController(), var_s_w = 0.02^2)
+      droplets = dense ? CondensedPhase(; n = 1e9, r = 10e-6) : CondensedPhase(; n = 20e6, r = 5e-6 .* (1 .+ 0.5 .* rand(Xoshiro(3), 160)))
+      sim = Simulation(DNS(domain; velocity_forcing = VarianceController(), k = 4e-3, levels...,
+                           particle_integration_scheme = AB(k), shortened_first_steps = false);
+                       conditions, state = deepcopy(warm.state), air = GasPhase(; s_w = dense ? 0.01 : 0.0), droplets,
                        ice = CondensedPhase(; n = 0.1e6, r = 1e-6, number_of_particles = 4), rng = Xoshiro(5))
       h = τ * (Δt / τ)^(k / 2)
       while current_time(sim) < T - 1e-12
@@ -332,10 +351,15 @@ end
       end
       return (r² = sim.state.droplets.r .^ 2, s = copy(field_data(sim.state.fluct_s_w_spectral)))
     end
-    ratios(k) = (fine = coupled(k, 0.0005); e(x) = (maximum(abs, x.r² .- fine.r²), maximum(abs, x.s .- fine.s));
-                 e(coupled(k, 0.004)) ./ e(coupled(k, 0.002)))
-    third, first = ratios(3), ratios(1)
-    @test 6.0 < third[1] < 11.0 && 6.0 < third[2] < 11.0                       # measured 8.0, 7.9
+    largest(x) = maximum(abs, x)
+    rms(x) = sqrt(mean(abs2, x))
+    function ratios(k, Δt, size; dense = false)
+      fine, coarse, half = coupled(k, Δt / 8; dense), coupled(k, Δt; dense), coupled(k, Δt / 2; dense)
+      return map((c, h, f) -> size(c .- f) / size(h .- f), values(coarse), values(half), values(fine))
+    end
+    thin, dense, first = ratios(3, 0.004, largest), ratios(3, 0.002, rms; dense = true), ratios(1, 0.004, largest)
+    @test 6.0 < thin[1] < 11.0 && 6.0 < thin[2] < 11.0                         # measured 8.0, 8.0
+    @test 3.4 < dense[1] < 6.0 && 3.4 < dense[2] < 6.0                         # measured 5.0, 4.9
     @test 1.5 < first[1] < 3.0                                                # measured 2.4
   end
 

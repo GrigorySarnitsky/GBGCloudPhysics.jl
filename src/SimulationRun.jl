@@ -1032,7 +1032,7 @@ end
 # model's ceiling (HT's rule), and by one term more: Δt times the phase relaxation rate of the mean
 # supersaturation at most z_k, the length of AB(k)'s stability interval on the negative real axis
 # (the mean relaxes on the samples the particles' trails extrapolate). Global numbers, never a single
-# particle's: in still air this term sets the step, with a flow it is never the smallest. It is
+# particle's: in still air this term sets the step, with a flow it is seldom the smallest. It is
 # necessary, not sufficient: randomly placed particles deplete faster than the mean through the field,
 # so a dense cloud in still air goes unstable short of it, and there `max_dt` is the user's (decision
 # 71, owner's ruling). The shortened first steps, when the model asks for them, come last.
@@ -1058,7 +1058,7 @@ end
 # coupled quantities change along a trajectory. For that to stay below the run's global error
 # (Δt/τ)^q at the step Δt the other bounds give, the first step is τ (Δt/τ)^(q/2). [dev] against HT,
 # each forced by the scheme: the exponent q/2 (HT's p/3 assumes a corrected first step, of local error
-# h³); q = min(k, p, m + 2), the coupled order, with p the field scheme's order and m the interpolant's
+# h³); q = min(k, p, m + 2), the order of the particles' motion, with p the field scheme's order and m the interpolant's
 # smoothness; τ the smaller of the Kolmogorov time √(ν/ε) and the phase relaxation time of the mean
 # supersaturation, which still sets a time scale in air at rest (the choice of τ is mine, 2026-12-14,
 # unmeasured). From there the step grows by HT's factor per iteration, read off the trail's own times,
@@ -1090,7 +1090,7 @@ function _a_trail(sim)
 end
 
 # The interpolant's smoothness m, a C^m spline: the trajectories it gives are that smooth, which caps
-# the coupled order at m + 2 (Nordam & Duran 2020; the derivation's §4).
+# the order of the motion at m + 2 (Nordam & Duran 2020; the derivation's §4).
 _smoothness(scheme::LalescuSpline) = scheme.smoothness
 _smoothness(::LagrangeSpline) = 0
 _smoothness(scheme) = throw(ArgumentError("the particles are interpolated with a `LalescuSpline` or a `LagrangeSpline`, got $(typeof(scheme))"))

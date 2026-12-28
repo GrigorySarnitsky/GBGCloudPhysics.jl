@@ -25,7 +25,7 @@ module TestAllocations
 using GBGCloudPhysics
 using GBGCloudPhysics.Generator: rhs!, growth_rhs!, fluctuation_sink!, growth_and_conditional_rates!,
                                  prepare!, finalize!,
-                                 particle_growth_rates!, advance_supersaturation_depletion!
+                                 particle_growth_rates!, scatter_supersaturation_depletion!, remove_supersaturation_depletion!
 using GBGCloudPhysics.Propagator: step!, deposit!, advect!, allocate_buffers
 using GBGCloudPhysics.Forcing: add_forcing_source!, prepare_forcing!, project_forcing!, initial_forcing_state
 using GBGCloudPhysics.State: random_solenoidal_velocity_spectral!, random_scalar_spectral!, rebuild_traversal!,
@@ -242,14 +242,15 @@ deposited_cache(sim) = (deposit!(sim.cache, sim.state, sim.domain, sim.buffers.f
     @alloc_below bound() particle_growth_rates!(bw.growth_rate, bi.growth_rate, generator;
                                                 droplet_s_w = bw.s_w, ice_s_w = bi.s_w,
                                                 droplet_r² = bw.squared_radii, ice_r² = bi.squared_radii)
-    @alloc_below bound(transforms = 1) advance_supersaturation_depletion!(buffers.supersaturation_depletion_spectral,
-      generator, domain, 1e-4;
-      droplet_r²_before = bw.previous_squared_radii, droplet_r²_after = bw.squared_radii,
-      ice_r²_before = bi.previous_squared_radii, ice_r²_after = bi.squared_radii,
+    @alloc_below bound(transforms = 1) scatter_supersaturation_depletion!(buffers.supersaturation_depletion_spectral,
+      generator, domain;
+      droplet_r_start = state.droplets.r, droplet_r²_end = bw.squared_radii,
+      ice_r_start = state.ice.r, ice_r²_end = bi.squared_radii,
       droplet_positions = state.droplets.positions, ice_positions = state.ice.positions,
       droplet_weights = bw.growth_rate, ice_weights = bi.growth_rate,
       droplet_traversal = order(traversals.droplets), ice_traversal = order(traversals.ice),
-      physical_working = s, spectral_working = N̂_s)
+      physical_working = s)
+    @alloc_below bound() remove_supersaturation_depletion!(N̂_s, generator, domain, buffers.supersaturation_depletion_spectral, 0.3, 1e-4)
   end
 
   @testset "the functions a step calls on a forcing" begin
