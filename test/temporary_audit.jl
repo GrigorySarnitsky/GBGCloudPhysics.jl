@@ -23,9 +23,17 @@ const conditions = Conditions(; p_0 = 700e2, T_0 = 258.15, s_w_0 = 0.0)
 
 include("held_arrays.jl")
 
+# No collection runs during the measured call: the finalizers it would run, and their compilation, are
+# not the call's own work, and `@timed` would count what they allocate.
 function garbage(call, shared)
   call()                                                # compiled
-  measured = @timed call()
+  GC.enable(false)
+  measured = try
+    @timed call()
+  finally
+    GC.enable(true)
+  end
+  measured.compile_time > 0 && error("the measured call compiles; warm it up")
   return measured.bytes - sum(sizeof, reached(measured.value, shared); init = 0)
 end
 
@@ -278,6 +286,17 @@ end
   @test garbage(() -> zeros(1000), ()) < 200                                 # kept, so not garbage
   handed = zeros(1000)
   @test garbage(() -> (; handed), (handed,)) < 200
+end
+
+mutable struct Finalized end
+const LEFT = Ref{Vector{Float64}}()
+allocate_a_megabyte(_) = (LEFT[] = zeros(2^17); nothing)
+drop_one() = (finalizer(allocate_a_megabyte, Finalized()); nothing)
+
+@testset "the measurement leaves out what a finalizer allocates, and refuses a call that compiles" begin
+  @test garbage(() -> (foreach(_ -> drop_one(), 1:5); GC.gc(); nothing), ()) < 1000
+  @test_throws "the measured call compiles" garbage(() -> (Base.invokelatest(Core.eval(@__MODULE__, :(x -> x + $(rand()))), 1.0); nothing), ())
+  @test GC.enable(true)                                 # it was on: `enable` returns the state before
 end
 
 end # module TestTemporaryAudit
